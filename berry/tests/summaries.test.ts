@@ -13,8 +13,9 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../model.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
+import { appendEvent, type Event } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
-import { clipTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
+import { clipTranscript, lineTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
@@ -112,4 +113,27 @@ test("transcript lines are spelled one way for every media session, and a transc
   const cut = clipTranscript(lines, 40)
   assert.deepEqual(cut.transcript, ["0:00 you: one", "0:05 you: two"])
   assert.equal(cut.unread, "line 3 of 3, 0:09 you: three")
+})
+
+test("a call's line names an input by its own recorded fact: one that does not wake the line is heard wherever it stands, the tail with no output after it included", () => {
+  const memory = volatileMemory()
+  const block = appendValue(memory, {})
+  // The record as a call leaves it (phone 2026-09-20): a hearing's passages are inputs with wake false, its end wakes.
+  const events: readonly ((predecessor: Address) => Event)[] = [
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "The harbour pilot boards at dawn." }], origin: { via: "call" }, wake: false }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "When does the ferry leave?" }], origin: { via: "call" } }),
+    predecessor => ({ kind: "output", predecessor, items: [{ kind: "text", text: "At nine" }] }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "A machine's note" }], source: "machine" }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "And the last one back?" }], origin: { via: "call" } }),
+    predecessor => ({ kind: "output", predecessor, items: [] }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "Is there a later ferry" }], origin: { via: "call" } }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "The tide turns before noon." }], origin: { via: "call" }, wake: false }),
+    predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "The pilot leaves the ship at the bar." }], origin: { via: "call" }, wake: false }),
+  ]
+  const head = events.reduce((predecessor, event) => appendEvent(memory, event(predecessor)), appendEvent(memory, { kind: "origin", target: block, argument: block }))
+  assert.deepEqual(lineTranscript(memory, head), [
+    "heard: The harbour pilot boards at dawn.", "you: When does the ferry leave?", "Berry: At nine",
+    "heard: And the last one back?", "you: Is there a later ferry",
+    "heard: The tide turns before noon.", "heard: The pilot leaves the ship at the bar.",
+  ], "a passage before an answered question is heard, not the question's; a waking input answered with nothing is heard; a waking input nothing followed stays the person's; the tail's passages are heard with no output to read them off")
 })

@@ -15,8 +15,10 @@ reads the file as it stands when those words are admitted and makes it a
 screen titled by the link's name; the person opens it from your words and from
 the Screens panel. Nothing else publishes a page: a page you did not link is
 not on the person's screen, so never say it is ready, published or in the
-Screens panel without that link. A link to a path where no file stands refuses
-your words whole and names what stands nearest.
+Screens panel without that link. A link to any other workspace file,
+[tide-table.csv](lighthouse-tour/tide-table.csv), is read the same way and
+opens as that file, as it stood then. A link to a path where no file stands
+refuses your words whole and names what stands nearest.
 
 The Screens panel keeps the latest screen for each title on the root
 conversation; opening a historical link shows that exact revision, and history

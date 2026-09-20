@@ -3,17 +3,20 @@ import type { Memory } from "../memory/memory.ts"
 import { registers, line } from "../processor/registers.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
+import { callSpeakers } from "./transcript.ts"
 
 /** A bounded, reproducible argument over standing events, never another history store. A call quoted into a later
- * one carries what was said to the voice: a heard line the voice answered with nothing, the room's sound or the
- * people's own talk, stands on that call's own line and is no turn of the person's in the next (phone 2026-09-19: a
- * cast playing in the room made the last 8 of 19 entries of the next call's history). */
+ * one carries what was said to the voice: what callSpeakers names `heard`, the one reader the summary's transcript
+ * is spelled by, stands on that call's own line and is no turn of the person's in the next (phone 2026-09-19: a
+ * cast playing in the room made the last 8 of 19 entries of the next call's history). A line read as itself keeps
+ * everything heard: the speaking decision and the call's own ending read the hearing, not the turns. */
 export function voiceCallHistory(memory: Memory, head: Address, accepts: (target: Address) => boolean) {
   const messages: { event: string; role: "user" | "assistant"; text: string; truncated?: true }[] = []
   const seen = new Set<string>()
   let bytes = 0, visited = 0, truncated = false
   const walk = (start: Address, child = false): void => {
-    let cursor = start, unanswered = false
+    const speaker = callSpeakers()
+    let cursor = start
     for (;;) {
       if (seen.has(cursor.toString())) return
       if (++visited > 4096) { truncated = true; return }
@@ -24,9 +27,8 @@ export function voiceCallHistory(memory: Memory, head: Address, accepts: (target
         const origin = readEvent(memory, registers(memory, line(memory, event.head)).sessid)
         if (origin.kind === "origin" && accepts(origin.target)) walk(event.head, true)
       }
-      // Read backwards, the output met last is the one that followed: a passage shares its hearing's answer.
-      if (child && event.kind === "output" && event.source !== "machine") unanswered = event.items.length === 0
-      const parts = event.kind === "input" && event.source !== "machine" ? unanswered ? [] : event.content
+      const heard = speaker(event) === "heard"
+      const parts = event.kind === "input" && event.source !== "machine" ? child && heard ? [] : event.content
         : event.kind === "output" && event.source !== "machine" ? event.items
         : event.kind === "return" && event.source !== "machine" ? decodeContent(memory.get(event.value)!) : []
       const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")

@@ -28,7 +28,7 @@ test("a program's role binds at boot: the class's own row by default, and a prog
   const withoutClassifiers = await boot(catalog(""))
   try {
     const tools = withoutClassifiers.composition.world.compile().tools.map(tool => tool.name)
-    assert.ok(tools.includes("language"), "the chat's programs stand")
+    assert.ok(tools.includes("task"), "the chat's programs stand")
     assert.ok(!tools.includes("compact-summary") && !tools.includes("compact-fold") && !tools.includes("attention") && !tools.includes("speaking"), "the compactors, attention and the speaking classifier are the machine's own, never on the model's surface")
     assert.equal(withoutClassifiers.composition.world.compile().tools.length, withoutClassifiers.composition.world.compile().tools.length)
   } finally { await withoutClassifiers.close() }

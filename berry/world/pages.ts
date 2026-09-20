@@ -23,12 +23,14 @@ export const linkTargets = (text: string): readonly string[] => {
   return [...new Set([...text.matchAll(LINK)].filter(match => !quoted.some(([start, end]) => match.index >= start && match.index < end)).map(match => match[2]!.replace(/^<|>$/g, "")))]
 }
 
-/** The workspace path a link's target names when it names a page: an HTML file, no scheme and no host. */
-const pagePath = (target: string): string | undefined => {
+/** The workspace path a link's target names: no scheme, no host, no bare fragment. A path that ends in .html names
+ * a page; any other names a file. */
+const workspacePath = (target: string): string | undefined => {
   let path = target.replace(/^<|>$/g, "").replace(/[?#].*$/, "")
   try { path = decodeURIComponent(path) } catch { return undefined }
-  return ELSEWHERE.test(path) || !/\.html?$/i.test(path) ? undefined : path.replace(/^\.\//, "")
+  return path === "" || ELSEWHERE.test(path) ? undefined : path.replace(/^\.\//, "")
 }
+const PAGE = /\.html?$/i
 
 /** Whether a page's reference names something that stands under the page's own directory. */
 const stands = (directory: FileValue, target: string): boolean => {
@@ -49,7 +51,15 @@ const stands = (directory: FileValue, target: string): boolean => {
  * files standing beside it is published as its directory, the immutable graph import_directory makes. A link to a
  * page that does not stand refuses the words whole, in words that name the path, so "published" is never said of
  * nothing (desktop 2026-09-19: a task wrote a whole site with write_file, never called store, and returned that it
- * was published; the chain write, copy the file's address, store, copy the descriptor's address held no decision). */
+ * was published; the chain write, copy the file's address, store, copy the descriptor's address held no decision).
+ *
+ * A link to any other workspace file is the same chain with no decision in it, read_file, copy the file's address,
+ * spell [name](sha256:...), so the door walks it too: the file is read through the file port, its bytes stand in
+ * memory, and the link names them in the form the clients already open for a stored file, the message's own edge
+ * resolved by its address. A bare path reached the person as a guess among the versions of the file the line had
+ * recorded (phone 2026-09-19T22:13Z: an ending linked site/styles.css and site/app.js and the phone showed two
+ * broken attachments). So every link to a workspace path in words that end a turn opens something, or the words are
+ * refused in words that name the path. */
 export class Pages {
   readonly #files: Files
   readonly #memory: Memory
@@ -61,12 +71,23 @@ export class Pages {
     this.#limits = limits
   }
 
-  /** The screen of the page standing at a workspace path, as it stands now: its descriptor, immutable from here. */
-  async screen(path: string, title?: string): Promise<Address> {
+  /** The one file standing at a workspace path, within the limit of a published file. */
+  async #standing(path: string, directory: string): Promise<Extract<FileValue, { kind: "file" }>> {
     const value = await this.#files.read(path)
     if (value === undefined) throw new Error(await absent(this.#files, path).catch(() => `filesystem value does not stand: ${path}`))
-    if (value.kind !== "file") throw new Error(`${path} is a directory; a page is one HTML file: name its index.html`)
+    if (value.kind !== "file") throw new Error(`${path} is a directory; ${directory}`)
     if (value.size > this.#limits.bytes) throw new Error(`${path} is ${value.size} bytes, past the ${this.#limits.bytes}-byte limit of a published file`)
+    return value
+  }
+
+  /** The bytes of the file standing at a workspace path, as they stand now: a value of memory, immutable from here. */
+  async file(path: string): Promise<Address> {
+    return this.#memory.append(await (await this.#standing(path, "a link opens one file: name a file in it")).read(), [])
+  }
+
+  /** The screen of the page standing at a workspace path, as it stands now: its descriptor, immutable from here. */
+  async screen(path: string, title?: string): Promise<Address> {
+    const value = await this.#standing(path, "a page is one HTML file: name its index.html")
     const bytes = await value.read()
     const cut = path.lastIndexOf("/")
     const directory = cut > 0 ? path.slice(0, cut) : cut === 0 ? "/" : "."
@@ -81,16 +102,17 @@ export class Pages {
     return appendValue(this.#memory, { title: named, content: reference(content), mediaType: site === undefined ? "text/html" : "application/vnd.berry.directory" })
   }
 
-  /** The words that end a turn, with every page they link published and its link naming the screen. Words beside a
-   * call are not an ending and publish nothing. A page that cannot be published refuses the words as a cut does:
-   * nothing is admitted, the reason names the path and the words rest as data. */
+  /** The words that end a turn, with every workspace path they link made openable: a page published and its link
+   * naming the screen, any other file read into memory and its link naming the bytes. Words beside a call are not an
+   * ending and publish nothing. A path that cannot be opened refuses the words as a cut does: nothing is admitted,
+   * the reason names the path and the words rest as data. */
   async publish(generation: Generation): Promise<Generation> {
     if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return generation
     const made = new Map<string, Address>()
     try {
       const items: Generation["items"][number][] = []
       for (const item of generation.items) items.push(item.kind !== "text" ? item : { kind: "text", text: await this.#linked(item.text, made) })
-      return made.size === 0 ? generation : { ...generation, items, made: [...generation.made ?? [], ...[...made.values()].map(String)] }
+      return made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }
     } catch (error) {
       return { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }
     }
@@ -100,15 +122,16 @@ export class Pages {
     const quoted = [...text.matchAll(CODE)].map(match => [match.index, match.index + match[0].length] as const)
     let result = "", from = 0
     for (const match of text.matchAll(LINK)) {
-      const path = pagePath(match[2]!)
+      const path = workspacePath(match[2]!)
       if (path === undefined || quoted.some(([start, end]) => match.index >= start && match.index < end)) continue
-      const key = `${path}\n${match[1]!}`
+      // A screen is titled by its link, so one page under two names is two screens; a file's bytes have one address.
+      const page = PAGE.test(path), key = page ? `${path}\n${match[1]!}` : path
       if (!made.has(key)) {
-        try { made.set(key, await this.screen(path, match[1]!)) } catch (error) {
-          throw new Error(`the link ${match[0]} names no page that can be published, so nothing of these words was said and the person would open nothing: ${errorMessage(error)}. A page is published by the link that names the workspace path where its HTML file stands: write the file first or name the path where it stands, and write a web address whole, with its https://`)
+        try { made.set(key, page ? await this.screen(path, match[1]!) : await this.file(path)) } catch (error) {
+          throw new Error(`the link ${match[0]} names ${page ? "no page that can be published" : "no file that can be opened"}, so nothing of these words was said and the person would open nothing: ${errorMessage(error)}. A link to a workspace path opens what stands there, ${page ? "a page published by the link that names its HTML file" : "a file by the link that names it"}: write the file first or name the path where it stands, and write a web address whole, with its https://`)
         }
       }
-      result += `${text.slice(from, match.index)}[${match[1]!}](screen:${reference(made.get(key)!)})`
+      result += `${text.slice(from, match.index)}[${match[1]!}](${page ? "screen:" : ""}${reference(made.get(key)!)})`
       from = match.index + match[0].length
     }
     return result + text.slice(from)

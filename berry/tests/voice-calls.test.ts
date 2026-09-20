@@ -181,6 +181,40 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
   } finally { await f.world.shutdown() }
 })
 
+test("a passage is heard by its own recorded fact, in the middle of an answered hearing and at the call's tail with no output after it: the summary and the next call's history read it alike", { timeout: 5000 }, async () => {
+  const sessions: TestLiveSession[] = []
+  const f = (await fixture({ openLive: async (_name, options) => { const session = new TestLiveSession(options); sessions.push(session); return session } }))
+  try {
+    const first = (await f.calls.start({ model: "test", onEvent: () => {} }))
+    await first.ready
+    await tick()
+    sessions[0]!.respond = async () => ({ items: [{ kind: "text", text: "The ferry leaves at nine" }], finishReason: "yield" })
+    // A cast plays on while the person asks: the passage is recorded before the question and the question is answered.
+    await sessions[0]!.options.onInput("The harbour pilot boards at dawn.", { passage: true })
+    await sessions[0]!.options.onInput("When does the ferry leave?")
+    for (let n = 0; n < 20; n++) await tick()
+    // The cast goes on to the hangup (phone 2026-09-20: passages of 447 and 1 241 characters, no output after them).
+    await sessions[0]!.options.onInput("The tide turns before noon.", { passage: true })
+    await sessions[0]!.options.onInput("The pilot leaves the ship at the bar.", { passage: true })
+    for (let n = 0; n < 20; n++) await tick()
+    const line = f.world.sessions().find(session => `sha256:${session.sessid}` === first.sessid)!.head
+    const tail = readEvent(f.memory, line)
+    assert.ok(tail.kind === "input" && tail.wake === false, "the call's line ends on a passage, nothing after it to read its speaker off")
+    await first.close()
+    await f.registry.deliver()
+    assert.deepEqual(f.summaries()[0]!.transcript, ["heard: The harbour pilot boards at dawn.", "you: When does the ferry leave?", "Berry: The ferry leaves at nine", "heard: The tide turns before noon.", "heard: The pilot leaves the ship at the bar."],
+      "an input that did not wake the line is heard wherever it stands, answered after or never")
+    await f.world.resume()
+    const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
+    await second.ready
+    const history = sessions[1]!.options.context.argument!.text
+    assert.match(history, /When does the ferry leave\?/)
+    assert.match(history, /The ferry leaves at nine/)
+    assert.doesNotMatch(history, /harbour pilot|tide turns|leaves the ship/, "and is no turn of the person's in the next call: one reader names both")
+    await second.close()
+  } finally { await f.world.shutdown() }
+})
+
 test("chat and voice delivery use the same parent and tools; send exposes its payload without another load", { timeout: 5000 }, async () => {
   const task = "Inspect the current project and report the result"
   const contexts: Context[] = []

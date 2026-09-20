@@ -30,11 +30,55 @@ export const COMPLETION_CLASSIFY_MS = 5000
 /** The one question whose truth is the good side; every other question of the program names a defect, so the seed
  * grows defects without the code. */
 const COVERED = "covered"
-/** The classifier's window is small, and the ask is read by a person in the log: every list and string is bound. */
-const BOUNDS = { request: 1200, heard: 8, words: 300, returned: 1500, made: 12, calls: 10, error: 160, processes: 4, links: 8, target: 200, chain: 4, reach: 2048 } as const
-/** What of the record each question's finding points the task at: the facts it was answered from, never the whole
- * ask. A question the seed adds later points at nothing until it is named here. */
-const EVIDENCE: Readonly<Record<string, readonly string[]>> = { covered: ["request", "heard", "made"], claimed: ["made", "links", "processes"], failed: ["calls"], unanswered: ["heard"] }
+/** The classifier's window is small, and the ask is read by a person in the log: every list and string is bound.
+ * A heard line has the request's bound, so the words a person said are judged whole, and a return is shown as far as
+ * returns run (phone 2026-09-19T22:13Z: a return past the 1500 characters then shown was judged on its beginning). */
+const BOUNDS = { request: 1200, heard: 8, returned: 4000, made: 12, calls: 10, error: 160, processes: 4, links: 8, target: 200, chain: 4, reach: 2048 } as const
+
+/** What the machine itself holds of a return, beside the ask: each a fact of the record or the world that is read and
+ * never judged, so a task told of it can check it and act on it. */
+type Held = Readonly<{
+  /** The last call before the return, as its receipt shows it. */
+  last: SessionCall | undefined
+  /** How many acts stand at all: the things made, the calls that came out ok, and what the door published of the return's own links. */
+  acts: number
+  /** The words heard after the line's last call, oldest first: words no act has followed. */
+  since: readonly string[]
+  /** The links of the return whose target does not stand. */
+  absent: readonly string[]
+  /** The commands of the processes the task started that still run. */
+  processes: readonly string[]
+}>
+const unacted = (held: Held): Record<string, Json> => held.since.length === 0 ? {} : { heard_after_last_call: [...held.since] }
+const idle = (held: Held): Record<string, Json> => held.acts > 0 ? {} : { made: 0, calls_ok: 0 }
+const some = (ground: Record<string, Json>): Record<string, Json> | undefined => Object.keys(ground).length === 0 ? undefined : ground
+
+/** THE REFUSAL RULE, stated here once. The classifier's answers are necessary to refuse a return and never
+ * sufficient: an answer on the wrong side of the threshold refuses only when the machine holds a ground for that
+ * question, a checkable fact named below, and the refusal carries that fact as data beside the finding, so the task
+ * is told what to look at. An answer on the wrong side with no ground refuses nothing: the return is admitted and
+ * the finding rides `unconfirmed`, for the caller to say the result is unverified.
+ *
+ *   covered     (under the threshold)  words were heard after the last call, or the record holds no act at all
+ *   claimed     (at it or over)        a link of the return does not stand, a process the task started still runs,
+ *                                      or the record holds no act at all
+ *   failed      (at it or over)        the last call failed: that call, with the head of its fault
+ *   unanswered  (at it or over)        words were heard after the last call
+ *   unfinished  (at it or over)        always: the return's own words are the fact, the rejection holds them whole
+ *                                      and the task can say them otherwise; what still runs stands beside it
+ *
+ * A question the seed adds later has no ground until it is named here, so it can leave a return unconfirmed and never
+ * refuse one. Phone 2026-09-19T22:13Z: three files in `made`, the link standing, covered 0.62 and claimed 0.52; the
+ * return was refused on the score alone with a finding that named nothing to fix ("A part of the request ... has no
+ * trace"), and the task spent 13 generations finding nothing and passed at 0.72 on its wording. A score is a reading
+ * of words; a refusal costs the person a wait, so it rests on something the task can go and see. */
+const GROUNDS: Readonly<Record<string, (held: Held) => Readonly<Record<string, Json>> | undefined>> = {
+  covered: held => some({ ...unacted(held), ...idle(held) }),
+  claimed: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }),
+  failed: ({ last }) => last?.outcome !== "failed" ? undefined : { last_call: { tool: last.tool, ...(last.subject === undefined ? {} : { subject: last.subject }), ...(last.error === undefined ? {} : { error: last.error }) } },
+  unanswered: held => some(unacted(held)),
+  unfinished: held => held.processes.length === 0 ? {} : { processes: [...held.processes] },
+}
 
 type Options = Readonly<{ timeoutMs?: number; threshold?: number; checks?: number
   /** The processes that live now, by the `<request>:<slot>` of the call that started each. */
@@ -44,7 +88,16 @@ type Options = Readonly<{ timeoutMs?: number; threshold?: number; checks?: numbe
 /** The completion's answers: each question's probability, by its name. */
 export type CompletionAnswers = Readonly<Record<string, number>>
 
+/** A pointer's glimpse, a command or a link's target: the mark says the machine cut it, as the view's glimpses do. */
 const cut = (text: string, bound: number): string => text.length <= bound ? text : `${text.slice(0, bound - 1)}…`
+/** A machine-facing cut never reads as the record having been cut (phone 2026-09-19T22:13Z: a long return reached the
+ * check cut at its bound and ending in an ellipsis, and the person was then told "the return was truncated before the
+ * publish link"; `made` was kept to six a line and twelve overall, and nothing said so). So a text the classifier
+ * judges is shown from its beginning with no mark inside it and its whole length beside it as data, a list says
+ * beside it how many it left out, and a refusal's evidence quotes neither text. */
+const shown = (name: string, text: string, bound: number): Record<string, Json> => text.length <= bound ? { [name]: text } : { [name]: text.slice(0, bound).replace(/[\uD800-\uDBFF]$/, ""), [`${name}_chars`]: text.length }
+const kept = (name: string, list: readonly Json[], bound: number, arrange: (held: Json[]) => Json[] = held => held): Record<string, Json> => list.length === 0 ? {} : { [name]: arrange(list.slice(0, bound)), ...(list.length <= bound ? {} : { [`${name}_more`]: list.length - bound }) }
+const oldestFirst = (held: Json[]): Json[] => held.reverse()
 
 /** The completion classification: every question a noul, `covered` among them. */
 export class CompletionClassification extends ClassificationSession<CompletionAnswers> {
@@ -65,12 +118,13 @@ export class CompletionClassification extends ClassificationSession<CompletionAn
  *
  * The verdict is one fixed rule: done when `covered` stands at the threshold or over and every other question under
  * it. Done, the return is admitted exactly as without a check, the session ends and the sessions owner delivers its
- * ending. Not done, the return is refused on the rejection road, as a link to a page that does not stand is: the
- * reason is the findings, each in the wording of the seed's own criteria with the facts it was read from, and the
- * same session generates again on the same line, one task, one session (phone 2026-09-20: the check stood at the
- * ending and sent the ended task on in a continuation, so the person saw the task's chip end and an identical one
- * appear). The last check refuses nothing: the return is admitted with what stayed unconfirmed beside it. No program,
- * no classifier row, a classification that fails or runs past its bound: the return is admitted as ever.
+ * ending. Not done, a finding that has a ground (GROUNDS, the refusal rule) refuses the return on the rejection road,
+ * as a link to a page that does not stand is: the reason is the grounded findings, each in the wording of the seed's
+ * own criteria with the fact the machine holds for it, and the same session generates again on the same line, one
+ * task, one session (phone 2026-09-20: the check stood at the ending and sent the ended task on in a continuation, so
+ * the person saw the task's chip end and an identical one appear). Not done with no ground, and at the last check
+ * whatever the grounds, the return is admitted with what stayed unconfirmed beside it. No program, no classifier row,
+ * a classification that fails or runs past its bound: the return is admitted as ever.
  *
  * The record is the only memory: the checks a line has spent are its rejections of this cause, so a restart counts
  * from where it was. */
@@ -114,23 +168,26 @@ export class Completion {
     const session = sessid.toString(), began = performance.now()
     try {
       const check = line(this.#memory, head).filter(({ event }) => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE).length + 1
-      const facts = await this.facts(sessid, words)
+      // What the door made of these words, the pages and the files their links published, is an act of this return.
+      const { facts, held } = await this.facts(sessid, words, generation.made?.length ?? 0)
       // The ask stands in the log whole, as the classifier read it: a wrong verdict is read from what it was given.
       this.#logger?.info("completion.check", { session, check, of: this.#checks, facts })
       const make = (classification: Address): CompletionClassification => new CompletionClassification(this.#memory, this.#world, classification, "completion")
       const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, facts, this.#timeoutMs, signal)
       const ms = Math.round(performance.now() - began)
       if (answers === undefined) { this.#logger?.warn("completion.failed", { session, ms, boundMs: this.#timeoutMs }); return generation }
-      const findings = this.#findings(answers), questions = findings.map(held => held.question)
+      const findings = this.#findings(answers), questions = findings.map(found => found.question)
       if (findings.length === 0) { this.#logger?.info("completion.pass", { session, check, answers, ms }); return generation }
-      if (check < this.#checks && context.toolChoice !== "none") {
-        this.#logger?.info("completion.refuse", { session, check, questions, answers, ms })
+      // The refusal rule: only a finding the machine holds a ground for refuses, and it carries that ground.
+      const grounded = findings.flatMap(found => { const evidence = GROUNDS[found.question]?.(held); return evidence === undefined ? [] : [{ ...found, ...(Object.keys(evidence).length === 0 ? {} : { evidence }) }] })
+      if (grounded.length > 0 && check < this.#checks && context.toolChoice !== "none") {
+        this.#logger?.info("completion.refuse", { session, check, questions, grounded: grounded.map(found => found.question), answers, ms })
         // The refusal rides the rejection road: nothing of the generation is admitted, its words rest as data the
         // rejection names, and the reason is data too, the code and the findings, no sentence of it written here.
-        return { ...generation, finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, limit: `${UNFINISHED_WORK_CAUSE}: ${JSON.stringify({ check, of: this.#checks, unconfirmed: findings.map(held => ({ ...held, ...this.#evidence(held.question, facts) })) })}` }
+        return { ...generation, finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, limit: `${UNFINISHED_WORK_CAUSE}: ${JSON.stringify({ check, of: this.#checks, unconfirmed: grounded })}` }
       }
-      this.#logger?.info("completion.unconfirmed", { session, check, questions, answers, ms })
-      return { ...generation, unconfirmed: findings.map(held => held.finding) }
+      this.#logger?.info("completion.unconfirmed", { session, check, questions, grounded: grounded.map(found => found.question), answers, ms })
+      return { ...generation, unconfirmed: findings.map(found => found.finding) }
     } catch (error) {
       // A person's Stop during the check is the generation's own abort: nothing is admitted and nothing is logged as a fault.
       signal?.throwIfAborted()
@@ -139,25 +196,29 @@ export class Completion {
     }
   }
 
-  /** The facts of a task's whole trajectory, as the classifier is handed them: read from the task's line and the
-   * lines it continues, by the one view's readers, each list and string within its bound. */
-  async facts(sessid: Address, words: string): Promise<Record<string, Json>> {
-    const heads = new Map(this.#world().sessions().map(held => [held.sessid.toString(), held.head]))
+  /** The facts of a task's whole trajectory, as the classifier is handed them, and what the machine holds of them for
+   * the refusal rule: read from the task's line and the lines it continues, by the one view's readers, each list and
+   * string within its bound and each cut said beside it as data. */
+  async facts(sessid: Address, words: string, published: number = 0): Promise<Readonly<{ facts: Record<string, Json>; held: Held }>> {
+    const heads = new Map(this.#world().sessions().map(session => [session.sessid.toString(), session.head]))
     const chain: Address[] = []
     for (let at: Address | undefined = sessid; at !== undefined && chain.length < BOUNDS.chain; at = this.#continues(at)) chain.push(at)
     const lines = chain.flatMap(link => { const head = heads.get(link.toString()); return head === undefined ? [] : [head] })
     const request = argumentOf(this.#memory, sessid)["request"]
-    const heard = [...lines].reverse().flatMap(head => [...sessionHeard(this.#memory, head, undefined, { items: BOUNDS.heard, glimpse: BOUNDS.words, reach: BOUNDS.reach })].reverse()).slice(-BOUNDS.heard)
-    const made = [...new Set(lines.flatMap(head => sessionMade(this.#memory, head, undefined, { reach: BOUNDS.reach })))].slice(0, BOUNDS.made)
+    // Newest first, as the view reads them; every one within reach, so what a bound leaves out is counted.
+    const heard = lines.flatMap(head => sessionHeard(this.#memory, head, undefined, { items: BOUNDS.reach, glimpse: BOUNDS.request, reach: BOUNDS.reach }))
+    const since = lines.length === 0 ? [] : [...sessionHeard(this.#memory, lines[0]!, undefined, { items: BOUNDS.heard, glimpse: BOUNDS.request, reach: BOUNDS.reach, sinceCall: true })].reverse()
+    const made = [...new Set(lines.flatMap(head => sessionMade(this.#memory, head, undefined, { items: BOUNDS.reach, reach: BOUNDS.reach })))]
     // Every call within reach, newest first: the last of them are shown, all of them say what was opened and started.
     const calls = lines.flatMap(head => sessionCalls(this.#memory, head, undefined, { items: BOUNDS.reach, reach: BOUNDS.reach }))
     const started = new Set(calls.map(call => call.id))
-    const processes = (this.#living?.() ?? []).filter(held => started.has(held.process)).slice(0, BOUNDS.processes).map(held => cut(held.command ?? held.process, BOUNDS.error))
-    const links: Json[] = []
-    for (const target of linkTargets(words).slice(0, BOUNDS.links)) { const standing = await this.#standing(target, calls); links.push({ target: cut(target, BOUNDS.target), ...(standing === undefined ? {} : { standing }) }) }
-    return { request: typeof request === "string" ? cut(request, BOUNDS.request) : "", ...(heard.length === 0 ? {} : { heard }), returned: cut(words, BOUNDS.returned), ...(made.length === 0 ? {} : { made }),
-      ...(calls.length === 0 ? {} : { calls: calls.slice(0, BOUNDS.calls).reverse().map(({ tool, subject, outcome, error }) => ({ tool, ...(subject === undefined ? {} : { subject }), outcome, ...(error === undefined ? {} : { error }) })), last_failed: calls[0]!.outcome === "failed" }),
-      ...(processes.length === 0 ? {} : { processes }), ...(links.length === 0 ? {} : { links }) }
+    const processes = (this.#living?.() ?? []).filter(living => started.has(living.process)).map(living => cut(living.command ?? living.process, BOUNDS.error))
+    const links: Readonly<{ target: string; standing?: string }>[] = []
+    for (const target of linkTargets(words)) { const standing = links.length >= BOUNDS.links ? undefined : await this.#standing(target, calls); links.push({ target: cut(target, BOUNDS.target), ...(standing === undefined ? {} : { standing }) }) }
+    const facts = { ...shown("request", typeof request === "string" ? request : "", BOUNDS.request), ...kept("heard", heard, BOUNDS.heard, oldestFirst), ...shown("returned", words, BOUNDS.returned), ...kept("made", made, BOUNDS.made),
+      ...kept("calls", calls.map(({ tool, subject, outcome, error }) => ({ tool, ...(subject === undefined ? {} : { subject }), outcome, ...(error === undefined ? {} : { error }) })), BOUNDS.calls, oldestFirst),
+      ...(calls.length === 0 ? {} : { last_failed: calls[0]!.outcome === "failed" }), ...kept("processes", processes, BOUNDS.processes), ...kept("links", links, BOUNDS.links) }
+    return { facts, held: { last: calls[0], acts: published + made.length + calls.filter(call => call.outcome === "ok").length, since, absent: links.flatMap(link => link.standing === "absent" ? [link.target] : []), processes: processes.slice(0, BOUNDS.processes) } }
   }
 
   /** How a link's target stands: a record of this machine or a workspace file as `stands` or `absent`, a web address
@@ -184,11 +245,6 @@ export class Completion {
       if (side === undefined || asked === undefined) return []
       return [{ question, finding: (asked.type === "noul" ? asked.criteria?.[side] : undefined) ?? asked.instructions }]
     })
-  }
-
-  #evidence(question: string, facts: Readonly<Record<string, Json>>): Readonly<{ evidence?: Record<string, Json> }> {
-    const held = Object.fromEntries((EVIDENCE[question] ?? []).flatMap(field => facts[field] === undefined ? [] : [[field, facts[field]!] as const]))
-    return Object.keys(held).length === 0 ? {} : { evidence: held }
   }
 
   /** The session a session continues, by its argument. */

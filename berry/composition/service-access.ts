@@ -10,6 +10,9 @@ export type ServiceAccess = Readonly<{
   embeddings?: ServiceConnection
   audio?: ServiceConnection
   transcription?: ServiceConnection
+  /** Where words nobody saw are told, so a closed phone can be reached. Never taken from `default`: a local machine
+   * keeps its replies to itself, and only a host that reaches the account's devices names this. */
+  notices?: CloudService
 }>
 
 export function cloudGateway(connection: CloudService): string {

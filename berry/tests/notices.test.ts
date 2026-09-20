@@ -14,6 +14,8 @@ import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 import { excerpt, Notices, NOTICE_LIMIT } from "../server/notices.ts"
 import type { NoticesPage, StatePage, WireConversation } from "../server/wire.ts"
+import type { AwayNotice } from "../world/attention.ts"
+import { RemoteNotices } from "../adapters/web/remote-notices.ts"
 
 test("a notice excerpt is the words a lock screen shows: markdown gone, one line, bounded at a word", () => {
   assert.equal(excerpt("# Plan\n\nYour **trip** is [ready](https://x.y/z) — see `notes` and ![map](sha256:abc).\n\n```js\ncode()\n```\n- one\n1. two\n> quoted"), "Plan Your trip is ready — see notes and map. one two quoted")
@@ -104,4 +106,69 @@ test("the transport serves notices after a seen head and knows whether anyone is
   const [code] = await closed
   assert.equal(code, 1008, "the wakeup wire accepts attention and nothing else")
   assert.equal(((await (await fetch(`${base}/notices`)).json()) as NoticesPage).attended, false, "a closed socket no longer counts")
+})
+
+test("a reply that lands while nobody looks is told to the host's deliverer once; someone looking, nothing is told", async t => {
+  const memory = volatileMemory()
+  const instructions = memory.append(new TextEncoder().encode("You are Berry."), [])
+  const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [instructions])
+  let turn = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192, model: () => ({ generate: async () => (
+    { items: [{ kind: "text" as const, text: `Reply **${++turn}** is ready.` }], finishReason: "stop" as const }
+  ) }) })
+  await machine.start(exportBundle(memory, target), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 4 })
+  const told: AwayNotice[] = []
+  let failing = false
+  const server = new BerryServer({ world, delivery: { deliver: async notice => { if (failing) throw new Error("the deliverer is down"); told.push(notice) } } })
+  t.after(async () => { await server.close(); await world.shutdown() })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const settled = async () => { for (let n = 0; n < 200; n++) { if (!((await (await fetch(`${base}/state`)).json()) as StatePage).busy) { await new Promise(resolve => setTimeout(resolve, 30)); return } await new Promise(resolve => setTimeout(resolve, 10)) } throw new Error("the machine did not settle") }
+  const say = async (text: string) => { assert.equal((await fetch(`${base}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text }] }) })).status, 202); await settled() }
+  await settled()
+  assert.equal(told.length, 0, "what stood before the watch began is told to nobody")
+
+  await say("Plan my weekend")
+  const conversation = (await (await fetch(`${base}/conversation`)).json()) as WireConversation
+  assert.deepEqual(told.map(notice => [notice.id, notice.title, notice.body]), [[conversation.messages.at(-1)!.id, "Berry", "Reply 1 is ready."]], "the notice is the reply the feed shows, told once")
+
+  const wire = new WebSocket(`${base.replace("http", "ws")}/events`)
+  await once(wire, "open")
+  wire.send(JSON.stringify({ attention: true }))
+  for (let n = 0; n < 100 && !((await (await fetch(`${base}/notices`)).json()) as NoticesPage).attended; n++) await new Promise(resolve => setTimeout(resolve, 10))
+  await say("And the week after")
+  assert.equal(told.length, 1, "the person is looking: the feed shows the reply and no device is told")
+
+  wire.send(JSON.stringify({ attention: false }))
+  for (let n = 0; n < 100 && ((await (await fetch(`${base}/notices`)).json()) as NoticesPage).attended; n++) await new Promise(resolve => setTimeout(resolve, 10))
+  failing = true
+  await say("And after that")
+  assert.equal(told.length, 1)
+  assert.equal(((await (await fetch(`${base}/conversation`)).json()) as WireConversation).messages.at(-1)?.role, "assistant", "a deliverer that fails costs the line nothing")
+  failing = false
+  await say("One more")
+  assert.deepEqual(told.map(notice => notice.body), ["Reply 1 is ready.", "Reply 4 is ready."], "a client open but not looking is away, and what failed to be told is not told late")
+  wire.close()
+})
+
+test("the remote deliverer posts a notice under its token and stops asking a Cloud that refuses the door", async () => {
+  const calls: Array<Readonly<{ url: string; headers: Record<string, string>; body: unknown }>> = []
+  let status = 200
+  const scripted = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), headers: init!.headers as Record<string, string>, body: JSON.parse(String(init!.body)) })
+    return new Response(status === 200 ? "{}" : "", { status })
+  }) as typeof fetch
+  const remote = new RemoteNotices("https://cloud.example/api/inference/notices", "berry_p_scripted", scripted)
+  await remote.deliver({ id: "sha256:" + "a".repeat(64), title: "Berry", body: "Done.", interrupt: 0.2 })
+  assert.deepEqual(calls[0], { url: "https://cloud.example/api/inference/notices", headers: { authorization: "Bearer berry_p_scripted", "content-type": "application/json", "idempotency-key": "sha256:" + "a".repeat(64) },
+    body: { id: "sha256:" + "a".repeat(64), title: "Berry", body: "Done.", interrupt: 0.2 } })
+  status = 503
+  await assert.rejects(remote.deliver({ id: "b", title: "Berry", body: "Again." }), /cloud_notices_http_503/)
+  await assert.rejects(remote.deliver({ id: "c", title: "Berry", body: "Again." }), /cloud_notices_http_503/, "an outage is one notice's fault: the next is still sent")
+  status = 404
+  await assert.rejects(remote.deliver({ id: "d", title: "Berry", body: "Again." }), /cloud_notices_http_404/)
+  await remote.deliver({ id: "e", title: "Berry", body: "Again." })
+  assert.equal(calls.length, 4, "a door that is not offered is asked once")
+  assert.throws(() => new RemoteNotices("ftp://cloud.example/notices", "t"), /invalid_notices_endpoint/)
 })

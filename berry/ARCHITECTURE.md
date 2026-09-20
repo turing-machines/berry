@@ -866,7 +866,9 @@ existing transitions, not a transaction log, delayed invocation kind or second
 execution queue. External effects after invocation still require their own
 idempotency contracts; atomic admission is not exactly-once external execution.
 
-A timer records one absolute UTC due time and an input, launch or invoke action.
+A timer records one absolute UTC due time and a say, input, launch or invoke action:
+say is a reminder's stored words, which the fired record itself publishes on the root
+line as Berry's own, with no effect and no generation; input wakes a computation.
 Its immutable identity distinguishes repeated equal requests. At clock admission
 the writer rechecks time and pending status. Fired state and the ordinary action
 share one publication; cancellation and firing therefore have a single order.
@@ -968,7 +970,11 @@ Activating input or a result clears the wait; background input and mere child
 progress do not. If activating input arrived
 during the generating snapshot, the output stays ready to consume it instead of
 parking over unread work. Machine waits without polling the Model, bounded by
-its input timeout and caller cancellation. No voice, socket or media type enters
+its input timeout and caller cancellation. A line the composition names held
+(`held`) has no input clock: whoever holds it open from outside the machine ends
+it, and only the run's deadline bounds its wait. The session's kind says which
+lines those are, a call being one, held by the person until they hang up and
+ended by its media session's closing. No voice, socket or media type enters
 this rule. Provider adapters distinguish response completion from invocation
 return; a completed spoken sentence alone must not end the call session.
 
@@ -1776,9 +1782,13 @@ wall before any substantive visible output ends it in flight as that same empty 
 generation, at the wall's cost rather than the output ceiling's; an endpoint
 that streams no hidden reasoning can still reach the time wall by silence. An
 empty item header is not visible progress. Independently, a streaming request
-has a silence bound (`BERRY_MODEL_STREAM_IDLE_MS`, default 60000): nonempty text,
-argument or reasoning deltas and completed items reset it, headers and empty
-deltas do not. This timer runs even when no event arrives. It aborts with
+has a silence bound (`BERRY_MODEL_STREAM_IDLE_MS`, default 60000). On the
+Responses road the silence is the wire's: every byte of the body resets it, a
+router's keep-alive comment included, since a provider may send no event at all
+while it writes a call's argument, and what it may take to write is the
+generation deadline's to bound. The Anthropic road still resets it on nonempty
+text, argument or reasoning deltas and completed items alone. The timer runs even
+when no event arrives. It aborts with
 `stream_idle`, preserving completed items and incomplete drafts through the same
 codec as other cuts. The generation deadline and caller cancellation still bind;
 continuous progress does not extend the total generation budget. The wall in the

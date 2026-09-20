@@ -56,6 +56,7 @@ import type { Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
+import type { NoticeDelivery } from "../world/attention.ts"
 import { Speaking } from "./speaking.ts"
 import { Routing } from "./routing.ts"
 import { COMPLETION_CHECKS, COMPLETION_CLASSIFY_MS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
@@ -79,6 +80,9 @@ import type { Computer } from "../world/computer.ts"
 import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** Where the browser server keeps the files it writes unasked, relative to the workspace it runs in. */
+export const BROWSER_OUTPUT = ".mcp/browser"
 
 /** The call that attaches the pinned Playwright server to the page, made with the connection: the server connects to
  * its endpoint and reads the pages there on a tab tool's first call alone, and a tool that takes the current tab as it
@@ -150,6 +154,8 @@ class Runtime {
   readonly #registry: SessionRegistry
   /** How loudly words the person has not seen reach them: the seed's attention program, classified once per reply. */
   readonly attention: Attention
+  /** Where words nobody saw are told, when the host named a deliverer: the server's one road to a client that is not running. */
+  readonly delivery: NoticeDelivery | undefined
   /** The speaking owner: a call hears the machine's words at a pause in the people's talk, classified by the seed's speaking program. */
   readonly speaking: Speaking
   /** The routing owner: where a request for work goes, a session the line launched or one of its own, classified by the seed's routing program. */
@@ -227,9 +233,14 @@ class Runtime {
       () => performance.now(),
       { secret: name => this.#secrets[name], variable: name => windows ? `$env:${name}` : `"$${name}"` },
     )
+    // What the browser server writes on its own, a page snapshot, a console log, a download, stands in a directory of
+    // its own beside the MCP client's results, under the workspace's `.mcp`: with `--output-dir .` every such file
+    // landed in the workspace root, among the person's files (phone tape 2026-09-19T22:54–23:11Z). A result links
+    // them relative to the server's working directory, the workspace, so the client and read_file find them as before;
+    // a file the model names with `filename` stands where it named it.
     const browserServer = (driver: string): string => windows
-      ? `$env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir .`
-      : `"$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir .`
+      ? `$env:BERRY_NODE $env:BERRY_BROWSER_SERVER --cdp-endpoint '${driver}' --output-dir ${BROWSER_OUTPUT}`
+      : `"$BERRY_NODE" "$BERRY_BROWSER_SERVER" --cdp-endpoint '${driver}' --output-dir ${BROWSER_OUTPUT}`
     const automation = {
       connect: (driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal) => this.mcp.connect(memory, requestId(invocation.request, invocation.slot), browserServer(driver), "browser", undefined, signal, { first: BROWSER_ATTACH }),
       disconnect: (connection: string) => this.mcp.disconnect(connection),
@@ -429,6 +440,7 @@ class Runtime {
     if (services.search) connected.push(new WebSearch(services.search))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
     const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
+    const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
     const machine = new Machine({
       memory,
       heads,
@@ -455,7 +467,11 @@ class Runtime {
         // 2026-09-08: walls of 64, 43, 27, 20 and 12 s against a natural deliberation of 54 s, before the wall stood
         // above the pace).
         const wall = (): Readonly<{ reasoningWallMs?: number; generationWallMs?: number }> => {
-          if (this.#deadlineAt === undefined) return {}
+          // A machine with no deadline still bounds one generation: the idle wall counts the wire's bytes, so a router
+          // that sends keep-alives over a dead upstream would otherwise hold a generation for as long as the person let
+          // it. Ten minutes stand well above the longest real one on record (134.9 s for 18 890 output tokens,
+          // 2026-09-19); BERRY_GENERATION_WALL_MS moves it.
+          if (this.#deadlineAt === undefined) return { generationWallMs: generationWallMs }
           return walls(Math.max(0, this.#deadlineAt - performance.now()), pace(memory, registers.head) ?? 0, reserveOf(memory, registers.head) ?? returnReserveMs, { reasoningShare: this.#reasoningShare, reasoningCeilingMs: this.#reasoningCeilingMs }, wallsInARow(memory, registers.head))
         }
         // The budget's wall stands before the generation, and what the generation cost joins the meter as it lands;
@@ -524,6 +540,7 @@ class Runtime {
       tools: guardTools(this.redactor, connected),
       withheld: program => this.#withheld.get(program.toString()),
       own: program => this.#registry.hidden(program),
+      held: registers => this.#registry.held(registers),
       // Where a request for work lives is the machine's classification at the task's door, by the seed's routing program.
       routing: ask => this.routing.choose(ask),
       observe: diagnostics.observe,
@@ -577,6 +594,7 @@ class Runtime {
     this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
+    this.delivery = services.notices
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
@@ -816,6 +834,7 @@ export class Composition {
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
   get attention(): Attention { return this.#current.attention }
+  get delivery(): NoticeDelivery | undefined { return this.#current.delivery }
   /** The completion owner, so a run says whether its tasks' returns are checked. */
   get completion(): Completion { return this.#current.completion }
   /** What this machine's generations have cost, and the budget they stand under. */

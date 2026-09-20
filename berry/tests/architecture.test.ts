@@ -64,6 +64,32 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
       writeFileSync(path, original)
     }
   })
+  // A program that sends work out holds no hands for it (phone tape 2026-09-19T22:54–23:11Z: the chat listed the
+  // work skills beside "work is a task's", and did the work itself on the root line). The seed's programs enter the
+  // fixture here; the real seed passes, and each road back to the hands is refused by name.
+  const seedFiles = (directory: string): readonly string[] => readdirSync(join(root, directory), { withFileTypes: true })
+    .flatMap(entry => entry.isDirectory() ? seedFiles(`${directory}/${entry.name}`) : entry.name.endsWith(".md") ? [`${directory}/${entry.name}`] : [])
+  for (const file of seedFiles("seed")) copy(file)
+  const seeded = check()
+  assert.equal(seeded.status, 0, seeded.stderr)
+  const delegating = [
+    { file: "seed/chat.md", edit: (text: string) => `${text}\n[[computer-work]]\n`, reached: "chat sends work out and reaches computer-work, which offers exec" },
+    { file: "seed/chat.md", edit: (text: string) => `${text}\n[[screen-work]]\n`, reached: "chat sends work out and reaches computer-work" },
+    { file: "seed/chat.md", edit: (text: string) => text.replace("\n  - task\n", "\n  - task\n  - language\n"), reached: "chat sends work out and reaches language, which offers build" },
+    { file: "seed/voice/voice.md", edit: (text: string) => `${text}\n{{browser/browser-work}}\n`, reached: "voice sends work out and reaches browser-work, which offers browser" },
+  ] as const
+  for (const scenario of delegating) await t.test(`${scenario.file}: ${scenario.reached}`, () => {
+    const path = join(fixture, scenario.file)
+    const original = readFileSync(path, "utf8")
+    try {
+      writeFileSync(path, scenario.edit(original))
+      const result = check()
+      assert.equal(result.status, 1, result.stderr)
+      assert.ok(result.stderr.includes(scenario.reached), result.stderr)
+    } finally {
+      writeFileSync(path, original)
+    }
+  })
   const unowned = "adapters/unowned/nested/escape.ts"
   mkdirSync(dirname(join(fixture, unowned)), { recursive: true })
   writeFileSync(join(fixture, unowned), "export const escape = true\n")

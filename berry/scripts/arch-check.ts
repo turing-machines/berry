@@ -105,6 +105,7 @@ for (const file of files("adapters/web")) {
   if (file === "adapters/web/public-http.ts") { adapter(file, node); continue }
   if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts", "adapters/web/oembed.ts"].includes(target)); continue }
   if (file === "adapters/web/oembed.ts") { adapter(file, target => utility(target) || target === "adapters/web/public-http.ts"); continue }
+  if (file === "adapters/web/remote-notices.ts") { adapter(file, target => target === "world/attention.ts"); continue }
   if (file === "adapters/web/duckduckgo-search.ts") { adapter(file, target => utility(target) || ["htmlparser2", "world/search.ts"].includes(target)); continue }
   adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
     || ["model.ts", "world/files.ts", "world/search.ts", "html-to-text"].includes(target))
@@ -223,6 +224,39 @@ const seedPrograms = (directory: string): readonly string[] => readdirSync(resol
   .flatMap(entry => entry.isDirectory() ? seedPrograms(`${directory}/${entry.name}`) : entry.isFile() && entry.name.endsWith(".md") ? [`${directory}/${entry.name}`] : [])
 for (const file of seedPrograms("seed")) {
   if (!/^---\nmodel:\n  class: (generation|live|classifier)\n/.test(source(file))) violations.push(`${file} does not open with model: class: generation, live or classifier`)
+}
+
+// A program that sends work out does none of it: where a program's tools hold a session program (`task`), its tools
+// are its whole reach, and nothing it links, includes or calls as a routine offers a tool it does not hold. What
+// offers one is a work skill, and a work skill is the task's. The chat said "work is a task's, never this
+// conversation's turn" and listed computer-work, screen-work and browser-work with their addresses a paragraph later,
+// so two work requests typed in the chat made 0 task calls and 15 work calls on the root line: no chip, no Stop, no
+// completion check, the root window grown from 8 099 to 46 197 input tokens (phone tape 2026-09-19T22:54–23:11Z); the
+// call's program lists no such skill and delegated every time. A session program is the door and is not walked through.
+{
+  const programs = new Map<string, Readonly<{ file: string; tools: readonly string[]; session: boolean; links: readonly string[] }>>()
+  for (const file of seedPrograms("seed")) {
+    const text = source(file), end = text.indexOf("\n---", 4)
+    const front = `${text.slice(0, end)}\n`, body = text.slice(end + 4)
+    const name = /^name: *(\S+) *$/m.exec(front)?.[1]
+    if (name === undefined) continue
+    programs.set(name, { file, session: /^session: *true *$/m.test(front),
+      tools: [.../^tools:\n((?: +- .+\n)*)/m.exec(front)?.[1]?.matchAll(/^ +- *(\S+) *$/gm) ?? []].map(match => match[1]!),
+      links: [...body.matchAll(/\[\[\s*([a-zA-Z0-9_./-]+)\s*\]\]|^\{\{\s*([a-zA-Z0-9_./-]+)\s*\}\}$/gm)].map(match => (match[1] ?? match[2])!.split("/").at(-1)!.replace(/\.md$/, "")) })
+  }
+  const routines = (tools: readonly string[]): readonly string[] => tools.filter(tool => programs.get(tool)?.session === false)
+  for (const [name, program] of programs) {
+    if (!program.tools.some(tool => programs.get(tool)?.session === true)) continue
+    const seen = new Set([name]), queue = [...program.links, ...routines(program.tools)]
+    while (queue.length > 0) {
+      const reached = queue.shift()!, held = programs.get(reached)
+      if (held === undefined || seen.has(reached)) continue
+      seen.add(reached)
+      const foreign = held.tools.filter(tool => !program.tools.includes(tool))
+      if (foreign.length > 0) violations.push(`${program.file}: ${name} sends work out and reaches ${reached}, which offers ${foreign.join(", ")}; a program that delegates holds no hands for the work, and a skill that offers them is the task's`)
+      queue.push(...held.links, ...routines(held.tools))
+    }
+  }
 }
 
 // The code is written in English, with invented examples: no tracked source, seed, script, test or fixture holds

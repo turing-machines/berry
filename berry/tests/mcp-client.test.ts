@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpClient, OUTPUT_BYTES, READ_PAGES, lines, foldSnapshot } from "../seed/mcp/client.ts"
@@ -8,6 +8,7 @@ import { INLINE_BYTES } from "../world/receipt.ts"
 import { jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
+import { BROWSER_OUTPUT } from "../composition/runtime.ts"
 
 const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
   const root = await mkdtemp(join(tmpdir(), "berry-mcp-"))
@@ -52,6 +53,15 @@ test("ordinary MCP process negotiates once, traverses the catalog and retains ex
   assert.equal(texts[join(root, "page.yml")], "- heading \"Dashboard\" [ref=e1]\n", "a linked text file within the bound rides the reply whole")
   assert.match(texts[join(root, "big.md")]!, new RegExp(`^x{12288}\\n… \\[the head: 12288 of ${OUTPUT_BYTES} bytes; read the file by path for the rest\\]$`), "an oversized text file rides by its head, marked with what is left")
   assert.deepEqual(Object.keys(texts).sort(), [join(root, "big.md"), join(root, "page.yml")].sort(), "binary and missing files stay paths")
+  // The browser server writes what nobody named into a directory of its own under the workspace's .mcp, never into
+  // the workspace root (phone tape 2026-09-19T22:54–23:11Z); it links such a file relative to the workspace, and the
+  // client reaches it as it reaches any other.
+  assert.equal(BROWSER_OUTPUT, ".mcp/browser")
+  await mkdir(join(root, BROWSER_OUTPUT), { recursive: true })
+  await writeFile(join(root, BROWSER_OUTPUT, "console-1.log"), "[log] ready\n")
+  const kept = await call({ id: 12, tool: "echo", args: { note: `- [Console](${BROWSER_OUTPUT}/console-1.log)` } })
+  assert.deepEqual(kept["artifacts"], [join(root, BROWSER_OUTPUT, "console-1.log")])
+  assert.equal((kept["artifactText"] as Record<string, string>)[join(root, BROWSER_OUTPUT, "console-1.log")], "[log] ready\n")
 })
 
 test("a stale element reference is refused with the page as it stands, so the next call names a live one", async t => {

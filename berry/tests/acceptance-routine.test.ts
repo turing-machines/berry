@@ -9,7 +9,7 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
-import { readContextDescriptor, routinesOf, toolDefinition } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinition } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { reference } from "../processor/references.ts"
@@ -22,10 +22,13 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
   const memory = volatileMemory()
   const root = importBundle(memory, compileSeed(source, "chat", seedOffer(source)))
   const shell = readContextDescriptor(memory, root)
-  // language is the chat's own; workflow is the task's, the program the chat launches for work.
+  // language and workflow are the task's, the program the chat launches for work; the chat holds no routine and
+  // lists no skill, and the focused routines are read from the programs that do the work.
   const taskProgram = readContextDescriptor(memory, routinesOf(memory, shell).find(address => readContextDescriptor(memory, address).name === "task")!)
   const routines = [...routinesOf(memory, shell), ...routinesOf(memory, taskProgram)]
-  const reading = memory.get(shell.system)!.edges.find(address => readContextDescriptor(memory, address).name === "routine-work")!
+  const working = routines.find(address => readContextDescriptor(memory, address).name === "workflow")!
+  const workflow = readContextDescriptor(memory, working)
+  const reading = memory.get(workflow.system)!.edges.find(address => readContextDescriptor(memory, address).name === "routine-work")!
   const focused = readContextDescriptor(memory, reading).tools
   for (const name of ["acceptance", "diagnose", "counterexample", "replan"]) {
     const address = focused.find(address => readContextDescriptor(memory, address).name === name)!
@@ -39,7 +42,7 @@ test("acceptance is shared seed source; its clean frame reads addressed inputs a
   const task = appendValue(memory, { request: "Every order ships separately" })
   const correction = appendValue(memory, "Use crates of capacity 12")
   const evidence = appendValue(memory, { check: "aggregate then round", passed: true })
-  let caller = processor.origin(root, task)
+  let caller = processor.origin(working, task)
   caller = processor.step(processor.state(caller), ScriptedModel.call("load", { from: reference(reading) }))
   const load = processor.state(caller).tools[0]!
   caller = processor.result(caller, load.request, load.slot, await load.execute(memory, load))
@@ -73,9 +76,9 @@ test("production Composition boots the complete shell seed and shared routine te
   try {
     const context = composition.world.compile()
     const source = readSource(new URL("../seed", import.meta.url).pathname)
-    assert.match(context.system, /available skills/)
-    assert.doesNotMatch(context.system, /# focused routines/)
-    for (const name of ["language", "build", "task", "send"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    assert.doesNotMatch(context.system, /available skills|# focused routines/, "the chat sends work out and lists no skill for it")
+    for (const name of ["task", "send", "interrupt", "recall", "timer"]) assert.ok(context.tools.some(tool => tool.name === name), name)
+    for (const name of ["language", "build"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is making, and making is a task's`)
     for (const name of ["compact-summary", "compact-fold", "attention", "speaking"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is the machine's own: the window's pressure calls it, never the model`)
     assert.ok(!context.tools.some(tool => tool.name === "workflow"), "work is a task's: the chat launches tasks and runs no workflow of its own")
     for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
@@ -84,13 +87,14 @@ test("production Composition boots the complete shell seed and shared routine te
     const origin = readEvent(restored, head)
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "chat")
-    const system = restored.get(readContextDescriptor(restored, origin.target).system)!
-    assert.equal(system.edges.length, 10, "eight skills and the two summary routines the machine launches; the task and the fold stand among the tools")
-    for (const address of system.edges) {
-      const descriptor = readContextDescriptor(restored, address)
-      assert.ok(source.has(descriptor.name))
-      assert.ok(context.system.includes(`sha256:${String(address).slice(0, 12)}`))
-    }
+    const chat = readContextDescriptor(restored, origin.target)
+    assert.deepEqual(restored.get(chat.system)!.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["recording-summary", "voice-summary"], "the two summary routines the machine launches, and no skill: the chat holds no hands for work (phone tape 2026-09-19T22:54–23:11Z)")
+    for (const address of restored.get(chat.system)!.edges) assert.ok(context.system.includes(`sha256:${String(address).slice(0, 12)}`))
+    // The work skills are the task's: read from the program the chat launches for work.
+    const taskProgram = readContextDescriptor(restored, chat.tools.find(address => contextDescriptorAt(restored, address)?.name === "task")!)
+    const system = restored.get(taskProgram.system)!
+    assert.deepEqual(system.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "screen-work", "terminal-work"])
+    for (const address of system.edges) assert.ok(source.has(readContextDescriptor(restored, address).name))
     const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
     const screen = system.edges.find(address => readContextDescriptor(restored, address).name === "screen-work")!
     const browser = system.edges.find(address => readContextDescriptor(restored, address).name === "browser-work")!
@@ -100,7 +104,8 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.deepEqual(browserBindings.map(binding => binding.definition.name).sort(), ["browser", "mcp", "read_file"])
     assert.deepEqual(readContextDescriptor(restored, screen).tools, [])
     const processor = new Processor(restored, { resultBytes: 16_384, tools: [...bindings, ...browserBindings.filter(binding => !bindings.some(existing => existing.definition.name === binding.definition.name))] })
-    const requested = processor.step(processor.state(head), ScriptedModel.call("load", { from: reference(computer) }))
+    const working = processor.origin(chat.tools.find(address => contextDescriptorAt(restored, address)?.name === "task")!, appendValue(restored, { request: "Complete the original fixture task" }))
+    const requested = processor.step(processor.state(working), ScriptedModel.call("load", { from: reference(computer) }))
     const load = processor.state(requested).tools[0]!
     const loaded = processor.result(requested, load.request, load.slot, await load.execute(restored, load))
     for (const binding of bindings) assert.ok(processor.compile(loaded).tools.some(tool => tool.name === binding.definition.name), `${binding.definition.name} fits the production descriptor read budget`)

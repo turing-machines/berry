@@ -5,12 +5,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
-import { UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
+import { Completion, UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
 import { Composition } from "../composition/runtime.ts"
+import { readSource } from "../composition/source.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Classifier, Context, Generation } from "../model.ts"
+import { classifierQuestions, type Classifier, type Context, type Generation } from "../model.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { decodeContent } from "../processor/record.ts"
 import { line } from "../processor/registers.ts"
 import { sessionCalls } from "../processor/session-view.ts"
@@ -84,10 +86,10 @@ test("a return the record bears out is admitted and delivered once, exactly as w
     request: "Put the Lisbon departures on a board", heard: ["Only morning departures"],
     returned: `Morning departures are on the [board](https://example.com/lisbon), notes in [the plan](notes/plan.md), the screen is [here](screen:${screen}).`,
     made: ["screen: Lisbon board"],
-    calls: [{ tool: "store", outcome: "ok" }, { tool: "send", outcome: "failed", error: fault }], last_failed: true,
+    calls: [{ tool: "store", subject: "https://example.com/lisbon", outcome: "ok" }, { tool: "send", subject: `${screen.slice(0, 19)} to no one`, outcome: "failed", error: fault }], last_failed: true,
     processes: ["npm run serve"],
-    links: [{ target: "https://example.com/lisbon", standing: "unopened" }, { target: "notes/plan.md", standing: "absent" }, { target: `screen:${screen}`, standing: "stands" }],
-  }, "the request, what was heard, the return as it came from the model, what was made, the calls oldest first with their outcomes, what still runs and how each link stands")
+    links: [{ target: "https://example.com/lisbon", standing: "opened" }, { target: "notes/plan.md", standing: "absent" }, { target: `screen:${screen}`, standing: "stands" }],
+  }, "the request, what was heard, the return as it came from the model, what was made, the calls oldest first, each with what it was about and how it came out, what still runs and how each link stands, a web address a call named as opened")
 })
 
 test("a return the record does not bear out is refused at the door: the session stays open and nothing is delivered, the findings ride the rejection in the seed's words, and the return that passes ends the same session with one ending", { timeout: 10_000 }, async t => {
@@ -116,8 +118,8 @@ test("a return the record does not bear out is refused at the door: the session 
   assert.match(text(f.delivered()[0]!), /^The page is stored now\.\n\n\[Make a page about table lamps\]\(session:sha256:/)
   assert.equal(endings(f)[0]!["unconfirmed"], undefined)
   assert.equal(tasks(f).length, 1, "one task, one session: no continuation stands beside it")
-  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [{ words: "The page is ready and published.", findings: { check: 1, of: 2, unconfirmed: [{ question: "claimed", finding: "An act said done stands nowhere in the record." }] } }],
-    "the finding is the program's own criterion for the side the answer fell on, and the refused words rest as data; nothing was made, so no evidence stands beside it")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [{ words: "The page is ready and published.", findings: { check: 1, of: 2, unconfirmed: [{ question: "claimed", finding: "An act said done stands nowhere in the record.", evidence: { made: 0, calls_ok: 0 } }] } }],
+    "the finding is the program's own criterion for the side the answer fell on, beside it the fact the machine holds for it, a record with no act at all, and the refused words rest as data")
   assert.equal(asks.length, 2, "each return was checked")
   assert.deepEqual(asks[1]!["made"], ["screen: Table lamps"], "the second check reads what the task did after the refusal")
   assert.equal(asks[1]!["returned"], "The page is stored now.")
@@ -139,8 +141,8 @@ test("the last check refuses nothing: the second return is admitted whatever the
   assert.equal(f.delivered().length, 1)
   assert.match(text(f.delivered()[0]!), /^Still looking for pictures\./, "the person hears an end, the second return")
   assert.deepEqual(endings(f)[0]!["unconfirmed"], ["A part asked for has no trace.", "The return says the work is still going on."], "what stayed unconfirmed rides with the ending, a question without criteria worded by its instructions")
-  assert.deepEqual(refusals(f, tasks(f)[0]!.head).map(held => held.findings["unconfirmed"]), [[{ question: "covered", finding: "A part asked for has no trace.", evidence: { request: "Find pictures of table lamps" } }, { question: "unfinished", finding: "The return says the work is still going on." }]],
-    "one refusal, its findings each pointing at the facts it was read from, where any stand")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head).map(held => held.findings["unconfirmed"]), [[{ question: "covered", finding: "A part asked for has no trace.", evidence: { made: 0, calls_ok: 0 } }, { question: "unfinished", finding: "The return says the work is still going on." }]],
+    "one refusal, each finding beside the fact the machine holds for it; a return that says the work goes on is its own fact, the words the rejection holds whole")
   assert.equal(asks, 2, "two checks and no more")
   assert.equal(tasks(f).length, 1, "one session")
   assert.equal(f.turns.filter(turn => turn.name === "task").length, 2, "and no third return")
@@ -287,7 +289,83 @@ test("what is no task's return in words is never asked about, and a frame's last
   assert.equal(asks, 2)
 })
 
-test("the composition's door, with the seed's own programs: a task's return that links a page that does not stand is refused for that first and asks nothing, the return that follows is checked and refused in the seed's words, and the bound admits the next with what stayed unconfirmed, in one session", { timeout: 20_000 }, async t => {
+/** The refusal rule's cases share one play: the task does its acts, one call a generation, waits for words where the
+ * case has some, and returns; the classifier answers the first return as the case says and passes the second. */
+type Play = Readonly<{ acts: readonly Readonly<Record<string, Json>>[]; heard?: string; after?: readonly Readonly<Record<string, Json>>[]; returned: string; answers: Readonly<Record<string, number>>; stands?: boolean; runs?: boolean }>
+const QUESTIONS: Readonly<Record<string, Json>> = Object.fromEntries(["covered", "claimed", "failed", "unfinished", "unanswered"].map(name => [name, { type: "noul", instructions: `the ${name} question`, criteria: { true: `${name} is true`, false: `${name} is false` } }]))
+const played = async (t: { after(fn: () => unknown): void }, play: Play) => {
+  let f!: Scenario, completion!: Completion, step = 0, running: string | undefined
+  const asks: Record<string, Json>[] = []
+  const calls = [...play.acts, ...(play.heard === undefined ? [] : [undefined]), ...play.after ?? []]
+  f = await scenario(async turn => {
+    if (turn.name === "chat") return chat(() => f, "Put three lamp pages on screens")(turn)
+    if (turn.name === "completion") { asks.push(asked(turn)); return ScriptedModel.say(JSON.stringify(Object.fromEntries(Object.entries({ covered: 0.95, claimed: 0.03, failed: 0.02, unfinished: 0.02, unanswered: 0.02, ...(asks.length === 1 ? play.answers : {}) }).map(([name, noul]) => [name, { type: "noul", noul }])))) }
+    const at = step++, act = calls[at]
+    // A send to what the task stored, a value that is no computation, is a call that fails, as any line can make one.
+    const stored = /\\"result\\":\{\\"address\\":\\"(sha256:[0-9a-f]+)\\"/.exec(JSON.stringify(turn.context.messages))?.[1]
+    if (at < calls.length) return act === undefined ? parked : ScriptedModel.call(String(act["tool"]), act["tool"] === "send" ? { to: stored!, value: "to no one" } : act["arguments"] as Record<string, Json>)
+    // A process the task's own call started still runs as it returns.
+    if (play.runs === true) running = sessionCalls(f.memory, f.world.sessions().find(session => session.sessid.equals(turn.sessid))!.head)[0]!.id
+    return completion.gate(turn.sessid, turn.context, ScriptedModel.say(at === calls.length ? play.returned : "The second return."))
+  }, {})
+  t.after(() => f.close())
+  const system = f.memory.append(new TextEncoder().encode("completion"), [])
+  const program = f.memory.append(contextDescriptorData({ name: "completion", description: "completion", parameters: { type: "object" }, model: { class: "classifier", role: "classifier" }, questions: classifierQuestions(QUESTIONS) }, 0), [system])
+  completion = new Completion(f.memory, () => f.world, program, undefined, { timeoutMs: 3000, stands: () => play.stands ?? true, living: () => running === undefined ? [] : [{ process: running, command: "npm run serve" }] })
+  await f.say("Put three lamp pages on screens")
+  if (play.heard !== undefined) {
+    await until(() => f.world.sessionsView().some(session => session.name === "task" && !session.busy && step === play.acts.length + 1))
+    await f.world.acceptTo(tasks(f)[0]!.sessid, [{ kind: "text", text: play.heard }])
+  }
+  await until(() => f.delivered().length === 1)
+  await f.settled()
+  await f.sessions.deliver()
+  return { asks, refused: refusals(f, tasks(f)[0]!.head).map(held => held.findings["unconfirmed"] as Record<string, Json>[]), delivered: text(f.delivered()[0]!).split("\n")[0], unconfirmed: endings(f)[0]!["unconfirmed"] }
+}
+const lamp = (title: string): Readonly<Record<string, Json>> => ({ tool: "store", arguments: { value: { title, url: `https://example.com/${title.toLowerCase()}` } } })
+
+test("a score alone refuses nothing: with the work made and nothing the machine holds against the return, a classifier under the threshold leaves it unconfirmed and admitted at the first check, no generation spent", { timeout: 20_000 }, async t => {
+  // Phone 2026-09-19T22:13Z: three files in `made`, the link standing, covered 0.62 and claimed 0.52; refused on the
+  // score, told nothing it could fix, the task spent 13 generations and passed at 0.72 on wording.
+  const tape = await played(t, { acts: [lamp("Brass"), lamp("Glass"), lamp("Paper")], returned: "All three lamp pages are on screens: Brass, Glass and Paper.", answers: { covered: 0.62, claimed: 0.52 } })
+  assert.deepEqual({ ...tape, asks: tape.asks.length }, { asks: 1, refused: [], delivered: "All three lamp pages are on screens: Brass, Glass and Paper.", unconfirmed: ["covered is false"] })
+  // Every defect over the threshold at once, and still no fact under any: made, no failed call, no link, no process, nothing heard.
+  const loud = await played(t, { acts: [lamp("Brass")], returned: "The brass lamp page is on a screen.", answers: { covered: 0.1, claimed: 0.95, failed: 0.95, unanswered: 0.95 } })
+  assert.deepEqual({ ...loud, asks: loud.asks.length }, { asks: 1, refused: [], delivered: "The brass lamp page is on a screen.", unconfirmed: ["covered is false", "claimed is true", "failed is true", "unanswered is true"] })
+  // Words heard that a call followed are words an act may have taken up: the machine cannot name them as left aside.
+  const followed = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", after: [lamp("Glass")], returned: "Both lamp pages are on screens.", answers: { covered: 0.5, unanswered: 0.9 } })
+  assert.deepEqual({ refused: followed.refused, delivered: followed.delivered, heard: followed.asks[0]!["heard"] }, { refused: [], delivered: "Both lamp pages are on screens.", heard: ["Add a glass one"] })
+})
+
+test("a refusal names the fact the machine holds: the failed last call, the link that does not stand, the process left running, the words heard that no call followed; only a grounded finding rides it, and the return that follows ends the task", { timeout: 20_000 }, async t => {
+  const failed = await played(t, { acts: [lamp("Brass"), { tool: "send" }], returned: "The brass lamp page is on a screen and sent.", answers: { covered: 0.5, failed: 0.9 } })
+  const call = (failed.refused[0]![0]!["evidence"] as Record<string, Record<string, Json>>)["last_call"]!
+  assert.deepEqual(failed.refused, [[{ question: "failed", finding: "failed is true", evidence: { last_call: { tool: "send", subject: call["subject"]!, error: call["error"]! } } }]], "covered fell short too, with no fact under it, so it rides no refusal")
+  assert.match(`${call["subject"]}: ${call["error"]}`, /^sha256:[0-9a-f]{12} to no one: send\.to must name a frame/, "the call is named by what it was about and the head of its fault")
+  assert.deepEqual({ asks: failed.asks.length, delivered: failed.delivered, unconfirmed: failed.unconfirmed }, { asks: 2, delivered: "The second return.", unconfirmed: undefined })
+  const absent = await played(t, { acts: [lamp("Brass")], returned: "The page is on a screen, notes in [the plan](notes/plan.md).", answers: { claimed: 0.9 }, stands: false })
+  assert.deepEqual(absent.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { absent_links: ["notes/plan.md"] } }]])
+  const running = await played(t, { acts: [lamp("Brass")], returned: "The page is on a screen and the server is stopped.", answers: { claimed: 0.9, unfinished: 0.8 }, runs: true })
+  assert.deepEqual(running.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { processes: ["npm run serve"] } }, { question: "unfinished", finding: "unfinished is true", evidence: { processes: ["npm run serve"] } }]])
+  const heard = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", returned: "The brass lamp page is on a screen.", answers: { covered: 0.4, unanswered: 0.9 } })
+  assert.deepEqual(heard.refused, [[{ question: "covered", finding: "covered is false", evidence: { heard_after_last_call: ["Add a glass one"] } }, { question: "unanswered", finding: "unanswered is true", evidence: { heard_after_last_call: ["Add a glass one"] } }]])
+})
+
+test("a cut is said beside the text as data and never inside it: a long return is shown from its beginning with its whole length, a long list with how many it leaves out, every link of the whole return is read, and no refusal quotes a cut text", { timeout: 20_000 }, async t => {
+  // Phone 2026-09-19T22:13Z: the check read a return cut at its bound and ending in an ellipsis, and the person was told "the return was truncated before the publish link".
+  const long = `${"The brass lamp page holds the catalogue entry, the price and the care notes. ".repeat(60)}It stands [here](notes/lamp.md).`
+  const cut = await played(t, { acts: Array.from({ length: 14 }, (_, n) => lamp(`Lamp${n + 1}`)), returned: long, answers: { claimed: 0.9 }, stands: false })
+  const ask = cut.asks[0]!
+  assert.equal(ask["returned"], long.slice(0, 4000), "the beginning, with no mark inside it")
+  assert.deepEqual({ returned_chars: ask["returned_chars"], made: (ask["made"] as Json[]).length, made_more: ask["made_more"], calls: (ask["calls"] as Json[]).length, calls_more: ask["calls_more"], links: ask["links"] },
+    { returned_chars: long.length, made: 12, made_more: 2, calls: 10, calls_more: 4, links: [{ target: "notes/lamp.md", standing: "absent" }] }, "the link past the cut is read from the whole return")
+  assert.deepEqual(cut.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { absent_links: ["notes/lamp.md"] } }]])
+  assert.ok(!JSON.stringify(cut.refused).includes("…"), "the refusal quotes neither the request nor the return")
+  const whole = await played(t, { acts: [lamp("Brass")], returned: "The brass lamp page is on a screen.", answers: {} })
+  assert.deepEqual(Object.keys(whole.asks[0]!).sort(), ["calls", "last_failed", "made", "request", "returned"], "what was not cut carries no count")
+})
+
+test("the composition's door, with the seed's own programs: a task's return that links a page that does not stand is refused for that first and asks nothing, and the return that follows, its page published by its link and standing, is never refused on a score alone: it is admitted at its first check with what stayed unconfirmed, in the seed's words, in one session", { timeout: 20_000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "berry-completion-"))
   mkdirSync(join(root, "workspace", "harbour"), { recursive: true })
   writeFileSync(join(root, "workspace", "harbour", "index.html"), "<!doctype html><h1>Harbour</h1>")
@@ -320,11 +398,10 @@ models:
   const shown = runtime.world.sessionsView({ ended: true }).filter(session => session.name === "task")
   assert.equal(shown.length, 1, "one task, one session, one chip")
   const events = line({ get: address => runtime.world.read(address) } as Memory, shown[0]!.head).map(({ event }) => event)
-  assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []), [ABSENT_PAGE_CAUSE, UNFINISHED_WORK_CAUSE], "the page's refusal first, the check's second")
-  assert.equal(asks, 2, "the return the page refused was never asked about")
-  const refusal = events.find((event): event is Extract<typeof event, { kind: "rejection" }> => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE)!
-  const findings = (parseJson(refusal.reason.slice(UNFINISHED_WORK_CAUSE.length + 2)) as Record<string, Json>)["unconfirmed"] as Record<string, Json>[]
-  assert.deepEqual(findings.map(held => held["question"]), ["claimed"])
-  assert.deepEqual(ending()!["unconfirmed"], [findings[0]!["finding"]], "the ending says what the last check could not confirm, in the seed's own criterion")
+  // The classifier finds a claim unshown, and the machine holds nothing against the return: the door made a screen of
+  // its link, which stands, no process runs and no call failed. A score with no fact under it refuses nothing.
+  assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []), [ABSENT_PAGE_CAUSE], "the page's refusal, and none of the check's")
+  assert.equal(asks, 1, "the return the page refused was never asked about, and the one that stood was asked about once")
+  assert.deepEqual(ending()!["unconfirmed"], [(readSource(new URL("../seed", import.meta.url).pathname).get("completion")!.questions!["claimed"] as Readonly<{ criteria: Record<string, string> }>).criteria["true"]], "the ending says what the check could not confirm, in the seed's own criterion")
   assert.match(ending()!["text"] as string, /\[Harbour\]\(screen:sha256:[0-9a-f]{64}\)/, "and the page the return linked was published before the check read it")
 })

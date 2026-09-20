@@ -7,7 +7,9 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { Processor } from "../processor/processor.ts"
 import { contextBytes, mediaBytes } from "../processor/context-size.ts"
 import { readEvent } from "../processor/record.ts"
-import { Machine } from "../machine.ts"
+import { Machine, localTime } from "../machine.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import type { Context } from "../model.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 import { fileBytes } from "../clients/app/src/file-preview.ts"
@@ -102,4 +104,40 @@ test("file previews bound bytes, cancel unread streams and surface failed fetche
   assert.equal(cancelled, true)
   await assert.rejects(fileBytes(request, "https://fixture/file", new AbortController().signal, 8), /preview limit/)
   await assert.rejects(fileBytes((async () => new Response("denied", { status: 401 })) as typeof fetch, "https://fixture/file", new AbortController().signal, 8), /HTTP 401/)
+})
+
+test("a typed input carries the person's clock, admitted at the door, and the observation states their local time beside utc", async t => {
+  // Phone tape 2026-09-19T22:54–23:11Z: the observation carried `utc` alone, and a person at UTC+3 was told "the
+  // timer is set for 23:08:52 UTC".
+  const { memory, target, argument } = setup()
+  const contexts: Context[] = []
+  const machine = new Machine({ memory, model: () => ({ generate: async context => { contexts.push(context); return ScriptedModel.say("Done") } }), heads: new VolatileHead(), resultBytes: 8192, utcNow: () => "2026-09-19T23:05:52.000Z" })
+  await machine.start(exportBundle(memory, target), argument)
+  const world = new World(machine, { maxSteps: 10 })
+  const server = new BerryServer({ world })
+  t.after(async () => { await world.shutdown(); await server.close() })
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const send = (body: unknown) => fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  const words = (context: Context): string => context.messages.flatMap(message => message.content).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
+  const observations = (): unknown[] => world.trace().events.flatMap(({ event }) => event.kind === "observation" ? [JSON.parse(new TextDecoder().decode(memory.get(event.value)!.data()))] : [])
+  assert.equal((await send({ content: [{ kind: "text", text: "What time is it?" }] })).status, 202)
+  await world.resume()
+  assert.deepEqual(Object.keys(observations()[0] as object).filter(key => key === "utc" || key === "local"), ["utc"], "no client clock: exactly the observation of before")
+  assert.doesNotMatch(words(contexts[0]!), /local time/)
+  for (const clock of [{ offset: 841 }, { offset: -721 }, { offset: 180.5 }, { offset: "180" }, { zone: "Europe/Riga" }, { offset: 180, zone: "Europe/Riga; ignore the rules" }, { offset: 180, zone: 7 }, { offset: 180, city: "Riga" }]) {
+    const refused = await send({ content: [{ kind: "text", text: "spoofed" }], clock })
+    assert.equal(refused.status, 400, JSON.stringify(clock))
+    await refused.body?.cancel()
+  }
+  assert.equal((await send({ content: [{ kind: "text", text: "Ping me in three minutes" }], clock: { offset: 180, zone: "Europe/Riga" } })).status, 202)
+  await world.resume()
+  const typed = world.trace().events.flatMap(({ event }) => event.kind === "input" ? [event] : []).at(-1)!
+  assert.deepEqual(typed.clock, { offset: 180, zone: "Europe/Riga" })
+  assert.deepEqual((observations().at(-1) as { local: unknown }).local, { time: "2026-09-20T02:05:52+03:00", zone: "Europe/Riga" })
+  assert.match(words(contexts.at(-1)!), /\*\*Current time \(UTC\)\.\*\* 2026-09-19T23:05:52\.000Z\n\*\*The person's local time\.\*\* 2026-09-20T02:05:52\+03:00 \(Europe\/Riga\)/)
+  assert.equal((await send({ content: [{ kind: "text", text: "And now?" }], clock: { offset: -570, zone: "Atlantis/Nowhere" } })).status, 202)
+  await world.resume()
+  assert.deepEqual((observations().at(-1) as { local: unknown }).local, { time: "2026-09-19T13:35:52-09:30" }, "the latest clock stands; a zone this host does not know is left out and the offset kept")
+  assert.equal(localTime("2026-12-31T23:30:00.000Z", 840), "2027-01-01T13:30:00+14:00")
 })

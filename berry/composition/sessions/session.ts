@@ -35,6 +35,8 @@ export interface Session {
   readonly program: string
   /** Never listed to a model or a person: the machine's own classifications and summaries. */
   readonly hidden: boolean
+  /** Held open from outside the machine, whose holder ends it: the machine's input clock never does. */
+  readonly held: boolean
   status(): "ready" | "waiting" | "terminal" | undefined
   view(): SessionView | undefined
   /** The computation that launched this session, when one did. */
@@ -55,6 +57,7 @@ export interface Session {
 export abstract class BaseSession implements Session {
   abstract readonly kind: SessionKind
   abstract readonly hidden: boolean
+  readonly held: boolean = false
   /** What the kind does with its ending: the flow's next step, decided by the child, run by the registry once. */
   abstract onEnded(context: EndingContext): Promise<void>
 

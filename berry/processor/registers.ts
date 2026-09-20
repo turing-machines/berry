@@ -1,6 +1,6 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { eventReader, invocationAt, requestId, readEvent, type Event, type EventReader } from "./record.ts"
+import { eventReader, invocationAt, requestId, readEvent, type Event, type EventReader, type PersonClock } from "./record.ts"
 import type { Usage } from "../model.ts"
 import { readContextDescriptor } from "./context-descriptor.ts"
 
@@ -22,6 +22,17 @@ export const predecessor = (memory: Memory, event: Event, read?: EventReader): A
   const request = read === undefined ? readEvent(memory, event.request) : read(event.request)
   if (request.kind !== "output") throw new Error("frame request is not an output")
   return request.predecessor
+}
+
+/** The latest clock of the person a line knows: the newest input that carries one, from the head back through the
+ * callers' lines to the origin. */
+export const latestClock = (memory: Memory, head: Address, read: EventReader = eventReader(memory)): PersonClock | undefined => {
+  for (let cursor: Address | undefined = head; cursor !== undefined;) {
+    const event = read(cursor)
+    if (event.kind === "input" && event.clock !== undefined) return event.clock
+    cursor = predecessor(memory, event, read)
+  }
+  return undefined
 }
 
 export const line = (memory: Memory, head: Address, read: EventReader = eventReader(memory), boundary: "origin" | "computation" = "origin"): Line => {

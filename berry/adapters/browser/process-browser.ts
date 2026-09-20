@@ -63,9 +63,15 @@ export class ProcessBrowserHost {
     const startup = setTimeout(() => fail("Browser did not start within 15000 ms"), 15_000)
     const heartbeat = setInterval(() => send({ kind: "heartbeat" }), 5000)
     this.#active.add(dispose)
-    child.stdin.on("error", () => fail("Browser input disconnected"))
-    child.once("error", () => fail("Browser host could not start"))
-    child.once("close", () => fail("Browser process ended; close this tab and open it again" + (diagnostics ? ": " + diagnostics.slice(-300) : "")))
+    // A broken stdin is the process ending; its close says how, and a host that lives on unheard ends by its own lease.
+    child.stdin.on("error", () => {})
+    // A process that ends says how: its exit code or signal and the tail of its stderr. One that ends before a page
+    // stood is the machine's standing state and is said as one: "close this tab and open it again", with nothing to act
+    // on, had the model open seven times in a row, each ending the same way in 138-313 ms (hosted 2026-09-19).
+    const ending = (how: string): string => connected ? `Browser process ${how}` :
+      `The browser cannot start on this machine, and opening again ends the same way until the cause is removed: its host process ${how}`
+    child.once("error", error => fail(ending(`could not be run (${(error as NodeJS.ErrnoException).code ?? error.message})`)))
+    child.once("close", (code, signal) => fail(ending((signal ? `was ended by ${signal}` : `exited with code ${code}`) + (diagnostics.trim() ? `: ${diagnostics.trim().slice(-300)}` : ", its stderr empty"))))
     // Diagnostics are not page output and must not accumulate in host memory.
     child.stderr.on("data", (bytes: Buffer) => { diagnostics = (diagnostics + bytes.toString()).slice(-2048) })
     send({ kind: "start", url: session.url })

@@ -17,6 +17,9 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, jsonObject } from "../utils/json.ts"
+import { Conversation } from "../server/conversation.ts"
+import { Notices } from "../server/notices.ts"
+import { feedRows } from "../clients/app/src/feed-rows.ts"
 
 const NOW = Date.parse("2026-09-16T12:00:00Z")
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
@@ -236,7 +239,7 @@ test("simultaneous recorder deliveries serialize one sequence, and queued timer 
   const attempts = await Promise.allSettled([f.recordings.append(id, 0, "A"), f.recordings.append(id, 0, "B")])
   assert.equal(attempts.filter(item => item.status === "fulfilled").length, 1)
   assert.equal(valueAt(f.memory, f.recordings.snapshot(id)).count, 1)
-  const action = { kind: "input", to: "root", value: "Original" }
+  const action = { kind: "input" as const, to: "root", value: "Original" }
   const scheduled = f.timers.set("2026-09-16T12:00:00Z", action)
   action.value = "Changed after admission"
   const timer = valueAt(f.memory, await scheduled)
@@ -254,17 +257,60 @@ test("timer refuses ambiguous or invalid dates and admission bounds without sele
     await assert.rejects(f.timers.set(at, { kind: "input", to: "root", value: "Invalid" }), /timer.at/)
   }
   await assert.rejects(f.recordings.open("x".repeat(65536)), /exceeds/)
-  await assert.rejects(f.timers.set("2026-09-16T12:00:00Z", { input: { to: "root", value: "Wrapped" } }), /timer\.action\.kind is input, launch or invoke/, "a wrapper form names the field it is missing")
-  await assert.rejects(f.timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "caller", value: "Nowhere" }), /root or a visible sha256: computation reference/)
   assert.ok(f.world.head.equals(head))
-  // The root conversation is the recipient unless another is named.
-  const unnamed = valueAt(f.memory, await f.timers.set("2026-09-16T12:00:00Z", { kind: "input", value: "For the root" }))
-  assert.equal((unnamed.action as { to: string }).to, "root")
-  await f.timers.cancel(unnamed.id as string)
   const timers = new Timers(f.memory, () => f.world, { now: () => NOW, later: () => () => {} }, { entries: 1, valueBytes: 4096 })
   const id = valueAt(f.memory, await timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "root", value: "First" })).id as string
   await assert.rejects(timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "root", value: "Second" }), /at most 1/)
   await timers.cancel(id)
   await timers.set("2026-09-16T12:00:00Z", { kind: "input", to: "root", value: "After cancellation" })
   assert.equal(timers.pending().length, 1)
+})
+
+test("a call's action is read once, at the admission, against the union its kind names; the default stands in the record", async t => {
+  // Phone tape 2026-09-19T22:54–23:11Z: the flat action let {kind:"input", args} through the door, the tool's own
+  // check refused it a generation later and listed `to` as received, the default having been filled before the check.
+  const calls = [
+    { op: "set", at: "2026-09-16T12:01:00Z", action: { kind: "input", value: "Later", args: { note: "stray" } } },
+    { op: "set", at: "2026-09-16T12:01:00Z", action: { input: { to: "root", value: "Wrapped" } } },
+    { op: "set", at: "2026-09-16T12:01:00Z", action: { kind: "input", to: "caller", value: "Nowhere" } },
+    { op: "set", at: "2026-09-16T12:01:00Z", action: { kind: "say" } },
+    { op: "set", at: "2026-09-16T12:01:00Z", action: { kind: "input", value: "For the root" } },
+  ]
+  const f = await fixture({ generate: async (_name, _context, turn) => turn <= calls.length ? ScriptedModel.call("timer", calls[turn - 1]!) : ScriptedModel.say("Scheduled") }); t.after(f.close)
+  await f.world.resume()
+  const refusals = f.world.trace().events.flatMap(({ event }) => event.kind === "rejection" ? [event.reason] : [])
+  assert.equal(refusals.length, 4, "each malformed action is refused at the door, before anything is recorded or run")
+  assert.match(refusals[0]!, /timer arguments\.action: args is not a field here; the fields are kind, to, value, wake/, "the variant the kind names refuses in its own words")
+  assert.doesNotMatch(refusals[0]!, /Received fields/, "the tool's own check, which listed a filled default as received, is gone")
+  assert.match(refusals[1]!, /matches no alternative; the alternatives are \{kind:"say", words\}, \{kind:"input", to, value, wake\?\}, \{kind:"launch", args, tool\}, \{kind:"invoke", args, tool\}/, "a wrapper form reads the kinds and their fields")
+  assert.match(refusals[2]!, /timer arguments\.action\.to: expected "root" or string matching \^sha256:/, "a recipient that is neither reads what a recipient is")
+  assert.match(refusals[3]!, /missing required field words/)
+  assert.equal(f.world.trace().events.filter(({ event }) => event.kind === "result").length, 1, "one call was admitted and ran")
+  assert.deepEqual(valueAt(f.memory, parseReference(f.timers.pending()[0]!.id, "id")).action,
+    { kind: "input", value: "For the root", to: "root" }, "the root conversation is the recipient unless another is named: the schema's default, filled at the door")
+})
+
+test("a reminder for the person is its stored words, published at its time with no generation, and raises a notice", async t => {
+  // Phone tape 2026-09-19T22:54–23:11Z: "ping me in 3 minutes" was an input of words for the person; the feed hides a
+  // machine's input, and a generation paraphrased it 15.6 s late for 35 019 input tokens.
+  const f = await fixture(); t.after(f.close)
+  await f.world.resume()
+  const before = f.world.head
+  const id = valueAt(f.memory, await f.timers.set("2026-09-16T12:03:00Z", { kind: "say", words: "Time to water the ferns." })).id as string
+  const conversation = new Conversation(f.world)
+  assert.ok(!conversation.page(f.world.head, []).messages.some(message => message.role === "assistant" && message.origin?.via === "host:timers"), "a pending reminder says nothing")
+  f.time(NOW + 180_000)
+  await Promise.all([f.timers.fire(id), f.timers.fire(id)])
+  await f.world.resume()
+  assert.equal(f.contexts.length, 1, "no model ran: the words are the host's publication")
+  assert.equal(f.world.status, "terminal")
+  const said = conversation.page(f.world.head, []).messages.filter(message => message.role === "assistant" && message.origin?.via === "host:timers")
+  assert.equal(said.length, 1)
+  assert.deepEqual(said[0]!.content, [{ kind: "text", text: "Time to water the ferns." }])
+  assert.equal(said[0]!.time, "2026-09-16T12:03:00.000Z", "the reminder stands at the time it fired")
+  assert.deepEqual(feedRows([said[0]!]).filter(row => row.kind === "message").length, 1, "the feed shows it as Berry's message")
+  const page = await new Notices(f.world).page(f.world.head, before, false)
+  assert.deepEqual(page.notices.map(notice => notice.body), ["Time to water the ferns."], "like any reply, it is a notice for a person who is not looking")
+  assert.equal(valueAt(f.memory, await f.timers.cancel(id)).status, "fired")
+  assert.equal(conversation.page(f.world.head, []).messages.filter(message => message.origin?.via === "host:timers" && message.role === "assistant").length, 1, "a cancel that came too late publishes nothing, so the words stand once")
 })

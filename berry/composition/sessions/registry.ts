@@ -4,6 +4,7 @@ import { contextDescriptorAt, programClass } from "../../processor/context-descr
 import type { InputOptions } from "../../processor/record.ts"
 import type { InputContent } from "../../processor/processor.ts"
 import { reference } from "../../processor/references.ts"
+import type { Registers } from "../../processor/registers.ts"
 import { errorMessage } from "../../utils/errors.cjs"
 import type { Logger } from "../../utils/log.ts"
 import type { SpeakingHold } from "../../world/speaking.ts"
@@ -84,6 +85,11 @@ export class SessionRegistry implements EndingContext {
   hidden(target: Address): boolean {
     const kind = this.kindOfProgram(target)
     return kind === "summary" || kind === "classification"
+  }
+
+  /** Whether a line is a session its kind holds open from outside the machine; a frame below one is the machine's. */
+  held(registers: Pick<Registers, "sessid" | "frame">): boolean {
+    return registers.frame === undefined && this.of(registers.sessid)?.held === true
   }
 
   /** The session a computation is, typed by its program. */

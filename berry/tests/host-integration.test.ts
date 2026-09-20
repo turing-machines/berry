@@ -280,14 +280,9 @@ test("custom resource ports share one durable workspace across tools, commands a
   const model: Model = { generate: async context => {
     const call = (tool: string, args: { [key: string]: string }) => ({ items: [{ kind: "call" as const, tool, arguments: args }], finishReason: "tool" as const })
     switch (step++) {
-      case 0: {
-        const address = /computer-work[^\n]*?(sha256:[a-f0-9]+)/.exec(context.system)?.[1]
-        assert.ok(address, "the descriptor is discovered from the normal seed")
-        return call("load", { from: address })
-      }
-      case 1: return call("write_file", { path: "/workspace/report.txt", text: "written by the file tool" })
-      case 2: return call("exec", { command: "fixture-append" })
-      case 3: return call("read_file", { path: "/workspace/report.txt" })
+      case 0: return call("write_file", { path: "/workspace/report.txt", text: "written by the file tool" })
+      case 1: return call("exec", { command: "fixture-append" })
+      case 2: return call("read_file", { path: "/workspace/report.txt" })
       default:
         assert.match(JSON.stringify(context.messages), /updated on the attached computer/)
         return { items: [{ kind: "text", text: "resource pair verified" }], finishReason: "stop" }
@@ -296,8 +291,11 @@ test("custom resource ports share one durable workspace across tools, commands a
   let runtime = new Composition({ environment, catalog, models: { create: () => model }, computer: computers, files })
   await runtime.ready
   t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  // The chat lists no work skill since 2026-09-20, work being a task's: a deployment that works on the root line
+  // reads the skill by its prelude, as the benches do.
+  await runtime.prelude([{ skill: "computer-work" }])
   await runtime.world.input([{ kind: "text", text: "Write, change and read the same workspace file" }])
-  assert.equal(step, 5)
+  assert.equal(step, 4)
   assert.match(JSON.stringify(runtime.world.compile()), /resource pair verified/)
   assert.equal(existsSync(unused), false, "a custom port must not create a second local workspace")
   const head = runtime.world.head.toString()
@@ -335,12 +333,7 @@ test("host-composed secret paths stay hidden from the default local Computer", {
   writeFileSync(join(directory, "visible"), "visible")
   let step = 0
   const model: Model = { generate: async context => {
-    if (step++ === 0) {
-      const address = /computer-work[^\n]*?(sha256:[a-f0-9]+)/.exec(context.system)?.[1]
-      assert.ok(address)
-      return { items: [{ kind: "call", tool: "load", arguments: { from: address } }], finishReason: "tool" }
-    }
-    if (step === 2) return { items: [{ kind: "call", tool: "exec", arguments: {
+    if (step++ === 0) return { items: [{ kind: "call", tool: "exec", arguments: {
       command: `test -s '${directory}/visible' && test ! -s '${secret}' && test -z "$HOST_SERVICE_SECRET" && echo isolation-verified`,
     } }], finishReason: "tool" }
     const messages = JSON.stringify(context.messages)
@@ -357,6 +350,7 @@ test("host-composed secret paths stay hidden from the default local Computer", {
     environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", LOG: "off", HOST_SERVICE_SECRET: "fixture-secret" } })
   await runtime.ready
   t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.prelude([{ skill: "computer-work" }])
   await runtime.world.input([{ kind: "text", text: "Verify host secret isolation" }])
-  assert.equal(step, 3)
+  assert.equal(step, 2)
 })

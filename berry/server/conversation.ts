@@ -103,11 +103,20 @@ export class Conversation {
     // A session's ending the host delivered: its publication on the chat line carries the session's words, Berry's
     // own; a task's carry the link to the task's line, titled by the request in the person's words.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
-      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:sessions" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      if (event.kind !== "input" || event.source !== "machine" || (event.origin?.via !== "host:sessions" && event.origin?.via !== "host:timers") || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)
       if (block === undefined) return undefined
       try {
         const value = decodeJson(block.data())
+        // A reminder that came due: the timers' fired record of a `say` action is its words, Berry's own at the time
+        // it fired; every other record of the timers, a pending one, a fired input, stays the machine's.
+        if (event.origin.via === "host:timers") {
+          if (!isJsonObject(value) || value["status"] !== "fired") return undefined
+          const action = value["action"]
+          if (!isJsonObject(action) || action["kind"] !== "say" || typeof action["words"] !== "string" || action["words"].trim() === "") return undefined
+          const at = typeof value["firedAt"] === "string" && Number.isFinite(Date.parse(value["firedAt"])) ? value["firedAt"] : undefined
+          return { text: action["words"], ...(at === undefined ? {} : { at }) }
+        }
         if (!isJsonObject(value) || typeof value["text"] !== "string" || value["text"].trim() === "") return undefined
         const at = typeof value["at"] === "string" && Number.isFinite(Date.parse(value["at"])) ? value["at"] : undefined
         const link = typeof value["link"] === "string" && typeof value["title"] === "string" && /^session:sha256:[0-9a-f]{64}$/.test(value["link"]) ? `\n\n[${value["title"].replace(/[\[\]]/g, " ")}](${value["link"]})` : ""

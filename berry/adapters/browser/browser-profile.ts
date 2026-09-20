@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs"
 import { hostname, tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { parseJson } from "../../utils/parse-json.cjs"
@@ -31,6 +31,15 @@ export class BrowserProfile {
       }
       writeFileSync(join(lease, "owner"), JSON.stringify({ pid: process.pid, host: hostname() }), { mode: 0o600 })
       mkdirSync(directory, { recursive: true, mode: 0o700 })
+      // Chromium keeps a lock of its own, SingletonLock -> <host>-<pid>, and one that names another host it never takes
+      // over: it exits 21, "in use on another computer". A hosted restart replaces the container and kills its Chromium,
+      // so the lock went on naming the old container and every open died (hosted 2026-09-19: the lock named the
+      // container killed at 20:41Z, and 7 of 7 opens at 22:12Z ended in 138-313 ms). The lease is the ownership law, and
+      // by it another hostname cannot own this profile; a lock of this host is left to Chromium, which tells a dead pid
+      // from a living one itself.
+      let lock = ""
+      try { lock = readlinkSync(join(directory, "SingletonLock")) } catch {}
+      if (lock && lock.slice(0, lock.lastIndexOf("-")) !== hostname()) for (const name of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) rmSync(join(directory, name), { force: true })
       this.directory = directory
       this.#lease = lease
       return

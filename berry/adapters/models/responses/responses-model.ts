@@ -37,7 +37,8 @@ export type ResponsesModelOptions = Readonly<{
    * is crossed first ends it. Absent both, the generation is one response. Endpoints that do not stream hidden
    * reasoning reach the time wall only by silence. */
   reasoningWall?: number
-  /** Maximum silence between substantive streamed deltas/items; headers do not reset it. Default 60 seconds. */
+  /** The longest silence of the wire a streamed generation may hold: no byte of the body within it, an event, a part
+   * of one or a keep-alive comment, and the stream is dead. Default 60 seconds. */
   streamIdleMs?: number
   upstream?: readonly string[]
   maxAttempts: number
@@ -208,14 +209,13 @@ export class ResponsesModel implements Model {
       const backoff = new RetryBackoff()
       for (let attempt = 1; ; attempt++) {
         try {
-          const client = this.#client.withOptions({ fetch })
           const requestOptions = { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) }
           // one wall: under a clock the wall is the clock's share alone; the character wall stands only where no
           // clock does, since two walls fell every long thought at the shorter one whatever the budget held
           // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
           const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(client, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation, dialect)
-          const completion = await client.responses.create(request, requestOptions)
+          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(fetch, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation, dialect)
+          const completion = await this.#client.withOptions({ fetch }).responses.create(request, requestOptions)
           return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
         } catch (error) {
           if (signal?.aborted === true) throw error
@@ -242,15 +242,18 @@ export class ResponsesModel implements Model {
    * ends the generation as an empty limited one, the reasoning that streamed kept as data; the generation wall cuts it
    * whole, the items done kept and the one in flight handed to the codec incomplete, its argument as far as it came, so
    * the loss is named by tool and size and never repaired into a whole argument. The character wall is a count, read on
-   * the events that carry it. A body that ends before its final event is a broken connection the retry loop outlives,
-   * whether it ends at an event boundary or inside an event, which the SDK, parsing each event as it arrives, surfaces
-   * as a syntax error. */
-  async #walled(client: OpenAI, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+   * the events that carry it. The idle wall alone is no clock of the generation's: it is the wire's silence, fed by
+   * every byte of the body, and what a provider may take to write is the generation wall's to bound. A body that ends
+   * before its final event is a broken connection the retry loop outlives, whether it ends at an event boundary or
+   * inside an event, which the SDK, parsing each event as it arrives, surfaces as a syntax error. */
+  async #walled(fetch: typeof globalThis.fetch, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
     let hidden = 0
     let visible = false
     let visibleMs: number | undefined
     let events = 0
+    let chunks = 0
+    let lastEvent: string | undefined
     let items = 0
     let id = ""
     let final: Response | undefined
@@ -265,15 +268,19 @@ export class ResponsesModel implements Model {
     let maxGapMs = 0
     let visibleChars = 0
     const spent = (): number => Math.round(performance.now() - began)
-    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, events, items, hiddenChars: hidden, visibleChars, ...(firstEventMs === undefined ? {} : { firstEventMs: Math.round(firstEventMs) }), maxGapMs: Math.round(Math.max(maxGapMs, performance.now() - lastEventAt)), ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: spent() }))
+    // What a fallen wall says of its stream, at the level a production log keeps: the events that came, the body's
+    // chunks, keep-alives among them, the longest gap between events and the last event's type, so a dead stream
+    // (no chunks since) is told from a silent writer (chunks and no events) without the wire.
+    const streamFacts = (): Record<string, Json> => ({ events, chunks, maxGapMs: Math.round(Math.max(maxGapMs, performance.now() - lastEventAt)), ...(lastEvent === undefined ? {} : { lastEvent }) })
+    const streamEnd = (end: string): void => log.debug("model.stream.end", () => ({ end, ...streamFacts(), items, hiddenChars: hidden, visibleChars, ...(firstEventMs === undefined ? {} : { firstEventMs: Math.round(firstEventMs) }), ...(visibleMs === undefined ? {} : { visibleMs: Math.round(visibleMs) }), ms: spent() }))
     const reasoningWalled = (): Readonly<{ completion: Response; generation: Generation }> => {
-      log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, spentMs: spent() })
+      log.warn("model.reasoning.wall", { ...(wall.chars === undefined ? {} : { wall: wall.chars }), ...(wall.ms === undefined ? {} : { wallMs: wall.ms }), hidden, spentMs: spent(), ...streamFacts() })
       streamEnd("reasoning_wall")
       const completion = { id, status: "incomplete", incomplete_details: { reason: "reasoning_wall" }, output: [] } as unknown as Response
       return { completion, generation: { items: [], finishReason: "limit", limit: REASONING_WALL_REASON, cause: REASONING_WALL_CAUSE, ...(hiddenText === "" ? {} : { hidden: hiddenText }) } }
     }
     const generationWalled = (reason: string): Readonly<{ completion: Response; generation: Generation }> => {
-      log.warn("model.generation.wall", { wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent() })
+      log.warn("model.generation.wall", { cause: reason, wallMs: wall.totalMs, hidden, visible, completed: done.length, spentMs: spent(), ...streamFacts() })
       streamEnd(reason)
       const completion = { id, status: "incomplete", incomplete_details: { reason }, output: [...done, ...inFlight.values()] } as unknown as Response
       return { completion, generation: responsesGeneration(this.#identity, completion, dialect) }
@@ -286,9 +293,20 @@ export class ResponsesModel implements Model {
     // broke at 84 s of a 120 s wall leaves its retry 36 s (path-tracing-reverse 2026-09-10: 84 s, a break, 124 s more).
     const left = (ms: number): number => Math.max(0, ms - (performance.now() - admitted))
     const timers: NodeJS.Timeout[] = []
+    // A wall falls on a fact observed about the model, and the idle wall's fact is the wire's silence: every chunk of
+    // the body re-arms it, the router's keep-alive comments too, which the SDK's parser drops before any event is seen.
+    // Fed by substantive events alone it cut 4 of 4 long generations at 62.6 to 65.6 s, 257 s of a task, one of them
+    // a generation that had just said it would write in parts (phone 2026-09-19T22:03Z to 22:15Z): OpenRouter's
+    // minimax-m3 sends no event at all until a call's argument is whole, and a comment line every 0.42 s meanwhile
+    // (probed 2026-09-20: no event for 25.2 s, no gap between bytes over 0.43 s).
     let idle: NodeJS.Timeout
     const progress = (): void => { clearTimeout(idle); idle = setTimeout(() => fall("idle"), this.#options.streamIdleMs ?? 60_000) }
     progress()
+    const client = this.#client.withOptions({ fetch: async (input, init) => {
+      const response = await fetch(input, init)
+      if (response.body === null) return response
+      return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { chunks += 1; progress(); controller.enqueue(chunk) } })), response)
+    } })
     if (wall.ms !== undefined) timers.push(setTimeout(() => { if (!visible) fall("reasoning") }, left(wall.ms)))
     if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
     try {
@@ -296,6 +314,7 @@ export class ResponsesModel implements Model {
       const stream = await client.responses.create({ ...request, stream: true }, { signal: active, headers: { "Idempotency-Key": operation } })
       for await (const event of responseEvents(stream, this.#identity.model, active)) {
         events += 1
+        lastEvent = event.type
         const at = performance.now()
         firstEventMs ??= at - began
         maxGapMs = Math.max(maxGapMs, at - lastEventAt)
@@ -303,7 +322,6 @@ export class ResponsesModel implements Model {
         if (event.type === "response.output_text.delta" && event.delta.length > 0) {
           visibleChars += event.delta.length
           if (!visible) { visible = true; visibleMs = performance.now() - began }
-          progress()
           const item = inFlight.get(event.output_index)
           if (item !== undefined) {
             const content = (item["content"] ?? []) as Array<Record<string, unknown>>
@@ -314,7 +332,7 @@ export class ResponsesModel implements Model {
           }
         }
         if (event.type === "response.created") id = event.response.id
-        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta.slice(0, HIDDEN_KEPT - hiddenText.length); if (event.delta.length > 0) progress() }
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta.slice(0, HIDDEN_KEPT - hiddenText.length) }
         else if (event.type === "response.output_item.added") {
           items += 1
           if (event.item.type === "function_call") inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" })
@@ -322,11 +340,11 @@ export class ResponsesModel implements Model {
         }
         else if (event.type === "response.function_call_arguments.delta") {
           visibleChars += event.delta.length
-          if (event.delta.length > 0) { if (!visible) { visible = true; visibleMs = performance.now() - began }; progress() }
+          if (event.delta.length > 0 && !visible) { visible = true; visibleMs = performance.now() - began }
           const item = inFlight.get(event.output_index)
           if (item !== undefined) item["arguments"] = `${String(item["arguments"])}${event.delta}`
         }
-        else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index); progress(); if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began } }
+        else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index); if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began } }
         else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
         if (!visible && wall.chars !== undefined && hidden > wall.chars) { stream.controller.abort(); return reasoningWalled() }
       }

@@ -2,7 +2,7 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "./context-descriptor.ts"
 import { decodeContent, isInvocation, readEvent, requestId, type Event, type EventReader } from "./record.ts"
-import { decodeJson, isJsonObject } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 
 /** How much of a session's request and of its newest words a view carries: enough to tell sessions apart and to
  * say what each is at, never a transcript. */
@@ -61,16 +61,43 @@ export const HOLDS_ITEMS = 5
 export const HOLDS_GLIMPSE = 110
 export const HEARD_ITEMS = 3
 const HOLDS_REACH = 256
-/** The arguments that say what a call was about: the search, the page, the file, the command, the ask of a skill. */
-const SUBJECT_KEYS = ["query", "url", "path", "file", "title", "command", "request", "site", "name"] as const
+/** The arguments that name outright what a call was about: the search, the page, the file, the command, the ask of a
+ * skill. New keys go last, so a call that had a subject keeps it. */
+const SUBJECT_KEYS = ["query", "url", "path", "file", "title", "command", "request", "site", "name", "task"] as const
+/** What leads a subject composed of a call's own values: its verb and its time. The record keeps an argument's keys
+ * sorted, so without them `timer` would read "input ... 09:00 set". */
+const LEAD_KEYS = ["op", "action", "kind", "at"] as const
+/** A composed subject's bounds: how deep an argument is read, how many of a list, how much text before the view's glimpse. */
+const SUBJECT = { depth: 2, items: 4, reach: 2 * HOLDS_GLIMPSE } as const
 
-/** What a call was about: the first of the subject keys its argument names, or nothing. */
-const subjectOf = (memory: Pick<Memory, "get">, argument: Address): string | undefined => {
-  try {
-    const value = decodeJson(memory.get(argument)!.data())
-    if (isJsonObject(value)) for (const key of SUBJECT_KEYS) { const found = value[key]; if (typeof found === "string" && found.trim() !== "") return found }
-  } catch { /* An argument that is no JSON object names no subject. */ }
+/** What an argument names outright: the first of the subject keys it holds as words, or nothing. */
+const named = (value: Json | undefined): string | undefined => {
+  if (isJsonObject(value)) for (const key of SUBJECT_KEYS) { const found = value[key]; if (typeof found === "string" && found.trim() !== "") return found }
   return undefined
+}
+
+/** What a call was about, from its own argument: what it names outright, or else its own values, the verb and the
+ * time first, the rest as the record keeps them, a value it carries read the same way below it, an address spelled
+ * short as a window spells it. Every tool gets a subject this way and no table of tools is kept: `timer` (op, at,
+ * action), `send` (to, value), `stop` (process) and the browser's click and type (element, target, text) name none of
+ * the subject keys, so their calls reached the completion's facts as a bare tool name, and a routine scheduled as
+ * asked was held back as not covered (covered 0.67 over three runs on 2026-09-20; 0.86 with a subject). A call with
+ * no argument of its own, a snapshot, a list, is the act its tool names and has none. */
+export const callSubject = (value: Json | undefined, depth: number = SUBJECT.depth): string | undefined => {
+  const outright = named(value)
+  if (outright !== undefined) return outright
+  if (typeof value === "string" || typeof value === "number") return String(value).trim().replace(/\b([0-9a-f]{12})[0-9a-f]{52}\b/g, "$1").slice(0, SUBJECT.reach) || undefined
+  if (value === null || typeof value !== "object" || depth < 0) return undefined
+  // A verb is a word: `timer`'s action is a value it carries, read in its place after the time.
+  const leads = (key: string): boolean => (LEAD_KEYS as readonly string[]).includes(key) && typeof (value as Readonly<Record<string, Json>>)[key] === "string"
+  const held: readonly (Json | undefined)[] = Array.isArray(value) ? value.slice(0, SUBJECT.items) : [...LEAD_KEYS.filter(leads), ...Object.keys(value).sort().filter(key => !leads(key))].map(key => (value as Readonly<Record<string, Json>>)[key])
+  const parts: string[] = []
+  for (const part of held) { const said = parts.join(" ").length >= SUBJECT.reach ? undefined : callSubject(part, depth - 1); if (said !== undefined) parts.push(said) }
+  return parts.length === 0 ? undefined : parts.join(" ").slice(0, SUBJECT.reach)
+}
+
+const argumentOf = (memory: Pick<Memory, "get">, argument: Address): Json | undefined => {
+  try { return decodeJson(memory.get(argument)!.data()) } catch { return undefined /* An argument that is no JSON value names no subject. */ }
 }
 
 /** What a session holds, read from its own line newest first: what its calls were about, the searches it ran, the
@@ -86,7 +113,8 @@ export const sessionHolds = (memory: Pick<Memory, "get">, head: Address, read: E
     if (event.kind === "output") {
       for (const item of [...event.items].reverse()) {
         if (!("tool" in item) || held.length >= HOLDS_ITEMS) continue
-        const subject = subjectOf(memory, item.argument)
+        // What a session holds is what its calls name outright; a call said by its verb alone tells no request from another.
+        const subject = named(argumentOf(memory, item.argument))
         if (subject === undefined) continue
         const line = glimpse(`${toolNameOf(memory, item.tool)}: ${subject}`, HOLDS_GLIMPSE)
         if (!held.includes(line)) held.push(line)
@@ -105,18 +133,20 @@ const FILE_WRITERS: readonly string[] = ["write_file", "edit_file"]
  * and the screens it stored, each as `screen: title`. Read from the receipts, so a write that was refused made
  * nothing, and kept apart from `holds`, which rolls: five newer searches pushed a site's file out of the view, and
  * nothing in it said the file stood (phone call 2026-09-19). */
-export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ reach?: number }> = {}): readonly string[] => {
+export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ items?: number; reach?: number }> = {}): readonly string[] => {
   const made: string[] = []
   const receipts = new Map<string, Address>()
+  // A reader that must say how many it left out asks for more than it shows: a view that stops at its bound cannot count.
+  const items = bounds.items ?? MADE_ITEMS
   let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < (bounds.reach ?? HOLDS_REACH) && made.length < MADE_ITEMS; steps++) {
+  for (let steps = 0; cursor !== undefined && steps < (bounds.reach ?? HOLDS_REACH) && made.length < items; steps++) {
     let event: Event
     try { event = read(cursor) } catch { break }
     if (event.kind === "origin" || event.kind === "frame") break
     if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)
-      for (let slot = calls.length - 1; slot >= 0 && made.length < MADE_ITEMS; slot--) {
+      for (let slot = calls.length - 1; slot >= 0 && made.length < items; slot--) {
         const receipt = receipts.get(requestId(cursor, slot))
         if (receipt === undefined) continue
         let thing: string | undefined
@@ -137,15 +167,17 @@ export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: Ev
 }
 
 /** The words a session heard after it was launched, newest first: refinements routed into it, answers to its
- * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one. */
-export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ items?: number; glimpse?: number; reach?: number }> = {}): readonly string[] => {
+ * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one.
+ * `sinceCall` reads no further back than the line's last call: words heard after it are words no act has followed,
+ * a fact the machine holds without judging anything. */
+export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bounds: Readonly<{ items?: number; glimpse?: number; reach?: number; sinceCall?: boolean }> = {}): readonly string[] => {
   const heard: string[] = []
   const items = bounds.items ?? HEARD_ITEMS, reach = bounds.reach ?? HOLDS_REACH
   let cursor: Address | undefined = head
   for (let steps = 0; cursor !== undefined && steps < reach && heard.length < items; steps++) {
     let event: Event
     try { event = read(cursor) } catch { break }
-    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "origin" || event.kind === "frame" || (bounds.sinceCall === true && event.kind === "output" && event.items.some(isInvocation))) break
     if (event.kind === "input" && event.source !== "machine") {
       const words = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ").trim()
       if (words !== "") heard.push(glimpse(words, bounds.glimpse ?? DOING_GLIMPSE))
@@ -176,7 +208,7 @@ export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: E
     if (event.kind === "output") {
       const invoked = event.items.filter(isInvocation)
       for (let slot = invoked.length - 1; slot >= 0 && calls.length < items; slot--) {
-        const id = requestId(cursor, slot), receipt = receipts.get(id), subject = subjectOf(memory, invoked[slot]!.argument)
+        const id = requestId(cursor, slot), receipt = receipts.get(id), subject = callSubject(argumentOf(memory, invoked[slot]!.argument))
         let outcome: SessionCall["outcome"] = receipt === undefined ? "pending" : "ok", error: string | undefined
         try {
           const value = receipt === undefined ? undefined : decodeJson(memory.get(receipt)!.data())

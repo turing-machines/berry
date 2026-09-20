@@ -52,10 +52,11 @@ final message + provider stop -> addressed caller result
 `build` links directly into the standing append-only Memory. It creates no
 runtime Bundle or descriptor registry. Equal sources derive the same root Address;
 an edit derives a new closure, and both versions remain callable while reachable.
-The seed's `chat` (`seed/chat.md`) keeps `language` as a callable ContextDescriptor, the
-on-demand guide for developing context definitions. Shell, workflow and language list
+The seed's `task` (`seed/task.md`) keeps `language` as a callable ContextDescriptor, the
+on-demand guide for developing context definitions. Task, workflow and language list
 `computer-work`, `screen-work`, `routine-work` and `terminal-work` by description
-and load address. These are ordinary compiled descriptors, not a runtime kind.
+and load address; the chat and the call, which send work out with `task`, list no
+skill that offers a tool they do not hold (`scripts/arch-check.ts` holds the seed to it). These are ordinary compiled descriptors, not a runtime kind.
 Choose a relevant reading and load its listed address to see its instructions
 and direct tools in the same frame.
 
@@ -407,8 +408,11 @@ no additional Processor event or storage database is involved. Trusted integrati
 use `composition.timers` and `composition.recordings` after `composition.ready`.
 They must authenticate their sources before using these host capabilities.
 
-`timer {op:"set", at:"2026-09-17T09:00:00+03:00", action:{kind:"input",
-to:"root", value:"Review today's tasks"}}` retains one occurrence. Actions can
+`timer {op:"set", at:"2026-09-17T09:00:00+03:00", action:{kind:"say",
+words:"Time to water the ferns."}}` retains one occurrence: a reminder for the
+person, whose words the host itself publishes at that time as Berry's message,
+with a notice and no generation. `{kind:"input", to:"root", value:"Review
+today's tasks"}` is a message that wakes the model to work. Actions can
 also be `{kind:"launch", tool:<routine reference>, args:...}` or
 `{kind:"invoke", tool:<callable reference>, args:...}`. Launch creates independent
 work; invoke waits for idle admission and retains normal result handling. Input
@@ -740,8 +744,10 @@ schema lists those references. Named tools retain their direct bindings.
 streams, and hidden reasoning past the wall before substantive visible output ends the
 generation as an empty limited one, prompting the effort governor to reduce reasoning; 0
 removes that reasoning bound. `BERRY_MODEL_STREAM_IDLE_MS` (60000) separately
-bounds stream silence, including after visible output starts. Headers and empty
-deltas do not count as progress. The total generation deadline still applies.
+bounds stream silence, including after visible output starts. On the Responses
+road every byte of the body counts as progress, a router's keep-alive included; on
+the Anthropic road headers and empty deltas do not. The total generation deadline
+still applies.
 `BERRY_BUDGET_USD` is the spend wall. Every generation's usage on the record names
 the model's wire, and the catalog row that carries it prices the generation: the
 input less its cached prefix at `price.input`, the prefix at `price.cached`, the

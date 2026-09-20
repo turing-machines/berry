@@ -77,16 +77,40 @@ test("a link to a page that does not stand refuses the words whole, in words tha
   assert.equal(refused.made, undefined)
 })
 
-test("only the words that end a turn publish, and only links that name a workspace page", async () => {
+test("only the words that end a turn publish, and only links that name a workspace path", async () => {
   const memory = volatileMemory()
   const files = new TreeFiles({ "report.html": "<!doctype html><p>Report</p>" })
   const pages = new Pages(files, memory, limits)
-  const untouched = "See [the guide](https://example.com/guide.html), [notes](notes.md), ![chart](chart.html), `[quoted](absent.html)` and\n```\n[fenced](absent.html)\n```"
+  const untouched = "See [the guide](https://example.com/guide.html), [the top](#top), [mail](mailto:desk@example.com), ![chart](chart.html), `[quoted](absent.html)` and\n```\n[fenced](absent.css)\n```"
   assert.equal(await pages.publish(said(untouched)).then(words), untouched)
   const beside: Generation = { items: [{ kind: "text", text: "Writing [Report](absent.html) now." }, { kind: "call", tool: "write_file", arguments: { path: "absent.html", text: "" } }], finishReason: "tool" }
   assert.equal(await pages.publish(beside), beside, "words beside a call are no ending")
   assert.deepEqual(files.reads, [])
   assert.match(words(await pages.publish(said("[Report](report.html \"The report\")"))), /^\[Report\]\(screen:sha256:[0-9a-f]{64}\)$/)
+})
+
+test("a link to any other workspace file names its bytes as they stand, the form a client opens for a stored file, and one that does not stand refuses the words as a page's does", async () => {
+  // Phone 2026-09-19T22:13Z: an ending linked site/styles.css and site/app.js as bare paths, which the client
+  // resolved by guessing among the recorded versions of each file, and the phone showed two broken attachments.
+  const memory = volatileMemory()
+  const files = new TreeFiles({ "kiosk/index.html": "<!doctype html><h1>Kiosk</h1>", "kiosk/styles.css": "h1{margin:0}", "kiosk/app.js": "document.title = 'Kiosk'" })
+  const pages = new Pages(files, memory, limits)
+  const admitted = await pages.publish(said("The kiosk is [here](kiosk/index.html); its files: [styles.css](kiosk/styles.css), [app.js](./kiosk/app.js?v=2) and again [the stylesheet](<kiosk/styles.css>)."))
+  assert.equal(admitted.finishReason, "stop")
+  const [, styles, app] = /\[styles\.css\]\((sha256:[0-9a-f]{64})\), \[app\.js\]\((sha256:[0-9a-f]{64})\)/.exec(words(admitted)) ?? []
+  assert.ok(styles !== undefined && app !== undefined, words(admitted))
+  assert.ok(words(admitted).endsWith(`[the stylesheet](${styles}).`), "one file under two names is one value")
+  assert.equal(decodeUtf8(memory.get(Address.parse(styles.slice(7)))!.data()), "h1{margin:0}")
+  assert.equal(decodeUtf8(memory.get(Address.parse(app.slice(7)))!.data()), "document.title = 'Kiosk'")
+  assert.deepEqual([...admitted.made!].sort(), [.../\(screen:sha256:([0-9a-f]{64})\)/.exec(words(admitted))!.slice(1), styles.slice(7), app.slice(7)].sort(), "the words name only what the machine made of them, so the record binds each as an edge")
+  for (const [link, reason] of [["[notes](kiosk/notes.md)", /\[notes\]\(kiosk\/notes\.md\) names no file that can be opened.*kiosk holds/], ["[the kiosk](kiosk)", /kiosk is a directory; a link opens one file/], ["[the shop](shop.example.com)", /shop\.example\.com.*write a web address whole, with its https:\/\//]] as const) {
+    const refused = await pages.publish(said(`Everything is saved: ${link}`))
+    assert.deepEqual({ finishReason: refused.finishReason, cause: refused.cause, made: refused.made }, { finishReason: "limit", cause: ABSENT_PAGE_CAUSE, made: undefined }, link)
+    assert.match(refused.limit!, reason)
+    assert.equal(words(refused), `Everything is saved: ${link}`, "the words rest as they were said")
+  }
+  const large = await new Pages(files, memory, { ...limits, bytes: 8 }).publish(said("[styles.css](kiosk/styles.css)"))
+  assert.match(large.limit!, /kiosk\/styles\.css is 12 bytes, past the 8-byte limit/)
 })
 
 test("a frame's return names the screen the machine made of its words, and no words name one the machine did not make", async () => {
@@ -126,7 +150,7 @@ test("an answer's link publishes a workspace page end to end: refused while the 
   writeFileSync(join(workspace, "solo.html"), "<!doctype html><p>Solo</p>")
   const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: workspace, BERRY_MODEL: "test", BERRY_COMPUTER_UNSAFE: "1", LOG: "off" }, catalog,
     // The first words claim a page that was never written; the refusal stands in the window, and the next name what stands.
-    models: { create: () => ({ generate: async context => said(context.messages.some(message => "rejection" in message && message.rejection === true) ? "Published: [Harbour](harbour/index.html)" : "Published: [Harbour](harbor/index.html)") }) } })
+    models: { create: () => ({ generate: async context => said(context.messages.some(message => "rejection" in message && message.rejection === true) ? "Published: [Harbour](harbour/index.html), styled by [harbour.css](harbour/harbour.css)" : "Published: [Harbour](harbor/index.html)") }) } })
   await runtime.ready
   const server = new BerryServer({ runtime })
   t.after(async () => { await runtime.shutdown(); await server.close(); rmSync(root, { recursive: true, force: true }) })
@@ -145,6 +169,12 @@ test("an answer's link publishes a workspace page end to end: refused while the 
   // answer it, the address being the capability, and no other door does.
   assert.equal((await fetch(`${base}/site/${listed[0]!.address}/harbour.css`, { headers: { origin: "null" } })).status, 200)
   assert.equal((await fetch(`${base}/screens`, { headers: { origin: "null" } })).status, 403)
+  // The stylesheet's link names its bytes, an edge of the answer, so the door's projection hands the client the file
+  // under the address the link spells: the one form a client resolves without guessing among versions.
+  const answer = (await (await fetch(`${base}/compile`)).json() as { messages: { role: string; content: { kind: string; text?: string }[]; files?: { address: string; bytes: number }[] }[] }).messages.findLast(message => message.role === "assistant")!
+  const linked = /\[harbour\.css\]\(sha256:([0-9a-f]{12,64})\)/.exec(answer.content.map(part => part.text ?? "").join(""))?.[1]
+  assert.ok(linked !== undefined, "the link names the file's bytes")
+  assert.deepEqual(answer.files?.filter(file => file.address.startsWith(linked)).map(file => file.bytes), [14])
   const looked = await fetch(`${base}/workspace/harbour/index.html`, { redirect: "manual" })
   assert.equal(looked.status, 302)
   assert.match(looked.headers.get("location") ?? "", /^\.\.\/\.\.\/site\/[0-9a-f]{64}\/$/, "the way there is relative, so a door under a prefix keeps it")

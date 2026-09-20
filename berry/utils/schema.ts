@@ -48,7 +48,27 @@ export const withSchemaDefaults = (value: Json, schema: Json, depth = 0): Json =
     const property = properties[key]
     if (isJsonObject(property) && property.default !== undefined) filled[key] = property.default
   }
-  return filled
+  // A union told apart by a constant (`kind`) states its defaults in the alternative the value names.
+  const alternative = Array.isArray(schema.oneOf) ? named(filled, schema.oneOf) : []
+  return alternative.length === 1 ? withSchemaDefaults(filled, alternative[0]!, depth + 1) : filled
+}
+
+/** The alternatives of a union a value names: those whose constant fields the value's own equal. A union told apart
+ * by one field, `kind: "say"` against `kind: "input"`, is named by that field whatever else the value got wrong. */
+const named = (value: Json, alternatives: readonly Json[]): readonly Json[] => !isJsonObject(value) ? [] : alternatives.filter(child => {
+  const constants = isJsonObject(child) && isJsonObject(child.properties) ? Object.entries(child.properties).filter(([, property]) => isJsonObject(property) && property.const !== undefined) : []
+  return constants.length > 0 && constants.every(([key, property]) => Object.hasOwn(value, key) && jsonText(value[key]!) === jsonText((property as Readonly<Record<string, Json>>).const!))
+})
+
+/** An alternative in the words of a call: an object by its constants spelled, its required fields named and its
+ * optional ones marked; a scalar by its constant, or its type and pattern. */
+const spelled = (child: Json): string => {
+  if (!isJsonObject(child)) return jsonText(child)
+  if (child.const !== undefined) return jsonText(child.const)
+  if (!isJsonObject(child.properties)) return typeof child.type === "string" ? `${child.type}${typeof child.pattern === "string" ? ` matching ${child.pattern}` : ""}` : jsonText(child).slice(0, 120)
+  const required = Array.isArray(child.required) ? child.required : []
+  const fields = Object.entries(child.properties).map(([key, property]) => isJsonObject(property) && property.const !== undefined ? { rank: 0, text: `${key}:${jsonText(property.const)}` } : required.includes(key) ? { rank: 1, text: key } : { rank: 2, text: `${key}?` })
+  return `{${fields.sort((a, b) => a.rank - b.rank).map(field => field.text).join(", ")}}`
 }
 
 export const validateSchema = (value: Json, schema: Json, path = "value", depth = 0): void => {
@@ -65,8 +85,20 @@ export const validateSchema = (value: Json, schema: Json, path = "value", depth 
   }
   if (schema.const !== undefined && jsonText(value) !== jsonText(schema.const)) fail("does not match const")
   if (Array.isArray(schema.enum) && !schema.enum.some(item => jsonText(item) === jsonText(value))) fail(`expected one of ${jsonText(schema.enum)}`)
-  if (Array.isArray(schema.anyOf) && !schema.anyOf.some(accepts)) fail("does not match anyOf")
-  if (Array.isArray(schema.oneOf) && schema.oneOf.filter(accepts).length !== 1) fail("does not match exactly one alternative")
+  if (Array.isArray(schema.anyOf) && !schema.anyOf.some(accepts)) fail(`expected ${schema.anyOf.map(spelled).join(" or ")}`)
+  if (Array.isArray(schema.oneOf)) {
+    const accepted = schema.oneOf.filter(accepts).length
+    // A refused union says what to change: the alternative the value names refuses in its own words, the field that
+    // is missing or is not one of its fields; a value that names none reads the alternatives. "does not match
+    // exactly one alternative" names nothing a next generation can change, and the timer's action is such a union
+    // since 2026-09-20 (phone tape 2026-09-19T22:54–23:11Z: an input action carrying `args` cost a generation).
+    if (accepted === 0) {
+      const meant = named(value, schema.oneOf)
+      if (meant.length === 1) validateSchema(value, meant[0]!, path, depth + 1)
+      fail(`matches no alternative; the alternatives are ${schema.oneOf.map(spelled).join(", ")}`)
+    }
+    if (accepted > 1) fail("matches more than one alternative")
+  }
   if (Array.isArray(schema.allOf)) for (const child of schema.allOf) validateSchema(value, child, path, depth + 1)
   if (schema.not !== undefined && accepts(schema.not)) fail("matches forbidden schema")
   const bounds = (n: number, min: string, max: string): void => {

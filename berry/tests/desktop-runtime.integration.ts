@@ -13,7 +13,7 @@ const quote = (word: string): string => `'${word.replace(/'/g, process.platform 
 test("installed runtime performs a native file task, isolates provider credentials and restores without replay", { timeout: 45000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-installed-"))
   const executable = process.env["BERRY_NODE"] ?? process.execPath
-  let calls = 0
+  let calls = 0, chats = 0, steps = 0
   const provider = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
@@ -27,11 +27,20 @@ test("installed runtime performs a native file task, isolates provider credentia
       return
     }
     let output
-    if (++calls === 1) {
-      const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(JSON.stringify(body))
-      assert.ok(match, "the installed seed publishes the computer descriptor")
+    calls++
+    // Work is a task's: the chat sends the request out with one call and says so in a line, and the task, a session
+    // of its own, reads the computer skill and does the work (the chat lists no work skill since 2026-09-20).
+    const written = JSON.stringify(body)
+    if (!written.includes("You are a task Berry runs for a conversation")) {
+      assert.doesNotMatch(written, /computer-work.{0,600}?load: sha256:/, "the chat is offered no work skill")
+      output = ++chats === 1
+        ? [{ type: "function_call", name: "task", call_id: "send_out", arguments: JSON.stringify({ request: "Create the local report using the attached computer." }) }]
+        : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "The report is underway." }] }]
+    } else if (++steps === 1) {
+      const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(written)
+      assert.ok(match, "the installed seed publishes the computer descriptor to the task")
       output = [{ type: "function_call", name: "load", call_id: "load_computer", arguments: JSON.stringify({ from: `sha256:${match[1]}` }) }]
-    } else if (calls === 2) {
+    } else if (steps === 2) {
       assert.ok(body.tools.some((tool: { name: string }) => tool.name === "exec"))
       output = [{ type: "function_call", name: "exec", call_id: "run_native", arguments: JSON.stringify({ command: `${process.platform === "win32" ? "& " : ""}${quote(executable)} ${quote(join(directory, "workspace", "task.cjs"))}` }) }]
     } else {
@@ -68,7 +77,7 @@ test("installed runtime performs a native file task, isolates provider credentia
     await assert.rejects(fetch(`${origin}/state`))
     const restarted = await runtime.start(configuration)
     assert.equal((await (await fetch(`${restarted}/state`)).json() as { head: string }).head, head)
-    assert.equal(calls, 3, "restart does not replay the user's request or call the provider")
+    assert.equal(calls, 5, "two generations of the chat and three of the task; restart does not replay the user's request or call the provider")
     assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
   } finally {
     await runtime.stop()

@@ -9,6 +9,8 @@ import { embeddingService } from "./embeddings.ts"
 import { RemoteAcousticFeatures, RemoteOwnerVoice, RemoteTranscription } from "../adapters/audio/remote.ts"
 import { RemoteSpeechStreams } from "../adapters/audio/remote-speech.ts"
 import type { AcousticFeatures, OwnerVoiceRecognition, SpeechStreams, SpeechTranscription } from "../world/audio.ts"
+import { RemoteNotices } from "../adapters/web/remote-notices.ts"
+import type { NoticeDelivery } from "../world/attention.ts"
 
 import { cloudGateway, type ServiceAccess } from "./service-access.ts"
 
@@ -20,6 +22,7 @@ export class Services {
   readonly ownerVoice: OwnerVoiceRecognition | undefined
   readonly transcription: SpeechTranscription | undefined
   readonly speech: SpeechStreams | undefined
+  readonly notices: NoticeDelivery | undefined
   readonly #access: ServiceAccess
   readonly #catalog: ModelCatalog
   readonly #fetch: typeof globalThis.fetch
@@ -38,6 +41,7 @@ export class Services {
     // A stream is segmented and paid for in Cloud; a self-hosted ASR endpoint answers bounded utterances only.
     this.speech = transcription?.mode === "cloud" ? new RemoteSpeechStreams(`${cloudGateway(transcription)}/audio/stream`, transcription.token) : undefined
     this.transcription = transcription ? new RemoteTranscription(transcription.mode === "cloud" ? `${cloudGateway(transcription)}/audio/transcribe` : transcription.endpoint, transcription.mode === "cloud" ? transcription.token : transcription.key, fetch) : undefined
+    this.notices = access.notices ? new RemoteNotices(`${cloudGateway(access.notices)}/notices`, access.notices.token, fetch) : undefined
     for (const name of Object.keys(access.models ?? {})) catalog.entry(name)
     for (const name of [...catalog.names(), ...catalog.names("live"), ...catalog.names("classifier")]) this.#model(name)
     const search = access.search ?? access.default

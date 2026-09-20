@@ -95,9 +95,10 @@ small replies, and artifacts, the absolute paths of the files the result links,
 such as a snapshot or an evaluation result written with filename, with their text
 in artifactText when it fits the reply; read a file by path only when it does not. Analyze that file directly: content entries retain their exact
 text; image/audio entries name separate files with path, mimeType and bytes.
-The reply's cwd is the MCP process working directory. With output-dir set to
-that directory, relative artifact links in a tool result resolve there, not
-inside the client's .mcp result directory. Read the named artifact with read_file;
+The reply's cwd is the MCP process working directory, and relative artifact
+links in a tool result resolve from it: a file the browser wrote unasked, a page
+snapshot, a console log, a download, stands under .mcp/browser there, and a file
+you named with filename stands where you named it. Read the named artifact with read_file;
 do not repeat an operation merely to rediscover a file it already saved.
 Use read_file on an image path to inspect it; publish final files as described by
 computer-work. Large

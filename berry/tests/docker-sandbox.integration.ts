@@ -180,14 +180,9 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
     }
     const call = (tool: string, args: Record<string, string>) => ({ items: [{ kind: "call" as const, tool, arguments: args }], finishReason: "tool" as const })
     switch (step++) {
-      case 0: {
-        const address = /computer-work[^\n]*?(sha256:[a-f0-9]+)/.exec(context.system)?.[1]
-        assert.ok(address)
-        return call("load", { from: address })
-      }
-      case 1: return call("write_file", { path: "/workspace/report.txt", text: "tool content" })
-      case 2: return call("exec", { command: "printf ' changed inside Docker' >> /workspace/report.txt" })
-      case 3: return call("read_file", { path: "/workspace/report.txt" })
+      case 0: return call("write_file", { path: "/workspace/report.txt", text: "tool content" })
+      case 1: return call("exec", { command: "printf ' changed inside Docker' >> /workspace/report.txt" })
+      case 2: return call("read_file", { path: "/workspace/report.txt" })
       default:
         if (!/tool content changed inside Docker/.test(JSON.stringify(context.messages.slice(-4)))) {
           try { t.diagnostic(docker(["exec", sandboxName(id), "cat", "/sys/fs/cgroup/pids.events", "/sys/fs/cgroup/memory.events"])) }
@@ -201,8 +196,11 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   await runtime.ready
   try {
     await runtime.ready
+    // The chat lists no work skill since 2026-09-20, work being a task's: a deployment that works on the root line
+    // reads the skill by its prelude, as the benches do.
+    await runtime.prelude([{ skill: "computer-work" }])
     await runtime.world.input([{ kind: "text", text: "Write, change and read one file" }])
-    assert.equal(step, 5)
+    assert.equal(step, 4)
     assert.equal(existsSync(environment.BERRY_WORKSPACE), false, "no fallback host workspace")
     const generation = runtime.generation
     const detached = await launch("printf secret > /tmp/reset-secret; setsid sleep 120 >/dev/null 2>&1 &")

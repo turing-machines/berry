@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { ActivityIndicator, Pressable, Text, View } from "react-native"
 import { WebView } from "react-native-webview"
 import { clientEnvironment, cloudOrigin } from "./client-environment.native.ts"
+import { ownContent } from "./screen-link.ts"
 import { color, themedStyles } from "./theme"
 
 /** The trusted Glass container owns its sandboxed screen, using the existing one-use session handoff. The pane never
@@ -40,7 +41,13 @@ export function ScreenPane({ server, address }: { server: string; address: strin
       // so that refusal is a failed opening; once the page stands, a refused departure keeps it and is only logged.
       // Android reports every request here as the top frame's and asks about no HTTP(S) load of a frame inside.
       onShouldStartLoadWithRequest={request => {
-        if (request.isTopFrame === false || request.url.split("#")[0] === target) return true
+        // The pane admits the embed page and this screen's own content, and nothing else, decided on the URL alone:
+        // Android's web view reports every request as the top frame (react-native-webview 13.16.1 hard-codes it), so
+        // a rule that trusted `isTopFrame` refused the screen's own site address six times in five seconds and the
+        // person saw nothing happen (Pixel 9, 2026-09-20). The content's addresses are the machine's doors for this
+        // address: /site/<address>/…, the same under a capability /site/<capability>~<address>/…, and the single-file
+        // /screen/frame and /screen/data.
+        if (request.url.split("#")[0] === target || ownContent(request.url, server, address)) return true
         const refused = `the top frame was sent to ${request.url.split("#")[0]}, which is not the screen's page`
         if (loading) fail("This screen could not be opened with your sign-in. Retry, or sign in again.", refused)
         else console.warn(`screen ${address}: ${refused}`)

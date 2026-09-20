@@ -10,6 +10,8 @@ import { WorkspaceLoading } from "./src/account-ui.tsx"
 import { clientEnvironment, cloudOrigin, appScheme, clouds, chooseCloud } from "./src/client-environment.native.ts"
 import { ConnectionGear, ConnectionScreen } from "./src/connection-screen.native.tsx"
 import { applyAppearance, color } from "./src/theme.native.ts"
+import { PushRegistration } from "./src/push.ts"
+import { pushSource } from "./src/push-source.native.ts"
 import { DEFAULT_UI_STATE, type UiState } from "./src/ui-state.ts"
 import { Workspace, type Place } from "./src/workspace.tsx"
 
@@ -22,6 +24,9 @@ export default function App() {
   const system = useColorScheme() === "dark" ? "dark" : "light"
   applyAppearance(ui.theme, system)
   const client = useMemo(() => new AccountClient(cloudOrigin, clientEnvironment.request, provider => clientEnvironment.socialSignIn(provider)), [])
+  // The Cloud reaches this phone while its app is not running exactly while the person is signed in with notices on.
+  const push = useMemo(() => new PushRegistration(pushSource, { register: (token, platform) => client.registerPush(token, platform), unregister: () => client.unregisterPush() }, line => console.log(line)), [client])
+  useEffect(() => () => push.close(), [push])
   const navigate = useCallback((path: string) => {
     const url = new URL(path, cloudOrigin)
     if (url.origin !== cloudOrigin) throw new Error("Account navigation must stay on its origin")
@@ -29,18 +34,23 @@ export default function App() {
   }, [])
   useEffect(() => {
     let alive = true
-    void SecureStore.getItemAsync(`${appScheme}.theme`).then(theme => {
-      if (alive && ["system", "dark", "light"].includes(theme ?? "")) setUi(held => ({ ...held, theme: theme as UiState["theme"] }))
+    // The notices switch is kept beside the theme: forgotten at every start, a person who switched notices off was
+    // registered for push again the next time the app opened.
+    void Promise.all([SecureStore.getItemAsync(`${appScheme}.theme`), SecureStore.getItemAsync(`${appScheme}.notify`)]).then(([theme, notify]) => {
+      if (alive) setUi(held => ({ ...held, ...(["system", "dark", "light"].includes(theme ?? "") ? { theme: theme as UiState["theme"] } : {}), notify: notify !== "off" }))
     }).catch(() => {}).finally(() => { if (alive) setReady(true) })
     return () => { alive = false }
   }, [])
   useEffect(() => { if (ready) void SecureStore.setItemAsync(`${appScheme}.theme`, ui.theme).catch(() => {}) }, [ready, ui.theme])
+  useEffect(() => { if (ready) void SecureStore.setItemAsync(`${appScheme}.notify`, ui.notify ? "on" : "off").catch(() => {}) }, [ready, ui.notify])
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => {
       if (state === "active" && route.pathname !== "/account") void client.session().then(session => { if (!session) navigate("/account") }).catch(() => {})
+      // Back in the app, the same standing is asked for again: a registration that failed without a network is made now.
+      if (state === "active") void push.sync()
     })
     return () => subscription.remove()
-  }, [client, navigate, route.pathname])
+  }, [client, navigate, route.pathname, push])
   useEffect(() => {
     const receive = ({ url }: { url: string }) => {
       const incoming = new URL(url)
@@ -64,6 +74,7 @@ export default function App() {
     return () => back.remove()
   }, [connection, ui.dock.open, route.pathname, place, navigate])
   const account = route.pathname === "/account" || route.pathname === "/reset-password"
+  useEffect(() => { if (ready) void push.sync({ signedIn: !account, enabled: ui.notify }) }, [push, ready, account, ui.notify])
   const profile = route.pathname === "/profile"
   const screen: Place = profile ? "account" : place
   const onPlace = useCallback((next: Place) => {

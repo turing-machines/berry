@@ -23,7 +23,7 @@ const chromium = spawn(executable, [
   `--user-data-dir=${profile.directory}`, ...args, "--no-startup-window",
 ], { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], detached: true })
 const input = chromium.stdio[3] as Writable, output = chromium.stdio[4] as Readable
-let ended = false, serial = 0, mainSession = "", mainTarget = "", protocol: any
+let ended = false, status = 0, serial = 0, mainSession = "", mainTarget = "", protocol: any
 let diagnostics = ""
 let geometry = { width: 1280, height: 800 }, revision = 0, viewers = false
 let renderTimer: ReturnType<typeof setTimeout> | undefined
@@ -42,8 +42,8 @@ const close = (): void => {
   clearTimeout(lease); clearTimeout(renderTimer)
   for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("Browser ended")) }
   pending.clear()
-  const finish = (): void => { try { profile.close() } finally { process.exit(0) } }
-  if (chromium.exitCode !== null || chromium.signalCode !== null) finish()
+  const finish = (): void => { try { profile.close() } finally { process.exit(status) } }
+  if (chromium.pid === undefined || chromium.exitCode !== null || chromium.signalCode !== null) finish()
   else { chromium.once("exit", finish); setTimeout(() => { try { if (chromium.pid) process.kill(-chromium.pid, "SIGKILL") } catch {}; finish() }, 3000) }
 }
 const fault = (error: unknown): void => { send({ kind: "fault", message: error instanceof Error ? error.message : String(error) }); close() }
@@ -53,11 +53,14 @@ process.stdin.once("error", close)
 process.stdout.once("error", close)
 process.once("SIGTERM", close)
 process.once("SIGINT", close)
-chromium.once("error", fault)
-chromium.once("exit", (code, signal) => { if (!ended) fault(new Error(`Chromium exited (${signal ?? code}): ${diagnostics.slice(-1200)}`)) })
+// Chromium going away on its own is this process's failure, said on the road every process has: its exit code and its
+// stderr. A broken pipe used to close first and silently, so a Chromium that refused its profile (exit 21) reached the
+// machine as an exit 0 with nothing written, and the tool said "open it again" seven times (hosted 2026-09-19).
+const died = (code: number, what: string): void => { status = code; process.stderr.write(what + "\n"); close() }
+chromium.once("error", error => died(1, `Chromium could not be run: ${error.message}`))
+chromium.once("exit", (code, signal) => { if (!ended || status) died(code || 1, `Chromium exited (${signal ?? code}): ${diagnostics.slice(-1200).trim()}`) })
 chromium.stderr?.on("data", (bytes: Buffer) => { diagnostics = (diagnostics + bytes.toString()).slice(-8192) })
-input.once("error", close)
-output.once("error", close)
+for (const pipe of [input, output]) pipe.on("error", error => { if (!ended) died(1, `Chromium's control pipe failed: ${error.message}`) })
 
 function cdp(method: string, params: unknown = {}, sessionId?: string): Promise<any> {
   if (ended || pending.size >= 64) return Promise.reject(new Error("Browser command capacity unavailable"))

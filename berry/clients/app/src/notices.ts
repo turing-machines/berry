@@ -30,6 +30,7 @@ export const useNotices = ({ machine, enabled, seen, onSeen, onOpen }: Readonly<
     if (!present) return
     for (const dismiss of shown.current.values()) dismiss()
     shown.current.clear()
+    notifier.clear()
     const { head, seen: held, onSeen: mark } = latest.current
     if (head !== "" && held !== head) mark(head)
   }), [])

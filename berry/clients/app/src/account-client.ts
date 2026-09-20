@@ -118,6 +118,16 @@ export class AccountClient {
     return this.request("/api/account/voice/enroll", { pcm16: base64Of(pcm16), revision }, "POST", { "idempotency-key": operationKey() })
   }
   removeVoice(revision: string): Promise<VoiceProfileStatus> { return this.request("/api/account/voice", { revision }, "DELETE") }
+  /** This sign-in's device at the Cloud's push door. The Cloud binds the device to the sign-in, so forgetting names no
+   * token and signing out needs no call. False: this Cloud offers no push, and asking again would change nothing. */
+  async registerPush(token: string, platform: string): Promise<boolean> {
+    try { await this.request("/api/account/push", { token, platform }); return true }
+    catch (error) { if (error instanceof AccountError && error.status === 404) return false; throw error }
+  }
+  async unregisterPush(): Promise<void> {
+    try { await this.request("/api/account/push", undefined, "DELETE") }
+    catch (error) { if (!(error instanceof AccountError) || error.status !== 404) throw error }
+  }
   async activate(): Promise<void> {
     try { await this.request("/api/account/trial", {}) }
     catch (error) { if (!(error instanceof AccountError) || error.code !== "trial_unavailable") throw error }

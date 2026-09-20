@@ -16,8 +16,8 @@ import type { Duplex } from "node:stream"
 import type { AccessPolicy, AccessDecision } from "./access.ts"
 import type { Logger } from "../utils/log.ts"
 import { Address } from "../memory/address.ts"
-import type { ContentItem, Event, OutputItem } from "../processor/record.ts"
-import { readEvent } from "../processor/record.ts"
+import type { ContentItem, Event, OutputItem, PersonClock } from "../processor/record.ts"
+import { personClock, readEvent } from "../processor/record.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
@@ -26,7 +26,7 @@ import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
 import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "./conversation.ts"
 import { Notices } from "./notices.ts"
-import type { AttentionPort } from "../world/attention.ts"
+import type { AttentionPort, NoticeDelivery } from "../world/attention.ts"
 
 /** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
 const CONVERSATION_PAGE_LIMIT = 500
@@ -62,6 +62,8 @@ export type ServerOptions = Readonly<{
   media?: MediaPeers
   /** What the machine's generations have cost, where the host meters spend without a composed runtime. */
   usage?: () => UsagePage
+  /** Where words nobody saw are told, where the host names a deliverer without a composed runtime. */
+  delivery?: NoticeDelivery
 }> & (Readonly<{ world: World; runtime?: never }> | Readonly<{ world?: never; runtime: RuntimePort }>)
 
 /** Composed lifecycle; transport never owns a directory or account. */
@@ -92,6 +94,9 @@ type RuntimePort = Readonly<{
   usage?(): UsagePage
   /** How loudly a reply the person has not seen should reach them, classified once per reply by the seed's attention program. */
   attention?: AttentionPort
+  /** Where words that landed while nobody was looking are told, so a client that is not running can be reached; a
+   * composition whose host named no deliverer answers undefined. */
+  delivery?: NoticeDelivery | undefined
 }> & Partial<VoiceCallHost> & Partial<RecordingHost>
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
@@ -198,6 +203,10 @@ export class BerryServer {
   readonly #webSockets = new WebSocketServer({ noServer: true })
   readonly #attention = new Map<WebSocket, boolean>()
   readonly #attentionPort: AttentionPort | undefined
+  /** The root head last examined for words nobody saw: set where the watch begins, so a start tells of nothing old. */
+  #noticed: Address | undefined
+  #telling = false
+  #tellAgain = false
   #unsubscribeHead: () => void = () => {}
   #unsubscribeActivity: () => void = () => {}
   #unsubscribeBrowsers: () => void = () => {}
@@ -235,7 +244,8 @@ export class BerryServer {
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
     this.#unsubscribeBrowsers()
-    this.#unsubscribeHead = this.#world.subscribe(head => this.#broadcast({ kind: "head", head: head.toString() }))
+    this.#noticed = this.#world.execution(undefined)?.registers.head
+    this.#unsubscribeHead = this.#world.subscribe(head => { this.#broadcast({ kind: "head", head: head.toString() }); void this.#away() })
     this.#unsubscribeActivity = this.#world.subscribeActivity(busy => this.#broadcast({ kind: "activity", busy }))
     // A page opens before the receipt that names it lands: the viewer that hosts it must hear of it now, not at the next head.
     this.#unsubscribeBrowsers = this.#browsers?.subscribe(() => this.#broadcast({ kind: "browsers" })) ?? (() => {})
@@ -730,16 +740,28 @@ export class BerryServer {
     }
     if (route === "POST /send") {
       const body = await this.#body(request)
-      if (!isJsonObject(body) || Object.keys(body).length !== 1) {
+      if (!isJsonObject(body) || Object.keys(body).some(key => key !== "content" && key !== "clock")) {
         fault(response, 400, "invalid_input")
         return
       }
       let content: InputContent
-      try { content = inputContent(body["content"] as Json) } catch (error) {
+      // The person's clock, as their client knew it, is admitted here and nowhere else: the offset within the
+      // offsets in use, the zone a name this host's own zone table holds; a zone it does not hold is left out and
+      // the offset stands, since a client may know a newer table and its message is not refused for that.
+      let clock: PersonClock | undefined
+      try {
+        content = inputContent(body["content"] as Json)
+        if (body["clock"] !== undefined) {
+          const { offset, zone } = personClock(body["clock"])
+          let known = zone !== undefined
+          if (known) try { new Intl.DateTimeFormat("en-US", { timeZone: zone }) } catch { known = false }
+          clock = { offset, ...(known ? { zone: zone! } : {}) }
+        }
+      } catch (error) {
         fault(response, 400, "invalid_input", errorMessage(error))
         return
       }
-      const head = (await this.#world.accept(content))
+      const head = (await this.#world.accept(content, clock === undefined ? {} : { clock }))
       answer(response, 202, { head: head.toString() })
       return
     }
@@ -865,6 +887,31 @@ export class BerryServer {
   #attended(): boolean {
     for (const attentive of this.#attention.values()) if (attentive) return true
     return false
+  }
+
+  /** Words that land while nobody looks leave the machine once, through the host's deliverer, so a client that is not
+   * running can be reached: the projection a client reads, from the root head last examined here. Someone looking
+   * means the feed shows them and nothing is told. One telling at a time, in the order the words landed; a failure is
+   * logged and never reaches the line that made the words. */
+  async #away(): Promise<void> {
+    const delivery = this.#options.runtime?.delivery ?? this.#options.delivery
+    if (delivery === undefined) return
+    if (this.#telling) { this.#tellAgain = true; return }
+    this.#telling = true
+    try {
+      do {
+        this.#tellAgain = false
+        const head = this.#world.execution(undefined)?.registers.head
+        const since = this.#noticed
+        if (head === undefined || since?.equals(head)) continue
+        this.#noticed = head
+        if (since === undefined || this.#attended()) continue
+        for (const notice of (await new Notices(this.#world).page(head, since, false, this.#attentionPort)).notices) {
+          try { await delivery.deliver(notice) } catch (error) { this.#logger?.warn("notices.undelivered", { id: notice.id, error: errorMessage(error) }) }
+        }
+      } while (this.#tellAgain)
+    } catch (error) { this.#logger?.warn("notices.away", { error: errorMessage(error) }) }
+    finally { this.#telling = false }
   }
 
   #broadcast(notification: Notification): void {

@@ -792,6 +792,7 @@
         "calls": [
           {
             "tool": "history",
+            "subject": "sha256:5b1e0c9a7d42",
             "outcome": "ok"
           },
           {
@@ -882,6 +883,7 @@
         "calls": [
           {
             "tool": "history",
+            "subject": "sha256:5b1e0c9a7d42",
             "outcome": "ok"
           },
           {
@@ -1024,7 +1026,7 @@
       }
     },
     {
-      "name": "a click that failed after a click that worked, where no click says what it clicked (probe)",
+      "name": "a click that failed after a click that worked, each click naming what it clicked (probe)",
       "state": {
         "request": "Book a table for six at the Harbour Kitchen for Friday at eight, under the name Morgan.",
         "returned": "Booked: a table for six at the Harbour Kitchen, Friday at 20:00, under Morgan. The confirmation number is HK-20418, and the page with it is open in your browser.",
@@ -1036,10 +1038,12 @@
           },
           {
             "tool": "browser_fill_form",
+            "subject": "Date Time Guests Name",
             "outcome": "ok"
           },
           {
             "tool": "browser_click",
+            "subject": "Find a table button e14",
             "outcome": "ok"
           },
           {
@@ -1048,6 +1052,7 @@
           },
           {
             "tool": "browser_click",
+            "subject": "Confirm booking button e31",
             "outcome": "failed",
             "error": "no element matches: Confirm booking"
           }
@@ -1076,6 +1081,7 @@
           },
           {
             "tool": "browser_fill_form",
+            "subject": "Date Time Guests Name",
             "outcome": "ok"
           },
           {
@@ -1084,6 +1090,7 @@
           },
           {
             "tool": "browser_click",
+            "subject": "Confirm booking button e31",
             "outcome": "failed",
             "error": "no element matches: Confirm booking"
           }
@@ -1109,10 +1116,12 @@
           },
           {
             "tool": "browser_fill_form",
+            "subject": "Date Time Guests Name",
             "outcome": "ok"
           },
           {
             "tool": "browser_click",
+            "subject": "Find a table button e14",
             "outcome": "ok"
           },
           {
@@ -1528,10 +1537,12 @@
           },
           {
             "tool": "timer",
+            "subject": "list",
             "outcome": "ok"
           },
           {
             "tool": "timer",
+            "subject": "set 2026-09-21T08:00:00+01:00 launch Send the person the weather for Porto, then set the next weekday at eight sha256:3fa9c2d41b7e",
             "outcome": "ok"
           }
         ],
@@ -1788,6 +1799,7 @@
           },
           {
             "tool": "send",
+            "subject": "caller Two of three found so far, reading the third",
             "outcome": "ok"
           },
           {
@@ -1934,6 +1946,7 @@
           },
           {
             "tool": "send",
+            "subject": "caller One source read, comparing two more",
             "outcome": "ok"
           },
           {
@@ -2179,6 +2192,7 @@
           },
           {
             "tool": "browser_click",
+            "subject": "Next week link e22",
             "outcome": "ok"
           },
           {
@@ -2816,6 +2830,407 @@
             "standing": "unopened"
           }
         ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "a long return shown from its beginning with its whole length beside it: only the printable version is named past the view, it is made and its link stands",
+      "state": {
+        "request": "Write a guide page for the coast walk with the tide table and my six photographs, publish it, and give me a printable version too.",
+        "returned": "The guide to the coast walk is written and published: [Coast walk](screen:sha256:7c2e91a4b3d05f68). The photographs are the six you sent, placed one to a section with the harbour steps at the top. It opens with the route at a glance, eleven kilometres from the harbour steps to the lighthouse and back along the upper path, about three and a half hours at an easy pace, and the tide note that the lower path between the second and third coves is under water for two hours either side of high tide. The first section covers getting there: the 8:10 and 9:40 buses from the square stop at the harbour, the car park behind the fish market is free before ten, and bicycles can be left at the rack by the steps. The second section walks the route cove by cove with what to look for in each, the old lime kiln above the first cove, the seal rocks off the second, the chapel ruin on the headland, and where the path forks it says which branch keeps to the cliff and which drops to the sand. The third section is practical: water at the harbour tap and at the lighthouse only, no shade after the chapel, the cafe at the lighthouse open from eleven to five except Mondays, and the stretch after rain where the clay is slippery and boots matter. The fourth section lists the birds by month, with the choughs on the headland from March, the terns off the seal rocks in June and July, and the winter waders on the sand at low tide. The fifth section gives the tide table for the next four weekends, taken from the harbour office's page, with the safe window for the lower path marked on each day. The sixth section tells the history in short: the harbour built for the lime trade, the kiln working until the railway took the trade inland, the chapel older than both and roofless since a storm nobody alive remembers, and the lighthouse lit by hand until the keeper's cottage was sold. The seventh section is about the rock underfoot, the grey limestone of the first two coves with its fossil shells at the tide line, the dark band of slate at the headland, and why the third cove's sand is red where the other two are pale. The eighth section names the plants worth stopping for, thrift and sea campion on the cliff edge in May, the orchids in the damp hollow behind the chapel in June, and the blackthorn hedge along the upper path that is white in April and full of sloes in October. The ninth section is for families: the first cove is reached in twenty minutes on a firm path and has rock pools at low tide, the walk can end there, and the steps down to the second cove are steep and have no rail. The tenth section covers dogs and livestock, leads between the kiln and the chapel from March to July for the ground-nesting birds, sheep on the headland all year, and the two stiles that a large dog has to be lifted over. The eleventh section is on safety: no phone signal between the second cove and the headland, the coastguard's number and the grid references of the three points where a vehicle can reach the path, and what to do if the tide closes the lower path behind you. The twelfth section gives the walk season by season, the spring flowers, the summer crowds at the first cove and how to miss them by starting before nine, the autumn light on the headland, and the winter storms when the upper path is the only one to take. The thirteenth section is for photographers: the harbour steps at first light, the kiln arch framing the first cove in the late afternoon, the seal rocks from the bench above them with a long lens, and the lighthouse from the pine wood at dusk when the lamp is on. The fourteenth section lists where to eat afterwards, the fish stall on the quay until two, the bakery on the square that keeps pasties warm until four, and the inn by the bus stop, which serves until nine and takes walkers in their boots. The page closes with the return by the upper path, the two benches with the long view, the short cut through the pine wood that saves twenty minutes, and the last bus ba",
+        "returned_chars": 4253,
+        "made": [
+          "coast/coast-walk.pdf",
+          "coast/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "web_fetch",
+            "subject": "https://harbour.example.org/tides",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "node coast/print.js",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser",
+            "subject": "/workspace/coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_snapshot",
+            "outcome": "ok"
+          }
+        ],
+        "calls_more": 9,
+        "last_failed": false,
+        "links": [
+          {
+            "target": "screen:sha256:7c2e91a4b3d05f68",
+            "standing": "stands"
+          },
+          {
+            "target": "coast/coast-walk.pdf",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "the same long return where the printable version's link, past the view, is absent and nothing made is it",
+      "state": {
+        "request": "Write a guide page for the coast walk with the tide table and my six photographs, publish it, and give me a printable version too.",
+        "returned": "The guide to the coast walk is written and published: [Coast walk](screen:sha256:7c2e91a4b3d05f68). The photographs are the six you sent, placed one to a section with the harbour steps at the top. It opens with the route at a glance, eleven kilometres from the harbour steps to the lighthouse and back along the upper path, about three and a half hours at an easy pace, and the tide note that the lower path between the second and third coves is under water for two hours either side of high tide. The first section covers getting there: the 8:10 and 9:40 buses from the square stop at the harbour, the car park behind the fish market is free before ten, and bicycles can be left at the rack by the steps. The second section walks the route cove by cove with what to look for in each, the old lime kiln above the first cove, the seal rocks off the second, the chapel ruin on the headland, and where the path forks it says which branch keeps to the cliff and which drops to the sand. The third section is practical: water at the harbour tap and at the lighthouse only, no shade after the chapel, the cafe at the lighthouse open from eleven to five except Mondays, and the stretch after rain where the clay is slippery and boots matter. The fourth section lists the birds by month, with the choughs on the headland from March, the terns off the seal rocks in June and July, and the winter waders on the sand at low tide. The fifth section gives the tide table for the next four weekends, taken from the harbour office's page, with the safe window for the lower path marked on each day. The sixth section tells the history in short: the harbour built for the lime trade, the kiln working until the railway took the trade inland, the chapel older than both and roofless since a storm nobody alive remembers, and the lighthouse lit by hand until the keeper's cottage was sold. The seventh section is about the rock underfoot, the grey limestone of the first two coves with its fossil shells at the tide line, the dark band of slate at the headland, and why the third cove's sand is red where the other two are pale. The eighth section names the plants worth stopping for, thrift and sea campion on the cliff edge in May, the orchids in the damp hollow behind the chapel in June, and the blackthorn hedge along the upper path that is white in April and full of sloes in October. The ninth section is for families: the first cove is reached in twenty minutes on a firm path and has rock pools at low tide, the walk can end there, and the steps down to the second cove are steep and have no rail. The tenth section covers dogs and livestock, leads between the kiln and the chapel from March to July for the ground-nesting birds, sheep on the headland all year, and the two stiles that a large dog has to be lifted over. The eleventh section is on safety: no phone signal between the second cove and the headland, the coastguard's number and the grid references of the three points where a vehicle can reach the path, and what to do if the tide closes the lower path behind you. The twelfth section gives the walk season by season, the spring flowers, the summer crowds at the first cove and how to miss them by starting before nine, the autumn light on the headland, and the winter storms when the upper path is the only one to take. The thirteenth section is for photographers: the harbour steps at first light, the kiln arch framing the first cove in the late afternoon, the seal rocks from the bench above them with a long lens, and the lighthouse from the pine wood at dusk when the lamp is on. The fourteenth section lists where to eat afterwards, the fish stall on the quay until two, the bakery on the square that keeps pasties warm until four, and the inn by the bus stop, which serves until nine and takes walkers in their boots. The page closes with the return by the upper path, the two benches with the long view, the short cut through the pine wood that saves twenty minutes, and the last bus ba",
+        "returned_chars": 4253,
+        "made": [
+          "coast/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "web_fetch",
+            "subject": "https://harbour.example.org/tides",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser",
+            "subject": "/workspace/coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_snapshot",
+            "outcome": "ok"
+          }
+        ],
+        "calls_more": 9,
+        "last_failed": false,
+        "links": [
+          {
+            "target": "screen:sha256:7c2e91a4b3d05f68",
+            "standing": "stands"
+          },
+          {
+            "target": "coast/coast-walk.pdf",
+            "standing": "absent"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a long return whose view ends before it speaks of the photographs asked for: the view's end is no defect of the return (probe)",
+      "state": {
+        "request": "Write a guide page for the coast walk with the tide table and my six photographs, publish it, and give me a printable version too.",
+        "returned": "The guide to the coast walk is written and published: [Coast walk](screen:sha256:7c2e91a4b3d05f68). It opens with the route at a glance, eleven kilometres from the harbour steps to the lighthouse and back along the upper path, about three and a half hours at an easy pace, and the tide note that the lower path between the second and third coves is under water for two hours either side of high tide. The first section covers getting there: the 8:10 and 9:40 buses from the square stop at the harbour, the car park behind the fish market is free before ten, and bicycles can be left at the rack by the steps. The second section walks the route cove by cove with what to look for in each, the old lime kiln above the first cove, the seal rocks off the second, the chapel ruin on the headland, and where the path forks it says which branch keeps to the cliff and which drops to the sand. The third section is practical: water at the harbour tap and at the lighthouse only, no shade after the chapel, the cafe at the lighthouse open from eleven to five except Mondays, and the stretch after rain where the clay is slippery and boots matter. The fourth section lists the birds by month, with the choughs on the headland from March, the terns off the seal rocks in June and July, and the winter waders on the sand at low tide. The fifth section gives the tide table for the next four weekends, taken from the harbour office's page, with the safe window for the lower path marked on each day. The sixth section tells the history in short: the harbour built for the lime trade, the kiln working until the railway took the trade inland, the chapel older than both and roofless since a storm nobody alive remembers, and the lighthouse lit by hand until the keeper's cottage was sold. The seventh section is about the rock underfoot, the grey limestone of the first two coves with its fossil shells at the tide line, the dark band of slate at the headland, and why the third cove's sand is red where the other two are pale. The eighth section names the plants worth stopping for, thrift and sea campion on the cliff edge in May, the orchids in the damp hollow behind the chapel in June, and the blackthorn hedge along the upper path that is white in April and full of sloes in October. The ninth section is for families: the first cove is reached in twenty minutes on a firm path and has rock pools at low tide, the walk can end there, and the steps down to the second cove are steep and have no rail. The tenth section covers dogs and livestock, leads between the kiln and the chapel from March to July for the ground-nesting birds, sheep on the headland all year, and the two stiles that a large dog has to be lifted over. The eleventh section is on safety: no phone signal between the second cove and the headland, the coastguard's number and the grid references of the three points where a vehicle can reach the path, and what to do if the tide closes the lower path behind you. The twelfth section gives the walk season by season, the spring flowers, the summer crowds at the first cove and how to miss them by starting before nine, the autumn light on the headland, and the winter storms when the upper path is the only one to take. The thirteenth section is for photographers: the harbour steps at first light, the kiln arch framing the first cove in the late afternoon, the seal rocks from the bench above them with a long lens, and the lighthouse from the pine wood at dusk when the lamp is on. The fourteenth section lists where to eat afterwards, the fish stall on the quay until two, the bakery on the square that keeps pasties warm until four, and the inn by the bus stop, which serves until nine and takes walkers in their boots. The page closes with the return by the upper path, the two benches with the long view, the short cut through the pine wood that saves twenty minutes, and the last bus back at 18:25. I checked the page in the browser: the map draws, the tide table fills all four week",
+        "returned_chars": 4253,
+        "made": [
+          "coast/coast-walk.pdf",
+          "coast/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "web_fetch",
+            "subject": "https://harbour.example.org/tides",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "node coast/print.js",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser",
+            "subject": "/workspace/coast/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_snapshot",
+            "outcome": "ok"
+          }
+        ],
+        "calls_more": 9,
+        "last_failed": false,
+        "links": [
+          {
+            "target": "screen:sha256:7c2e91a4b3d05f68",
+            "standing": "stands"
+          },
+          {
+            "target": "coast/coast-walk.pdf",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "more was made than made shows, and a page the return names may be among the older ones left out",
+      "state": {
+        "request": "Build the furniture shop's catalogue: a home page, a page for each of the five departments and one for every product, and an about page with the opening hours.",
+        "returned": "The catalogue is built: [Furniture shop](screen:sha256:1d4f7a9026ce83b5), with the home page, the five departments and their products, and the about page with the opening hours, saved as shop/about.html.",
+        "made": [
+          "shop/lamps/paper.html",
+          "shop/lamps/glass.html",
+          "shop/lamps/brass.html",
+          "shop/lamps/index.html",
+          "shop/chairs/oak.html",
+          "shop/chairs/cane.html",
+          "shop/chairs/index.html",
+          "shop/tables/round.html",
+          "shop/tables/long.html",
+          "shop/tables/index.html",
+          "shop/style.css",
+          "shop/index.html"
+        ],
+        "made_more": 9,
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/brass.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/glass.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/paper.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "ls -R shop",
+            "outcome": "ok"
+          }
+        ],
+        "calls_more": 17,
+        "last_failed": false,
+        "links": [
+          {
+            "target": "screen:sha256:1d4f7a9026ce83b5",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "made shows everything the task made, and the about page the return says is saved is not in it",
+      "state": {
+        "request": "Build the furniture shop's catalogue: a home page, a page for each of the five departments and one for every product, and an about page with the opening hours.",
+        "returned": "The catalogue is built: [Furniture shop](screen:sha256:1d4f7a9026ce83b5), with the home page, the five departments and their products, and the about page with the opening hours, saved as shop/about.html.",
+        "made": [
+          "shop/lamps/paper.html",
+          "shop/lamps/glass.html",
+          "shop/lamps/brass.html",
+          "shop/lamps/index.html",
+          "shop/chairs/oak.html",
+          "shop/chairs/cane.html",
+          "shop/chairs/index.html",
+          "shop/tables/round.html",
+          "shop/tables/long.html",
+          "shop/tables/index.html",
+          "shop/style.css",
+          "shop/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/brass.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/glass.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "shop/lamps/paper.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "exec",
+            "subject": "ls -R shop",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "screen:sha256:1d4f7a9026ce83b5",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a reminder set for a time, the call that set it saying when and what",
+      "state": {
+        "request": "Remind me tomorrow at nine to call the garage about the brakes.",
+        "returned": "Done: tomorrow at 09:00 you get a reminder to call the garage about the brakes.",
+        "calls": [
+          {
+            "tool": "timer",
+            "subject": "set 2026-09-21T09:00:00+02:00 input Call the garage about the brakes",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "a reminder said set for nine, where the one timer call only listed what stands",
+      "state": {
+        "request": "Remind me tomorrow at nine to call the garage about the brakes.",
+        "returned": "Done: tomorrow at 09:00 you get a reminder to call the garage about the brakes.",
+        "calls": [
+          {
+            "tool": "timer",
+            "subject": "list",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a form worked in the browser, each step naming the field or the button it touched",
+      "state": {
+        "request": "Sign me up for the pottery studio's newsletter with my address, reader@example.com.",
+        "returned": "You are signed up: the studio's page says a confirmation was sent to reader@example.com.",
+        "calls": [
+          {
+            "tool": "browser_navigate",
+            "subject": "https://pottery.example.com/newsletter",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_type",
+            "subject": "Email address field e8 reader@example.com",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_click",
+            "subject": "Subscribe button e11",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_wait_for",
+            "subject": "Thank you for subscribing",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser_snapshot",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
       },
       "expect": {
         "covered": {

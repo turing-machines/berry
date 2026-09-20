@@ -72,6 +72,30 @@ Desktop keeps its own beside its other state, `logs/desktop.log` under the insta
 The preview admits plain HTTP on the phone's loopback and nowhere else (`app.config.ts`, `withLoopbackCleartext`). A
 store build knows one Cloud and shows no gear.
 
+### Push notifications
+
+A reply that lands while the app is not running reaches the phone as a push. The road is Expo's push service over the
+system's own (FCM on Android): the phone registers its Expo push token with the Cloud for the signed-in account while
+"Tell me when Berry replies while I'm away" is on, the Cloud's hosted machine tells the Cloud of a reply nobody was
+looking at, and the Cloud sends it (`cloud/docs/services.md`, Push). A build has push when two variables are set at
+build time, and builds without it, exactly as before, when they are not:
+
+- `BERRY_GOOGLE_SERVICES_FILE`: the path of the Firebase project's `google-services.json`. The file names its owner's
+  project, so it never stands in this tree; `clients/app/google-services.json` is the conventional place and is ignored
+  by git. The Firebase project must hold an Android app for the package being built (`ai.strawberry.berry.preview` for
+  a preview, `ai.strawberry.berry` for production); a file without it fails the build with a sentence that says so.
+- `EAS_PROJECT_ID`: the Expo project whose push service carries the notices. The FCM V1 service-account key of the same
+  Firebase project is uploaded to that Expo project for the same package (`eas credentials`, or expo.dev: Credentials,
+  Android, the application identifier, FCM V1 service account key); the Cloud itself holds no push credential.
+
+```sh
+BERRY_GOOGLE_SERVICES_FILE=clients/app/google-services.json EAS_PROJECT_ID=<id> npm run mobile:phone
+```
+
+`phone.log` says what happened under `push:` — the token registered (by its last characters, never whole), a build
+without the push service, leave refused, or a Cloud that offers no push. For a store build the same two are EAS
+environment variables of the production profile, the first as a file secret.
+
 ## iOS and store builds
 
 On macOS with Xcode 26.6 selected (matching CI and Expo SDK 57's build image),

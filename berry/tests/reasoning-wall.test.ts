@@ -104,6 +104,56 @@ test("the idle wall retains partial arguments, while substantive progress resets
   }
 })
 
+test("the idle wall is the wire's silence: a provider that writes behind keep-alives is the generation wall's to bound, a wire with no byte is cut, and the warn line tells the two apart", async () => {
+  // Phone 2026-09-19T22:03Z to 22:15Z: four generations cut as stream_idle at 62.6 to 65.6 s while OpenRouter's
+  // minimax-m3 wrote a tool argument, sending no event until the call was whole and a comment line every 0.42 s. The
+  // times here are that stream's at 1:500: a 100 ms idle bound for 60 s, 350 ms of keep-alives for a silence of 70 s.
+  const call = { type: "function_call", call_id: "call", id: "fc", name: "store", arguments: '{"value":"whole"}', status: "completed" }
+  const whole = created + frame({ type: "response.output_item.added", output_index: 0, item: { ...call, arguments: "", status: "in_progress" } }) + frame({ type: "response.function_call_arguments.delta", output_index: 0, delta: call.arguments })
+    + frame({ type: "response.output_item.done", output_index: 0, item: call }) + frame({ type: "response.completed", response: { id: "resp_1", status: "completed", output: [call] } })
+  const encoder = new TextEncoder()
+  for (const mode of ["writer", "walled writer", "dead wire"] as const) {
+    const lines: Record<string, unknown>[] = []
+    const log = new Logger("model", new LogConfig("warn"), { write: (line) => { lines.push(JSON.parse(line) as Record<string, unknown>) } })
+    const began = performance.now()
+    let closed = false
+    let sent = false
+    const fetch: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        // A dead wire: one event, then not a byte.
+        if (mode === "dead wire") { if (sent) return new Promise(() => undefined); sent = true; controller.enqueue(encoder.encode(created)); return }
+        await new Promise(resolve => setTimeout(resolve, 20))
+        if (closed) return
+        if (mode === "writer" && performance.now() - began > 350) { controller.enqueue(encoder.encode(whole)); controller.close(); return }
+        controller.enqueue(encoder.encode(": OPENROUTER PROCESSING\n\n"))
+      },
+      cancel() { closed = true },
+    }), { headers: { "content-type": "text/event-stream" } })
+    const generation = await new ResponsesModel({ ...modelOptions(fetch, 1000), streamIdleMs: 100, log }).generate(context, undefined, mode === "walled writer" ? { generationWallMs: 300 } : undefined)
+    const elapsed = performance.now() - began
+    const walls = lines.filter(line => line["event"] === "model.generation.wall").map(line => ({ level: line["level"], ...(line["data"] as Record<string, unknown>) })) as Record<string, unknown>[]
+    if (mode === "writer") {
+      assert.equal(generation.finishReason, "tool", "three idle bounds of keep-alives and the call arrives whole")
+      assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: "whole" } }])
+      assert.equal(walls.length, 0)
+    } else if (mode === "walled writer") {
+      assert.equal(generation.cause, "generation_wall", "a writer that never delivers is the total wall's, never the idle wall's")
+      assert.ok(elapsed >= 290, `cut at the generation wall, not at the idle bound before it: ${Math.round(elapsed)} ms`)
+      assert.equal(walls.length, 1)
+      assert.equal(walls[0]!["level"], "warn")
+      assert.equal(walls[0]!["events"], 0, "no event came")
+      assert.ok(Number(walls[0]!["chunks"]) >= 5, `and the wire was alive: ${String(walls[0]!["chunks"])} chunks`)
+    } else {
+      assert.equal(generation.cause, "stream_idle")
+      assert.ok(elapsed >= 90 && elapsed < 1000, `cut at the idle bound: ${Math.round(elapsed)} ms`)
+      assert.equal(walls.length, 1)
+      assert.equal(walls[0]!["level"], "warn")
+      assert.deepEqual({ cause: walls[0]!["cause"], events: walls[0]!["events"], chunks: walls[0]!["chunks"], lastEvent: walls[0]!["lastEvent"] }, { cause: "stream_idle", events: 1, chunks: 1, lastEvent: "response.created" })
+      assert.ok(Number(walls[0]!["maxGapMs"]) >= 90, `the longest gap is the silence that cut it: ${String(walls[0]!["maxGapMs"])}`)
+    }
+  }
+})
+
 test("the reasoning wall ends a streamed spiral in flight: an empty limited generation, the request aborted", async () => {
   let signal: AbortSignal | null | undefined
   let cancelled = false

@@ -107,8 +107,13 @@ export class Api {
     return this.#request(since === undefined ? "/notices" : `/notices?since=${encodeURIComponent(since)}`) as Promise<NoticesPage>
   }
 
+  /** A typed message carries the clock of the person who typed it, minutes east of UTC and the zone where the
+   * runtime names one: the machine's clock is UTC, and it told a person at UTC+3 "the timer is set for 23:08:52 UTC"
+   * (phone 2026-09-19). A runtime without Intl's zone sends the offset alone. */
   async send(content: readonly WireInputPart[]): Promise<void> {
-    await this.#request("/send", { content })
+    let zone: string | undefined
+    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined } catch { /* the offset stands alone */ }
+    await this.#request("/send", { content, clock: { offset: -new Date().getTimezoneOffset(), ...(zone === undefined ? {} : { zone }) } })
   }
 
   async resume(): Promise<void> {

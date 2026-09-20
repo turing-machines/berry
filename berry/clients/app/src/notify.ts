@@ -36,6 +36,8 @@ export const notifier = {
       return () => shown.close()
     } catch { return () => undefined }
   },
+  /** Back in view: a phone clears what a push drew while its app was not running; here every notice shown has its own dismisser. */
+  clear(): void {},
   /** The shell tells the renderer which notice the person tapped; a browser reports it on the notice itself. */
   onOpen(listener: NoticeOpen): () => void {
     return shellOf()?.onNoticeOpen?.(listener) ?? (() => undefined)

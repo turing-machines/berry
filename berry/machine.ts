@@ -8,7 +8,7 @@ import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
-import { computationStart, contextInvocation, line, type Registers } from "./processor/registers.ts"
+import { computationStart, contextInvocation, latestClock, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, SummaryCompaction, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, INTERRUPT_NAME, type Tool, type ToolInvocation } from "./processor/invocation.ts"
@@ -31,6 +31,12 @@ export type HostEffect =
   | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
 export type HostPublication = Readonly<{ value: Address; effect?: HostEffect }>
 export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"]; toRoot?: boolean }>
+
+/** An instant as a clock `offset` minutes east of UTC reads it, ISO 8601 with that offset. */
+export const localTime = (utc: string, offset: number): string => {
+  const sign = offset < 0 ? "-" : "+", minutes = Math.abs(offset)
+  return `${new Date(Date.parse(utc) + offset * 60_000).toISOString().slice(0, 19)}${sign}${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`
+}
 
 /** Model selection is Machine scheduling state, judged fresh from the record at the registers' head; it is never embedded in a Block. */
 export type ModelSelection = (target: Address, registers: Registers) => Model
@@ -112,6 +118,9 @@ export type MachineOptions = Readonly<{
   maxSessions?: number
   /** A yielded computation retains its owner and has a bounded input wait. */
   inputTimeoutMs?: number
+  /** A line held open from outside the machine: its holder ends it, so its input wait has no clock of the machine's.
+   * A call is one, held by the person through its media session, whose closing ends it. */
+  held?: (registers: Registers) => boolean
   clock?: () => number
   /** UTC wall time is evidence for time-sensitive work, separate from monotonic scheduling. */
   utcNow?: () => string
@@ -235,6 +244,7 @@ export class Machine {
   readonly #frameSteps: number | undefined
   readonly #maxSessions: number
   readonly #inputTimeoutMs: number
+  readonly #held: MachineOptions["held"]
   readonly #clock: MachineOptions["clock"]
   readonly #utcNow: MachineOptions["utcNow"]
   readonly #processor: Processor
@@ -295,6 +305,7 @@ export class Machine {
     if (options.frameSteps !== undefined && (!Number.isSafeInteger(options.frameSteps) || options.frameSteps < 1)) throw new Error("frameSteps must be a positive integer")
     this.#inputTimeoutMs = options.inputTimeoutMs ?? 300_000
     if (!Number.isSafeInteger(this.#inputTimeoutMs) || this.#inputTimeoutMs < 1 || this.#inputTimeoutMs > 2_147_483_647) throw new Error("inputTimeoutMs must be a positive timer duration")
+    this.#held = options.held
     if (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) throw new Error("deadlineAt must be a finite instant")
     this.#deadlineAt = options.deadlineAt
     this.#returnReserveMs = options.returnReserveMs ?? 15_000
@@ -1046,15 +1057,21 @@ export class Machine {
     let receive: (() => void) | undefined
     const wake = (): void => { const resolve = receive; receive = undefined; resolve?.() }
     const wait = async (): Promise<void> => {
-      const awaitingInput = this.#processor.execution(scope.head()).awaitingInput
+      const { awaitingInput, registers } = this.#processor.execution(scope.head())
       if (active.size === 0 && !awaitingInput) throw new Error("computation is waiting without an open frame")
+      // The input clock reclaims a yielded line that nobody else would end. A held line has a holder that ends it, so
+      // no clock of the machine's does: a call waited 300 s from the last words that woke it, the passages it heard
+      // meanwhile (wake: false) re-arming nothing, and the machine hung up on the person at 394 s with a task's ending
+      // unspoken (phone 2026-09-19, the last waking turn at 22:05:36Z, "computation input wait expired" at 22:10:36Z).
+      // The run's deadline is the run's, not the line's, and bounds every input wait alike.
+      const boundMs = !awaitingInput ? undefined : this.#held?.(registers) === true ? this.#remainingMs() : Math.min(this.#inputTimeoutMs, this.#remainingMs() ?? this.#inputTimeoutMs)
       const parked = scope.head().toString()
       this.#observe?.({ kind: "machine.wait", head: parked, active: active.size })
       let timeout: ReturnType<typeof setTimeout> | undefined
       try {
         await new Promise<void>((resolve, reject) => {
           receive = resolve
-          if (awaitingInput) timeout = setTimeout(() => reject(new InvocationFailure(new Error("computation input wait expired"))), Math.min(this.#inputTimeoutMs, this.#remainingMs() ?? this.#inputTimeoutMs))
+          if (boundMs !== undefined) timeout = setTimeout(() => reject(new InvocationFailure(new Error("computation input wait expired"))), boundMs)
         })
       } finally {
         if (timeout !== undefined) clearTimeout(timeout)
@@ -1254,8 +1271,15 @@ export class Machine {
             reserveMs = this.#reserveMs()
             const atReserve = remainingMilliseconds !== undefined && remainingMilliseconds <= reserveMs
             lastGeneration = finalAttempts > 0 || (frameLimit !== undefined && frameSteps + 1 === frameLimit) || atReserve || (step === budget.maxSteps && this.#deadlineAt !== undefined)
+            // The person's hour beside the machine's: the instant shifted by the offset their client last sent, on this
+            // line or, for a session beside the chat, on the chat's, with the zone it named. A line that never heard
+            // a client's clock reads `utc` alone, as it always did (phone tape 2026-09-19T22:54–23:11Z: a person at
+            // UTC+3 was told "the timer is set for 23:08:52 UTC"). Instants stay absolute everywhere else.
+            const utc = this.#utcNow?.()
+            const clock = utc === undefined ? undefined : latestClock(this.#memory, state.registers.head, read) ?? latestClock(this.#memory, this.head, read)
             const value = this.#memory.append(encodeJson({
-              ...(this.#utcNow ? { utc: this.#utcNow() } : {}),
+              ...(utc === undefined ? {} : { utc }),
+              ...(utc === undefined || clock === undefined ? {} : { local: { time: localTime(utc, clock.offset), ...(clock.zone === undefined ? {} : { zone: clock.zone }) } }),
               run: {
                 start: budget.start.toString(),
                 modelSteps: { admitted: step, limit: budget.maxSteps, remaining: budget.maxSteps - step, shared: true },

@@ -19,6 +19,10 @@ clients/app/build/
 clients/app/credentials.json
 clients/app/*.keystore
 clients/app/*.jks
+# The push service's build inputs name their owner's Firebase project: a build is pointed at them with
+# BERRY_GOOGLE_SERVICES_FILE, and the conventional place to keep them stays out of the tree.
+clients/app/google-services.json
+clients/app/GoogleService-Info.plist
 
 # keys live in the environment, never in the record
 .env

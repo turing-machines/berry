@@ -173,3 +173,29 @@ test("a missing browser executable reports a bounded failure and retires its dis
   browsers.shutdown()
   await host.close()
 })
+
+test("a browser process that exits says its code and its stderr, and one that never stood is said as the machine's state", { timeout: 20_000 }, async () => {
+  const { ProcessBrowserHost } = await import("../adapters/browser/process-browser.ts")
+  const { Casts } = await import("../world/cast.ts")
+  const { Browsers } = await import("../world/browser.ts")
+  const options = { token: randomUUID, clock: () => performance.now(), later: (callback: () => void, ms: number) => { const timer = setTimeout(callback, ms); return () => clearTimeout(timer) }, limit: 4 }
+  const ended = async (script: string): Promise<string> => {
+    const casts = new Casts(options)
+    const host = new ProcessBrowserHost([process.execPath, "-e", script], casts)
+    const browsers = new Browsers({ ...options, door: "http://127.0.0.1", open: session => host.open(session) })
+    const session = browsers.open("scripted", "https://example.com")
+    await until(() => !!session.snapshot().error)
+    browsers.shutdown()
+    await host.close()
+    return session.snapshot().error!
+  }
+  // Chromium's refusal of a profile another host locked, as the host process passes it on (hosted 2026-09-19).
+  const refused = await ended("process.stderr.write('Chromium exited (21): The profile appears to be in use by another Chromium process (100) on another computer (46dd084776fd).\\n'); process.exit(21)")
+  assert.match(refused, /^The browser cannot start on this machine, and opening again ends the same way until the cause is removed: its host process exited with code 21: Chromium exited \(21\): The profile appears to be in use/)
+  assert.doesNotMatch(refused, /open it again/)
+  assert.ok(refused.length <= 500)
+  assert.match(await ended("process.exit(0)"), /^The browser cannot start on this machine.*its host process exited with code 0, its stderr empty$/)
+  assert.match(await ended("process.kill(process.pid, 'SIGKILL')"), /its host process was ended by SIGKILL, its stderr empty$/)
+  // A page that stood and then lost its process is no standing state: the process's ending alone.
+  assert.match(await ended("console.log(JSON.stringify({ kind: 'ready' })); setTimeout(() => { process.stderr.write('out of memory\\n'); process.exit(3) }, 50)"), /^Browser process exited with code 3: out of memory$/)
+})
