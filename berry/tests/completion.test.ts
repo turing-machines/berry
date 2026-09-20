@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
-import { Completion, UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
+import { Completion, UNFINISHED_WORK_CAUSE, taskProcesses } from "../composition/completion.ts"
 import { Composition } from "../composition/runtime.ts"
 import { readSource } from "../composition/source.ts"
 import { SESSIONS_VIA } from "../composition/sessions/via.ts"
@@ -334,8 +334,26 @@ test("a score alone refuses nothing: with the work made and nothing the machine 
   const loud = await played(t, { acts: [lamp("Brass")], returned: "The brass lamp page is on a screen.", answers: { covered: 0.1, claimed: 0.95, failed: 0.95, unanswered: 0.95 } })
   assert.deepEqual({ ...loud, asks: loud.asks.length }, { asks: 1, refused: [], delivered: "The brass lamp page is on a screen.", unconfirmed: ["covered is false", "claimed is true", "failed is true", "unanswered is true"] })
   // Words heard that a call followed are words an act may have taken up: the machine cannot name them as left aside.
-  const followed = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", after: [lamp("Glass")], returned: "Both lamp pages are on screens.", answers: { covered: 0.5, unanswered: 0.9 } })
-  assert.deepEqual({ refused: followed.refused, delivered: followed.delivered, heard: followed.asks[0]!["heard"] }, { refused: [], delivered: "Both lamp pages are on screens.", heard: ["Add a glass one"] })
+  const followed = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", after: [lamp("Glass")], returned: "Both lamp pages are on screens: Brass and Glass.", answers: { covered: 0.5, unanswered: 0.9 } })
+  assert.deepEqual({ refused: followed.refused, delivered: followed.delivered, heard: followed.asks[0]!["heard"] }, { refused: [], delivered: "Both lamp pages are on screens: Brass and Glass.", heard: ["Add a glass one"] })
+})
+
+test("work that made something and returns words that point at none of it is refused when the classifier says the request is not covered: the ground is what was made, and naming or linking it is enough", { timeout: 20_000 }, async t => {
+  // Phone 2026-09-20, twice: a site written, the return "I will take a screenshot to check it", covered 0.46 and 0.31,
+  // unfinished 0.67 and 0.6 under the threshold, and no ground to refuse on: the note was delivered as the result.
+  const note = await played(t, { acts: [lamp("Brass")], returned: "The only error is a missing icon. I will take a screenshot to check the look.", answers: { covered: 0.31, unfinished: 0.6 } })
+  assert.deepEqual(note.refused, [[{ question: "covered", finding: "covered is false", evidence: { made_not_named: ["screen: Brass"] } }]])
+  assert.deepEqual({ asks: note.asks.length, delivered: note.delivered }, { asks: 2, delivered: "The second return." }, "the same session goes on and ends with the return that follows")
+  // The same doubt of the classifier over a return that names what was made refuses nothing: a score alone never does.
+  const named = await played(t, { acts: [lamp("Brass")], returned: "The Brass page is on a screen; its icon is missing, which harms nothing.", answers: { covered: 0.31, unfinished: 0.6 } })
+  assert.deepEqual({ refused: named.refused, delivered: named.delivered }, { refused: [], delivered: "The Brass page is on a screen; its icon is missing, which harms nothing." })
+  // The machine's own connection, launched under the call that asked for it, is no process the task left running:
+  // the browser's automation server stood in `processes` and was a ground for `claimed` (2026-09-20).
+  assert.deepEqual(taskProcesses([{ id: "a", tool: "spawn" }, { id: "b", tool: "browser" }, { id: "c", tool: "mcp" }],
+    [{ process: "a", command: "npm run serve" }, { process: "b", command: "node mcp-client browser-server" }, { process: "c", command: "node mcp-client notes" }, { process: "z", command: "another line's" }]), ["npm run serve"])
+  // And a return that points at nothing while the classifier is content is admitted: the ground alone refuses nothing.
+  const content = await played(t, { acts: [lamp("Brass")], returned: "Done, have a look.", answers: {} })
+  assert.deepEqual({ refused: content.refused, delivered: content.delivered }, { refused: [], delivered: "Done, have a look." })
 })
 
 test("a refusal names the fact the machine holds: the failed last call, the link that does not stand, the process left running, the words heard that no call followed; only a grounded finding rides it, and the return that follows ends the task", { timeout: 20_000 }, async t => {

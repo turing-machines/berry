@@ -56,7 +56,19 @@ type Held = Readonly<{
   unopened: readonly string[]
   /** The commands of the processes the task started that still run. */
   processes: readonly string[]
+  /** What the task made when its return points at none of it: no link of the return stands or was published, and no
+   * made thing's name is in its words. A return is the message the person reads, and work that made something and
+   * says nothing of it has not told its result (phone 2026-09-20, twice: a site written, and the return was "I will
+   * take a screenshot to check it", covered 0.46 and 0.31, with no ground to refuse on). */
+  unnamed: readonly string[]
 }>
+/** The tools whose calls launch the machine's own connections, never a process of the task's. */
+const OWN_CONNECTIONS: ReadonlySet<string> = new Set(["browser", "mcp"])
+/** The commands of the living processes a call of the task started to run, the machine's own connections left out. */
+export const taskProcesses = (calls: readonly Readonly<{ id: string; tool: string }>[], living: readonly Readonly<{ process: string; command?: string }>[]): string[] => {
+  const started = new Set(calls.filter(call => !OWN_CONNECTIONS.has(call.tool)).map(call => call.id))
+  return living.filter(process => started.has(process.process)).map(process => process.command ?? process.process)
+}
 const unacted = (held: Held): Record<string, Json> => held.since.length === 0 ? {} : { heard_after_last_call: [...held.since] }
 const idle = (held: Held): Record<string, Json> => held.acts > 0 ? {} : { made: 0, calls_ok: 0 }
 const some = (ground: Record<string, Json>): Record<string, Json> | undefined => Object.keys(ground).length === 0 ? undefined : ground
@@ -67,7 +79,8 @@ const some = (ground: Record<string, Json>): Record<string, Json> | undefined =>
  * is told what to look at. An answer on the wrong side with no ground refuses nothing: the return is admitted and
  * the finding rides `unconfirmed`, for the caller to say the result is unverified.
  *
- *   covered     (under the threshold)  words were heard after the last call, or the record holds no act at all
+ *   covered     (under the threshold)  words were heard after the last call, the record holds no act at all, or
+ *                                      the task made things and its return points at none of them
  *   claimed     (at it or over)        a link of the return does not stand, a process the task started still runs,
  *                                      or the record holds no act at all
  *   failed      (at it or over)        the last call failed: that call, with the head of its fault
@@ -81,7 +94,7 @@ const some = (ground: Record<string, Json>): Record<string, Json> | undefined =>
  * trace"), and the task spent 13 generations finding nothing and passed at 0.72 on its wording. A score is a reading
  * of words; a refusal costs the person a wait, so it rests on something the task can go and see. */
 const GROUNDS: Readonly<Record<string, Readonly<{ looks: readonly string[]; ground: (held: Held) => Readonly<Record<string, Json>> | undefined }>>> = {
-  covered: { looks: ["heard_after_last_call", "no_act"], ground: held => some({ ...unacted(held), ...idle(held) }) },
+  covered: { looks: ["heard_after_last_call", "no_act", "made_not_named"], ground: held => some({ ...unacted(held), ...idle(held), ...(held.unnamed.length === 0 ? {} : { made_not_named: [...held.unnamed] }) }) },
   claimed: { looks: ["absent_links", "unopened_links", "processes", "no_act"], ground: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.unopened.length === 0 ? {} : { unopened_links: [...held.unopened] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }) },
   failed: { looks: ["last_call_failed"], ground: ({ last }) => last?.outcome !== "failed" ? undefined : { last_call: { tool: last.tool, ...(last.subject === undefined ? {} : { subject: last.subject }), ...(last.error === undefined ? {} : { error: last.error }) } } },
   unanswered: { looks: ["heard_after_last_call"], ground: held => some(unacted(held)) },
@@ -268,14 +281,21 @@ export class Completion {
     const made = [...new Set(lines.flatMap(head => sessionMade(this.#memory, head, undefined, { items: BOUNDS.reach, reach: BOUNDS.reach })))]
     // Every call within reach, newest first: the last of them are shown, all of them say what was opened and started.
     const calls = lines.flatMap(head => sessionCalls(this.#memory, head, undefined, { items: BOUNDS.reach, reach: BOUNDS.reach }))
-    const started = new Set(calls.map(call => call.id))
-    const processes = (this.#living?.() ?? []).filter(living => started.has(living.process)).map(living => cut(living.command ?? living.process, BOUNDS.error))
+    // A process is the task's when a call of the task started it to run. The machine's own connections are not: the
+    // browser's automation server is launched under the `browser` call that opened the page, and it stood here as "a
+    // process the task started that still runs", a false ground for `claimed` and noise for every answer (2026-09-20).
+    const processes = taskProcesses(calls, this.#living?.() ?? []).map(command => cut(command, BOUNDS.error))
     const links: Readonly<{ target: string; standing?: string }>[] = []
     for (const target of linkTargets(words)) { const standing = links.length >= BOUNDS.links ? undefined : await this.#standing(target, calls); links.push({ target: cut(target, BOUNDS.target), ...(standing === undefined ? {} : { standing }) }) }
+    // Whether the return points at anything the task made: a link that stands or that the door published, or the name
+    // of a made thing in its words.
+    const said = words.toLowerCase()
+    const pointed = published > 0 || links.some(link => link.standing === "stands") || made.some(item => { const name = (item.startsWith("screen: ") ? item.slice(8) : item.split("/").at(-1)!).trim().toLowerCase(); return name !== "" && said.includes(name) })
+    const unnamed = made.length === 0 || pointed ? [] : made.slice(0, BOUNDS.made)
     const facts = { ...shown("request", request, BOUNDS.request), ...(asked === undefined || elaborated.replace(/\s+/g, " ").trim() === asked ? {} : shown("elaboration", elaborated, BOUNDS.request)), ...kept("heard", heard, BOUNDS.heard, oldestFirst), ...shown("returned", words, BOUNDS.returned), ...kept("made", made, BOUNDS.made),
       ...kept("calls", calls.map(({ tool, subject, outcome, error }) => ({ tool, ...(subject === undefined ? {} : { subject }), outcome, ...(error === undefined ? {} : { error }) })), BOUNDS.calls, oldestFirst),
       ...(calls.length === 0 ? {} : { last_failed: calls[0]!.outcome === "failed" }), ...kept("processes", processes, BOUNDS.processes), ...kept("links", links, BOUNDS.links) }
-    return { facts, held: { last: calls[0], acts: published + made.length + calls.filter(call => call.outcome === "ok").length, since, absent: links.flatMap(link => link.standing === "absent" ? [link.target] : []), unopened: links.flatMap(link => link.standing === "unopened" ? [link.target] : []), processes: processes.slice(0, BOUNDS.processes) } }
+    return { facts, held: { unnamed, last: calls[0], acts: published + made.length + calls.filter(call => call.outcome === "ok").length, since, absent: links.flatMap(link => link.standing === "absent" ? [link.target] : []), unopened: links.flatMap(link => link.standing === "unopened" ? [link.target] : []), processes: processes.slice(0, BOUNDS.processes) } }
   }
 
   /** How a link's target stands: a record of this machine or a workspace file as `stands` or `absent`, a web address

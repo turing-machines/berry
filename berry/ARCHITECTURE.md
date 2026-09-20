@@ -1351,8 +1351,9 @@ without a check, the session ends and the sessions owner delivers its ending.
 Not done, the answers are necessary to refuse and never sufficient: a finding
 refuses only when the machine holds a ground for its question, a checkable fact
 of the record (`GROUNDS` in `composition/completion.ts`: words heard after the
-last call, no act at all, a link that does not stand, a process still running,
-the last call failed; `unfinished` rests on the return's own words). Grounded,
+last call, no act at all, things made of which the return links or names none,
+a link that does not stand, a process of the task's still running, the machine's
+own connections never counted, the last call failed; `unfinished` rests on the return's own words). Grounded,
 the generation is refused on the rejection road with the cause
 `unfinished_work`, its reason the grounded findings as data, each worded by the
 program's own criterion for the side the answer fell on, with its ground beside

@@ -1079,8 +1079,8 @@ link's target stands, and the program's questions are of evidence alone, `covere
 `unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question
 under it: the return is admitted, the session ends and its ending is delivered as ever. Otherwise the answers alone
 refuse nothing: a finding refuses the return only when the machine holds a ground for its question, a fact the task
-can go and see (words heard after the last call, no act on the record, a link that does not stand, a process still
-running, the last call failed, and for `unfinished` the return's own words), and then as a generation is refused, a
+can go and see (words heard after the last call, no act on the record, things made that the return neither links nor
+names, a link that does not stand, a process of the task's still running, the last call failed, and for `unfinished` the return's own words), and then as a generation is refused, a
 rejection of cause `unfinished_work` whose reason is the grounded findings, in the words of the program's own
 criteria with the ground beside each, and the same session generates again on the same line: one task, one session.
 A finding with no ground admits the return with `unconfirmed` beside it (phone 2026-09-19: a return refused on a
