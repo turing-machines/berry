@@ -13,6 +13,8 @@
 #
 # Every model declares input and output modalities independently.
 # file includes native PDF input; unsupported transport formats remain file references.
+# structured_output: true declares native JSON Schema output on this endpoint;
+# omission means false. Routine returns remains runtime-validated in either case.
 #
 # upstream pins the hosts a router (openrouter) runs the model on, in order,
 # no fallback beyond the list: one wire id is served by several hosts whose
@@ -80,6 +82,7 @@ models:
   claude-opus-5:
     provider: anthropic
     wire: claude-opus-5
+    structured_output: true
     modalities: {input: [text, image, file], output: [text]}
     address_format: xml
     context: 1000000

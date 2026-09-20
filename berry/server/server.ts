@@ -95,6 +95,7 @@ type RuntimePort = Readonly<{
   interrupt?(session?: Address): Promise<boolean>
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
+  mediaRequests?: readonly Readonly<{ sessid: string; kind: "call" | "recording" }>[]
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
   /** How loudly a reply the person has not seen should reach them, classified once per reply by the seed's attention program. */
@@ -176,6 +177,7 @@ const traceEvent = (event: Event): WireTraceEvent => {
   if (event.kind === "origin") return { kind: event.kind, target: event.target.toString(), argument: event.argument.toString(), ...(event.parent === undefined ? {} : { parent: event.parent.toString() }) }
   if (event.kind === "frame") return { kind: event.kind, request: event.request.toString(), slot: event.slot }
   if (event.kind === "context") return { kind: event.kind, predecessor: event.predecessor.toString(), target: event.target.toString() }
+  if (event.kind === "control") return { kind: event.kind, predecessor: event.predecessor.toString(), path: event.path, at: event.at.toString(), ...(event.request === undefined ? {} : { request: event.request.toString() }) }
   if (event.kind === "selection" || event.kind === "session") return { kind: event.kind, predecessor: event.predecessor.toString(), head: event.head.toString() }
   if (event.kind === "input") return { kind: event.kind, predecessor: event.predecessor.toString(), content: event.content.map(traceContentItem), ...(event.contentAddress === undefined ? {} : { contentAddress: event.contentAddress.toString() }), ...(event.source === undefined ? {} : { source: event.source }), ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }) }
   if (event.kind === "observation" || event.kind === "base") return { kind: event.kind, predecessor: event.predecessor.toString(), value: event.value.toString() }
@@ -870,6 +872,7 @@ export class BerryServer {
       status: selected.status,
       model: this.#models?.current() ?? null,
       models: this.#models?.names() ?? [],
+      ...(this.#options.runtime?.mediaRequests === undefined ? {} : { mediaRequests: this.#options.runtime.mediaRequests }),
       ...(this.#options.runtime === undefined ? {} : { identity: this.#options.runtime.identity, generation: this.#options.runtime.generation }),
       ...(failure === undefined ? {} : { failure }),
     }

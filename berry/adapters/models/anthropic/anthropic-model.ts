@@ -16,6 +16,7 @@ export type AnthropicModelOptions = Readonly<{
   endpoint?: string
   maxOutput: number
   maxRequestBytes: number
+  structuredOutput?: boolean
   modalities?: ModalityDefinition
   addressFormat?: AddressFormat
   reasoningEffort?: ReasoningEffort
@@ -116,6 +117,8 @@ export class AnthropicModel implements Model {
     const format = options.addressFormat ?? "line"
     const tools = context.tools.map(tool => anthropicTool(tool, context.addresses, format))
     const depth = effort === undefined ? undefined : EFFORTS[effort]
+    const schema = options.structuredOutput === true ? context.responseSchema : undefined
+    if (schema !== undefined && !isJsonObject(schema)) throw new Error("native structured output requires an object JSON Schema")
     return {
       model: options.model, max_tokens: options.maxOutput,
       // The instructions are the frozen prefix: cached here, and again at the newest user block by the codec.
@@ -125,7 +128,11 @@ export class AnthropicModel implements Model {
       ...(context.toolChoice === "none" && tools.length > 0 ? { tool_choice: { type: "none" } } : {}),
       // Thinking is adaptive, its depth the effort's: none leaves the model's own default, so a model without thinking
       // runs bare and a model whose thinking cannot be turned off runs as it is.
-      ...(effort === "none" ? {} : { thinking: { type: "adaptive", display: "summarized" }, ...(depth === undefined ? {} : { output_config: { effort: depth } }) }),
+      ...(effort === "none" ? {} : { thinking: { type: "adaptive", display: "summarized" } }),
+      ...(depth === undefined && schema === undefined ? {} : { output_config: {
+        ...(depth === undefined ? {} : { effort: depth }),
+        ...(schema === undefined ? {} : { format: { type: "json_schema", schema } }),
+      } }),
     }
   }
 

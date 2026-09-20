@@ -11,7 +11,7 @@ import { Processor, type ExecutionTrace, type InputContent, type ProcessorOption
 import { computationStart, contextInvocation, latestClock, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, SummaryCompaction, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
-import { appendValue, encodeValue, INTERRUPT_NAME, type Tool, type ToolInvocation } from "./processor/invocation.ts"
+import { appendValue, encodeValue, INTERRUPT_NAME, RETURN_VIA, RETURN_RECEIPT_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
@@ -19,6 +19,7 @@ import { contextDescriptorAt, readContextDescriptor, toolNameAt } from "./proces
 import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
+import { validateSchema } from "./utils/schema.ts"
 
 export interface HeadStorage {
   read(): Address | undefined
@@ -27,7 +28,7 @@ export interface HeadStorage {
 
 /** Host effects lower to existing transitions. No callback receives a writable head. */
 export type HostEffect =
-  | Readonly<{ kind: "launch" | "invoke"; target: Address; argument: Address }>
+  | Readonly<{ kind: "invoke"; target: Address; argument: Address }>
   | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
 /** `wake`: the publication itself wakes the root line, where every other stands as evidence that wakes nothing: an
  * ending the person must be told of by the line that promised it, one event that the feed shows and the chat answers. */
@@ -47,6 +48,7 @@ export type ModelSelection = (target: Address, registers: Registers) => Model
 export type Facts = Readonly<Record<string, number | boolean | null>>
 
 export type MachineTrace =
+  | Readonly<{ kind: "machine.return"; from: string; to: string; value: string; wake: boolean }>
   | Readonly<{ kind: "machine.start"; head: string; restored: boolean }>
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "fold" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
@@ -54,7 +56,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string; how: RouteHow }>
   | Readonly<{ kind: "machine.launch"; line: string; session: string; program: string; request?: string; asked?: string; how: RouteHow }>
   | Readonly<{ kind: "machine.send"; from: string; to: string; caller: boolean; delivered: boolean; continues?: string; reason?: string; value: string }>
-  | Readonly<{ kind: "machine.publication"; via: string; value: string; facts: Facts; words?: string; invoked: boolean; effect?: "launch" | "invoke" | "input"; to?: string; wake?: boolean }>
+  | Readonly<{ kind: "machine.publication"; via: string; value: string; facts: Facts; words?: string; invoked: boolean; effect?: "invoke" | "input"; to?: string; wake?: boolean }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
@@ -187,10 +189,11 @@ const continuable = (parameters: Json): boolean => {
 
 class FinishComputation extends Error {
   readonly value: Address
-  constructor(value: Address) { super("computation was closed by its owner"); this.value = value }
+  readonly complete: boolean
+  constructor(value: Address, complete: boolean) { super("computation was closed by its owner"); this.value = value; this.complete = complete }
 }
 
-type RunBudget = { start: Address; steps: number; maxSteps: number; started?: number }
+type RunBudget = { start: Address; steps: number; controls: number; maxSteps: number; started?: number }
 
 type Settlement =
   | Readonly<{ ok: true; kind: "child"; head: Address }>
@@ -534,11 +537,30 @@ export class Machine {
       parent ??= this.head
       this.#admitSession()
       const owner = computationStart(this.#processor.registers(parent))
-      if (this.#tree.locate(this.head, owner) === undefined) throw new Error("session initiator is outside this machine")
+      const route = this.#tree.locate(this.head, owner)
+      if (route === undefined) throw new Error("session initiator is outside this machine")
+      if (readContextDescriptor(this.#memory, target).session === true) {
+        const request = this.#processor.invoke(route.state.registers.head, target, argument)
+        const launched = this.#launchInvocation(this.#tree.replace(route, request), target, argument, request, 0)
+        await this.#commit(launched.head, "result")
+        return launched.sessid
+      }
       const sessid = this.#processor.origin(target, argument, parent)
       await this.#commit(this.#processor.selectSession(this.head, sessid), "selection")
       return sessid
     })
+  }
+
+  /** UI and model requests share the same independent invocation and launch receipt. */
+  #launchInvocation(head: Address, target: Address, argument: Address, request: Address, slot: number): Readonly<{ head: Address; sessid: Address; receipt: Address }> {
+    const descriptor = readContextDescriptor(this.#memory, target)
+    validateSchema(decodeJson(this.#memory.get(argument)!.data()), descriptor.parameters, `${descriptor.name} arguments`)
+    const sessid = this.#processor.origin(target, argument, request)
+    const selected = this.#processor.selectSession(head, sessid)
+    const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
+    const owner = computationStart(this.#processor.registers(request))
+    const sender = this.#tree.locate(selected, owner)!
+    return { head: this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, request, slot, receipt)), sessid, receipt }
   }
 
   launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
@@ -580,11 +602,7 @@ export class Machine {
       }
       this.#admitSession()
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
-      const sessid = this.#processor.origin(target, argument, source.state.registers.head)
-      let root = this.#processor.selectSession(this.head, sessid)
-      const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
-      const sender = this.#tree.locate(root, identity)!
-      root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
+      const { head: root, sessid, receipt } = this.#launchInvocation(this.head, target, argument, invocation.request, invocation.slot)
       await this.#commit(root, "result")
       if (this.#observe !== undefined) {
         // Both stand in the log, the person's words the launch binds and what the line made of them, so a task
@@ -735,14 +753,15 @@ export class Machine {
         return undefined
       }
       const effect = proposed.effect
-      if (effect?.kind === "invoke" && (this.#driving || this.#processor.status(this.head) === "waiting")) throw Object.assign(new Error("machine is not ready for an outside invocation"), { code: "effect_busy" })
-      if (effect?.kind === "launch") this.#admitSession()
+      const independent = effect?.kind === "invoke" && contextDescriptorAt(this.#memory, effect.target)?.session === true
+      if (effect?.kind === "invoke" && !independent && (this.#driving || this.#processor.status(this.head) === "waiting")) throw Object.assign(new Error("machine is not ready for an outside invocation"), { code: "effect_busy" })
+      if (independent) this.#admitSession()
       let head = this.#processor.input(this.head, [{ kind: "data", address: proposed.value, mediaType: "application/json" }], { source: "machine", origin: { via }, ...(proposed.wake === true ? {} : { wake: false }) })
       let recipient: string | undefined
       let session: string | undefined
-      if (effect?.kind === "launch") {
-        const origin = this.#processor.origin(effect.target, effect.argument, head)
-        head = this.#processor.selectSession(head, origin)
+      if (effect?.kind === "invoke" && independent) {
+        const request = this.#processor.invoke(head, effect.target, effect.argument)
+        head = this.#launchInvocation(request, effect.target, effect.argument, request, 0).head
       } else if (effect?.kind === "invoke") head = this.#processor.invoke(head, effect.target, effect.argument)
       else if (effect?.kind === "input") {
         const route = this.#tree.locate(head, effect.to)
@@ -768,7 +787,7 @@ export class Machine {
       const root = this.registers.sessid
       if (proposed.wake === true) { this.#awaken(root.toString()); this.#inputWakes.get(root.toString())?.() }
       return { value: proposed.value, active: proposed.wake === true || (effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false)),
-        ...(effect === undefined ? {} : { effect: effect.kind }), ...(proposed.wake === true ? { toRoot: true } : effect?.kind === "input" ? { toRoot: effect.to.equals(root) } : {}) }
+        ...(effect === undefined ? {} : { effect: effect.kind }), ...(proposed.wake === true ? { toRoot: true } : effect?.kind === "input" ? { toRoot: effect.to.equals(root) } : effect?.kind === "invoke" ? { toRoot: !independent } : {}) }
     }, invocation === undefined)
   }
 
@@ -887,8 +906,12 @@ export class Machine {
     let given: Record<string, Json> = {}
     try { const value = decodeJson(this.#memory.get(origin.argument)!.data()); if (isJsonObject(value)) given = value } catch { /* An argument that is no object carries nothing on. */ }
     const argument = appendValue(this.#memory, { ...given, continues: reference(sessid) })
-    const next = this.#processor.origin(origin.target, argument, origin.parent ?? head)
-    return { head: this.#processor.selectSession(head, next), sessid: next }
+    const owner = origin.parent === undefined ? this.#processor.registers(head).sessid : this.#processor.registers(origin.parent).sessid
+    const route = this.#tree.locate(head, owner)
+    if (route === undefined) throw new Error("continued invocation has no initiating session")
+    const request = this.#processor.invoke(route.state.registers.head, origin.target, argument)
+    const next = this.#launchInvocation(this.#tree.replace(route, request), origin.target, argument, request, 0)
+    return { head: next.head, sessid: next.sessid }
   }
 
   /** The sessions open beside a computation, for its observation: what is running now, by name and identity. */
@@ -911,20 +934,30 @@ export class Machine {
   /** Closing a frame cancels only that ownership subtree. Work sent to its
    * caller belongs to the caller and is outside this cancellation scope. */
   async finish(identity: Address, value: Address): Promise<boolean> {
+    return this.#end(identity, value, false)
+  }
+
+  /** End the external exchange and execute its declared continuation. */
+  async complete(identity: Address, value: Address): Promise<boolean> {
+    return this.#end(identity, value, true)
+  }
+
+  async #end(identity: Address, value: Address, complete: boolean): Promise<boolean> {
     const block = this.#memory.get(value)
     if (block === undefined) throw new Error("return value does not stand")
     decodeContent(block)
     const route = this.#tree.locate(this.head, identity)
     if (route === undefined || route.state.status === "terminal") return false
+    if (complete && route.state.control !== undefined) return false
     const executor = this.#executors.get(identity.toString())
     if (executor !== undefined) {
-      executor.controller.abort(new FinishComputation(value))
+      executor.controller.abort(new FinishComputation(value, complete))
       await executor.ended
     } else {
       await this.#serialize(async () => {
         const current = this.#tree.locate(this.head, identity)
         if (current === undefined || current.state.status === "terminal") return
-        await this.#commit(this.#tree.replace(current, this.#finishTree(current.state.registers.head, value)), "result")
+        await this.#commit(this.#tree.replace(current, this.#finishTree(current.state.registers.head, value, complete)), "result")
       }, false)
       for (const wake of this.#inputWakes.values()) wake()
     }
@@ -941,7 +974,7 @@ export class Machine {
     return this.finish(identity, appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }]))
   }
 
-  #finishTree(head: Address, value: Address): Address {
+  #finishTree(head: Address, value: Address, complete = false): Address {
     const pending: { head: Address }[] = [{ head }]
     const cancelled = appendValue(this.#memory, { error: "computation_closed" })
     const childReturn = appendContent(this.#memory, [{ kind: "data", address: cancelled, mediaType: "application/json" }])
@@ -952,7 +985,7 @@ export class Machine {
       if (child !== undefined) { pending.push({ head: child.head }); continue }
       for (const tool of state.tools) current.head = this.#processor.result(current.head, tool.request, tool.slot, cancelled)
       const completed = pending.length > 1 && state.status === "terminal"
-        ? current.head : this.#processor.finish(current.head, pending.length === 1 ? value : childReturn)
+        ? current.head : pending.length === 1 && complete ? this.#processor.complete(current.head, value) : this.#processor.finish(current.head, pending.length === 1 ? value : childReturn)
       pending.pop()
       const parent = pending.at(-1)
       if (parent === undefined) return completed
@@ -1002,7 +1035,12 @@ export class Machine {
     this.#driving = true
     this.#paused.clear()
     const root = this.#processor.execution(this.head)
-    this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0
+    let returnedInput = false
+    for (const { event } of line(this.#memory, this.head).slice().reverse()) {
+      if ((event.kind === "output" || event.kind === "return") && event.source !== "machine") break
+      if (event.kind === "input" && event.origin?.via === RETURN_VIA && event.wake !== false) { returnedInput = true; break }
+    }
+    this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0 && !returnedInput
     this.#observe?.({ kind: "machine.run.begin", head: initial.toString(), maxSteps })
     try {
       await this.#schedule(maxSteps, budgets, signal)
@@ -1042,7 +1080,7 @@ export class Machine {
           if (active.has(key) || this.#paused.has(key) || this.#processor.status(session.head) === "terminal") continue
           if (this.#rootIdle && session.sessid.equals(root.registers.sessid)) continue
           const started = this.#time()
-          const budget = { start: session.head, steps: 0, maxSteps, ...(started === undefined ? {} : { started }) }
+          const budget = { start: session.head, steps: 0, controls: 0, maxSteps, ...(started === undefined ? {} : { started }) }
           budgets.push(budget)
           const chat = session.sessid.equals(root.registers.sessid)
           const scope: ExecutionLine = {
@@ -1084,22 +1122,24 @@ export class Machine {
 
   async #drive(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal): Promise<Address> {
     const identity = computationStart(this.#processor.execution(scope.head()).registers).toString()
-    const controller = new AbortController()
-    const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
-    let ended!: () => void
-    const result = new Promise<void>(resolve => { ended = resolve })
-    this.#executors.set(identity, { controller, ended: result })
-    try {
-      return await this.#execute(scope, budget, cancellation)
-    } catch (error) {
-      if (!(controller.signal.reason instanceof FinishComputation)) throw error
-      // #execute has already cancelled and awaited its complete ownership tree.
-      const value = controller.signal.reason.value
-      await scope.publish(() => this.#finishTree(scope.head(), value), "result")
-      return scope.head()
-    } finally {
-      this.#executors.delete(identity)
-      ended()
+    for (;;) {
+      const controller = new AbortController()
+      const cancellation = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
+      let ended!: () => void
+      const result = new Promise<void>(resolve => { ended = resolve })
+      this.#executors.set(identity, { controller, ended: result })
+      try {
+        return await this.#execute(scope, budget, cancellation)
+      } catch (error) {
+        if (!(controller.signal.reason instanceof FinishComputation)) throw error
+        // #execute has already cancelled and awaited its complete ownership tree.
+        const { value, complete } = controller.signal.reason
+        await scope.publish(() => this.#finishTree(scope.head(), value, complete), "result")
+        if (!complete || this.#processor.status(scope.head()) === "terminal") return scope.head()
+      } finally {
+        this.#executors.delete(identity)
+        ended()
+      }
     }
   }
 
@@ -1247,6 +1287,25 @@ export class Machine {
             },
           )
           track(key, running)
+        }
+        if (standing.control !== undefined) {
+          let controlled: Address | undefined
+          try {
+            await scope.publish(() => {
+              if (budget.controls >= budget.maxSteps * 64 || this.#remainingMs() === 0) throw new Exhausted()
+              controlled = this.#processor.control(scope.head())
+              if (controlled !== undefined && !controlled.equals(scope.head())) budget.controls += 1
+              return controlled ?? scope.head()
+            }, "step")
+          } catch (error) {
+            if (error instanceof Exhausted) throw error
+            throw new InvocationFailure(error)
+          }
+          if (controlled !== undefined) {
+            if (controlled.equals(inspected) && scope.head().equals(inspected)) await wait()
+            continue
+          }
+          if (!scope.head().equals(inspected)) continue
         }
         if (standing.status === "ready") {
           let state!: ReturnType<Processor["state"]>
@@ -1454,6 +1513,8 @@ export class Machine {
   async #commit(head: Address, transition: Transition): Promise<void> {
     const before = this.#head
     if (before?.equals(head)) return
+    const returned = this.#deliverReturns(head)
+    head = returned.head
     try {
       if (!await this.#heads.compareExchange(before, head)) throw new Error("selected head changed concurrently")
     } catch (error) {
@@ -1461,11 +1522,65 @@ export class Machine {
       throw this.#persistenceFailure
     }
     this.#head = head
+    for (const delivery of returned.deliveries) {
+      if (delivery.wake) { this.#awaken(delivery.to); this.#inputWakes.get(delivery.to)?.() }
+      this.#observe?.({ kind: "machine.return", ...delivery })
+    }
     this.#wakeScheduler?.()
     this.#observe?.({ kind: "machine.head", ...(before === undefined ? {} : { before: before.toString() }), after: head.toString(), transition })
     for (const listener of this.#listeners) {
       try { listener(head) } catch { /* observation cannot change lifecycle */ }
     }
+  }
+
+  /** Independent calls return once to their initiating session's current line.
+   * The delivery receipt and input share the same root commit, including recovery. */
+  #deliverReturns(head: Address): Readonly<{ head: Address; deliveries: readonly Readonly<{ from: string; to: string; value: string; wake: boolean }>[] }> {
+    const deliveries: { from: string; to: string; value: string; wake: boolean }[] = []
+    const read = eventReader(this.#memory)
+    const state = this.#processor.execution(head)
+    const completed = state.sessions.filter(session => read(session.head).kind === "return")
+    if (completed.length === 0) return { head, deliveries }
+    const delivered = new Set<string>()
+    for (const { event } of line(this.#memory, head, read, "computation")) {
+      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== RETURN_RECEIPT_VIA) continue
+      const part = event.content[0]
+      if (part?.kind !== "data") throw new Error("invalid routine delivery receipt")
+      const value = decodeJson(this.#memory.get(part.address)!.data())
+      if (!isJsonObject(value) || typeof value["from"] !== "string") throw new Error("invalid routine delivery receipt")
+      delivered.add(value["from"])
+    }
+    for (const session of completed) {
+      const from = reference(session.sessid)
+      if (delivered.has(from)) continue
+      const origin = read(session.sessid), end = read(session.head)
+      if (origin.kind !== "origin" || origin.parent === undefined || end.kind !== "return") continue
+      const request = read(origin.parent)
+      if (request.kind !== "output" || !request.items.some(item => isInvocation(item) && item.tool.equals(origin.target) && item.argument.equals(origin.argument))) continue
+      let to = this.#processor.registers(origin.parent).sessid
+      const visited = new Set<string>()
+      for (;;) {
+        if (visited.has(to.toString())) throw new Error("cyclic invocation ancestry")
+        visited.add(to.toString())
+        const owner = this.#tree.locate(head, to)
+        if (owner !== undefined && (owner.state.status !== "terminal" || to.equals(state.registers.sessid))) break
+        const parent = read(to)
+        if (parent.kind !== "origin" || parent.parent === undefined) break
+        to = this.#processor.registers(parent.parent).sessid
+      }
+      const content = decodeContent(this.#memory.get(end.value)!)
+      const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
+      const receipt = appendValue(this.#memory, { from, to: reference(to), value: reference(end.value) })
+      head = this.#processor.input(head, [{ kind: "data", address: receipt, mediaType: "application/json" }], { source: "machine", origin: { via: RETURN_RECEIPT_VIA }, wake: false })
+      const receiver = this.#tree.locate(head, to)
+      const empty = content.every(part => part.kind === "text" && part.text.trim() === "")
+      if (receiver !== undefined && !empty) {
+        head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, content, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
+      }
+      deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: receiver !== undefined && !empty && !cancelled })
+      delivered.add(from)
+    }
+    return { head, deliveries }
   }
 
   #isCompaction(target: Address): boolean {

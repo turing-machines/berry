@@ -224,7 +224,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
               </Pressable>
               <View style={styles.actions}>
                 <DesktopUpdates compact onOpen={() => onPlace("settings")} />
-                <MediaControls callUrl={machine.callUrl} recordUrl={machine.recordUrl} disabled={!snapshot.ready || snapshot.locked || machine.busy} />
+                <MediaControls callUrl={machine.callUrl} recordUrl={machine.recordUrl} requests={machine.mediaRequests} disabled={!snapshot.ready || snapshot.locked} />
                 {narrow && <Pressable role="button" accessibilityLabel="Menu" onPress={() => setMenu(held => !held)} style={styles.round} hitSlop={4}>
                   <Ionicons name="ellipsis-horizontal" size={18} color={color.ink} />
                 </Pressable>}

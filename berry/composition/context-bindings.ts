@@ -1,9 +1,11 @@
+import { continuationCalls } from "../processor/continuation.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Address } from "../memory/address.ts"
 import type { ToolDefinition } from "../model.ts"
 import { contextDescriptorAt, toolDefinition, toolDefinitionData } from "../processor/context-descriptor.ts"
 import { Block } from "../memory/block.ts"
 import { decodeJson } from "../utils/json.ts"
+import { parseReference } from "../processor/references.ts"
 
 /** Every connected tool referenced by a context must have its exact host contract. */
 export class ContextBindings {
@@ -26,7 +28,8 @@ export class ContextBindings {
       if (block === undefined) throw new Error(`context block is absent: ${address}`)
       pending.push(...block.edges)
       const descriptor = contextDescriptorAt(this.#memory, address)
-      for (const target of descriptor?.tools ?? []) {
+      const calls = continuationCalls(descriptor?.on_stop).map(node => parseReference(node.call, "continuation call"))
+      for (const target of [...descriptor?.tools ?? [], ...calls]) {
         if (contextDescriptorAt(this.#memory, target) !== undefined || this.#offered.has(target.toString())) continue
         const definition = toolDefinition(decodeJson(this.#memory.get(target)!.data()), "context tool")
         missing.add(`${definition.name} (${target.toString().slice(0, 12)})`)

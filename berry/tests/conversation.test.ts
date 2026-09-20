@@ -183,9 +183,9 @@ test("what the person sees of the machine's own inputs is one law: a host's word
   }
   const asked = [{ kind: "text" as const, text: "Build the page" }]
   head = appendEvent(memory, { kind: "input", predecessor: head, content: asked, contentAddress: appendContent(memory, asked) })
-  machine("host:sessions", { kind: "task", text: "The page is built.", at: "2026-09-20T10:00:00.000Z" }, false)
-  machine("host:sessions", { kind: "task", failed: true, text: "The task failed before it finished: WAKING WORDS." })
-  machine("host:sessions", { kind: "task" }, false)
+  machine("runtime:return", { kind: "task", text: "The page is built.", at: "2026-09-20T10:00:00.000Z" }, false)
+  machine("runtime:return", { kind: "task", failed: true, text: "The task failed before it finished: WAKING WORDS." })
+  machine("runtime:return", { kind: "task" }, false)
   machine("host:timers", { status: "fired", firedAt: "2026-09-20T10:01:00.000Z", action: { kind: "say", words: "Time to water the ferns." } }, false)
   machine("host:timers", { status: "fired", action: { kind: "input", words: "FIRED INPUT" } })
   machine("host:timers", { status: "pending", action: { kind: "say", words: "PENDING WORDS" } }, false)
@@ -195,6 +195,6 @@ test("what the person sees of the machine's own inputs is one law: a host's word
   head = appendEvent(memory, { kind: "input", predecessor: head, source: "machine", content: note, contentAddress: appendContent(memory, note) })
   const page = new Conversation({ head, read: address => memory.get(address) }).page()
   assert.deepEqual(page.messages.map(message => [message.role, message.content.map(part => part.kind === "text" ? part.text : part.kind).join("")]),
-    [["user", "Build the page"], ["assistant", "The page is built."], ["assistant", "Time to water the ferns."]])
+    [["user", "Build the page"], ["assistant", "Time to water the ferns."]])
   assert.ok(!page.messages.some(message => "source" in message && message.source === "machine"), "no machine input crosses the wire as words")
 })

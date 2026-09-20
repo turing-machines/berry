@@ -1,4 +1,9 @@
 import type { Block } from "../memory/block.ts"
+import type { Memory } from "../memory/memory.ts"
+import type { World } from "../world/world.ts"
+import { appendValue } from "../processor/invocation.ts"
+import { readEvent } from "../processor/record.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Address } from "../memory/address.ts"
 import { parseReference, reference } from "../processor/references.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
@@ -7,8 +12,7 @@ import { SPEECH_RATE, type SpeechEvent, type SpeechStream, type SpeechStreams } 
 import type { AudioRates } from "../world/media.ts"
 import type { Recording, RecordingOptions } from "../world/recording.ts"
 import type { Recordings } from "../world/recordings.ts"
-import { MediaSessions, type MediaSessionLifecycle, type SummaryRequest } from "./media-sessions.ts"
-import { spokenLine, unheardLine } from "./transcript.ts"
+import { MediaSessions, type MediaSessionLifecycle } from "./media-sessions.ts"
 
 /** The source a captured recording names in its metadata; the model's own recordings name what they like. */
 export const CAPTURE_SOURCE = "microphone"
@@ -30,18 +34,24 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
   readonly #read: (address: Address) => Block | undefined
   readonly #utcNow: () => string
   readonly #logger: Logger | undefined
+  readonly #routine: Address | undefined
+  readonly #memory: Memory
+  readonly #world: World
   protected readonly refusal = "recording is unavailable in this composition"
   protected readonly noun = "recording"
   protected readonly maxDurationMs = 8 * 60 * 60_000
   protected readonly durationWords = "recording duration must be between 1 ms and 8 hours"
 
-  constructor(recordings: Recordings, speech: SpeechStreams | undefined, read: (address: Address) => Block | undefined, utcNow: () => string, logger?: Logger, summarize?: SummaryRequest) {
-    super(summarize)
+  constructor(recordings: Recordings, speech: SpeechStreams | undefined, memory: Memory, world: World, utcNow: () => string, logger?: Logger, routine?: Address) {
+    super()
     this.#recordings = recordings
     this.#speech = speech
-    this.#read = read
+    this.#memory = memory
+    this.#world = world
+    this.#read = address => memory.get(address)
     this.#utcNow = utcNow
     this.#logger = logger
+    this.#routine = routine
   }
 
   /** Whether this composition can transcribe a microphone at all: Cloud offers a speech stream. */
@@ -49,11 +59,17 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
 
   protected async open(options: RecordingOptions, lifecycle: MediaSessionLifecycle): Promise<BoundRecording> {
     const began = this.#utcNow()
+    const sessid = options.sessid === undefined ? this.#routine === undefined ? undefined : await this.#world.launch(this.#routine, appendValue(this.#memory, {})) : parseReference(options.sessid, "media session")
+    if (sessid !== undefined) {
+      const origin = readEvent(this.#memory, sessid), state = this.#world.execution(sessid)
+      const model = origin.kind === "origin" ? readContextDescriptor(this.#memory, origin.target).model : undefined
+      if (model?.class !== "live" || model.role !== "speech" || state === undefined || state.status === "terminal" || state.control !== undefined) throw new Error("capture requires an open recording invocation")
+    }
     // open() answers the manifest's address; the recording's identity is the id the manifest carries.
-    const manifest = this.#value(await this.#recordings.open({ source: CAPTURE_SOURCE, began, rate: SPEECH_RATE }))
+    const manifest = this.#value(await this.#recordings.open({ source: CAPTURE_SOURCE, began, rate: SPEECH_RATE, ...(sessid === undefined ? {} : { session: reference(sessid) }) }))
     const id = manifest?.["id"]
     if (typeof id !== "string") throw new Error("recording manifest has no identity")
-    const recording = new BoundRecording(this.#recordings, id, began, options, this.#utcNow, lifecycle, this.#logger)
+    const recording = new BoundRecording(this.#recordings, id, options, this.#utcNow, lifecycle, this.#logger)
     try { await recording.open(this.#speech!) }
     catch (error) {
       await this.#recordings.close(id, undefined, undefined, this.#utcNow()).catch(() => undefined)
@@ -91,9 +107,6 @@ class BoundRecording implements Recording {
   readonly #utcNow: () => string
   readonly #lifecycle: MediaSessionLifecycle
   readonly #logger: Logger | undefined
-  readonly #began: string
-  /** The transcript as the summary reads it: one line per chunk, in the capture's sequence. */
-  readonly #lines: string[] = []
   readonly #timer: ReturnType<typeof setTimeout> | undefined
   #resolveReady!: (rates: AudioRates) => void
   #rejectReady!: (error: Error) => void
@@ -105,10 +118,9 @@ class BoundRecording implements Recording {
   #ending: Promise<boolean> | undefined
   #streamEnded = false
 
-  constructor(recordings: Recordings, id: string, began: string, options: RecordingOptions, utcNow: () => string, lifecycle: MediaSessionLifecycle, logger: Logger | undefined) {
+  constructor(recordings: Recordings, id: string, options: RecordingOptions, utcNow: () => string, lifecycle: MediaSessionLifecycle, logger: Logger | undefined) {
     this.#recordings = recordings
     this.id = id
-    this.#began = began
     this.#options = options
     this.#utcNow = utcNow
     this.#lifecycle = lifecycle
@@ -146,10 +158,8 @@ class BoundRecording implements Recording {
       // Sound the recognizer heard nothing in, a residue of echo or noise, is no chunk: nothing was said.
       if (text.trim() === "") return
       const evidence = owner === undefined ? undefined : { ...owner, ...("model" in owner && owner.model !== undefined ? { model: digest(owner.model) } : {}) }
-      this.#lines.push(spokenLine(owner?.label === "owner" ? "you" : owner?.label === "other" ? "someone" : "unknown voice", text, start / SPEECH_RATE))
       this.#append({ kind: "utterance", start, end, text, model: digest(model), ...(evidence === undefined ? {} : { owner: evidence as unknown as Json }) })
     } else if (event.kind === "dropped") {
-      this.#lines.push(unheardLine(event.reason, event.start / SPEECH_RATE, event.end / SPEECH_RATE))
       this.#append({ kind: "gap", start: event.start, end: event.end, reason: event.reason })
     }
     else {
@@ -184,9 +194,7 @@ class BoundRecording implements Recording {
       }
       await this.#chain
       try {
-        const closed = await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
-        // What the recording leaves: this fixed snapshot, never a live one, and its transcript, so the routine reads no chunk.
-        this.#lifecycle.ended({ source: closed, link: `recording:${reference(closed)}`, transcript: this.#lines, began: this.#began })
+        await this.#recordings.close(this.id, undefined, undefined, this.#utcNow())
       } catch (cause) { this.#logger?.warn("recording.close", { recording: this.id, error: cause instanceof Error ? cause.message : String(cause) }) }
       this.#lifecycle.released()
       try { this.#options.onEvent({ kind: "end", ...(error === undefined ? {} : { error }) }) } catch { /* An ended observer cannot retain the capture. */ }

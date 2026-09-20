@@ -1,25 +1,27 @@
 import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
-import { decodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
+import { decodeJson, isJsonObject, jsonObject, jsonText } from "../utils/json.ts"
 import { validateSchema, withSchemaDefaults } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
+import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, decodeContent, eventReader, readEvent, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
 import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
 import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
-import { canonicalized, reference, spokenReferences } from "./references.ts"
+import { canonicalized, parseReference, reference, spokenReferences } from "./references.ts"
+import { continuationAt, continuationJson, continuationMatches, continuationValue, type ContinuationValue } from "./continuation.ts"
 import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
-import type { InspectionLimits } from "./inspection.ts"
+import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
@@ -77,6 +79,7 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.step.begin"; head: string; sessid: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[] }>
+  | Readonly<{ kind: "processor.branch"; head: string; sessid: string; frame?: string; path: readonly string[]; tested: string; matches: Json; selected: "then" | "else" }>
   | Readonly<{ kind: "processor.return"; address: string; value: string; sessid?: string; frame?: string; source?: "machine"; words?: string; characters?: number; made?: number; unconfirmed?: number }>
   | Readonly<{ kind: "processor.rejection"; before: string; after: string; reason: string; sessid: string; frame?: string; cause?: string }>
   | Readonly<{ kind: "processor.result"; request: string; slot: number; tool: string; name: string; value: string }>
@@ -109,7 +112,7 @@ export type InputContent = readonly (
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string; name?: string }>
 )[]
 
-export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; children: readonly Child[]; sessions: readonly Session[]; tools: readonly PendingTool[] }>
+export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; control?: Address; children: readonly Child[]; sessions: readonly Session[]; tools: readonly PendingTool[] }>
 
 export type ProcessorState = StandingState & (
   | Readonly<{ status: "terminal" }>
@@ -200,6 +203,7 @@ export class Processor {
   readonly #memory: Memory
   readonly #tools: ToolSet
   readonly #withheld: ProcessorOptions["withheld"]
+  readonly #inspection: InspectionLimits
   readonly #resultBytes: number
   readonly #mediaBytes: number
   readonly #observe: ProcessorObserver | undefined
@@ -208,6 +212,7 @@ export class Processor {
   constructor(memory: Memory, options: ProcessorOptions) {
     if (!Number.isSafeInteger(options.resultBytes) || options.resultBytes <= 0) throw new Error("resultBytes must be a positive integer")
     this.#memory = memory
+    this.#inspection = options.inspection ?? DEFAULT_INSPECTION_LIMITS
     this.#resultBytes = options.resultBytes
     this.#mediaBytes = options.mediaBytes ?? MEDIA_WINDOW_BYTES
     if (!Number.isSafeInteger(this.#mediaBytes) || this.#mediaBytes < 0) throw new Error("mediaBytes must be a non-negative integer")
@@ -261,14 +266,32 @@ export class Processor {
 
   /** Lifecycle return after the owning scheduler has settled every executor. */
   finish(head: Address, value: Address): Address {
+    return this.#return(head, value, "machine")
+  }
+
+  #return(head: Address, value: Address, source?: "machine"): Address {
     const state = this.execution(head)
     if (state.children.length > 0 || state.tools.length > 0) throw new Error("finish requires settled invocations")
     const block = this.#memory.get(value)
     if (block === undefined) throw new Error("return value does not stand")
-    decodeContent(block)
-    const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, source: "machine" })
-    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: state.registers.sessid.toString(), ...(state.registers.frame === undefined ? {} : { frame: state.registers.frame.toString() }), source: "machine" })
+    const content = decodeContent(block)
+    const words = content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
+    const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...(source === undefined ? {} : { source }) })
+    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: state.registers.sessid.toString(), ...(state.registers.frame === undefined ? {} : { frame: state.registers.frame.toString() }), ...(source === undefined ? {} : { source }), words: words.slice(0, 300), characters: words.length })
     return completed
+  }
+
+  /** A host-completed model exchange follows the same declared continuation as a provider stop.
+   * Cancellation uses finish(), which terminates ownership and does not run success continuations. */
+  complete(head: Address, value: Address): Address {
+    const state = this.execution(head)
+    if (state.children.length > 0 || state.tools.length > 0) throw new Error("completion requires settled invocations")
+    const descriptor = readContextDescriptor(this.#memory, contextInvocation(this.#memory, state.registers).target)
+    if (descriptor.returns !== undefined) validateSchema(this.#controlValue(value, true), descriptor.returns, "result")
+    if (descriptor.on_stop === undefined) return this.#return(head, value)
+    if (state.control !== undefined) throw new Error("external completion requires an active model exchange")
+    const output = this.#output(head, decodeContent(this.#memory.get(value)!), {})
+    return appendEvent(this.#memory, { kind: "control", predecessor: output, path: [], at: output })
   }
 
   /** A window move changes visibility, never invocation ownership or execution.
@@ -299,7 +322,7 @@ export class Processor {
   /** Several host invocations in one output, launched together as a model's batch is. */
   invokeBatch(head: Address, calls: readonly Readonly<{ tool: Address; argument: Address }>[]): Address {
     const state = this.execution(head)
-    if (state.status !== "ready" && !(state.status === "terminal" && state.registers.frame === undefined)) throw new Error("invocation requires a ready computation or a returned root")
+    if (state.status === "terminal" && state.registers.frame !== undefined) throw new Error("invocation requires an open computation or a returned root")
     if (calls.length === 0) throw new Error("an invocation batch names at least one call")
     for (const call of calls) if (this.#tools.addressed(call.tool) === undefined) readContextDescriptor(this.#memory, call.tool)
     return this.#output(head, calls.map(call => ({ kind: "invoke" as const, tool: call.tool, argument: call.argument })), {}, "machine")
@@ -338,7 +361,7 @@ export class Processor {
   #standing(head: Address, read: EventReader): StandingState {
     const projection = this.#execution.observe(head, read)
     const { current, length: historyLength, status } = projection
-    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
+    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, ...(projection.control === undefined ? {} : { control: projection.control }), children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
   }
 
   /** One admission may share its reader with the decisions taken on the same
@@ -365,8 +388,188 @@ export class Processor {
     return this.#execution.observe(head, eventReader(this.#memory)).status
   }
 
+  #controlValue(value: Address, structured = false, memory: Pick<Memory, "get"> = this.#memory): Json {
+    const block = memory.get(value)!
+    let content: Content
+    try { content = decodeContent(block) } catch { return decodeJson(block.data()) }
+    if (content.length === 1 && content[0]?.kind === "data" && content[0].mediaType === "application/json") return decodeJson(memory.get(content[0].address)!.data())
+    if (content.every(item => item.kind === "text")) {
+      const text = content.map(item => item.kind === "text" ? item.text : "").join("\n")
+      return structured ? parseJson(text, { repair: false }) as Json : text
+    }
+    return content.map(item => item.kind === "text" ? { text: item.text } : { data: reference(item.address), mediaType: item.mediaType })
+  }
+
+  /** Calls suspend expression evaluation at a durable request; restoration consumes its receipt once. */
+  control(head: Address): Address | undefined {
+    const state = this.execution(head)
+    const invocation = contextInvocation(this.#memory, state.registers)
+    const descriptor = readContextDescriptor(this.#memory, invocation.target)
+    const continuation = descriptor.on_stop
+    if (continuation === undefined || state.control === undefined || state.status === "terminal") return undefined
+    const read = eventReader(this.#memory)
+    const held = read(state.control)
+    if (held.kind !== "control" || held.path === null) throw new Error("invalid active continuation")
+    const stop = read(held.at)
+    if (stop.kind !== "output" || stop.items.some(isInvocation)) throw new Error("continuation snapshot is not a model stop")
+    const snapshot = this.execution(held.at).registers
+    const registersAtStop: Readonly<Record<string, Address | undefined>> = { ...snapshot, argument: invocation.argument }
+    const expressionAt = held.path.findIndex(key => key !== "then" && key !== "else")
+    const branchPath = expressionAt < 0 ? held.path : held.path.slice(0, expressionAt)
+    const node = continuationAt(continuation, branchPath)
+    const checkpoint = (path: readonly string[] | null, request?: Address, predecessor = head): Address =>
+      appendEvent(this.#memory, { kind: "control", predecessor, path, at: held.at, ...(request === undefined ? {} : { request }) })
+    const since: Line[number][] = []
+    for (let cursor = head; !cursor.equals(held.at);) {
+      const event = read(cursor)
+      since.push({ address: cursor, event })
+      const before = predecessor(this.#memory, event, read)
+      if (before === undefined || event.kind === "frame") throw new Error("continuation snapshot is not on this invocation")
+      cursor = before
+    }
+    const compiled = this.state(head)
+    if (compiled.status !== "ready") return head
+    const visible = new Set([...compiled.compiled.context.addresses, ...Object.values(registersAtStop).flatMap(value => value === undefined ? [] : [value.toString()])])
+    const retain = (address: Address): void => {
+      visible.add(address.toString())
+      this.#memory.get(address)!.edges.forEach(edge => visible.add(edge.toString()))
+    }
+    retain(invocation.argument)
+    const addressOf = (value: Json): Address => {
+      if (typeof value !== "string") throw new Error("Memory expression requires an address")
+      const address = parseReference(value, "Memory expression")
+      if (!visible.has(address.toString())) throw new Error(`Memory expression address is not visible: ${value}`)
+      return address
+    }
+    const forwarded = new Map<string, Address>()
+    const key = (path: readonly string[]): string => JSON.stringify(path)
+    const bounded = inspectionReader(this.#memory, this.#inspection)
+    const plain = (item: unknown): Json => {
+      if (item instanceof Address) { retain(item); return reference(item) }
+      if (Array.isArray(item)) return item.map(plain)
+      if (item !== null && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined).map(([key, value]) => [key, plain(value)]))
+      return item as Json
+    }
+    let pending: { target: string; args: Json; path: readonly string[] } | undefined
+    const suspended = Symbol("pending call")
+    const evaluate = (expression: Json, path: readonly string[]): ContinuationValue => continuationValue(expression, {
+      register: name => {
+        const address = registersAtStop[name]
+        if (address === undefined) throw new Error(`continuation register is unavailable: ${name}`)
+        return reference(address)
+      },
+      read: value => {
+        const address = addressOf(value)
+        retain(address)
+        return bounded.get(address)!
+      },
+      history: (value, from) => {
+        const end = addressOf(value), begin = from === undefined ? undefined : addressOf(from)
+        const events: Json[] = []
+        const content = (items: Content): Json => items.map(item => item.kind === "text" ? { kind: "text", text: item.text } : {
+          kind: "data", address: plain(item.address), mediaType: item.mediaType,
+          ...(item.mediaType === "application/json" ? { value: decodeJson(bounded.get(item.address)!.data()) } : {}),
+        })
+        const payload = (address: Address): Json => {
+          retain(address)
+          const block = bounded.get(address)!
+          let parts: Content
+          try { parts = decodeContent(block) } catch { return decodeJson(block.data()) }
+          return content(parts)
+        }
+        let reached = begin === undefined
+        for (let cursor: Address | undefined = end; cursor !== undefined;) {
+          const event = readEvent(bounded, cursor)
+          const value = jsonObject(plain(event), "history event")
+          const own: Record<string, Json> = { ...value, address: reference(cursor) }
+          retain(cursor)
+          if (event.kind === "origin") own["argument"] = payload(event.argument)
+          if (event.kind === "frame") {
+            const called = invocationAt(this.#memory, event.request, event.slot)
+            own["argument"] = payload(called.argument)
+            own["target"] = reference(called.tool)
+          }
+          if (event.kind === "input") own["content"] = content(event.content)
+          if (event.kind === "output") own["items"] = event.items.map(item => isInvocation(item)
+            ? { kind: "invoke", tool: reference(item.tool), name: this.#tools.addressed(item.tool)?.definition.name ?? contextDescriptorAt(this.#memory, item.tool)?.name ?? reference(item.tool), argument: event.source === "machine" ? plain(item.argument) : payload(item.argument) }
+            : (content([item]) as Json[])[0]!)
+          if (event.kind === "result" || event.kind === "return" || event.kind === "observation" || event.kind === "rejection" && event.value !== undefined) own["value"] = payload(event.value!)
+          events.push(own)
+          if (begin?.equals(cursor)) { reached = true; break }
+          if (event.kind === "origin" || event.kind === "frame") break
+          cursor = event.predecessor
+        }
+        if (!reached) throw new Error("history.from is not on the selected invocation's predecessor line")
+        return events.reverse()
+      },
+      call: (target, args, at) => {
+        const recorded = since.find(({ event }) => event.kind === "control" && event.request !== undefined && key(event.path ?? []) === key(at))
+        if (recorded?.event.kind === "control") {
+          const request = recorded.event.request!
+          const receipt = since.find(({ event }) => event.kind === "result" && event.request.equals(request) && event.slot === 0)?.event
+          if (receipt?.kind !== "result") throw suspended
+          retain(receipt.value)
+          const contract = contextDescriptorAt(this.#memory, parseReference(target, "continuation call"))
+          const value = this.#controlValue(receipt.value, contract?.returns !== undefined || contract?.questions !== undefined)
+          try { decodeContent(this.#memory.get(receipt.value)!).forEach(part => { if (part.kind === "data") retain(part.address) }) } catch { /* Ordinary JSON already carries its bindings. */ }
+          if (isJsonObject(value) && typeof value["error"] === "string") {
+            const selected = since.find(({ event }) => event.kind === "selection" && contextInvocation(this.#memory, this.execution(event.head).registers).request === requestId(request, 0))?.event
+            const ending = selected?.kind === "selection" ? read(selected.head) : undefined
+            if (contract === undefined || ending?.kind === "return" && ending.source === "machine") throw new Error(`continuation call failed: ${value["error"]}`)
+          }
+          forwarded.set(key(at), receipt.value)
+          return value
+        }
+        pending = { target, args, path: at }
+        throw suspended
+      },
+    }, path)
+    if (state.children.length > 0 || state.tools.length > 0) return head
+    try {
+      if ("if" in node) {
+        const tested = continuationJson(evaluate(node.if, [...branchPath, "if"]))
+        const selected = continuationMatches(tested, node.matches) ? "then" : "else"
+        this.#observe?.({ kind: "processor.branch", head: head.toString(), sessid: snapshot.sessid.toString(), ...(snapshot.frame === undefined ? {} : { frame: snapshot.frame.toString() }), path: branchPath, tested: jsonText(tested).slice(0, 1000), matches: node.matches, selected })
+        return checkpoint([...branchPath, selected])
+      }
+      if ("resume" in node || since.some(({ event }) => wakesInput(event))) return checkpoint(null)
+      const at = [...branchPath, "return"]
+      const evaluated = evaluate(node.return, at)
+      if (evaluated instanceof Block) {
+        decodeContent(evaluated)
+        if (descriptor.returns !== undefined) validateSchema(this.#controlValue(evaluated.address, true, bounded), descriptor.returns, "continuation return")
+        return this.#return(head, evaluated.address)
+      }
+      const value = continuationJson(evaluated)
+      if (descriptor.returns !== undefined) validateSchema(value, descriptor.returns, "continuation return")
+      const original = forwarded.get(key(at))
+      if (original !== undefined) {
+        let content = false
+        try { decodeContent(this.#memory.get(original)!); content = true } catch { /* A JSON Block needs a Content envelope. */ }
+        if (content) return this.#return(head, original)
+      }
+      return this.#return(head, appendContent(this.#memory, [{ kind: "text", text: typeof value === "string" && descriptor.returns === undefined ? value : jsonText(value) }]))
+    } catch (error) {
+      if (error !== suspended) throw error
+      if (pending === undefined || state.status !== "ready") return head
+      const { target, args, path } = pending
+      const tool = parseReference(target, "continuation call")
+      const connected = this.#tools.addressed(tool)
+      const definition = contextDescriptorAt(this.#memory, tool) ?? connected?.definition
+      if (definition === undefined) throw new Error(`continuation callable is unavailable: ${target}`)
+      const absent = this.#withheld?.(tool)
+      if (absent !== undefined) throw new Error(`${definition.name} is withheld on this machine: ${absent}`)
+      if (compiled.compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
+      validateSchema(args, definition.parameters, `${definition.name} arguments`)
+      const argument = materialize(this.#memory, { ...compiled.compiled.context, addresses: [...visible] }, args, `${definition.name} arguments`)
+      const after = this.invoke(head, tool, argument)
+      const request = line(this.#memory, after, undefined, "computation").findLast(({ event }) => event.kind === "output")!.address
+      return checkpoint(path, request, after)
+    }
+  }
   step(state: ProcessorState, generation: Generation, head: Address = state.registers.head): Address {
     if (state.status !== "ready") throw new Error(`processor state is ${state.status}`)
+    if (state.control !== undefined) throw new Error("a model decision cannot overtake its continuation")
     return this.#transition("step", head, () => {
       // The model's authority is its original snapshot. Only outside input and
       // child progress may arrive before that decision is committed.
@@ -375,7 +578,7 @@ export class Processor {
       let unread = false
       while (cursor !== undefined && !cursor.equals(state.registers.head)) {
         const event = read(cursor)
-        if (event.kind !== "selection" && event.kind !== "session" && event.kind !== "input" && event.kind !== "result") throw new Error("generation cannot overtake another decision")
+        if (event.kind !== "selection" && event.kind !== "session" && event.kind !== "input" && event.kind !== "result" && !(event.kind === "output" && event.source === "machine" && event.items.every(isInvocation))) throw new Error("generation cannot overtake another decision")
         unread ||= wakesInput(event) || event.kind === "result"
         cursor = predecessor(this.#memory, event, read)
       }
@@ -408,7 +611,9 @@ export class Processor {
           return [{ kind: "text", text: canonicalized(visible.addresses, text) }]
         }
         if (item.kind === "data") {
-          return [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType) }]
+          const type = mediaType(item.mediaType)
+          const address = type === "application/json" ? materialize(this.#memory, visible, decodeJson(item.data), "JSON result") : this.#memory.append(item.data, [])
+          return [{ kind: "data", address, mediaType: type }]
         }
         return [invocation(this.#memory, this.#tools, item, compiled, head, this.#withheld)]
       })
@@ -416,12 +621,13 @@ export class Processor {
       const waitingForChildren = items.length === 0 && state.children.length > 0 && !compiled.lastGeneration
       // An empty generation under a schema keeps the empty generation's own reason and road, below.
       if (generation.finishReason === "stop" && invocations.length === 0 && items.length > 0 && !waitingForChildren && compiled.context.responseSchema !== undefined && (!unread || compiled.lastGeneration)) {
-        if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
-        const text = items.map(item => item.kind === "text" ? item.text : "").join("")
-        const found = trailingJson(text)
-        if (found === undefined) throw new Error(WORDS_WITHOUT_VALUE_REASON)
-        try { validateSchema(found.value, compiled.context.responseSchema, "result") }
-        catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}`) }
+        let found: ReturnType<typeof trailingJson>
+        try {
+          if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
+          found = trailingJson(items.map(item => item.kind === "text" ? item.text : "").join(""))
+          if (found === undefined) throw new Error(WORDS_WITHOUT_VALUE_REASON)
+          validateSchema(found.value, compiled.context.responseSchema, "result")
+        } catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}; expected schema: ${jsonText(compiled.context.responseSchema)}`) }
         // The notes rest beside the return: the words before the value are the frame's working, kept as data the
         // return names, and the value alone is what the caller reads.
         if (found.notes !== undefined) {
@@ -478,6 +684,10 @@ export class Processor {
     // the frame is not asked again, so the arrival is recorded before the return as evidence.
     if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)
+      if (readContextDescriptor(this.#memory, compiled.target).on_stop !== undefined) {
+        const output = this.#output(head, content, continuation, undefined, generation.usage)
+        return appendEvent(this.#memory, { kind: "control", predecessor: output, path: [], at: output })
+      }
       const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }), ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed }) })
       if (this.#observe !== undefined) {
         // An admitted return in the trace: whose, the head of its words, what it made and what rode unconfirmed.

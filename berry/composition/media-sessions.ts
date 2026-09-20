@@ -1,25 +1,15 @@
-import type { Address } from "../memory/address.ts"
 import type { MediaSession, MediaSessionOptions } from "../world/media-session.ts"
 
-/** What a session leaves when it ends with words in it: the fixed source its summary names, the exact link target
- * the summary opens with (`recording:` or `session:` and the reference, copied and never composed), what was said
- * as lines, when it began, and whatever else the summary names. */
-export type SessionEnding = Readonly<{ source: Address; link: string; transcript: readonly string[]; began?: string; named?: Readonly<Record<string, string>> }>
-/** The summary a kind of session asks for when it ends: launched on the ending as a session of the routine's own. */
-export type SummaryRequest = (ending: SessionEnding) => Promise<void>
-/** The two words a bound session says to its owner: the resource is free, and what the session left. */
-export type MediaSessionLifecycle = Readonly<{ released(): void; ended(ending: SessionEnding): void }>
+export type MediaSessionLifecycle = Readonly<{ released(): void }>
 
 /** The one law every owner of media sessions shares: at most one session at a time, opened only where the
  * composition offers it and within its duration, held from its start until it ends, closed with the composition,
- * and followed by its summary when it ends with words in it. What a session is, a call or a recording, is the
+ * What a session is, a call or a recording, is the
  * subclass's. */
 export abstract class MediaSessions<S extends MediaSession, O extends MediaSessionOptions> {
   #active: S | undefined
   #starting: Promise<S> | undefined
-  readonly #summarize: SummaryRequest | undefined
-
-  protected constructor(summarize?: SummaryRequest) { this.#summarize = summarize }
+  readonly #listeners = new Set<() => void>()
 
   /** Whether this composition can open one at all. */
   abstract get offered(): boolean
@@ -42,17 +32,36 @@ export abstract class MediaSessions<S extends MediaSession, O extends MediaSessi
     if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1 || duration > this.maxDurationMs)) throw new Error(this.durationWords)
     const lifecycle: MediaSessionLifecycle = {
       released: () => { void result.then(session => { if (this.#active === session) this.#active = undefined }, () => undefined) },
-      // A session that ends with words in it is followed by its summary, a session of the routine's own whose words
-      // come back to the parent line; one that ends with nothing said is followed by nothing.
-      ended: ending => { if (ending.transcript.length > 0 && this.#summarize !== undefined) void this.#summarize(ending).catch(() => undefined) },
     }
     const result = this.open(options, lifecycle)
     this.#starting = result
     try {
       const session = await result
       this.#active = session
+      for (const changed of this.#listeners) changed()
       return session
     } finally { this.#starting = undefined }
+  }
+
+  /** A routine may request a media resource before its client attaches it. */
+  protected attached(accept: (session: S) => boolean, signal?: AbortSignal): Promise<S> {
+    signal?.throwIfAborted()
+    if (this.#active !== undefined && accept(this.#active)) return Promise.resolve(this.#active)
+    return new Promise((resolve, reject) => {
+      const finish = (error?: unknown, session?: S): void => {
+        clearTimeout(timer)
+        this.#listeners.delete(check)
+        signal?.removeEventListener("abort", aborted)
+        if (session !== undefined) resolve(session); else reject(error)
+      }
+      const check = (): void => { if (this.#active !== undefined && accept(this.#active)) finish(undefined, this.#active) }
+      const aborted = (): void => finish(signal!.reason)
+      const timer = setTimeout(() => finish(new Error("media client did not attach within 60 seconds")), 60_000)
+      timer.unref()
+      this.#listeners.add(check)
+      signal?.addEventListener("abort", aborted, { once: true })
+      if (signal?.aborted) aborted(); else check()
+    })
   }
 
   async shutdown(): Promise<void> {

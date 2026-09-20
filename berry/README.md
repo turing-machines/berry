@@ -76,8 +76,11 @@ omitted parameters mean `{type: object, additionalProperties: false}`
 and omitted tools mean `[]`. Explicit defaults compile to the same graph.
 
 The [format contract](FORMAT.md) distinguishes the implemented language from
-the remaining control-flow work. `parameters` and `returns` are JSON Schema
-contracts; structured output needs no separate mode flag.
+declared continuations and the remaining static-recursion work. `parameters` and `returns` are JSON Schema
+contracts; structured output needs no separate routine mode flag. Catalog
+`structured_output: true` declares native JSON Schema support on a model's
+endpoint; omission means false. Adapters enable that native mode when `returns`
+is present, and the runtime validates results in either case.
 
 An unwindowed `load` of a descriptor exposes its direct callable interface while
 the read receipt remains in the current Context. A moved base removes those
@@ -421,9 +424,9 @@ words:"Time to water the ferns."}}` retains one occurrence: a reminder for the
 person, whose words the host itself publishes at that time as Berry's message,
 with a notice and no generation. `{kind:"input", to:"root", value:"Review
 today's tasks"}` is a message that wakes the model to work. Actions can
-also be `{kind:"launch", tool:<routine reference>, args:...}` or
-`{kind:"invoke", tool:<callable reference>, args:...}`. Launch creates independent
-work; invoke waits for idle admission and retains normal result handling. Input
+also be `{kind:"invoke", tool:<callable reference>, args:...}`. The routine's
+`session: true` creates independent work through the ordinary invocation path;
+other calls wait for idle admission and retain normal result handling. Input
 can name an open computation reference and may set `wake:false` to remain passive.
 Set returns a manifest whose `id` is used by `timer {op:"cancel", id:...}`;
 `timer {op:"list"}` lists pending occurrences. A cancellation after admission
@@ -445,70 +448,73 @@ adapter; opening this resource alone does not access a microphone.
 `recording {op:"snapshot", id:...}` returns an immutable manifest while collection
 continues. `close` with the same id stops new chunks; `list` returns open manifests.
 The manifest links `tail`; each chunk contains `sequence`, `value`, and optionally
-`previous`. Read them with ordinary `load`. Collection creates no session, frame or
-Model generation. A captured recording that closes with words in it, and a call
-that ends with them, are followed by their summary: the host launches the seed's
-`recording-summary` or `voice-summary` as a session of its own with the transcript
-in the argument and publishes its words on the root line (`host:summaries`), which
-the feed shows as Berry's message. The result is derived material; the recording
-and the call's history remain unchanged.
+`previous`. Read them with ordinary `load`. Collection by the recording tool alone creates no session or model generation.
+A microphone capture starts the `transcribe` routine from `recording.md`.
+Its speech model returns the transcript when capture closes. Its `on_stop`
+calls `recording-summary`; the voice routine calls `voice-summary` with its
+execution history. Both summary routines write the full report with `write_file`,
+store an existing Screen descriptor, and return structured `text` and `artifact`
+fields. These are application contracts, not language keywords. The interface
+renders the artifact chip from that reference; the initiating chat receives the
+result and generates its reply. Empty recordings return empty content.
+No media callback chooses or launches a summary.
 
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
 
 ## Sessions and tasks
 
-Everything that runs is a session: a computation with a line of its own in the
-one record, launched with a program and an argument, ended by its return. The
-chat is `chat` (`seed/chat.md`), the session that starts with the machine and never returns;
-a call, a recording's summary and a task are sessions with other programs.
-Nothing but the program tells them apart, and one law governs their endings
-(`composition/sessions.ts`): when a session returns, its words reach the
-conversation that asked for it, as the machine's input on that line that wakes
-it, and the chat line, as the host's publication `host:sessions` with a link to
-the session's line, made once and recorded by its own event, so a restart
-derives what was delivered from the line and the chat line is never occupied.
-A task launched from the chat ends in the chat's line alone; a summary routine
-ends in its words there, as before; a call's ending is its summary's to report.
+A routine is a definition; a session is its independent runtime execution.
+An ordinary nested routine call creates a frame within its caller's session.
+The root chat, a call and a background task use the same execution machinery.
+
+A UI button and a model tool call use the same invocation record and launch
+receipt. A routine declaring `session: true` runs independently and retains its
+initiator. After its model and declared `on_stop` complete, Machine delivers the
+original returned Content once to the initiator's current head as
+`runtime:return`, then wakes its model. If that session ended, delivery follows
+its initiators to an open ancestor. Receipt and input share one durable commit,
+so restart does not replay delivery. The result is evidence for the caller;
+the caller generates the user-facing reply. Returned Screen references are
+projected as artifact chips without requiring the caller to copy their addresses.
+There are no task, call or recording delivery handlers.
 
 Work that takes tools or time is a task, never the conversation's own turn:
-`chat` and the voice program call `task` (`seed/task.md`) with the request
+`chat` and the voice routine call `task` (`seed/task.md`) with the request
 in the person's words and the references it rests on, say it is underway and
 go on. A refinement goes to the running task with `send` to its sessid, which
 the receipt and the observation's `Sessions open on this machine` line
 name; a message or input for a session that has ended continues it, in a new
-session of the same program whose argument names the one it continues
-(`Machine.#continued`), and the receipt names the new session. Only a program
+session of the same routine whose argument names the one it continues
+(`Machine.#continued`), and the receipt names the new session. Only a routine
 whose parameters take `continues` is continued. A root's `caller` is the
 computation whose message it is answering, so a task's question reaches the
 conversation and the conversation's answer reaches the task.
 
-A program declares how it runs, and a caller invokes every program the same
-way, by name or by address with `call`: by default the program is a child
+A routine declares how it runs, and a caller invokes every routine the same
+way, by name or by address with `call`: by default the routine runs in a child
 frame whose result joins the caller, `wait: true` holds the caller until the
 child's report, and `session: true` makes it a session of its own, bound as a
 tool whose execution is its launch, so the receipt names the session and the
-caller goes on. The program's nature is the program's to declare, never the
-caller's verb to get right (a model told to launch the task called it), and
-there is no launch tool for the model: `task` stands in `tools:` like any
-program. A program declares the model it runs on under `model:`: its `class`,
+caller goes on. There is no separate launch tool: `task` stands in `tools:`
+like any routine. A routine declares the model it runs on under `model:`: its `class`,
 `generation` unless said, its `role`, the class unless said, and what it asks
 of the class within the row's own ceilings, an `effort` or a working `window`
 for generation, a `voice` for live; it names no provider and no wire, the
-catalog binds the role to a row. A program of the classifier class carries
+catalog binds the role to a row. A routine of the classifier class carries
 `questions:`, the ones its frame asks of the bound row over its argument as the
-state, with its words as the context, and returns the answers, one generation,
-no tools, no session; the questions' words live in the seed like every other
+state, with its words as the context, and returns the answers through the same validation and continuation path;
+its provider may lack native tool calls, while declared calls remain available; the questions' words live in the seed like every other
 prompt, and the class is declared, never inferred. The composition binds every
 role at boot, `BERRY_MODEL_<ROLE>` for the run, the catalog's `roles`, the
-class's own row, and a program whose role finds no row is withheld from the
+class's own row, and a routine whose role finds no row is withheld from the
 surface, not offered by name and refused by address with the reason, as a
 computer's tools are absent without the computer; a row of another class is a
 fault at boot.
 
 `npm run eval:sessions:models` plays the doctrine on living models with the
 real seed (`scripts/sessions-model-eval.ts`): a request in the chat becomes a
-task whose result comes back as one line with a link, two requests become two
+task whose result returns to its caller, two requests become two
 tasks, a later request about the finished work continues it, and a request in
 a call becomes a task the call speaks; only the web is stubbed.
 `npm run eval:sessions:completion` (`EVAL_SCENARIOS=completion`, `EVAL_RUNS=3`
@@ -520,15 +526,15 @@ inside a task, a refinement and a question about progress heard mid-work. Each
 trip is judged by what the person would see, one task session, one ending,
 every part evidenced in the workspace, no ending delivered as done that is
 not, and the table it prints counts the checks, what they held back and the
-task's generations; the same command under `BERRY_COMPLETION=off` prints the
-table without the check, and the difference is what the check did and cost.
+task's generations. Classifier calls are measured at the provider boundary;
+branch outcomes are read from the execution record.
 
 `npm run eval:sessions` plays many sessions of every kind at once with
 scripted models under seeds that replay exactly (`scripts/sessions-eval.ts`,
 `scripts/sessions-scenario.ts`): tasks from the chat, calls with tasks of
 their own, refinements while a task waits, continuations after a task ended;
 every ending must reach exactly the lines it belongs to, once, while the chat
-never generates unasked. `tests/tasks.test.ts` holds the same scenarios.
+resumes on returned results. `tests/tasks.test.ts` holds the same scenarios.
 
 ## Recall
 
@@ -1020,29 +1026,21 @@ summary and the base moves. A fold is an event of the record, never a rewrite;
 `BERRY_FOLD_BATCH` (12) candidates are classified per round at `BERRY_FOLD_THRESHOLD`
 (0.5), and a machine without a classifier row skips the first rung.
 
-The machine's own classifications are programs of the classifier class: `compact-fold` folds the
+The seed's classifiers are ordinary routines: `compact-fold` folds the
 window's older results, `attention` says how loudly words the person has not
-seen should reach them, `speaking` says whether words held for a call are spoken
-now, `routing` says where a request for work goes, into one of the tasks the same
+seen should reach them, `routing` says where a request for work goes, into one of the tasks the same
 line already launched or into a task of its own, and `completion` says whether a task's
-return has its trace in the record of the work. The
-compactors, `attention`, `speaking`, `routing` and `completion` are the machine's own: programs the seed
-fills by their names (`seed/compact-fold.md`, `seed/compact-summary.md`,
-`seed/attention.md`, `seed/speaking.md`, `seed/routing.md`, `seed/completion.md`), each compiled as its own root, never
-linked from the chat and so never on the model's surface, launched by the
-machine alone. Attention runs when a
+return has its trace in the record of the work. Composition binds compaction,
+attention and routing to their host triggers; task's `on_stop` calls completion.
+The default chat does not expose these routines as tools. Another routine can
+offer a classifier in `tools` or invoke it declaratively through the same runtime.
+Attention runs when a
 client asks for its notices while nobody is looking: once per reply, as a
 session of its own off the chat line, its ending data and never words, the
 record its only memory, so a second client or a restart reads the same
 classification; the notice carries `urgency` and `interrupt`, and a client under 0.5
-shows it silently. `speaking` runs when a task launched from a call ends while the
-call stands: the chat gets the words at once, and the call hears them when
-`speaking` says the people paused (`composition/speaking.ts` holds the delivery,
-asks the program at once, again at every word on the call's line and every
-`BERRY_SPEAKING_TICK_MS`, 4 s, and delivers when `speak` reaches
-`BERRY_SPEAKING_THRESHOLD`, 0.5, when `urgency` says the words cannot wait, or
-when the hold has run `BERRY_SPEAKING_HOLD_MS`, 90 s; a classification that runs past
-`BERRY_SPEAKING_CLASSIFY_MS`, 25 s, or fails speaks the words, never holds them in silence). The voice program itself stays silent on talk not
+shows it silently. Return delivery has no speaking classifier or holding queue.
+The voice routine itself stays silent on talk not
 addressed to it, which the live row's proactive audio honours at no cost
 (`gemini-3.8-live`; `scripts/live-speaking-probe.ts` is the probe of that road).
 The sessions a model sees are one view, `Machine.sessionsView`
@@ -1079,20 +1077,17 @@ started a new task instead. The classifier is asked before the machine's line is
 taken, bounded by `BERRY_ROUTING_CLASSIFY_MS`, 20 s, and a classification that fails
 leaves the request a task of its own; a request that names `continues` asks
 nothing: a running session so named takes the words at once, an ended one goes
-on as the launch with `continues` always did. `completion` is asked when a task would return, before the return is
-admitted (`composition/completion.ts`, at the composition's model door, after the pages a return links are
-published): the machine reads the task's line, and the lines it continues, into bounded facts, the request, the
-words heard, the return, what was made, the last calls with their outcomes, the processes left running and how each
-link's target stands, and the program's questions are of evidence alone, `covered`, `claimed`, `failed`,
-`unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.5, or over and every other
-question below it. A negative verdict rejects the generation with cause `unfinished_work` and the program's
-criteria as findings; the same task session continues and its next stop is checked again. Only a passing return
-is delivered. There is no heuristic veto on a negative verdict and no check-count override. Machine's existing run
-bound and caller cancellation bound repeated work. Empty stops, structured results and tool-free final steps are
-checked too. Missing or invalid answers and a failure or timeout of `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, fail the
-task explicitly; they never approve its proposed result. Timeout and cancellation stop the classification session.
-`BERRY_COMPLETION=off`, a missing program or a missing classifier row leaves the check disabled. The log records
-`completion.check` with the facts, followed by `completion.pass`, `completion.refuse` or `completion.failed`.
+on as the launch with `continues` always did. `task.md` declares what happens after its model stops:
+`completion` receives explicitly mapped arguments: the request, candidate and
+history at the frozen stop head. There is no task-specific evidence tool.
+The declaration requires `covered >= 0.5` and each of
+`claimed`, `failed`, `unfinished`, and `unanswered` below `0.5`. A negative verdict
+resumes the same task with the classification receipt in context. A positive one
+returns the retained candidate. New input during the check first resumes the
+model. Invalid answers, missing classifiers and provider failures never admit an
+unchecked success. There is no completion-off mode or separate completion gate.
+The source contract, argument mappings and call/return semantics are in
+[FORMAT.md](FORMAT.md#execution-foundation).
 
 Jev 1.13 uses the Decisions API, with `model`, `state` and typed `questions`; it has no chat sampling or reasoning
 parameters. Noul answers are probabilities of yes, not a separate confidence score. The OpenRouter row is pinned

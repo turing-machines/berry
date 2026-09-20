@@ -18,7 +18,7 @@ import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { closure } from "../memory/graph.ts"
 import type { Memory } from "../memory/memory.ts"
 import { Processor } from "../processor/processor.ts"
-import { contextDescriptorData, readContextDescriptor, routinesOf, toolDefinitionAddress } from "../processor/context-descriptor.ts"
+import { contextDescriptorData, contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue, type Tool } from "../processor/invocation.ts"
 import { reference, parseReference } from "../processor/references.ts"
 import { REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../utils/reference-text.ts"
@@ -199,13 +199,14 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.ok(system !== undefined)
   const text = new TextDecoder().decode(system.data())
   const named = [...text.matchAll(/sha256:[0-9a-f]{64}/g)].map((match) => match[0])
-  assert.equal(named.length, 2, "the chat names two deferred readings, the summary routines the machine launches, and no skill: a skill that offers hands is the task's (phone tape 2026-09-19T22:54–23:11Z: the chat listed them and did the work itself)")
-  assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["recording-summary", "voice-summary"])
+  assert.equal(named.length, 0, "the chat consumes results without owning the media routines' continuations")
+  assert.deepEqual(system.edges, [])
   assert.deepEqual(memory.get(task.system)!.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "screen-work", "terminal-work"], "the task lists the work skills")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
   assert.match(text, /Work is a task, a session of its own\. For any request requiring an action or\ninformation outside this computation, call `task`/, "the line between an answer and a task is the call's own, transcluded")
-  assert.equal(closure(memory, root).length, 59, "twenty descriptors and their systems plus nineteen shared world-tool definitions, interrupt among them; the machine's own programs, the compaction, attention, speaking and routing, are roots of their own")
+  assert.ok(task.on_stop !== undefined)
+  assert.ok(closure(memory, root).some(block => contextDescriptorAt(memory, block.address)?.name === "completion"), "the checker belongs to the closure without becoming a model tool")
   const processor = new Processor(memory, processorOptions)
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
@@ -608,8 +609,8 @@ test("result projection folds every large Block and load reads bounded spans", a
   const windowed = paged.messages.at(-1)
   assert.equal(windowed?.role === "tool" ? windowed.address : undefined, reference(lines), "a load window never mints a new Block: the result is the source")
   assert.equal(decodeJson(memory.get(stored)!.data()), "abcdefgh")
-  const invoked = processor.origin(root, stored)
-  assert.match(pinnedArgument(processor.compile(invoked))!, /^Partial view of this Block\./, "a large argument is pinned as its head")
+  const invoked = processor.origin(root, appendValue(memory, { text: "abcdefgh" }))
+  assert.equal(pinnedArgument(processor.compile(invoked)), '{"text":"abcdefgh"}', "result preview limits do not truncate a conforming invocation operand")
   assert.equal(processor.compile(invoked).messages.length, 1)
 })
 

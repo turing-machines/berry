@@ -597,7 +597,7 @@ of that name. Ambiguous names are refused. A relative path names a Markdown cont
 with the `.md` suffix optional; `path.md#name` selects one definition within it.
 Without a selector the container must hold exactly one definition. `#name` selects
 within the referring file. Paths cannot escape the source root; `#` is reserved
-as the selector separator. The same resolution law applies to `tools`. A callable
+as the selector separator. The same resolution law applies to `tools` and continuation `call` targets. A callable
 name is unique within its source container and within each direct tool interface,
 not across independent containers. File names need not match callable names.
 Nested inclusions resolve paths from their own source file before expansion.
@@ -732,7 +732,7 @@ A ContextDescriptor is not a Memory species. It is the Processor's contextual de
 of an ordinary Block selected as an execution target:
 
 ```text
-ContextDescriptor = ToolDefinition x optional-contract x system-edge x finite-set(ContextDescriptor Address)
+ContextDescriptor = ToolDefinition x optional-contract x system-edge x optional-continuation-edge x finite-set(callable Address)
 ToolDefinition = { name, description, parameters }
 ```
 
@@ -744,8 +744,9 @@ JSON definition; ordinary data with no such edge requires no JSON parse.
 Optional role matching and required execution use one descriptor decoder.
 A failed format match is distinct from a storage-integrity fault: target
 discovery propagates Memory failures instead of silently hiding their addresses.
-Every other
-edge is a directly available ContextDescriptor. Their ToolDefinitions supply their names,
+The optional `on_stop` field references a canonical JSON continuation Block.
+Its edges bind declared call targets; those targets do not become model tools.
+Every edge other than system and continuation is a directly available callable. Their ToolDefinitions supply their names,
 descriptions, and JSON Schemas. Direct tool names are unique and cannot equal
 a connected tool name or the Processor's `call` projection. There is no separate context registry, Scope,
 Environment, Namespace, Gate, function table, or named edge in Memory.
@@ -766,7 +767,14 @@ is required before either a named or raw call opens a frame. An existing argumen
 Block retains its exact identity; files and other non-JSON Blocks are passed as
 references in its fields. `returns` is an optional portable
 JSON Schema for the final JSON text. The compiler presents it to the Model, and
-Processor refuses a malformed return before joining it. Omission retains ordinary
+Processor refuses a malformed return before joining it, feeding the field error
+and expected schema back to the same invocation for correction under its bounds.
+Catalog `structured_output` is a model/endpoint capability, false when omitted.
+With a response schema, true enables Responses `text.format` (strict JSON Schema)
+or Messages `output_config.format`; the original schema and runtime validation
+remain authoritative. Native schema incompatibility is an explicit error, never
+implicit contract rewriting. Cloud projections preserve this capability.
+Omission of `returns` retains ordinary
 free-form output. Schema validation establishes shape, never semantic correctness.
 Unsupported validation keywords fail at definition time rather than being ignored.
 For routine arguments, `default` is a schema annotation, not an instruction to
@@ -778,9 +786,48 @@ history are different structures. Repeating an instruction creates new events,
 not a backward dependency in Memory. A return belongs to one invocation; a file
 path names source, not a running session or a return destination. The current
 frontend admits runtime recursion through addressed calls, but rejects static
-descriptor dependency cycles. It has no general declarative control-flow syntax;
-the task completion gate remains composition policy. These are frontend and
-execution capabilities, not a ban on cyclic programs imposed by Memory.
+descriptor dependency cycles. `on_stop` describes a structured continuation:
+`if/matches/then/else`, `return`, or `resume: true`. Calls are expressions whose
+arguments may themselves contain calls. There are no
+source instruction labels or model-free routines. A complete model stop retains
+its output and starts that continuation. A call receipt belongs to its invoking
+line and is visible to a resumed model without becoming operator input. `resume`
+keeps the same invocation; its next stop starts the continuation again. JSON
+templates bind arguments explicitly; schemas validate inputs and branch values.
+Unknown data, unavailable targets and execution failure do not select success.
+An expression names an address with `head` and dereferences it with `$head`.
+Own-field and array selection use ordinary dot/bracket access. YAML quotes
+preserve literal strings; only unquoted value expressions are compiled to
+internal `$expr` nodes. Data read from Memory is never evaluated as source.
+There are no legacy register/read/select operator objects or derived `value`
+name. All register addresses are frozen at the stop; `argument` derives from
+the invocation without additional mutable state. Dereference returns the physical
+Block from Memory.get: its existing edges, address, dataSize, data() and bytes()
+are accessible. JSON decoding is explicit through json(); no Event or Content
+projection is implicit. JSON argument transport preserves Block data bytes and
+edge addresses. A Block-valued return must satisfy the existing Content contract.
+Media summary arguments contain evidence, not preformatted navigation links.
+Independent routine calls record the same invoke, origin and launch receipt
+whether the interface or a model initiated them. Their origin binds the request.
+An independent return is delivered to the initiating session's current head;
+if that session ended, its causal ancestry selects the nearest open session.
+Routine and declared continuation returns preserve their own authorship. Only
+a lifecycle return with `source: machine` carries runtime cancellation/failure;
+fields named `cancelled` or `error` in an ordinary result are application data.
+Machine commits the returned Content as runtime:return input and a
+runtime:returns delivery receipt together. Restoration cannot deliver it twice.
+Cancellation is returned as non-waking data; empty Content creates no answer.
+An internal host computation without an invoking request has no implicit return
+destination. Ordinary nested calls retain their existing frame join contract.
+No application role, routine name or model class selects a delivery mechanism.
+History
+reads an inclusive predecessor range ending at a visible head, bounded by its
+invocation's origin/frame; base is only the moving model window. The range is
+not a graph closure. It preserves source/wake attribution and decoded own
+content and receipts; arguments of machine-generated calls stay addressed to
+avoid recursively embedding earlier snapshots. Inspection limits fail the read
+explicitly, never certify a partial projection. No routine name selects a
+different execution or history rule. The source contract is in FORMAT.md.
 
 `effects: memory` restricts admitted calls to the Processor's Memory operations,
 including through raw call and after loading another descriptor. Context selection
@@ -813,6 +860,7 @@ input(predecessor, content, source?, origin?, wake?)
 observation(predecessor, value)
 base(predecessor, value)
 context(predecessor, target)
+control(predecessor, path | null, at, request?)
 rejection(predecessor, reason)
 output(predecessor, items, continuation?, source?, awaitInput?)
 return(predecessor, value, continuation?, source?)
@@ -886,23 +934,25 @@ idempotency contracts; atomic admission is not exactly-once external execution.
 
 What a person sees of the machine's own inputs is decided in one place, the conversation's projection
 (`server/conversation.ts`, `delivered` and the chips), which the feed, the notices and the push all read; a client
-draws what that page holds and decides nothing. The law: a host's publication of words that wakes no line is Berry's
-message to the person, and every other machine input is the model's and never crosses the wire as words. So a task's
-or a summary's ending with its text stands, and a fired `say` reminder; a session's launch and a recording's opening
-stand as chips, a recording's heard lines only inside its transcript; and an ending that wakes the line (a failed
-task, told by the line it wakes, in the person's language), a cancelled ending, a fired `input`, a pending timer, a
-refusal's reason, a reminder to continue and every tool result stay in the record. `tests/conversation.test.ts` lists
-each kind with its fate.
+draws what that page holds and decides nothing. Routine returns are model input,
+never automatically presented as the caller's speech. The caller writes the
+user-facing answer. Existing screen descriptors referenced by returned Content
+produce artifact chips independently of that answer and remain available in
+Screens. A fired timer's explicit say action is an authored message. Session
+launches and recording openings remain chips; cancellation and runtime receipts
+remain machine evidence.
 
-A timer records one absolute UTC due time and a say, input, launch or invoke action:
+A timer records one absolute UTC due time and a say, input or invoke action:
 say is a reminder's stored words, which the fired record itself publishes on the root
 line as Berry's own, with no effect and no generation; input wakes a computation.
+Invoke uses the same routine/tool binding as a model call. A `session: true`
+routine runs independently; no separate timer launch operation exists.
 Its immutable identity distinguishes repeated equal requests. At clock admission
 the writer rechecks time and pending status. Fired state and the ordinary action
 share one publication; cancellation and firing therefore have a single order.
 Cancellation after firing cannot retract work. A closed input recipient records
 a failed outcome; busy admission retains the pending obligation. A busy invoke
-cannot hold later due inputs or launches. The physical clock is injected and
+cannot hold later due inputs or independent invocations. The physical clock is injected and
 rechecks at bounded intervals; it never calls the Model directly. Stopping it
 cancels waits, not obligations. On restart overdue occurrences are eligible once;
 no timer promises real-time deadlines or wakes a powered-off host. Composition
@@ -936,19 +986,24 @@ one socket law, and one client. The feed shows a recording's opening publication
 as a chip, read from the root line's recordings at the page's head, and its
 transcript pages by the conversation's window law under the machine's head.
 
-A media session that ends with words in it asks for its summary the way the seed
-teaches the model to: the host sets an obligation for now whose action invokes
-the kind's routine, `recording-summary` on the closed snapshot or `voice-summary`
-on the call's execution head, once the machine is idle. The routine reads the
-source in its own frame and returns its summary; the root reads that result as
-an invocation the machine initiated and gives it to the person. The parent's
-window never holds the transcript, the host holds no word of what the routines
-say, and the obligation's durability and its waiting on a busy root are the
-timer law's, not a second mechanism. Words to the person carry no bare address:
-what opens is a Markdown link with a human name, `recording:`, `session:` or
-`screen:` before the reference, one law in Glass for what a link opens, and a
-recording named by a snapshot or by the window's short spelling is resolved by
-the machine.
+Media owners attach to ordinary independent invocations, complete model exchanges
+and release physical resources. An interface control starts the invocation or
+attaches its media to one already requested by an authorized model. Pending media
+requests are a read-only projection of open invocations and resource bindings.
+Client attachment uses the same signaling and microphone permissions in both
+cases; it cannot start a second invocation or attach to a closed/foreign one.
+A voice
+exchange records its ending metadata; its routine's `on_stop`
+passes its execution history to a summary routine. A captured
+recording invokes a speech routine, then binds its manifest to that invocation;
+its live adapter waits for the capture's settled transcript, returning JSON data.
+The speech routine's `on_stop` selects its subsequent processing. The host binds
+the entry routine and speech capability, never a post-close summary callback.
+Both continuations use the same Processor call/result mechanism. Empty transcripts
+can select an explicit empty return. The summary routines write full Markdown
+reports with the ordinary file tool, store existing screen descriptors and return
+short text with an artifact reference under their declared output schemas.
+Machine delivers that result to the initiating chat; its model writes the reply.
 
 Processing a snapshot is an ordinary invocation: call opens a child frame and
 launch opens an independent session only when work is requested. The seed's
@@ -1351,34 +1406,26 @@ the classification and never asks twice. A client under 0.5 on `interrupt` shows
 notice silently; an unclassified notice shows as it always did, so a machine
 without a classifier row loses nothing but the quiet.
 
-The seed's completion program is asked where a task would return and before the
-return is admitted: at the composition's model door (`composition/runtime.ts`,
-`composition/completion.ts`), for a generation of a task session's own line that
-proposes a return, including an empty or structured result, after the pages its words link are published, so a
-link to a page that does not stand is refused for that first. A model cannot
-tell whether it finished; what its return claims and what the record shows can
-be compared. The machine collects the facts of the task's line and of the lines
-it continues, by the one view's readers and each within a bound, the request,
-the words heard, the return, what was made, the last calls with their outcomes,
-the processes left running and how each linked target stands, and the
-classifier answers questions of evidence about them, never of quality. One
-fixed rule reads the answers: done when `covered` stands at the threshold or
-over and every other question under it. Done, the return is admitted exactly as
-without a check, the session ends and the sessions owner delivers its ending.
-Not done, the generation is refused on the rejection road with cause
-`unfinished_work` and the program's criteria as findings. The same session
-continues until a later stop passes. There is no second set of heuristic grounds
-and no check-count escape hatch. The default threshold is 0.5: Noul is P(yes),
-so a defect above one half cannot be treated as absent. All declared questions
-must have valid answers. Empty stops, structured results and tool-free final
-steps cannot bypass the check. The existing Machine run bound and caller
-cancellation bound repeated work; exhausting a bound never certifies success.
-The record's rejections supply the check number for diagnostics after restart.
-A classification error, malformed answer or timeout fails the task explicitly,
-without delivering its proposed result. The timeout cancels the classification
-session as well as its wait. A Stop during the check aborts both. A machine with
-no program, no classifier row, or the explicit completion-off switch retains
-its unchecked mode.
+The task seed declares its completion policy in `on_stop`. A model stop retains
+the candidate; register and history expressions bind the request, candidate and
+execution trajectory to an ordinary classifier invocation. The declaration
+requires `covered >= 0.5` and all declared defects below `0.5` to return the
+candidate. Otherwise it resumes the same task, whose context includes the call
+receipt. There is no TypeScript completion gate, completion-off switch, implicit
+unchecked fallback or retry-count success override. Invalid classifier answers,
+unavailable classifiers and provider failures fail the invocation. Cancellation
+ends the check and its owner. Existing model bounds and a deterministic-transition
+bound of 64 times the run step allowance prevent unbounded continuation work.
+Outside input received after the candidate forces model resumption before return.
+
+Continuation state is a `control` event. Its path selects a branch or expression
+occurrence in `on_stop`; null means the model has resumed. `at` names the frozen
+stop output event and `request` identifies a declared call. Its ordinary receipt
+supplies the expression's value; no duplicate result register is stored.
+A cold fold and a compacted model window recover the same position from the graph.
+Settled calls are consumed, not dispatched again. A host-completed live exchange
+uses `complete` to enter the same continuation as model stop; forced termination
+uses `finish` and never runs success continuations.
 
 
 Call composition supplies a bounded recent conversation as an explicit initial
@@ -1388,7 +1435,9 @@ it is quoted past conversation, never a new request or an inherited tool grant.
 An oversized recent message contributes an explicitly marked UTF-8-safe excerpt
 within that same byte window; it cannot erase the entire recent conversation.
 Redial creates a new `sessid` and media owner without resurrecting an old session.
-Hangup records a bounded transcript with its history head in the session return.
+Hangup records the media outcome and enters the routine's declared continuation.
+The summary routine receives the call's history through the same register/range
+expressions as any other pipeline; the media owner assembles no second transcript.
 The selected session remains reachable for recall, without joining or waking its
 initiator. There is no separate call-memory
 database or implicit history inheritance in Processor. Chat and delegated requests
@@ -2008,7 +2057,7 @@ linked from the chat, so they never stand on the model's surface, the window's
 pressure alone calls them and a model never folds or summarizes the window by
 hand (sessions on models 2026-09-18: fourteen compactor generations in one
 scenario, when they stood among the chat's tools). The same law binds every
-program the machine runs itself, the chat, the call, attention and the speaking classifier:
+routine the machine runs itself, the chat, the call and attention:
 the mechanism's name is the binding, a missing file leaves the machine without
 that organ. The policy is decided in `processor/compaction.ts` over the record
 and executed by Machine.
@@ -2087,8 +2136,10 @@ bytes are never accepted when read, and an index failure discards its projection
 Discarding the index changes work only, not the meaning of a valid standing graph.
 
 Projection of a connected-tool result is uniformly bounded by the positive
-`resultBytes` limit supplied when Processor is composed. The initial argument's
-data preview obeys this same bound, including when its bytes are canonical JSON.
+`resultBytes` limit supplied when Processor is composed. The original invocation
+argument is a complete operand, not a result preview: its value and references
+reach the model unchanged after admission. Provider request bounds fail explicitly
+instead of truncating the argument, including for tool-less classifiers.
 A result Block no
 larger than that limit is rendered completely. For a larger Block the compiler
 renders its first `resultBytes`, its exact Address and total byte length, and a
@@ -2528,26 +2579,17 @@ text and JSON projections independent of protocol, and waits under a validated
 bound or caller cancellation. An abandoned host invocation cancels its independent
 execution without waiting for a provider that ignores abort.
 
-Assistant presentation and result delivery belong to `AssistantSessions`, not to
+Assistant presentation belongs to `AssistantSessions`, not to
 a session subclass. Exact compiled routine addresses bind assistant roles; names
 and classifier protocols grant none. Bindings are retained as `host:assistant`
 values in the same graph before recovery, so source updates preserve the meaning
 of older executions. A role conflict for an already bound address is refused.
-Restoring a graph from before these bindings performs one explicit upgrade: the
-removed registry's interpretation is frozen for its already standing origins.
-A version receipt is committed last; interrupted upgrades retry before admission.
-After that receipt, names never classify a new execution, including after restart.
-Only bound task routines enter the assistant completion gate. Private summaries
-and decisions are hidden by composition, never by a Machine model-class test.
-A stop invalidates queued delivery; admitted publications may settle. A summary
-launch and its `host:sessions` receipt commit atomically through the ordinary
-host-publication operation. Concurrent owners cannot launch a source twice;
-failed admission leaves no receipt and permits a later retry. No process-local
-summary latch owns that decision. Background facts without activation do not
-make a dormant root unfinished work for the update barrier.
-General declarative pipelines and static mutual recursion are specified in
-`FORMAT.md` as language work still to be implemented; these handles do not
-substitute for their graph-recorded continuations.
+Private summaries and decisions are hidden by composition, never by a Machine
+model-class test. Presentation owns neither a completion gate nor a delivery
+subscription. The routine's on_stop owns its pipeline, and Machine owns return
+delivery. Background facts without activation do not make a dormant root
+unfinished work for the update barrier. Static mutual recursion still needs a
+linking design; deterministic continuations already execute from FORMAT.md.
 
 The root trajectory carries `session(predecessor, head)` selections for independent
 spaces. First selection names the origin; later selections strictly extend that
@@ -2556,12 +2598,13 @@ change root readiness or produce implicit joins. They retain all session histori
 under the one durable head. Sessions are owned by the machine, independently of
 their initiator's lifetime. Ordinary child frames retain structured call/return.
 
-`launch` is a connected tool over Machine's origin/selection operations. Its
-target and initial args obey ordinary visible-address authority. New origin,
-selection and invocation receipt become reachable in one compare-and-swap;
-restart cannot replay an acknowledged launch. The host uses the same origin and
-selection transitions. A launch may occur during another session's generation:
-session selections cannot invalidate or consume that generation's input snapshot.
+A routine's `session: true` binds its ordinary invocation to Machine's
+origin/selection operations. Model calls, UI requests and timer invocations use
+this same path. Target and args obey ordinary authority and parameter validation.
+New origin, selection and invocation receipt become reachable in one
+compare-and-swap; restart cannot replay an acknowledged invocation.
+A host request during another session's generation preserves that generation's
+input snapshot. Its eventual return is delivered as described above.
 
 One scheduler runs every selected nonterminal space through the same frame/tool
 executor. Each independently admitted space has its own step budget; frames share

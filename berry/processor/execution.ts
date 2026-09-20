@@ -40,6 +40,7 @@ type Execution = Readonly<{
   length: number
   status: ProcessorStatus
   awaitingInput: boolean
+  control: Address | undefined
   unresolved: ReadonlyMap<string, ToolInvocation>
   children: ReadonlyMap<string, Child>
   sessions: ReadonlyMap<string, Session>
@@ -57,6 +58,7 @@ class Projection {
   /** The admitted generation is the frame's last: its return stands through the results that follow. */
   final = false
   awaitingInput = false
+  control: Address | undefined
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
   readonly sessions = new Map<string, Session>()
@@ -135,6 +137,7 @@ export class ExecutionIndex {
   }
 
   #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>, strict = true): void {
+    if (projection.control !== undefined) read.verify(projection.control)
     if (projection.current.context !== undefined) readContextDescriptor(this.#memory, projection.current.context)
     // Verify a reused prefix before a result can remove its request from the
     // derived pending set. Resolved ancestors remain the full trace's concern.
@@ -233,6 +236,8 @@ export class ExecutionIndex {
       const target = prior.targets.get(invocation.tool.toString())
       if (target !== undefined && --target.count === 0) prior.targets.delete(invocation.tool.toString())
     }
+    if (event.kind === "control") prior.control = event.path === null ? undefined : address
+    else if (event.kind === "return" || event.kind === "context") prior.control = undefined
     prior.current = current
     if (wakesInput(event)) prior.blocking.clear()
     prior.length += 1

@@ -324,11 +324,10 @@ test("the seed language context receives the live development tools on demand", 
     model: () => model,
     tools: [build, ...files.tools],
   })
-  // Developing definitions is making, and making is a task's: `language` stands among the task's tools, not the chat's.
-  await machine.start(((source) => compileSeed(source, "task", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({ request: "create context definitions" }), []))
+  // Exercise the language routine directly; task completion has its own integration witnesses.
+  await machine.start(((source) => compileSeed(source, "language", seedOffer(source, [build, ...files.tools])))(readSource(new URL("../seed", import.meta.url).pathname)), memory.append(encodeJson({ task: "create context definitions" }), []))
   const result = await machine.run(8)
-
-  assert.equal(result.steps, 5)
+  assert.equal(result.steps, 2)
   assert.equal(machine.status, "terminal")
-  assert.equal(messageText(machine.compile()), "SHELL_OK")
+  assert.equal(messageText(machine.compile()), "LANGUAGE_READY")
 })

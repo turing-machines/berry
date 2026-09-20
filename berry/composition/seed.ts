@@ -1,3 +1,4 @@
+import { continuationCalls } from "../processor/continuation.ts"
 import type { Json } from "../utils/json.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSource, selectSource, sourceEntry } from "../compiler/compile.ts"
@@ -34,7 +35,7 @@ export const offeredBy = (tools: readonly Pick<Tool, "definition">[]): ReadonlyM
  * this, its own tools are its offer. Real tools given here take precedence over a placeholder of the same name. */
 export const seedOffer = (source: SourceSet, tools: readonly Pick<Tool, "definition">[] = []): ReadonlyMap<string, ToolDefinition> => {
   const offered = new Map(offeredBy(tools))
-  for (const descriptor of source.values()) for (const name of descriptor.tools) {
+  for (const descriptor of source.values()) for (const name of [...descriptor.tools, ...continuationCalls(descriptor.on_stop).map(node => node.call)]) {
     if (sourceEntry(source, name, descriptor) !== undefined || offered.has(name)) continue
     offered.set(name, Object.freeze({ name, description: `${name}: a tool of the world the seed names; no computer stands here, so it is linked and never runs`, parameters: { type: "object" } }))
   }

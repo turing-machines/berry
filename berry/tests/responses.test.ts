@@ -7,11 +7,35 @@ import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
 import { ModelUnavailable } from "../model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { ModelCatalog } from "../adapters/models/model-catalog.ts"
+import { ModelFactory } from "../adapters/models/model-factory.ts"
 
 const identity = { provider: "openrouter" as const, model: "fixture", endpoint: "https://provider.invalid/v1", modalities: { input: ["text", "image"] as const, output: ["text"] as const } }
 const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "partial" }] }
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
+
+test("catalog capability enables native Responses output only for a declared schema, through both endpoints", async () => {
+  const schema = { type: "object", required: ["answer"], additionalProperties: false, properties: { answer: { type: "integer" } } }
+  for (const protocol of ["openai", "openrouter"]) for (const capability of [undefined, false, true]) for (const structured of [false, true]) {
+    const catalog = ModelCatalog.fromText(JSON.stringify({ providers: { p: { protocol, auth_env: "TEST_KEY" } }, models: {
+      m: { provider: "p", wire: "fixture", max_output: 100, modalities: { input: ["text"], output: ["text"] }, structured_output: capability,
+        ...(protocol === "openrouter" ? { upstream: ["TestHost"] } : {}) },
+    } }))
+    let request: Record<string, unknown> = {}
+    const factory = new ModelFactory({ catalog, authority: () => ({ environment: { TEST_KEY: "fixture" } }), maxAttempts: 1, maxRequestBytes: 100000, timeoutMs: 1000,
+      fetch: async (_url, options) => {
+        request = JSON.parse(String(options?.body))
+        return new globalThis.Response(JSON.stringify({ id: "ok", status: "completed", output: [message] }), { headers: { "content-type": "application/json" } })
+      },
+    })
+    const enabled = capability === true && structured
+    await factory.create("m").generate({ request: "structured", system: "Answer", messages: [], tools: [], addresses: [], ...(structured ? { responseSchema: schema } : {}) })
+    assert.deepEqual(request["text"], enabled ? { format: { type: "json_schema", name: "result", schema, strict: true } } : undefined)
+    if (protocol === "openrouter") assert.deepEqual(request["provider"], { order: ["TestHost"], allow_fallbacks: false, ...(enabled ? { require_parameters: true } : {}) })
+    assert.equal(String(request["instructions"]).includes(JSON.stringify(schema)), structured, "runtime's schema instructions remain on either path")
+  }
+})
 
 test("empty gateway failures remain one generation until recovery; exhaustion is safe to display", { timeout: 10000 }, async () => {
   const context: Context = { request: "gateway", system: "instructions", messages: [], tools: [], addresses: [] }

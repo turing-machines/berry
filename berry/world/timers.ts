@@ -2,7 +2,6 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { reference, parseReference } from "../processor/references.ts"
 import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { errorMessage } from "../utils/errors.cjs"
@@ -19,15 +18,15 @@ import type { World, HostEffect } from "./world.ts"
 export type TimerAction =
   | Readonly<{ kind: "say"; words: string }>
   | Readonly<{ kind: "input"; to: string; value: Json; wake?: false }>
-  | Readonly<{ kind: "launch" | "invoke"; tool: string; args: Json }>
+  | Readonly<{ kind: "invoke"; tool: string; args: Json }>
 
 const FIELDS = {
   words: { type: "string", minLength: 1, description: "say: the reminder as the person reads it at that time, in their language, complete on its own" },
   to: { anyOf: [{ const: "root" }, { type: "string", pattern: REFERENCE_PATTERN }], default: "root", description: "input: root (the default) or a visible sha256: computation reference" },
   value: { description: "input: the message to deliver, text or JSON" },
   wake: { type: "boolean", enum: [false], description: "input: false keeps the delivery as background evidence that wakes nothing" },
-  tool: { type: "string", pattern: REFERENCE_PATTERN, description: "launch: a routine reference; invoke: a connected tool reference" },
-  args: { description: "launch or invoke: the routine's or tool's argument" },
+  tool: { type: "string", pattern: REFERENCE_PATTERN, description: "invoke: a routine or connected tool reference" },
+  args: { description: "invoke: the routine's or tool's argument" },
 } as const satisfies Readonly<Record<string, Json>>
 type Field = keyof typeof FIELDS
 const variant = (kind: string, required: readonly Field[], optional: readonly Field[] = []): Json => ({
@@ -44,13 +43,13 @@ const variant = (kind: string, required: readonly Field[], optional: readonly Fi
  * union for the providers whose grammar cannot say one: they read the fields, the union is the law. */
 export const TIMER_DEFINITION: ToolDefinition = {
   name: "timer",
-  description: "Persist one obligation for a later time. A reminder for the person is say: {op:\"set\", at:\"2026-09-17T09:00:00+03:00\", action:{kind:\"say\", words:\"Time to water the ferns.\"}}: at that time the machine itself shows the words to the person as Berry's message, with a notification, and no model runs: use it whenever what is due is words for the person (remind me, ping me, tell me at). action:{kind:\"input\", value:\"Check whether the export finished and report\"} is for work due then: it delivers the value to the root conversation as a new message that wakes the model to act on it (to: a visible computation reference instead of the root; wake:false keeps it as background evidence). action:{kind:\"launch\", tool:<routine reference>, args:<its argument>} starts an independent routine; action:{kind:\"invoke\", tool:<connected tool reference>, args:<its argument>} runs a tool once the machine is idle. Fires no earlier than at while the host is online; overdue work resumes after restart; cancel cannot undo a fired action. cancel: {op:\"cancel\", id:<the id set returned>}. list: {op:\"list\"}.",
+  description: "Persist one obligation for a later time. A reminder for the person is say: {op:\"set\", at:\"2026-09-17T09:00:00+03:00\", action:{kind:\"say\", words:\"Time to water the ferns.\"}}: at that time the machine itself shows the words to the person as Berry's message, with a notification, and no model runs: use it whenever what is due is words for the person (remind me, ping me, tell me at). action:{kind:\"input\", value:\"Check whether the export finished and report\"} is for work due then: it delivers the value to the root conversation as a new message that wakes the model to act on it (to: a visible computation reference instead of the root; wake:false keeps it as background evidence). action:{kind:\"invoke\", tool:<routine or connected tool reference>, args:<its argument>} uses the ordinary invocation mechanism: session:true routines run independently; other calls wait for the machine to be idle. Fires no earlier than at while the host is online; overdue work resumes after restart; cancel cannot undo a fired action. cancel: {op:\"cancel\", id:<the id set returned>}. list: {op:\"list\"}.",
   parameters: { type: "object", additionalProperties: false, required: ["op"], properties: {
     op: { enum: ["set", "cancel", "list"] },
     at: { type: "string", description: "ISO 8601 time with a timezone offset or Z; for set" },
     id: { type: "string", pattern: REFERENCE_PATTERN, description: "the id a set returned; for cancel only" },
-    action: { type: "object", required: ["kind"], properties: { kind: { enum: ["say", "input", "launch", "invoke"] }, ...FIELDS },
-      oneOf: [variant("say", ["words"]), variant("input", ["value", "to"], ["wake"]), variant("launch", ["tool", "args"]), variant("invoke", ["tool", "args"])] },
+    action: { type: "object", required: ["kind"], properties: { kind: { enum: ["say", "input", "invoke"] }, ...FIELDS },
+      oneOf: [variant("say", ["words"]), variant("input", ["value", "to"], ["wake"]), variant("invoke", ["tool", "args"])] },
   } },
 }
 
@@ -153,7 +152,6 @@ export class Timers implements Tool {
     boundedValue(given, this.#limits.valueBytes)
     // The value as it stood at admission: a caller's later change to its object is no change to the obligation.
     const action = jsonObject(decodeJson(this.#memory.get(appendValue(this.#memory, given))!.data()), "timer.action")
-    if (action.kind === "launch") readContextDescriptor(this.#memory, parseReference(action.tool, "timer.action.tool"))
     const result = await this.#world().publish(VIA, head => {
       if ([...this.#records.at(head).values()].filter(item => item.value.status === "pending").length >= this.#limits.entries) throw new Error(`at most ${this.#limits.entries} timers may be pending`)
       const id = appendValue(this.#memory, { occurrence: head.toString(), at, action })
@@ -189,7 +187,7 @@ export class Timers implements Tool {
         if (!item || item.value.status !== "pending" || Date.parse(item.value.at as string) > this.#clock.now()) return undefined
         const action = jsonObject(item.value.action, "timer action")
         // A reminder is the fired record itself: its words stand on the root line by this one publication, and the
-        // conversation reads them as Berry's own, as it reads a session's ending; nothing wakes and nothing generates.
+        // conversation reads them as Berry's own, nothing wakes and nothing generates.
         let effect: HostEffect | undefined
         if (action.kind === "say") effect = undefined
         else if (action.kind === "input") effect = {
@@ -197,7 +195,7 @@ export class Timers implements Tool {
           content: [{ kind: "data", address: appendValue(this.#memory, action.value!), mediaType: "application/json" }],
           options: { source: "machine", origin: { via: "timer", from: id }, ...(action.wake === false ? { wake: false } : {}) },
         }
-        else effect = { kind: action.kind as "launch" | "invoke", target: parseReference(action.tool, "timer target"), argument: appendValue(this.#memory, action.args!) }
+        else effect = { kind: action.kind as "invoke", target: parseReference(action.tool, "timer target"), argument: appendValue(this.#memory, action.args!) }
         return { value: appendValue(this.#memory, { ...item.value, status: "fired", firedAt: new Date(this.#clock.now()).toISOString() }), ...(effect === undefined ? {} : { effect }) }
       })
     } catch (error) {

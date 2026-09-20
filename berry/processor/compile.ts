@@ -90,7 +90,7 @@ const MEDIA_EXCHANGES = 2
  * this many pieces; the pictures cap and the byte budget scroll older exchanges only (desktop 2026-09-15: two clips
  * sent together, the model answered about the first because the second fell past the budget). */
 const MEDIA_ALBUM = 10
-/** The argument rides the system text whole up to this many characters; past it, its head and its address. */
+/** Only an inherited conversation's task preface is a preview; the invocation operand itself is complete. */
 const TASK_BYTES = 8_192
 const scrolled = (messages: readonly ContextMessage[], mediaBytes: number, textBytes: number): readonly ContextMessage[] => {
   let held = 0
@@ -469,18 +469,15 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   addresses.add(invoked.argument.toString())
   const argument = memory.get(invoked.argument)
   if (argument === undefined) throw new Error(`argument does not stand: ${invoked.argument}`)
-  const argumentJson = argument.data().length <= resultBytes ? jsonValue(argument) : undefined
+  const argumentJson = jsonValue(argument)
   const argumentAddress = reference(invoked.argument)
   const renderedArgument = argumentJson === undefined ? blockText(argument, resultBytes) : jsonText(argumentJson)
   for (const edge of argument.edges) if (renderedArgument.includes(reference(edge))) addresses.add(edge.toString())
-  // the task stands in the system region: the argument is the frame's task, constant for the frame's life, so it rides
-  // the system text whole, or its head with its address past TASK_BYTES, and never leaves the window with the base;
+  // The invocation operand stays visible when the model window moves.
   // the opening message names only its address (regex-chess 2026-09-08: seventy generations after compaction with
   // neither the task nor its acceptance in sight). An empty argument is named too; its work is in the messages.
   const emptyArgument = isJsonObject(argumentJson) && Object.keys(argumentJson).length === 0
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
-  const argumentHeading = `The argument of this invocation${spelledArgument.length > TASK_BYTES ? `, its first ${TASK_BYTES} characters (the whole stands at ${argumentAddress}; load reads it)` : ""}:\n`
-  const pinned = `${system}\n${argumentHeading}${spelledArgument.slice(0, TASK_BYTES)}`
   let newestWall: Readonly<{ index: number; older: ContextMessage }> | undefined
   const messages: ContextMessage[] = [{
     role: "user",
@@ -824,7 +821,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         else for (const address of addresses) if (address.startsWith(hex)) printed.add(address)
       }
     }
-    mark(pinned)
+    mark(system)
+    mark(spelledArgument)
     for (const message of messages) {
       // A rejection spells what was refused; a spelling there prints nothing, or the refusal would mint what it refused.
       if ("rejection" in message && message.rejection === true) continue
@@ -878,7 +876,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     // the addressed source Blocks retain their canonical full references.
     system: shortened(spellings, system),
     systemAddress: reference(systemAddress),
-    argument: { address: argumentAddress, text: shortened(spellings, spelledArgument.slice(0, TASK_BYTES)), notice: shortened(spellings, argumentHeading.trimEnd()) },
+    // An invocation argument is an operand, not a history preview. Its contract applies to the whole value.
+    argument: { address: argumentAddress, text: spelledArgument, notice: "The argument of this invocation:" },
     messages: Object.freeze(scrolled(messages, mediaBytes, resultBytes).map(spoken)),
     // Additional bindings derive only from this frame's retained descriptor reads,
     // never inherited quotations or the tool list's own printed declarations.

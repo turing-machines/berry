@@ -14,9 +14,11 @@ export class CallClient extends MediaSessionClient<CallState> {
   protected readonly setupFailure = "Could not connect the call. Please try again."
   protected readonly microphoneWords = "Allow microphone access in system settings to call Berry."
   #model: string | undefined
+  readonly #sessid: string | undefined
 
-  constructor(url: string, dependencies: MediaDependencies, changed: (state: CallState) => void) {
+  constructor(url: string, dependencies: MediaDependencies, changed: (state: CallState) => void, sessid?: string) {
     super(dependencies, changed)
+    this.#sessid = sessid
     this.begin(url)
   }
 
@@ -31,7 +33,7 @@ export class CallClient extends MediaSessionClient<CallState> {
     // The languages the person reads and writes in, the client's own first: a hint for the live model's hearing, so
     // a short sound is not taken for another language's. A client that knows none sends none.
     const languages = typeof navigator === "undefined" ? [] : [...new Set([...(navigator.languages ?? []), navigator.language].filter((code): code is string => typeof code === "string" && code !== ""))].slice(0, 4)
-    this.send({ type: "start", model, ...(languages.length === 0 ? {} : { languages }) })
+    this.send({ type: "start", model, ...(languages.length === 0 ? {} : { languages }), ...(this.#sessid === undefined ? {} : { sessid: this.#sessid }) })
     await media.offer()
   }
 

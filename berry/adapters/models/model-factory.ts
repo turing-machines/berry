@@ -61,6 +61,7 @@ export class ModelFactory {
       maxOutput: overrides?.maxOutput ?? entry.maxOutput,
       modalities: entry.modalities,
       addressFormat: entry.addressFormat,
+      structuredOutput: entry.structuredOutput,
       ...((overrides?.reasoningEffort ?? entry.reasoningEffort) === undefined ? {} : { reasoningEffort: overrides?.reasoningEffort ?? entry.reasoningEffort }),
       ...(entry.reasoningFloor === undefined ? {} : { reasoningFloor: entry.reasoningFloor }),
       ...(overrides?.reasoningWall === undefined ? {} : { reasoningWall: overrides.reasoningWall }),

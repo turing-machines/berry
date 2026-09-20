@@ -11,6 +11,8 @@ export interface MediaSession {
 
 /** What every owner is opened with: how long at most, and where its events go. */
 export type MediaSessionOptions = Readonly<{
+  /** Attach media to an already invoked routine; omitted when the button starts it. */
+  sessid?: string
   maxDurationMs?: number
   onEvent: (event: LiveEvent) => void
 }>

@@ -9,7 +9,7 @@ import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { Processor } from "../processor/processor.ts"
 import { reference } from "../processor/references.ts"
-import { pinnedArgument, systemOf, whole } from "../scripts/eval-value.ts"
+import { pinnedArgument, systemOf } from "../scripts/eval-value.ts"
 
 const options = { resultBytes: 4096 }
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []): Address => {
@@ -18,7 +18,7 @@ const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []
   return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 
-test("the task stands in the system region: the argument rides the system text whole, spelled short, and the opening names only its address", () => {
+test("the task stands in the system region: the argument rides the system text whole, without changing its references, and the opening names only its address", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, options)
   const evidence = appendValue(memory, { proof: true })
@@ -26,27 +26,26 @@ test("the task stands in the system region: the argument rides the system text w
   const origin = processor.origin(descriptor(memory, "root"), argument)
   const context = processor.compile(origin)
   assert.equal(systemOf(context), "root")
-  assert.match(pinnedArgument(context)!, /^\{"evidence":"sha256:[0-9a-f]{12}","task":"count the words"\}$/, "the pin follows the descriptor's system, references spelled short")
+  assert.match(pinnedArgument(context)!, /^\{"evidence":"sha256:[0-9a-f]{64}","task":"count the words"\}$/, "the pin follows the descriptor's system, references unchanged")
   assert.ok(context.addresses.includes(evidence.toString()), "a reference in the pinned argument is visible")
   const opening = context.messages[0]!.content[0]
   assert.ok(opening?.kind === "text")
   assert.match(opening.text, /^Execute this invocation using your instructions\. The argument stands in your system text; its address is sha256:[0-9a-f]{12}\.$/)
-  assert.deepEqual(JSON.parse(pinnedArgument(context)!), { evidence: reference(evidence).slice(0, 19), task: "count the words" })
+  assert.deepEqual(JSON.parse(pinnedArgument(context)!), { evidence: reference(evidence), task: "count the words" })
   const plain = processor.compile(processor.origin(descriptor(memory, "root"), appendValue(memory, "just words")))
   assert.equal(pinnedArgument(plain), "just words", "a string argument is pinned as its text")
 })
 
-test("a long argument pins its addressed head, and an empty argument also names its value", () => {
+test("a long argument reaches the model whole, and an empty argument also names its value", () => {
   const memory = volatileMemory()
   const processor = new Processor(memory, { resultBytes: 1_000_000 })
   const long = appendValue(memory, { text: "x".repeat(20_000) })
   const context = processor.compile(processor.origin(descriptor(memory, "root"), long))
   const pin = context.argument!.notice
-  assert.match(pin, /^The argument of this invocation, its first 8192 characters \(the whole stands at sha256:[0-9a-f]{12}; load reads it\):$/)
+  assert.equal(pin, "The argument of this invocation:")
   const head = pinnedArgument(context)!
-  assert.equal(head.length, 8192, "the pin holds the head, never more")
-  const spelled = /the whole stands at (sha256:[0-9a-f]{12})/.exec(pin)![1]!
-  assert.equal(whole(context, spelled).toString(), long.toString())
+  assert.deepEqual(JSON.parse(head), { text: "x".repeat(20_000) }, "the complete operand crosses the model boundary")
+  assert.equal(context.argument!.address, reference(long))
   const empty = processor.compile(processor.origin(descriptor(memory, "root"), appendValue(memory, {})))
   assert.equal(systemOf(empty), "root")
   assert.equal(pinnedArgument(empty), "{}", "the empty argument is addressed too")

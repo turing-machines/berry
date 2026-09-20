@@ -37,6 +37,8 @@ type ModelEntry = Readonly<{
   class: ModelClass
   /** The output ceiling in the model's tokens; 0 for a classifier row, which writes no output tokens. */
   maxOutput: number
+  /** Native JSON Schema output on this model/endpoint; absence in source means false. */
+  structuredOutput: boolean
   price?: Price
   /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
   context?: number
@@ -135,6 +137,9 @@ const parseCatalog = (text: string): Parsed => {
     const cls = held["class"] ?? "generation"
     if (!(MODEL_CLASSES as readonly unknown[]).includes(cls)) refuse(`models.${name}.class`, `expected ${MODEL_CLASSES.join(", ")}`)
     const classifies = cls === "classifier"
+    const structuredOutput = held["structured_output"] === undefined ? false : held["structured_output"]
+    if (typeof structuredOutput !== "boolean") refuse(`models.${name}.structured_output`, "expected a boolean")
+    if (structuredOutput && cls !== "generation") refuse(`models.${name}.structured_output`, "native JSON Schema output requires a generation row")
     if (classifies) {
       if ((provider as Provider).protocol !== "openrouter") refuse(`models.${name}.class`, "a classifier row rides the router's decisions road (the openrouter protocol)")
       for (const field of ["max_output", "reasoning_effort", "reasoning_floor", "address_format", "upstream"]) {
@@ -175,6 +180,7 @@ const parseCatalog = (text: string): Parsed => {
       wire: wire as string,
       class: cls as ModelClass,
       maxOutput,
+      structuredOutput: structuredOutput as boolean,
       ...(context === undefined ? {} : { context }),
       ...(price === undefined ? {} : { price }),
       modalities: modalities!,

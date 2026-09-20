@@ -3,6 +3,7 @@ import type { Address } from "../memory/address.ts"
 import type { AttentionPort } from "../world/attention.ts"
 import { Conversation } from "./conversation.ts"
 import { isReply, type NoticesPage, type WireMessage, type WireNotice } from "./wire.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
 
 const GLIMPSE = 4
 const messageWords = (message: WireMessage): string => excerpt(message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n"))
@@ -69,11 +70,11 @@ export class Notices {
     if (since !== undefined) {
       const page = new Conversation(this.#world).page(head, [], { since, reach: NOTICE_REACH })
       if (page.stale !== true) page.messages.forEach((message, index) => {
-        if (message.id === since.toString() || !isReply(message)) return
+        if (message.id === since.toString() || !isReply(message) || message.origin?.via === RETURN_VIA) return
         const body = noticeBody(message)
         if (body === undefined) return
         notices.push({ id: message.id, kind: "reply", ...(message.time === undefined ? {} : { time: message.time }), title: NOTICE_TITLE, body })
-        asks.push({ at: notices.length - 1, kind: message.origin?.via === "host:sessions" ? "task" : "reply",
+        asks.push({ at: notices.length - 1, kind: "reply",
           recent: page.messages.slice(Math.max(0, index - GLIMPSE), index).map(held => ({ role: held.role, text: messageWords(held) })) })
       })
     }

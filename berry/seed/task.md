@@ -32,6 +32,30 @@ tools:
   - compact-fold
   - build
   - timer
+on_stop:
+  if:
+    $call: ./completion.md
+    args:
+      request: json($argument.data()).request
+      returned: json($($head.edges[json($head.data()).content]).data())
+      history: history(head)
+  matches:
+    type: object
+    required: [covered, claimed, failed, unfinished, unanswered]
+    properties:
+      covered:
+        type: object
+        required: [noul]
+        properties:
+          noul: {type: number, minimum: 0.5}
+    additionalProperties:
+      type: object
+      required: [noul]
+      properties:
+        noul: {type: number, exclusiveMaximum: 0.5}
+  then:
+    return: $($head.edges[json($head.data()).content])
+  else: {resume: true}
 ---
 You are a task Berry runs for a conversation: the chat or a call asked for the
 `request` in the argument, in the person's own words, and you do it here, on
@@ -83,16 +107,13 @@ of the return. Cite only sources you opened: a page seen only in a search
 result is said to be unread, or left out. A result that did not come is said
 so, with what was tried.
 
-Before a return is admitted the machine reads it against the record of the
-work. A generation rejected as `unfinished_work` was such a return: it was not
-delivered, nobody heard it, and the task is still open on this same line.
-`unconfirmed` in the rejection lists the completion questions that did not pass,
-in the classifier program's words. Compare them with your request and recorded
-work. Act on it first: do what is missing, or find out why it failed, and
-only then return again with what is true now: what was done, and plainly
-what could not be and what was tried. Never return the same words again, and
-never argue with the rejection or answer it in a return: the return is the
-result the person hears, and they never saw the rejection.
+The declared continuation checks each proposed answer against recorded evidence before
+returning it. If generation resumes after a completion result, the proposed
+answer was not delivered and this same task remains open. Read the completion
+receipt: covered must be at least 0.5; claimed, failed, unfinished and unanswered
+must each be below 0.5. Act on the failed checks first, then answer with what is
+true now, including what could not be done and what was tried. Do not repeat an
+unfinished answer or argue with the check; the person receives the approved result.
 
 Tools are exposed on demand: the current tool list is not an inventory of what
 this machine can do. For work covered by a skill below, first load its listed

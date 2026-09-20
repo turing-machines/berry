@@ -12,18 +12,19 @@ import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context } from "../model.ts"
 import { contextDescriptorData, readContextDescriptor } from "../processor/context-descriptor.ts"
-import { appendValue } from "../processor/invocation.ts"
+import { appendValue, RETURN_VIA } from "../processor/invocation.ts"
 import { appendEvent, type Event } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
-import { clipTranscript, lineTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
+import { line } from "../processor/registers.ts"
+import { callSpeakers, clipTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
 
-const descriptor = (memory: Memory, name: string, tools: readonly Address[] = [], skills: readonly Address[] = []) => {
+const descriptor = (memory: Memory, name: string, tools: readonly Address[] = [], skills: readonly Address[] = [], session = false) => {
   const system = memory.append(Buffer.from(name), skills)
   const edges = edgeSet([system, ...tools, ...skills])
-  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
+  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" }, ...(session ? { session: true as const } : {}) }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 const until = async (condition: () => boolean) => {
   for (let n = 0; n < 1000; n++) { if (condition()) return; await tick() }
@@ -32,11 +33,11 @@ const until = async (condition: () => boolean) => {
 
 const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
 
-test("a media session's ending launches its summary as a session of its own; its words come back to the parent line as Berry's, and a fresh root stays dormant until the person speaks", async t => {
+test("a summary routine returns to its initiating chat, whose model writes the displayed reply", async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
   let world!: World
   // The summary programs are the machine's own, roots of their own beside the chat's: the registry is handed them by name.
-  const recordingSummary = descriptor(memory, "recording-summary")
+  const recordingSummary = descriptor(memory, "recording-summary", [], [], true)
   const voiceSummary = descriptor(memory, "voice-summary")
   const root = descriptor(memory, "root")
   const turns: Readonly<{ name: string; context: Context }>[] = []
@@ -52,40 +53,36 @@ test("a media session's ending launches its summary as a session of its own; its
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  const endings = new AssistantSessions(memory, () => world, { chat: root, summaries: { recording: recordingSummary, voice: voiceSummary } }, { now: () => "2026-09-17T12:00:05.000Z" })
-  t.after(() => endings.stop())
+  const endings = new AssistantSessions(memory, () => world, { chat: root, summaries: [recordingSummary, voiceSummary] })
   assert.equal(endings.kindOfRoutine(recordingSummary), "summary")
   assert.equal(endings.kindOfRoutine(voiceSummary), "summary")
   assert.equal(endings.kindOfRoutine(root), "chat", "the root is the chat, nobody's routine")
   assert.equal(endings.hidden(recordingSummary), true, "a summary is the machine's own: no client lists it")
   assert.equal(endings.hidden(root), false)
-  endings.start()
   const source = appendValue(memory, { status: "closed", count: 2 })
   const session = reference(appendValue(memory, { call: "fixture" }))
   const transcript = ["0:00 you: Let us fix the roof first", "0:07 someone: The quote comes on Monday"]
-  await endings.summarize("recording", { source, link: `recording:${reference(source)}`, transcript, began: "2026-09-17T11:50:00.000Z", named: { session } })
+  await world.launch(recordingSummary, appendValue(memory, { source: reference(source), transcript, began: "2026-09-17T11:50:00.000Z", session }))
   await until(() => turns.some(turn => turn.name === "recording-summary"))
   const frame = turns.find(turn => turn.name === "recording-summary")!
-  const named = JSON.parse(frame.context.argument!.text) as { source: string; link: string; session: string; began: string; transcript: string[]; unread?: string }
+  const named = JSON.parse(frame.context.argument!.text) as { source: string; session: string; began: string; transcript: string[]; unread?: string }
   assert.ok(reference(source).startsWith(named.source) && named.source.length >= 19, "the routine names the fixed source the host gave, in the window's own spelling")
   assert.deepEqual(named.transcript, transcript, "the transcript stands in the argument: nothing to load")
-  assert.ok(named.link.startsWith("recording:sha256:") && `recording:${reference(source)}`.startsWith(named.link), "the link target stands ready to copy, never an address for the routine to compose")
+  assert.equal(Object.hasOwn(named, "link"), false)
   assert.equal(named.began, "2026-09-17T11:50:00.000Z")
   assert.equal(named.unread, undefined)
   assert.ok(named.session.length >= 19, "what else the owner named rides along")
   // The routine's words reach the feed as Berry's own message, a notice carries them, and the root never generated.
-  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === "host:sessions")
+  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "Done"))
   await until(() => delivered().length === 1)
   const [message] = delivered()
-  assert.deepEqual(message!.content, [{ kind: "text", text: `Summary of ${transcript.join(" | ")}` }])
-  assert.match(noticeBody(message!) ?? "", /^Summary of/)
-  assert.equal(message!.time, "2026-09-17T12:00:05.000Z", "the feed shows when the words came")
-  assert.equal(message!.address, undefined, "the value's edges name the source the link opens; nothing is attached")
+  assert.deepEqual(message!.content, [{ kind: "text", text: "Done" }])
+  assert.equal(noticeBody(message!), "Done")
+  assert.equal(typeof message!.address, "string", "the caller authored the displayed answer")
   assert.equal(message!.files, undefined)
   await until(() => !world.busy)
-  assert.equal(turns.filter(turn => turn.name === "root").length, 0, "the root line was never occupied: a session's launch is not the root's to answer, even a fresh root's")
-  assert.ok(!turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))))
-  await endings.deliver()
+  assert.equal(turns.filter(turn => turn.name === "root").length, 1, "the initiating chat answers after the routine returns")
+  assert.ok(turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))), "the interface uses an actual invocation")
   assert.equal(delivered().length, 1, "a delivery is made once")
   const sessions = world.sessions().slice(1)
   assert.equal(sessions.length, 1, "the routine ran as a session of its own")
@@ -95,12 +92,9 @@ test("a media session's ending launches its summary as a session of its own; its
   await until(() => !world.busy)
   const reply = turns.find(turn => turn.name === "root")
   assert.ok(reply !== undefined, "the person's message wakes the root")
-  assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
-    && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
-  const none = new AssistantSessions(memory, () => world, { chat: root, summaries: {} })
-  await none.summarize("voice", { source, link: `session:${session}`, transcript: ["you: a word"] })
-  await endings.summarize("voice", { source, link: `session:${session}`, transcript: [] })
-  assert.equal(world.sessions().length, 2, "without the program nothing is launched, and an ending with nothing said asks for none")
+  assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine" && entry.origin?.via === RETURN_VIA
+    && entry.content.some(part => part.kind === "text" && part.text.includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
+
 })
 
 test("transcript lines are spelled one way for every media session, and a transcript that does not fit is cut where the argument says", () => {
@@ -131,7 +125,15 @@ test("a call's line names an input by its own recorded fact: one that does not w
     predecessor => ({ kind: "input", predecessor, content: [{ kind: "text", text: "The pilot leaves the ship at the bar." }], origin: { via: "call" }, wake: false }),
   ]
   const head = events.reduce((predecessor, event) => appendEvent(memory, event(predecessor)), appendEvent(memory, { kind: "origin", target: block, argument: block }))
-  assert.deepEqual(lineTranscript(memory, head), [
+  const speaker = callSpeakers()
+  const transcript: string[] = []
+  for (const { event } of line(memory, head).slice().reverse()) {
+    const who = speaker(event)
+    const parts = who === undefined ? [] : event.kind === "input" ? event.content : event.kind === "output" ? event.items : []
+    const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ")
+    if (text) transcript.push(spokenLine(who === "voice" ? "Berry" : who === "heard" ? "heard" : "you", text))
+  }
+  assert.deepEqual(transcript.reverse(), [
     "heard: The harbour pilot boards at dawn.", "you: When does the ferry leave?", "Berry: At nine",
     "heard: And the last one back?", "you: Is there a later ferry",
     "heard: The tide turns before noon.", "heard: The pilot leaves the ship at the bar.",

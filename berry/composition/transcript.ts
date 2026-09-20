@@ -1,6 +1,4 @@
-import type { Address } from "../memory/address.ts"
-import type { Memory } from "../memory/memory.ts"
-import { readEvent, wakesInput, type Event } from "../processor/record.ts"
+import { wakesInput, type Event } from "../processor/record.ts"
 
 /** How much transcript a summary's argument carries. A longer one is cut, and the argument names where the unread
  * part begins; the timer's retained value bounds the whole action above this. */
@@ -47,23 +45,4 @@ export const callSpeakers = (): (event: Event) => "person" | "heard" | "voice" |
     if (event.kind === "output" && event.source !== "machine") { unanswered = event.items.length === 0; return "voice" }
     return event.kind !== "input" || event.source === "machine" ? undefined : !wakesInput(event) || unanswered ? "heard" : "person"
   }
-}
-
-/** A finished voice call's line as transcript lines, oldest first: the person's own inputs, what was heard and was
- * no turn of theirs, and Berry's spoken replies, each named by callSpeakers. The setup argument at the origin is
- * quoted earlier conversation, and the machine's own events are not speech. */
-export const lineTranscript = (memory: Memory, head: Address, who: Readonly<{ user: string; assistant: string }> = { user: "you", assistant: "Berry" }): string[] => {
-  const lines: string[] = []
-  const speaker = callSpeakers()
-  let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
-    const event = readEvent(memory, cursor)
-    if (event.kind === "origin" || event.kind === "frame") break
-    const from = speaker(event)
-    const parts = from === undefined ? [] : event.kind === "input" ? event.content : event.kind === "output" ? event.items : []
-    const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ")
-    if (text.trim() !== "") lines.push(spokenLine(from === "voice" ? who.assistant : from === "heard" ? "heard" : who.user, text))
-    cursor = "predecessor" in event ? event.predecessor : undefined
-  }
-  return lines.reverse()
 }

@@ -6,7 +6,8 @@ import { mediaType } from "../utils/media.ts"
 import { externalHttpUrl } from "../utils/url.cjs"
 import type { WireScreen } from "./wire.ts"
 import type { ExecutionTrace } from "../processor/processor.ts"
-import { decodeContent, type Event } from "../processor/record.ts"
+import { decodeContent, type Content } from "../processor/record.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
 import { escapeHtml } from "../utils/html.ts"
 import { framedScrollbarCss } from "../utils/html.ts"
 
@@ -42,6 +43,22 @@ export class Screens {
 
   constructor(reader: Reader) { this.#reader = reader }
 
+  /** Existing screen descriptors explicitly referenced by returned content.
+   * Structure is validated by resolve(), independently of a model rewriting a link. */
+  referenced(content: Content): readonly WireScreen[] {
+    const candidates = new Map<string, Address>()
+    for (const part of content) {
+      if (part.kind === "text") {
+        for (const match of part.text.matchAll(/sha256:([0-9a-f]{64})(?![0-9a-z_])/g)) candidates.set(match[1]!, Address.parse(match[1]!))
+      } else if (part.mediaType === "application/json") {
+        for (const edge of this.#block(part.address).edges) candidates.set(edge.toString(), edge)
+      }
+    }
+    return [...candidates.values()].flatMap(address => {
+      try { return [this.resolve(address)] } catch { return [] }
+    })
+  }
+
   list(trace: ExecutionTrace): readonly Readonly<{ address: string; title: string }>[] {
     const events = new Map(trace.events.map(entry => [entry.address.toString(), entry.event]))
     const screens = new Map<string, Readonly<{ address: string; title: string }>>()
@@ -49,10 +66,13 @@ export class Screens {
     while (head !== undefined) {
       const event = events.get(head)
       if (event === undefined) break
+      if (event.kind === "input" && event.source === "machine" && event.origin?.via === RETURN_VIA) {
+        for (const screen of this.referenced(event.content)) if (!screens.has(screen.title)) screens.set(screen.title, { address: screen.address, title: screen.title })
+      }
       // What the line publishes: the model's words, a return's, and the words of a session's ending the host delivered,
       // a machine value whose text names the pages the session made (a task's site is Berry's page as much as the
       // chat's own; the chat never repeats the link).
-      const parts = event.kind === "output" ? event.items : event.kind === "return" ? decodeContent(this.#block(event.value)) : event.kind === "input" ? this.#delivered(event) : []
+      const parts = event.kind === "output" ? event.items : event.kind === "return" ? decodeContent(this.#block(event.value)) : event.kind === "input" && event.origin?.via === RETURN_VIA ? event.content : []
       for (const part of parts) if (part.kind === "text") for (const match of part.text.matchAll(/screen:sha256:([0-9a-f]{64})(?![0-9a-z_])/g)) {
         const address = match[1]!
         let title: string
@@ -65,18 +85,6 @@ export class Screens {
       head = "predecessor" in event ? event.predecessor.toString() : undefined
     }
     return [...screens.values()]
-  }
-
-  /** The words of a session's ending the host delivered on this line: the text of the machine value it carries. */
-  #delivered(event: Extract<Event, { kind: "input" }>): readonly Readonly<{ kind: "text"; text: string }>[] {
-    if (event.source !== "machine" || event.origin?.via !== "host:sessions") return []
-    return event.content.flatMap(part => {
-      if (part.kind !== "data" || part.mediaType !== "application/json") return []
-      try {
-        const value = decodeJson(this.#block(part.address).data())
-        return isJsonObject(value) && typeof value["text"] === "string" ? [{ kind: "text" as const, text: value["text"] }] : []
-      } catch { return [] }
-    })
   }
 
   resolve(address: Address): WireScreen {

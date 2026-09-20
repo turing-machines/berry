@@ -6,6 +6,8 @@ import { RecordedValues } from "../world/recorded-values.ts"
 import { parseReference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
+import { Screens } from "./screen.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
 import type { WireConversation, WireMessage, WirePart, WireRecording, WireSession } from "./wire.ts"
 
 /** A window onto a session's line, the one law every long feed reads by: the messages older than an event, or
@@ -60,7 +62,7 @@ export class Conversation {
     // model made, or the launch of a session the machine lists. A result finds its call by its own request, so a
     // page cut between the two changes nothing.
     const speaks = (event: Event): boolean =>
-      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && opening(event) !== undefined)
+      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (opening(event) !== undefined || event.origin?.via === RETURN_VIA && new Screens(this.#world).referenced(event.content).length > 0))
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
     // The walk, newest first: the page's events until the limit, the since event or the origin; then the lookback,
@@ -100,32 +102,18 @@ export class Conversation {
       cursor = event.kind === "origin" ? undefined : event.predecessor
     }
     if (cursor !== undefined) beyond = true
-    // A session's ending the host delivered: its publication on the chat line carries the session's words, Berry's
-    // own; a task's carry the link to the task's line, titled by the request in the person's words; a cancelled one
-    // carries no text and shows nothing. A publication that WAKES the line is the model's input and never the person's
-    // message: the line it wakes speaks for it, in the person's language, and the machine's own words for a failure,
-    // English and full of its internals, stood in the feed right above the chat's own account of the same failure and
-    // rose as a notice of their own (phone 2026-09-20T01:45Z: "…382 s of patience). Please try again shor."). What
-    // wakes nobody is the host's message to the person and stands here and in the notices.
+    // A timer's explicit say action is an authored message; routine returns wake a model.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
-      if (event.kind !== "input" || event.source !== "machine" || wakesInput(event) || (event.origin?.via !== "host:sessions" && event.origin?.via !== "host:timers") || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      if (event.kind !== "input" || event.source !== "machine" || wakesInput(event) || event.origin?.via !== "host:timers" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)
       if (block === undefined) return undefined
       try {
         const value = decodeJson(block.data())
-        // A reminder that came due: the timers' fired record of a `say` action is its words, Berry's own at the time
-        // it fired; every other record of the timers, a pending one, a fired input, stays the machine's.
-        if (event.origin.via === "host:timers") {
-          if (!isJsonObject(value) || value["status"] !== "fired") return undefined
-          const action = value["action"]
-          if (!isJsonObject(action) || action["kind"] !== "say" || typeof action["words"] !== "string" || action["words"].trim() === "") return undefined
-          const at = typeof value["firedAt"] === "string" && Number.isFinite(Date.parse(value["firedAt"])) ? value["firedAt"] : undefined
-          return { text: action["words"], ...(at === undefined ? {} : { at }) }
-        }
-        if (!isJsonObject(value) || typeof value["text"] !== "string" || value["text"].trim() === "") return undefined
-        const at = typeof value["at"] === "string" && Number.isFinite(Date.parse(value["at"])) ? value["at"] : undefined
-        const link = typeof value["link"] === "string" && typeof value["title"] === "string" && /^session:sha256:[0-9a-f]{64}$/.test(value["link"]) ? `\n\n[${value["title"].replace(/[\[\]]/g, " ")}](${value["link"]})` : ""
-        return { text: `${value["text"]}${link}`, ...(at === undefined ? {} : { at }) }
+        if (!isJsonObject(value) || value["status"] !== "fired") return undefined
+        const action = value["action"]
+        if (!isJsonObject(action) || action["kind"] !== "say" || typeof action["words"] !== "string" || action["words"].trim() === "") return undefined
+        const at = typeof value["firedAt"] === "string" && Number.isFinite(Date.parse(value["firedAt"])) ? value["firedAt"] : undefined
+        return { text: action["words"], ...(at === undefined ? {} : { at }) }
       } catch { return undefined }
     }
     const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
@@ -186,6 +174,12 @@ export class Conversation {
           add(address, { role: "user", source: "machine", content: [], session }, session.began)
         }
       } else if (event.kind === "input" && event.source === "machine") {
+        if (event.origin?.via === RETURN_VIA) {
+          const artifacts: WirePart[] = new Screens(this.#world).referenced(event.content).flatMap(screen => screen.kind === "app" ? [] : [{ kind: "data" as const, address: screen.content, mediaType: screen.mediaType, name: screen.title, bytes: this.#world.read(Address.parse(screen.content))!.dataSize }])
+          for (const part of artifacts) if (part.kind === "data") visible.add(part.address)
+          if (artifacts.length > 0) add(address, { role: "assistant", content: artifacts, origin: event.origin })
+          continue
+        }
         const recording = opening(event)
         const summary = recording === undefined ? delivered(event) : undefined
         if (recording !== undefined) add(address, { role: "user", source: "machine", content: [], recording }, recording.began)

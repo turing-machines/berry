@@ -73,7 +73,7 @@ const callFixture = async (held: boolean) => {
     lives.push(live)
     return session
   } })
-  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: {} })
+  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: [] })
   return { world, calls, lives }
 }
 

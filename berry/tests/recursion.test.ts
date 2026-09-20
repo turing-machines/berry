@@ -1,4 +1,4 @@
-import { resolveReference } from "../processor/references.ts"
+import { canonicalized, resolveReference } from "../processor/references.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -34,7 +34,7 @@ const recursiveModel = (variant = "normal"): Model => ({ generate: async (contex
   } else if (call !== undefined) {
     const result = resultMessages(context).find(message => message.call === call.id)
     if (result === undefined) return { items: [], finishReason: "stop" }
-    assert.deepEqual(call.args, { tool: argument.self, argument: { self: argument.self, n: argument.n - 1 } })
+    assert.deepEqual(JSON.parse(canonicalized(context.addresses, JSON.stringify(call.args))), { tool: argument.self, argument: { self: argument.self, n: argument.n - 1 } })
     const presented = presentedResult(result)
     assert.ok(typeof presented.content === "string")
     value = argument.n * Number(parseJson(presented.content))

@@ -333,3 +333,6 @@ export const exactArguments = (value: Readonly<Record<string, Json>>, required: 
   ]
   if (errors.length > 0) throw new Error(`${name === undefined ? "" : `${name} refused: `}${errors.join("; ")}. Required fields: ${jsonText(required)}. Optional fields: ${jsonText(optional)}. Received fields: ${jsonText(received)}.`)
 }
+/** Returned independent invocations and their atomic delivery receipts. */
+export const RETURN_VIA = "runtime:return"
+export const RETURN_RECEIPT_VIA = "runtime:returns"

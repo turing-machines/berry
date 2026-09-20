@@ -6,6 +6,14 @@ import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 const shipped = readFileSync(new URL("../catalog/models.yaml", import.meta.url), "utf8")
 const row = (body: string): string => `providers:\n  openrouter:\n    protocol: openrouter\n    auth_env: OPENROUTER_API_KEY\nmodels:\n  probe:\n    provider: openrouter\n    wire: vendor/model\n    modalities: {input: [text], output: [text]}\n    max_output: 1024\n${body}`
 
+test("native structured output is an explicit boolean capability, false when absent", () => {
+  for (const [body, expected] of [["", false], ["    structured_output: false", false], ["    structured_output: true", true]] as const) {
+    assert.equal(ModelCatalog.fromText(row(body)).entry("probe").structuredOutput, expected)
+  }
+  for (const value of ['"true"', "1", "null"]) assert.throws(() => ModelCatalog.fromText(row(`    structured_output: ${value}`)), /structured_output: expected a boolean/)
+  assert.throws(() => ModelCatalog.fromText(row("    class: live\n    structured_output: true")), /native JSON Schema output requires a generation row/)
+})
+
 test("the package's example catalog boots the baseline and names a price and a pinned host on every router row", () => {
   const catalog = ModelCatalog.fromText(shipped)
   assert.deepEqual(catalog.names(), ["minimax-m3", "claude-opus-5"], "the example holds the baseline and the direct Anthropic road: the business catalog is the Cloud's")

@@ -51,16 +51,16 @@ import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
 import { contextDescriptorAt, routineClass, readContextDescriptor, type ContextDescriptor } from "../processor/context-descriptor.ts"
 import { closure } from "../memory/graph.ts"
-import { reference } from "../processor/references.ts"
+import { parseReference, reference } from "../processor/references.ts"
+import { readEvent } from "../processor/record.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
-import type { Json } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
-import { Speaking } from "./speaking.ts"
 import { Routing } from "./routing.ts"
-import { COMPLETION_CLASSIFY_MS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
+import { recordingModel } from "./recording-model.ts"
 import { AssistantSessions } from "./assistant-sessions.ts"
 import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
@@ -165,12 +165,8 @@ class Runtime {
   readonly attention: Attention
   /** Where words nobody saw are told, when the host named a deliverer: the server's one road to a client that is not running. */
   readonly delivery: NoticeDelivery | undefined
-  /** The speaking owner: a call hears the machine's words at a pause in the people's talk, classified by the seed's speaking program. */
-  readonly speaking: Speaking
   /** The routing owner: where a request for work goes, a session the line launched or one of its own, classified by the seed's routing program. */
   readonly routing: Routing
-  /** The completion owner: a task's return read against the record of its work before it is admitted, classified by the seed's completion program. */
-  readonly completion: Completion
   readonly #factory: Pick<ModelFactory, "create"> & Partial<LiveModels> & Partial<Pick<ModelFactory, "classify">>
   readonly #catalog: ModelCatalog
   /** The roles bound at boot: the row each role of the seed's programs resolved to, or why it did not. A program
@@ -419,7 +415,7 @@ class Runtime {
     const source = readSource(join(ROOT, "seed"))
     const restored = heads.read() !== undefined
     // The machine's mechanisms are its vocabulary, and the seed fills each by a program of that name, compiled as its
-    // own root: the chat, the call, and the machine's own, the compaction, attention and the speaking classifier. A program the seed
+    // own root: the chat, the call, and the machine's own compaction and attention. A routine the seed
     // lacks leaves the machine without that organ; none of them is linked from the chat, so none stands on the
     // model's surface, and the chat's tools are what the model calls, nothing else.
     const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => sourceEntry(source, name) === undefined ? undefined : compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered)
@@ -435,7 +431,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), completion: program("completion"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
+    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -443,6 +439,10 @@ class Runtime {
       if (program === undefined) continue
       const cls = routineClass(program)
       const role = program.model?.role ?? cls
+      if (cls === "live" && role === "speech") {
+        if (services.speech === undefined) this.#withheld.set(block.address.toString(), "speech capture is unavailable")
+        continue
+      }
       if (cls === "generation" && role === "generation") continue
       const binding = this.#bindings.get(role) ?? this.#bind(role, cls)
       this.#bindings.set(role, binding)
@@ -463,6 +463,7 @@ class Runtime {
         // A program that decides runs on the Classifier port: its frame's argument is the state, its questions are
         // asked, its answers are its one generation, metered and guarded as any generation is.
         const program = readContextDescriptor(memory, target)
+        if (program.model?.class === "live" && program.model.role === "speech") return recordingModel(memory, this.recordings, () => this.world)
         if (routineClass(program) === "classifier") {
           const classifies = classifierFrame(this.#classifier(program), program.questions!)
           return { generate: async (context, signal) => {
@@ -505,27 +506,17 @@ class Runtime {
             characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0),
             calls: generation.items.flatMap(item => item.kind === "call" ? [item.tool] : []), finish: generation.finishReason,
             ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
-          // Words that end a turn publish the pages they link before they are admitted; a call's words were spoken,
-          // so nothing of them is rewritten or refused. A task session's own line passes the completion check next,
-          // each refusing by itself and in this order: a return that links a page that does not stand is refused for
-          // that, and the check reads the links as the screens they became. The chat, a call, the machine's own
-          // sessions and every frame below a session's line are no task's return and are never asked about.
+          // Publication admits artifact links. Routine control and completion checks execute in Processor.
           if (live !== undefined) return guardGeneration(redactor, generation)
           const arrived = performance.now()
           const pages = await this.pages.published(guardGeneration(redactor, generation))
-          const task = registers.frame === undefined && this.#assistant.isTask(registers.sessid)
-          const completion = task ? await this.completion.checked(registers.sessid, context, pages.generation, signal) : undefined
-          const admitted = completion?.generation ?? pages.generation
-          // The door says what it did with every generation that would end a turn or return, and of each check that
-          // did not run, why not: a log that speaks only when the classifier is asked cannot answer "was this return
-          // checked, and if not, why" (2026-09-20: a site task ended, the owner asked exactly that, and the log held
-          // one completion.check, another task's). A generation that calls is its tools' lines, never one here.
+          const admitted = pages.generation
+          // Artifact publication is admission of this generation, before any declared continuation.
           if (!generation.items.some(item => item.kind === "call")) this.logger.channel("door").info("door.generation", () => {
             const absent = pages.links.some(link => link.outcome === "absent")
             return { ...this.#assistant.tag(registers.sessid), request: context.request, turn: context.messages.length, ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }),
               finish: generation.finishReason, characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0), generationMs: Math.round(arrived - began), doorMs: Math.round(performance.now() - arrived),
               pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}) },
-              completion: completion === undefined ? { ran: false, skipped: "not_a_task" } : (({ generation: _, ...said }) => said)(completion),
               admitted: admitted.finishReason !== "limit", ...(admitted.cause === undefined ? {} : { cause: admitted.cause }), ...(admitted.limit === undefined ? {} : { reason: admitted.limit.slice(0, 300) }),
               ...(admitted.made === undefined ? {} : { made: admitted.made.length }), ...(admitted.unconfirmed === undefined ? {} : { unconfirmed: admitted.unconfirmed.length }) }
           })
@@ -545,6 +536,7 @@ class Runtime {
       // generation's cost is the operator's to pay; the smaller of the two is the window pressure is measured against.
       contextTokens: (target, registers) => {
         const program = readContextDescriptor(memory, target)
+        if (program.model?.class === "live" && program.model.role === "speech") return undefined
         const own = catalog.entry(this.#calls.modelName(registers) ?? this.#rowOf(program)).context
         const asked = [this.environment.integer("BERRY_CONTEXT_TOKENS", 0), program.model?.window ?? 0].filter(value => value > 0)
         return own === undefined ? (asked.length === 0 ? undefined : Math.min(...asked)) : Math.min(own, ...asked)
@@ -604,26 +596,13 @@ class Runtime {
         if (event.kind === "trace") { live.info(`voice.live.${event.event}`, event.data); return }
         options.onEvent(event)
       } }),
-    }, target => this.#assistant.isCallRoutine(target))
-    // The speaking stands where the seed has the program and the catalog binds a classifier row to it: a call hears a
-    // task's ending when the people pause, the machine asking, never the model.
+    }, target => { const model = readContextDescriptor(memory, target).model; return model?.class === "live" && model.role !== "speech" })
     this.routing = new Routing(memory, () => this.world, own.routing !== undefined && !this.#withheld.has(own.routing.toString()) ? own.routing : undefined, this.logger.channel("routing"),
       { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
         liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
-    this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
-      // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
-      // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
-      { tickMs: this.environment.integer("BERRY_SPEAKING_TICK_MS", 4000), holdMs: this.environment.integer("BERRY_SPEAKING_HOLD_MS", 90_000), threshold: Number(this.environment.get("BERRY_SPEAKING_THRESHOLD") ?? "0.5"), timeoutMs: this.environment.integer("BERRY_SPEAKING_CLASSIFY_MS", 25_000) })
-    // The completion check stands where the seed has the program and the catalog binds a classifier row to it, and
-    // BERRY_COMPLETION=off leaves it out for a run, so the same work is compared with the check and without it. It
-    // is asked at the model's door above, never by the sessions owner: a task that ended is delivered, no more.
-    this.completion = new Completion(memory, () => this.world, own.completion !== undefined && !this.#withheld.has(own.completion.toString()) && this.environment.get("BERRY_COMPLETION") !== "off" ? own.completion : undefined, this.logger.channel("completion"),
-      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS),
-        absent: own.completion === undefined ? "no_program" : this.#withheld.has(own.completion.toString()) ? "no_classifier" : "switched_off",
-        living: () => this.#computerTools.living, stands: async path => (await files.stat?.(path)) !== undefined || (await files.read(path)) !== undefined })
     // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
-    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.speaking, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
-    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#assistant.summarize("recording", ending))
+    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: [own.recording].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
+    this.#recorders = new Recorders(this.recordings, services.speech, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.delivery = services.notices
@@ -634,16 +613,13 @@ class Runtime {
       seed: { chat: chat.toString(), voice: voice.toString(), ...Object.fromEntries(Object.entries(own).flatMap(([name, address]) => address === undefined ? [] : [[name, address.toString()]])) },
       withheld: [...this.#withheld.values()].map(reason => reason.slice(0, 200)),
       switches: { LOG: this.environment.get("LOG") ?? "warn", LOG_FILE: this.environment.get("LOG_FILE") ?? null,
-        completion: { offered: this.completion.offered, BERRY_COMPLETION: this.environment.get("BERRY_COMPLETION") ?? null, threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), classifyMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS) },
-        routing: { offered: this.routing.offered, threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7") }, speaking: own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()),
+        routing: { offered: this.routing.offered, threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7") },
         generationWallMs, returnReserveMs, deadline: this.#deadlineAt !== undefined, steps: this.environment.integer("BERRY_STEPS", 256), frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256), compaction: this.environment.get("BERRY_COMPACTION") ?? "classifier", contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75") } }))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
-      if (restored) await this.#assistant.upgradeBindings()
-      else await this.#assistant.retain()
+      await this.#assistant.retain()
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
-      this.#assistant.start()
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -676,6 +652,27 @@ class Runtime {
   }
   /** Whether a microphone can be transcribed into a recording here: Cloud offers a speech stream. */
   get recordingOffered(): boolean { return this.#recorders.offered }
+  /** Pending media is derived from open invocations and their resource bindings. */
+  get mediaRequests(): readonly Readonly<{ sessid: string; kind: "call" | "recording" }>[] {
+    return this.world.sessions().flatMap<{ sessid: string; kind: "call" | "recording" }>(session => {
+      const state = this.world.execution(session.sessid)
+      if (state === undefined || state.status === "terminal" || state.control !== undefined) return []
+      const origin = readEvent(this.#memory, session.sessid)
+      if (origin.kind !== "origin") return []
+      const model = readContextDescriptor(this.#memory, origin.target).model
+      if (model?.class !== "live") return []
+      if (model.role !== "speech") return this.#calls.owns(session.sessid) ? [] : [{ sessid: reference(session.sessid), kind: "call" as const }]
+      const argument = decodeJson(this.#memory.get(origin.argument)!.data())
+      if (isJsonObject(argument) && typeof argument["recording"] === "string") return []
+      for (const address of this.recordings.list(true)) {
+        const manifest = decodeJson(this.#memory.get(address)!.data())
+        if (!isJsonObject(manifest) || typeof manifest["metadata"] !== "string") continue
+        const metadata = decodeJson(this.#memory.get(parseReference(manifest["metadata"], "recording metadata"))!.data())
+        if (isJsonObject(metadata) && metadata["session"] === reference(session.sessid)) return []
+      }
+      return [{ sessid: reference(session.sessid), kind: "recording" as const }]
+    })
+  }
   startRecording(options: RecordingOptions): Promise<Recording> { return this.#recorders.start(options) }
 
   get modelName(): string {
@@ -739,8 +736,6 @@ class Runtime {
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
     await this.#recall?.close()
-    this.#assistant.stop()
-    this.speaking.close()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
     await this.world.shutdown()
@@ -878,10 +873,9 @@ export class Composition {
   get modelName(): string { return this.#current.modelName }
   get modelNames(): readonly string[] { return this.#current.modelNames }
   get liveModelNames(): readonly string[] { return this.#current.liveModelNames }
+  get mediaRequests() { return this.#current.mediaRequests }
   get attention(): Attention { return this.#current.attention }
   get delivery(): NoticeDelivery | undefined { return this.#current.delivery }
-  /** The completion owner, so a run says whether its tasks' returns are checked. */
-  get completion(): Completion { return this.#current.completion }
   /** What this machine's generations have cost, and the budget they stand under. */
   usage(): UsagePage { return this.#current.meter.page() }
   /** The machine's own invocations before the model's first generation; see Runtime.prelude. */

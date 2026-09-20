@@ -12,21 +12,21 @@ import type { Context, Generation } from "../model.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { contextDescriptorData, readContextDescriptor, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { appendContent } from "../processor/record.ts"
+import { appendContent, decodeContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { InterruptTool, INTERRUPT_DEFINITION } from "../world/interrupt-tool.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
-import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
-import { Speaking } from "../composition/speaking.ts"
+import { RETURN_VIA, RETURN_RECEIPT_VIA } from "../processor/invocation.ts"
 import { Routing } from "../composition/routing.ts"
-import { Completion } from "../composition/completion.ts"
+import { continuationCalls, type Continuation } from "../processor/continuation.ts"
+import { parseReference } from "../processor/references.ts"
+import { encodeJson } from "../utils/json.ts"
 import type { RoutingAsk } from "../machine.ts"
 import { classifierQuestions } from "../model.ts"
-import { Conversation } from "../server/conversation.ts"
 
 /** One generation of one session: which program, which session, what it sees. */
-export type Turn = Readonly<{ name: string; sessid: Address; context: Context }>
+export type Turn = Readonly<{ name: string; sessid: Address; context: Context; signal?: AbortSignal }>
 export type Script = (turn: Turn) => Generation | Promise<Generation>
 
 /** A session that waits for its next input. */
@@ -43,10 +43,10 @@ export const words = (context: Context): string => JSON.stringify(context.messag
 export const launched = (context: Context): string[] => [...words(context).matchAll(/\\"sessid\\":\\"(sha256:[0-9a-f]+)\\"/g)].map(match => match[1]!)
 /** Whether a session's result reached this line as the host's delivery. */
 export const heardResult = (context: Context): boolean =>
-  context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA)
+  context.messages.some(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === RETURN_VIA)
 /** The results delivered to this line, their words: the machine value's text, the same value the chat line gets. */
 export const heardResults = (context: Context): string[] =>
-  context.messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === SESSIONS_VIA
+  context.messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === RETURN_VIA
     ? message.content.flatMap(part => {
       if (part.kind === "text") return [part.text]
       if (part.kind !== "data" || part.mediaType !== "application/json") return []
@@ -85,17 +85,17 @@ const COMPLETION_QUESTIONS: Readonly<Record<string, Json>> = {
 
 /** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
-export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<{ threshold?: number; timeoutMs?: number; living?: () => readonly Readonly<{ process: string; command?: string }>[]; stands?: (path: string) => boolean }> }> = {}) {
+export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<Record<string, never>>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<Record<string, never>> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
+  let world!: World
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, INTERRUPT_DEFINITION)]
-  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
+  const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>, on_stop?: Continuation) => {
     const system = memory.append(new TextEncoder().encode(name), [])
-    const edges = edgeSet([system, ...(questions === undefined ? tools : []), ...others])
-    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(session ? { session: true as const } : {}), ...(questions === undefined ? {} : { model: { class: "classifier" as const, role: "classifier" }, questions: classifierQuestions(questions) }) }, edges.findIndex(edge => edge.equals(system))), edges)
+    const graph = on_stop === undefined ? undefined : memory.append(encodeJson(on_stop as unknown as Json), edgeSet(continuationCalls(on_stop).map(node => parseReference(node.call, "continuation"))))
+    const edges = edgeSet([system, ...(graph === undefined ? [] : [graph]), ...(questions === undefined ? tools : []), ...others])
+    return memory.append(contextDescriptorData({ name, description: name, parameters, ...(on_stop === undefined ? {} : { on_stop, model: { class: "generation" as const, role: "generation" } }), ...(session ? { session: true as const } : {}), ...(questions === undefined ? {} : { model: { class: "classifier" as const, role: "classifier" }, questions: classifierQuestions(questions) }) }, edges.findIndex(edge => edge.equals(system)), graph === undefined ? undefined : reference(graph)), edges)
   }
   // The task declares itself a session: however a conversation invokes it, it runs as one.
-  const task = descriptor("task", [], TASK_PARAMETERS, true)
-  const voice = descriptor("voice", [task])
   // The speaking, when the scenario asks for it: a program of the classifier class the machine runs by its name, its
   // classifier played by the script as words spelling the answers.
   const speakingProgram = options.speaking === undefined ? undefined : descriptor("speaking", [], { type: "object" }, false, SPEAKING_QUESTIONS)
@@ -104,6 +104,14 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   let routing: Routing | undefined
   // The completion, when the scenario asks for it: the machine asks it when a task returns, the script plays the classifier.
   const completionProgram = options.completion === undefined ? undefined : descriptor("completion", [], { type: "object" }, false, COMPLETION_QUESTIONS)
+  const task = descriptor("task", [], TASK_PARAMETERS, true, undefined, completionProgram === undefined ? undefined : {
+    if: { $call: reference(completionProgram), args: {
+      request: { $expr: "json($argument.data()).request" },
+      returned: { $expr: "json($($head.edges[json($head.data()).content]).data())" }, history: { $expr: "history(head)" },
+    } }, matches: { type: "object", required: ["covered", "claimed", "unfinished"], properties: { covered: { type: "object", required: ["noul"], properties: { noul: { type: "number", minimum: 0.5 } } } }, additionalProperties: { type: "object", required: ["noul"], properties: { noul: { type: "number", exclusiveMaximum: 0.5 } } } },
+      then: { return: { $expr: "$($head.edges[json($head.data()).content])" } }, else: { resume: true },
+  })
+  const voice = descriptor("voice", [task])
   const main = descriptor("chat", [task, voice])
   const turns: Turn[] = []
   let sessions!: AssistantSessions
@@ -116,36 +124,37 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
         return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
       })],
     ...(routingProgram === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
-    model: (target, registers) => ({ generate: context => {
-      const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context }
+    model: (target, registers) => ({ generate: (context, signal) => {
+      const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context, ...(signal === undefined ? {} : { signal }) }
       turns.push(turn)
       return Promise.resolve(script(turn))
     } }),
     observe: event => { trace.push(event) },
   })
   await machine.start(exportBundle(memory, main), appendValue(memory, {}))
-  const world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
-  const speaking = speakingProgram === undefined ? undefined : new Speaking(memory, () => world, speakingProgram, undefined, options.speaking)
+  world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
   routing = routingProgram === undefined ? undefined : new Routing(memory, () => world, routingProgram, undefined, options.routing)
-  // The owners of endings as a life of the process makes them: a restart is a new completion and a new registry over
-  // the same record, nothing of the old ones' memory carried over.
-  const born = (): Readonly<{ completion: Completion | undefined; sessions: AssistantSessions }> => {
-    const completion = completionProgram === undefined ? undefined : new Completion(memory, () => world, completionProgram, undefined, options.completion)
-    return { completion, sessions: new AssistantSessions(memory, () => world, { chat: main, voice, task, classifications: [speakingProgram, routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), ...(completion === undefined ? {} : { completion }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") }) }
-  }
-  let life = born()
-  sessions = life.sessions
-  sessions.start()
-  const reborn = (): void => { sessions.stop(); life = born(); sessions = life.sessions; sessions.start() }
-  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
-  const close = async () => { sessions.stop(); speaking?.close(); await world.shutdown() }
+  const born = () => new AssistantSessions(memory, () => world, { chat: main, voice, task, classifications: [speakingProgram, routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: [] })
+  sessions = born()
+  const reborn = (): void => { sessions = born() }
+  const delivered = () => world.trace().events.flatMap(({ event }) => {
+    if (event.kind !== "input" || event.origin?.via !== RETURN_RECEIPT_VIA || event.content[0]?.kind !== "data") return []
+    const receipt = decodeJson(memory.get(event.content[0].address)!.data())
+    if (!isJsonObject(receipt) || typeof receipt["value"] !== "string") return []
+    const address = parseReference(receipt["value"], "returned value")
+    const content = decodeContent(memory.get(address)!)
+    if (content.every(part => part.kind === "text" && part.text.trim() === "")) return []
+    if (content.some(part => part.kind === "data" && part.mediaType === "application/json" && isJsonObject(decodeJson(memory.get(part.address)!.data())) && (decodeJson(memory.get(part.address)!.data()) as Record<string, Json>)["cancelled"] === true)) return []
+    return [{ address: address.toString(), content, to: receipt["to"], from: receipt["from"] }]
+  })
+  const close = async () => { await world.shutdown() }
   const startCall = (argument: Readonly<Record<string, Json>> = {}) => world.launch(voice, appendValue(memory, argument))
-  const hangUp = (call: Address) => world.finish(call, appendContent(memory, [{ kind: "text", text: "The call ended" }]))
+  const hangUp = (call: Address) => world.complete(call, appendContent(memory, [{ kind: "text", text: "" }]))
   const settled = () => until(() => !world.busy)
   /** The person's words in the chat, accepted and the run resumed without waiting for it: a run ends only when no
    * session waits for input, and a conversation waits as long as it stands. */
   const say = async (text: string): Promise<void> => { await world.accept([{ kind: "text", text }]); void world.resume().catch(() => undefined) }
-  return { memory, machine, world, get sessions() { return sessions }, get completion() { return life.completion }, reborn, speaking, routing, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
+  return { memory, machine, world, get sessions() { return sessions }, reborn, routing, task, voice, main, turns, trace, delivered, close, startCall, hangUp, settled, say, launch: (request: string) => ScriptedModel.call("task", { request }) }
 }
 
 /** A small deterministic generator, so a run with a seed replays exactly. */
@@ -202,12 +211,12 @@ export async function stress(seed: number, taskCount: number, callCount: number)
     for (const call of calls) await f.world.acceptTo(call, [{ kind: "text", text: "Ask the call for its task" }])
     // Every task that answered at once has been delivered; the ones waiting for a refinement still stand, and so do
     // the calls, so the world stays busy: nothing waits for it to settle.
-    await until(() => f.turns.filter(turn => turn.name === "task").length >= taskCount + callCount)
+    await until(() => f.turns.filter(turn => turn.name === "task").length >= taskCount + callCount).catch(error => { throw new Error(`${String(error)}: turns ${f.turns.map(turn => turn.name).join(", ")}; ${JSON.stringify(f.trace.filter(event => event.kind === "machine.invocation.failure" || event.kind === "processor.rejection"))}`) })
     await until(() => f.delivered().length >= taskCount + callCount - refined.size)
     const before = f.delivered().length
     // Half of the ended main tasks are continued by the person's next word, and the waiting ones are refined.
     for (const message of f.delivered()) {
-      const link = /\(session:(sha256:[0-9a-f]{64})\)/.exec(message.content.map(part => part.kind === "text" ? part.text : "").join(""))?.[1]
+      const link = typeof message.from === "string" ? message.from : undefined
       if (link !== undefined && /Main task/.test(message.content.map(part => part.kind === "text" ? part.text : "").join("")) && rng() < 0.5) continuedTasks.add(link)
     }
     mainInputs = 2
@@ -216,19 +225,18 @@ export async function stress(seed: number, taskCount: number, callCount: number)
     await until(() => f.turns.filter(turn => turn.name === "voice" && heardResults(turn.context).length > 0).length >= callCount)
     for (const call of calls) await f.hangUp(call)
     await f.settled()
-    await f.sessions.deliver()
     const delivered = f.delivered()
     const expected = taskCount + callCount + continuedTasks.size
     if (delivered.length !== expected) failures.push(`delivered ${delivered.length} endings, expected ${expected}`)
     const ids = new Set(delivered.map(message => message.address ?? JSON.stringify(message.content)))
     if (ids.size !== delivered.length) failures.push("an ending was delivered twice")
     const texts = delivered.map(message => message.content.map(part => part.kind === "text" ? part.text : "").join(""))
-    for (let at = 1; at <= taskCount; at++) if (!texts.some(text => text.includes(`Result of Main task ${at}`) && text.includes(`[Main task ${at}](session:sha256:`))) failures.push(`main task ${at} has no delivery with its link`)
+    for (let at = 1; at <= taskCount; at++) if (!texts.some(text => text.includes(`Result of Main task ${at}`))) failures.push(`main task ${at} has no returned result`)
     if (texts.filter(text => text.includes("(continued)")).length !== continuedTasks.size) failures.push(`continued ${texts.filter(text => text.includes("(continued)")).length} tasks, expected ${continuedTasks.size}`)
     if (texts.filter(text => text.includes("with the refinement")).length !== refined.size) failures.push(`refined ${texts.filter(text => text.includes("with the refinement")).length} tasks, expected ${refined.size}`)
     const heard = f.turns.filter(turn => turn.name === "voice" && /^Heard:/.test(String((turn.context.messages.at(-1) as { content?: unknown })?.content ?? "")) || turn.name === "voice" && heardResults(turn.context).length > 0)
     if (callCount > 0 && new Set(heard.map(turn => turn.sessid.toString())).size !== callCount) failures.push(`${new Set(heard.map(turn => turn.sessid.toString())).size} of ${callCount} calls heard their task's result`)
-    if (mainGenerations > 4) failures.push(`main generated ${mainGenerations} times for two inputs`)
+    if (mainGenerations > 4 + taskCount + continuedTasks.size) failures.push(`main generated ${mainGenerations} times beyond its inputs and returned work`)
     const open = f.world.sessions().slice(1).filter(session => session.status !== "terminal")
     if (open.length !== 0) failures.push(`${open.length} sessions still open at the end`)
     const observed = f.turns.some(turn => turn.name === "chat" && /\*\*Sessions open on this machine\.\*\* [^\n"]*task sha256:[0-9a-f]{12}/.test(words(turn.context)))

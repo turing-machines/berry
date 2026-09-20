@@ -35,8 +35,8 @@ export class Recordings implements Tool {
     this.#limits = retentionLimits(limits)
   }
 
-  list(): readonly Address[] {
-    return [...this.#records.at(this.#world().head).values()].filter(item => item.value.status === "open").map(item => item.address)
+  list(includeClosed = false): readonly Address[] {
+    return [...this.#records.at(this.#world().head).values()].filter(item => includeClosed || item.value.status === "open").map(item => item.address)
   }
 
   snapshot(id: string): Address {

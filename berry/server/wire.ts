@@ -115,6 +115,7 @@ export type WireSession = Readonly<{ sessid: string; head: string; name: string;
   began?: string; ended?: string }>
 
 export type StatePage = Readonly<{
+  mediaRequests?: readonly Readonly<{ sessid: string; kind: "call" | "recording" }>[]
   identity?: string
   generation?: string
   resetting?: boolean
@@ -144,6 +145,7 @@ export type WireTraceEvent =
   | Readonly<{ kind: "base"; predecessor: string; value: string }>
   | Readonly<{ kind: "fold"; predecessor: string; by: string; entries: readonly Readonly<{ request: string; slot: number; head: number }>[] }>
   | Readonly<{ kind: "context"; predecessor: string; target: string }>
+  | Readonly<{ kind: "control"; predecessor: string; path: readonly string[] | null; at: string; request?: string }>
   | Readonly<{ kind: "rejection"; predecessor: string; reason: string }>
   | Readonly<{ kind: "output"; predecessor: string; items: readonly WireTraceItem[]; contentAddress?: string; continuation?: WireTraceContentItem; source?: "machine"; awaitInput?: true }>
   | Readonly<{ kind: "return"; predecessor: string; value: string; continuation?: WireTraceContentItem; source?: "machine" }>

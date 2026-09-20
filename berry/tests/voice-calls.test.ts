@@ -8,17 +8,22 @@ import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { VoiceCalls, type LiveModels } from "../composition/voice-calls.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
+import { parseSourceBlock } from "../compiler/source-format.ts"
+import { importBundle } from "../memory/bundle.ts"
+import { line } from "../processor/registers.ts"
+import { readFileSync } from "node:fs"
 import { voiceCallHistory } from "../composition/voice-call-history.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
-import type { Address } from "../memory/address.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import type { Context, Generation, LiveEvent, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeContent, readEvent } from "../processor/record.ts"
+import { parseReference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { World } from "../world/world.ts"
 import { Composition, FileSystem, ModelCatalog } from "./fixtures/live-models.ts"
@@ -48,6 +53,32 @@ class TestLiveSession implements LiveSession {
   }
 }
 
+test("a client attaches to an already invoked voice routine without launching a second one", { timeout: 5000 }, async t => {
+  let opens = 0
+  let live!: TestLiveSession
+  const replies: Context[] = []
+  const f = await fixture({ openLive: async (_name, options) => { opens++; return live = new TestLiveSession(options) } }, { generate: async context => { replies.push(context); return ScriptedModel.say("Your report is ready") } })
+  t.after(() => f.world.shutdown())
+  const sessid = await f.world.launch(f.voice, appendValue(f.memory, {}))
+  await tick()
+  assert.equal(opens, 0, "an invocation alone cannot recreate a microphone")
+  const call = await f.calls.start({ model: "test", sessid: `sha256:${sessid}`, onEvent: () => {} })
+  await call.ready
+  assert.equal(call.sessid, `sha256:${sessid}`)
+  assert.equal(f.world.sessions().length, 2)
+  await live.options.onInput("We agreed to publish on Monday")
+  await tick()
+  await call.close()
+  await f.world.resume()
+  assert.equal(opens, 1)
+  assert.equal(f.summaries().length, 1)
+  assert.ok(replies.some(context => context.messages.some(message => message.role === "user" && message.origin?.via === "runtime:return")))
+  const before = f.world.head
+  await tick()
+  await assert.rejects(f.calls.start({ model: "test", sessid: `sha256:${sessid}`, onEvent: () => {} }), /open voice invocation/)
+  assert.ok(f.world.head.equals(before))
+})
+
 const fixture = async (models?: LiveModels, rootModel: Model = { generate: async () => ScriptedModel.say("Parent ready") }) => {
   const memory = volatileMemory()
   const send = appendValue(memory, SEND_DEFINITION)
@@ -56,9 +87,13 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
     const edges = edgeSet([system, send])
     return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
   }
-  const voice = descriptor("voice")
   const root = descriptor("root")
-  const voiceSummary = descriptor("voice-summary")
+  const voiceSource = parseSourceBlock(readFileSync(new URL("../seed/voice/voice.md", import.meta.url), "utf8"), "voice/voice.md")
+  const summarySource = parseSourceBlock(readFileSync(new URL("../seed/voice-summary.md", import.meta.url), "utf8"), "voice-summary.md")
+  const sources = new Map([...voiceSource.map(item => ({ ...item, body: "Voice", sourcePath: "voice/voice.md" })), ...summarySource.map(item => ({ ...item, sourcePath: "voice-summary.md" }))].map(item => [item.name, item]))
+  const offered = seedOffer(sources, [{ definition: SEND_DEFINITION }])
+  const voice = importBundle(memory, compileSeed(sources, "voice", offered))
+  const voiceSummary = importBundle(memory, compileSeed(sources, "voice-summary", offered))
   let calls!: VoiceCalls
   let registry!: AssistantSessions
   const heads = new VolatileHead()
@@ -66,15 +101,18 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
     // The machine hides the registry's own sessions from every view, as the composition has it hide them.
     own: target => registry !== undefined && registry.hidden(target),
     tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
-    model: (target, registers) => calls.select(target, registers) ?? rootModel,
+    model: (target, registers) => calls.select(target, registers) ?? (target.equals(voiceSummary) ? { generate: async () => {
+      const file = memory.append(Buffer.from("# Call summary"), [])
+      const artifact = appendValue(memory, { title: "Call summary", content: `sha256:${file}`, mediaType: "text/markdown" })
+      return { ...ScriptedModel.say(JSON.stringify({ text: "Call summary", artifact: `sha256:${artifact}` })), made: [artifact.toString()] }
+    } } : rootModel),
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
   calls = new VoiceCalls(memory, world, voice, models)
-  // The registry launches a call's summary from the record's own line once the call has ended with words in it.
-  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: { voice: voiceSummary } })
-  // The summaries as the record holds them: the view hides them, being the machine's own.
-  const summaries = () => world.sessions().slice(1).filter(session => { const origin = readEvent(memory, session.sessid); return origin.kind === "origin" && origin.target.equals(voiceSummary) }).map(session => JSON.parse(new TextDecoder().decode(memory.get((readEvent(memory, session.sessid) as { argument: Address }).argument)!.data())) as { source: string; link: string; session?: string; transcript: string[] })
+  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: [] })
+  const summaries = () => world.sessions().slice(1).flatMap(session => line(memory, session.head, undefined, "computation").flatMap(({ event }) => event.kind !== "output" ? [] : event.items.flatMap(item => item.kind === "invoke" && item.tool.equals(voiceSummary)
+    ? [JSON.parse(new TextDecoder().decode(memory.get(item.argument)!.data())) as { history: { kind: string; source?: string; wake?: false; content?: { kind: string; text?: string }[]; items?: { kind: string; text?: string }[] }[] }] : [])))
   return { memory, world, calls, machine, heads, root, voice, summaries, registry }
 }
 
@@ -111,7 +149,7 @@ test("the person's words in a call wake the call alone: a fresh root that never 
     assert.ok(sessions[0]!.turns >= 1, "the call answered them")
     await call.close()
     for (let n = 0; n < 20; n++) await tick()
-    assert.equal(rootTurns, 0, "nor by the call's end")
+    assert.equal(rootTurns, 1, "the returned summary wakes the initiating chat")
   } finally { await f.world.shutdown() }
 })
 
@@ -157,13 +195,12 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     const line = f.world.sessions().find(session => `sha256:${session.sessid}` === first.sessid)!.head
     assert.match(JSON.stringify(voiceCallHistory(f.memory, line, () => false).messages), /third base.*holds the ramp.*blue team/, "the call's own line keeps everything heard, for whoever reads the call itself")
     await first.close()
-    await f.registry.deliver()
-    assert.equal(f.summaries().length, 1, "a call with the person's words is followed by its summary when it ends")
-    assert.equal(f.summaries()[0]!.session, first.sessid, "and names its session for the link")
-    assert.equal(f.summaries()[0]!.link, `session:${first.sessid}`)
-    assert.deepEqual(f.summaries()[0]!.transcript, ["heard: The red team takes the third base.", "heard: And holds the ramp.", "you: Remember our northern site decision", "Berry: We chose the northern site", "heard: Maybe the blue team is next."],
+    await f.world.resume()
+    assert.equal(f.summaries().length, 1, JSON.stringify(f.world.trace().events.flatMap(({ event }) => event.kind === "return" ? decodeContent(f.memory.get(event.value)!).map(part => part.kind === "data" ? new TextDecoder().decode(f.memory.get(part.address)!.data()) : part.text) : [])))
+    assert.deepEqual(Object.keys(f.summaries()[0]!), ["history"])
+    assert.deepEqual(f.summaries()[0]!.history.filter(event => event.source !== "machine").flatMap(event => (event.kind === "input" ? event.content : event.kind === "output" ? event.items : [])?.flatMap(part => part.kind === "text" ? [part.text] : []) ?? []), ["The red team takes the third base.", "And holds the ramp.", "Remember our northern site decision", "We chose the northern site", "Maybe the blue team is next."],
       "with the words said to the voice and its replies as lines, and what it answered with nothing kept as heard, never as the person's")
-    await f.registry.deliver()
+    await f.world.resume()
     assert.equal(f.summaries().length, 1, "once")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
@@ -176,7 +213,7 @@ test("redial receives recent chat and spoken history from the graph as setup, wi
     assert.notEqual(first.sessid, second.sessid)
     assert.equal(sessions[1]!.options.maxDurationMs, undefined, "ordinary calls have no artificial timer")
     await second.close()
-    await f.registry.deliver()
+    await f.world.resume()
     assert.equal(f.summaries().length, 1, "a call in which the person said nothing is followed by none")
   } finally { await f.world.shutdown() }
 })
@@ -201,9 +238,10 @@ test("a passage is heard by its own recorded fact, in the middle of an answered 
     const tail = readEvent(f.memory, line)
     assert.ok(tail.kind === "input" && tail.wake === false, "the call's line ends on a passage, nothing after it to read its speaker off")
     await first.close()
-    await f.registry.deliver()
-    assert.deepEqual(f.summaries()[0]!.transcript, ["heard: The harbour pilot boards at dawn.", "you: When does the ferry leave?", "Berry: The ferry leaves at nine", "heard: The tide turns before noon.", "heard: The pilot leaves the ship at the bar."],
-      "an input that did not wake the line is heard wherever it stands, answered after or never")
+    await f.world.resume()
+    assert.deepEqual(f.summaries()[0]!.history.filter(event => event.source !== "machine").flatMap(event => (event.kind === "input" ? event.content : event.kind === "output" ? event.items : [])?.flatMap(part => part.kind === "text" ? [part.text] : []) ?? []), ["The harbour pilot boards at dawn.", "When does the ferry leave?", "The ferry leaves at nine", "The tide turns before noon.", "The pilot leaves the ship at the bar."],
+      "all speech reaches the next routine in chronological order")
+    assert.deepEqual(f.summaries()[0]!.history.filter(event => event.kind === "input" && event.wake === false).flatMap(event => event.content?.flatMap(part => part.kind === "text" ? [part.text] : []) ?? []), ["The harbour pilot boards at dawn.", "The tide turns before noon.", "The pilot leaves the ship at the bar."], "non-waking passages retain their recorded attribution")
     await f.world.resume()
     const second = (await f.calls.start({ model: "test", onEvent: () => {} }))
     await second.ready
@@ -284,8 +322,7 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
     assert.throws(() => call.input(new Uint8Array(2)), /closed/)
     assert.equal(f.world.status, "terminal")
     assert.equal(f.machine.registers.sessid.toString(), sessid.toString())
-    const returned = f.world.trace().events.find(entry => entry.event.kind === "return" && entry.event.source === "machine")
-    assert.ok(returned)
+    assert.equal(readEvent(f.memory, f.world.execution(origin.address)!.registers.head).kind, "return")
   } finally { await f.world.shutdown() }
 })
 
@@ -336,16 +373,18 @@ test("provider end closes only the call while work delegated to the parent conti
     const running = f.world.resume()
     session.options.onEvent({ kind: "end", error: new LiveFault("gemini_ws_1011", { cause: new Error("private SDK details") }) })
     await call.close()
-    const returned = f.world.trace().events.map(entry => entry.event).findLast(event => event.kind === "return" && event.source === "machine")
-    assert.ok(returned?.kind === "return")
-    const content = decodeContent(f.memory.get(returned.value)!)
+    const stopped = f.world.trace().events.map(entry => entry.event).findLast(event => event.kind === "control" && event.path?.length === 0)
+    assert.ok(stopped?.kind === "control", "the live exchange enters its declared continuation")
+    const output = readEvent(f.memory, stopped.at)
+    assert.ok(output.kind === "output")
+    const content = output.items
     assert.equal(content[0]?.kind, "data")
     if (content[0]?.kind === "data") {
       const result = JSON.parse(new TextDecoder().decode(f.memory.get(content[0].address)!.data()))
       assert.equal(result.code, "gemini_ws_1011")
       assert.equal(result.reason, "provider_ended")
       assert.equal(result.status, "ended")
-      assert.ok(result.conversation.messages.some((message: { text: string }) => message.text === "Please analyze it"))
+      assert.equal(result.transcript, undefined, "closing media does not assemble a second history")
     }
     assert.equal(parentSignal?.aborted, false)
     completed.resolve(ScriptedModel.say("Analysis complete"))
@@ -397,15 +436,16 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const newSystem = f.memory.append(new TextEncoder().encode("Updated voice instructions"), [])
     const updatedVoice = f.memory.append(contextDescriptorData({ name: "voice", description: "updated", parameters: { type: "object" } }, 0), [newSystem])
     assert.ok(!updatedVoice.equals(f.voice))
-    const assistant = new AssistantSessions(f.memory, () => world, { chat: f.root, voice: updatedVoice, summaries: {} })
+    const assistant = new AssistantSessions(f.memory, () => world, { chat: f.root, voice: updatedVoice, summaries: [] })
     const recovery = new VoiceCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } }, target => assistant.isCallRoutine(target))
     try {
       await recovery.recover()
       const sessid = world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!.address
-      assert.equal(world.execution(sessid)?.status, "terminal")
+      assert.equal(world.execution(sessid)?.status, "ready", "the lost exchange has ended; its declared continuation remains")
       assert.equal(world.busy, false, "recovery must not start paid parent inference")
-      await assert.rejects(async () => (await world.acceptTo(sessid, [{ kind: "text", text: "Late speech" }])), /closed/)
       await world.resume()
+      assert.equal(world.execution(sessid)?.status, "terminal")
+      await assert.rejects(async () => (await world.acceptTo(sessid, [{ kind: "text", text: "Late speech" }])), /closed/)
       assert.equal(opens, 1)
       assert.equal(world.status, "terminal")
       assert.equal(world.failure, undefined)
@@ -413,7 +453,10 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
       // request inference just because it no longer has a host-authored request.
       const stale = recovery.select(f.voice, restored.registers)
       assert.ok(stale)
-      await assert.rejects(stale.generate({ request: "stale", system: "", tools: [], messages: [], addresses: [] }), /only the user's Call control/)
+      const controller = new AbortController()
+      const waiting = stale.generate({ request: "stale", system: "", tools: [], messages: [], addresses: [] }, controller.signal)
+      controller.abort(new Error("no attached client"))
+      await assert.rejects(waiting, /no attached client/)
     } finally { await world.shutdown() }
   } finally { await f.world.shutdown() }
 })
@@ -437,8 +480,8 @@ test("setup failures and throwing media sinks retire the resource and return the
       assert.equal(f.world.status, "terminal")
       assert.equal(f.world.failure, undefined)
       if (failure === "sink") assert.equal(session.closed, 1)
-      const returns = f.world.trace().events.filter(entry => entry.event.kind === "return" && entry.event.source === "machine")
-      assert.equal(returns.length, 1)
+      const returned = readEvent(f.memory, f.world.execution(parseReference(call.sessid, "call"))!.registers.head)
+      assert.equal(returned.kind, "return")
       assert.equal(f.world.sessions().filter(process => process.status !== "terminal").length, 0)
     } finally { await f.world.shutdown() }
   }

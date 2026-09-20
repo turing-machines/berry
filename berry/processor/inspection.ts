@@ -21,7 +21,7 @@ const integer = (value: Json | undefined, fallback: number, minimum: number, max
 }
 
 /** A query has finite work even when its root names a much larger record. Failure never means no matches. */
-const reader = (memory: Memory, limits: InspectionLimits, signal?: AbortSignal): Pick<Memory, "get"> => {
+export const inspectionReader = (memory: Memory, limits: InspectionLimits, signal?: AbortSignal): Pick<Memory, "get"> => {
   let reads = 0
   let bytes = 0
   return { get(address) {
@@ -80,7 +80,7 @@ class History implements Tool {
     exactArguments(args, ["head"], ["text", "offset", "limit"])
     const head = argumentEdge(memory, invocation.argument, args.head, "history.head")
     if (args.text !== undefined && typeof args.text !== "string") throw new Error("history.text must be a string")
-    const read = reader(memory, this.#limits, signal)
+    const read = inspectionReader(memory, this.#limits, signal)
     function* rows(): Generator<Row> {
       let cursor: Address | undefined = head
       while (cursor !== undefined) {
@@ -114,7 +114,7 @@ class Referrers implements Tool {
     exactArguments(args, ["root", "target"], ["offset", "limit"])
     const root = argumentEdge(memory, invocation.argument, args.root, "referrers.root")
     const target = argumentEdge(memory, invocation.argument, args.target, "referrers.target")
-    const read = reader(memory, this.#limits, signal)
+    const read = inspectionReader(memory, this.#limits, signal)
     const rows = function* (): Generator<Row> {
       for (const address of referrers(read, root, target)) yield { value: reference(address), edges: [address] }
     }
@@ -157,7 +157,7 @@ class Diff implements Tool {
     const after = argumentEdge(memory, invocation.argument, args.after, "diff.after")
     const mode = args.mode ?? "value"
     if (mode !== "value" && mode !== "graph") throw new Error("diff.mode must be value or graph")
-    const read = reader(memory, this.#limits, signal)
+    const read = inspectionReader(memory, this.#limits, signal)
     function* rows(): Generator<Row> {
       let delta: Readonly<{ added: readonly Address[]; removed: readonly Address[] }>
       if (mode === "graph") delta = difference(read, before, after)
@@ -176,7 +176,9 @@ class Diff implements Tool {
   }
 }
 
-export const inspectionTools = (resultBytes: number, limits: InspectionLimits = { blocks: 100_000, bytes: 64 * 1024 * 1024 }): readonly Tool[] => {
+export const DEFAULT_INSPECTION_LIMITS: InspectionLimits = Object.freeze({ blocks: 100_000, bytes: 64 * 1024 * 1024 })
+
+export const inspectionTools = (resultBytes: number, limits: InspectionLimits = DEFAULT_INSPECTION_LIMITS): readonly Tool[] => {
   const held = Object.freeze({ ...limits })
   for (const [name, value] of Object.entries({ resultBytes, ...held })) if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`inspection ${name} must be a positive integer`)
   return [new History(resultBytes, held), new Diff(resultBytes, held), new Referrers(resultBytes, held)]

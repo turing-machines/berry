@@ -27,7 +27,7 @@ const level = (event: Event): LogLevel => {
   return "debug"
 }
 
-const DECISIONS: ReadonlySet<string> = new Set(["machine.tool.begin", "machine.tool.end", "machine.routing", "machine.launch", "machine.send", "machine.publication", "processor.return"])
+const DECISIONS: ReadonlySet<string> = new Set(["machine.tool.begin", "machine.tool.end", "machine.routing", "machine.launch", "machine.return", "machine.send", "machine.publication", "processor.return", "processor.branch"])
 /** A log line holds a reason's head; the record and the trace hold it whole. */
 const REASON_HEAD = 300
 const logged = (event: Event): Event | (Event & { reasonChars: number }) => "reason" in event && typeof event.reason === "string" && event.reason.length > REASON_HEAD ? { ...event, reason: event.reason.slice(0, REASON_HEAD), reasonChars: event.reason.length } : event

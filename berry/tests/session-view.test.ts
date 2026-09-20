@@ -82,7 +82,7 @@ const SUBJECTS: Readonly<Record<string, readonly (readonly [Json, string | undef
   stdin: [[{ process: `${"5c".repeat(32)}:0`, text: "yes" }, "5c5c5c5c5c5c:0 yes"]], stop: [[{ process: `${"5c".repeat(32)}:0` }, "5c5c5c5c5c5c:0"]],
   // Phone 2026-09-19T22:13Z: a routine set as asked reached the completion's facts as a bare `timer`, and was held back.
   timer: [[{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "input", value: "Review the ferry bookings" } }, "set 2026-09-21T09:00:00+03:00 input Review the ferry bookings"],
-    [{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "launch", tool: `sha256:${"cd".repeat(32)}`, args: { request: "Check the morning ferry prices" } } }, "set 2026-09-21T09:00:00+03:00 launch Check the morning ferry prices cdcdcdcdcdcd"],
+    [{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "invoke", tool: `sha256:${"cd".repeat(32)}`, args: { request: "Check the morning ferry prices" } } }, "set 2026-09-21T09:00:00+03:00 invoke Check the morning ferry prices cdcdcdcdcdcd"],
     [{ op: "cancel", id: `sha256:${"ef".repeat(32)}` }, "cancel efefefefefef"], [{ op: "list" }, "list"]],
   recording: [[{ op: "close", id: `sha256:${"ef".repeat(32)}` }, "close efefefefefef"]],
   send: [[{ to: "caller", value: "Two of the three quotes are in" }, "caller Two of the three quotes are in"]],
@@ -138,7 +138,7 @@ test("how a line ended is one fact read from its return, exactly one of three: r
   const empty = appendValue(memory, {})
   const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
   const asked = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "text", text: "go" }] })
-  const ended = (content: Content): Address => appendEvent(memory, { kind: "return", predecessor: asked, value: appendContent(memory, content) })
+  const ended = (content: Content): Address => appendEvent(memory, { kind: "return", predecessor: asked, value: appendContent(memory, content), source: "machine" })
   const value = (held: Json): Content => [{ kind: "data", address: appendValue(memory, held), mediaType: "application/json" }]
   assert.equal(sessionEnd(memory, asked), undefined, "an open line has not ended")
   assert.deepEqual(sessionEnd(memory, ended([{ kind: "text", text: "Three quotes: A, B and C" }])), { returned: true })

@@ -1,5 +1,5 @@
 import { encodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import { parse } from "yaml"
+import { isAlias, isMap, isScalar, isSeq, parseDocument, type Document } from "yaml"
 import { TOOL_NAME_PATTERN, contextPolicy, type ContextPolicy } from "../processor/context-descriptor.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -49,15 +49,36 @@ const starts = (text: string): readonly number[] => {
   return Object.freeze(found)
 }
 
+/** YAML quotes distinguish literal strings from expressions; the linked graph retains that distinction. */
+const sourceContinuation = (document: Document, root: unknown, value: Json): Json => {
+  const resolve = (node: unknown): unknown => isAlias(node) ? node.resolve(document) : node
+  const lower = (raw: unknown, value: Json, control: boolean, depth = 0): Json => {
+    if (depth > 64) throw new Error("continuation exceeds 64 levels")
+    const node = resolve(raw)
+    if (isScalar(node)) return typeof value === "string" && node.type === "PLAIN" ? { $expr: value } : value
+    if (isSeq(node) && Array.isArray(value)) return value.map((item, index) => lower(node.items[index], item, false, depth + 1))
+    if (!isMap(node) || !isJsonObject(value)) return value
+    if (Object.hasOwn(value, "$expr")) throw new Error("$expr is a compiled expression, not source syntax")
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
+      key === "$literal" || key === "$call" || control && key === "matches" ? item
+        : lower(node.get(key, true), item, control && (key === "then" || key === "else"), depth + 1),
+    ]))
+  }
+  return lower(root, value, true)
+}
+
 const definition = (text: string, origin: string): ContextDescriptorSource => {
   // A definition says the class of model it runs on before anything else, its name included: which of the three
   // classes a routine belongs to is read from its first lines and never from an absence.
-  if (!text.startsWith("---\nmodel:")) throw new Error(`${origin}: definition must begin with frontmatter whose first field is model, as model: then class: generation, live or classifier on the next line`)
+  if (!text.startsWith("---\nmodel:")) throw new Error(`${origin}: definition must begin with frontmatter whose first field is model`)
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
-  const fields = mapping(parse(text.slice(4, end)), origin)
+  const document = parseDocument(text.slice(4, end))
+  if (document.errors.length > 0) throw document.errors[0]
+  const fields = { ...mapping(document.toJS(), origin) }
+  if (fields["on_stop"] !== undefined) fields["on_stop"] = sourceContinuation(document, document.get("on_stop", true), fields["on_stop"] as Json)
   const required = ["model", "name", "description"]
-  const allowed = [...required, "parameters", "tools", "effects", "wait", "returns", "session", "questions"]
+  const allowed = [...required, "on_stop", "parameters", "tools", "effects", "wait", "returns", "session", "questions"]
   const unknown = Object.keys(fields).find((field) => !allowed.includes(field))
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)

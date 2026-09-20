@@ -114,6 +114,7 @@ export const sessionEnd = (memory: Pick<Memory, "get">, head: Address, read: Eve
       const event: Event = read(cursor)
       if (event.kind === "origin" || event.kind === "frame") return undefined
       if (event.kind !== "return") { cursor = event.predecessor; continue }
+      if (event.source !== "machine") return { returned: true }
       try {
         const parts = decodeContent(memory.get(event.value)!)
         const value = parts.length === 1 && parts[0]!.kind === "data" ? decodeJson(memory.get(parts[0]!.address)!.data()) : undefined

@@ -63,8 +63,8 @@ test("independent session identities preserve a resting chat, accept messages an
     await tick()
     assert.notEqual(sessid.toString(), chatSessid.toString())
     assert.equal(f.world.execution(sessid)?.registers.frame, undefined)
-    assert.equal(f.world.status, "terminal")
-    assert.equal(f.world.working(), false)
+    assert.equal(f.world.status, "ready", "the external launch receipt stands on the caller's line")
+    assert.equal(received.length, 1, "launch admission does not block or regenerate the chat")
     assert.equal(f.world.busy, true)
     await f.world.acceptTo(sessid, [{ kind: "text", text: "A spoken request" }])
     await until(() => received.length === 2)
@@ -111,14 +111,15 @@ test("launch records one independent origin and receipt atomically and never joi
     assert.deepEqual(JSON.parse(new TextDecoder().decode(f.memory.get(next.event.value)!.data())), { sessid: reference(session.sessid) })
     await f.finish(session.sessid)
     await running
-    assert.equal(rootTurns, 2, "an independent return cannot trigger a caller generation")
+    assert.equal(rootTurns, 3, "the independent result wakes its caller")
   } finally { await f.world.shutdown() }
 })
 
 test("chat cancellation and frame budgets do not cancel an independent computation", { timeout: 5000 }, async () => {
   let waiting = false, turns = 0
-  const f = (await fixture(async (name, _context, signal) => {
+  const f = (await fixture(async (name, context, signal) => {
     if (name === "worker") { turns++; return parked }
+    if (context.messages.some(message => message.role === "user" && message.origin?.via === "runtime:return")) return ScriptedModel.say("Received")
     waiting = true
     return new Promise<Generation>((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }))
   }, 1))
@@ -280,7 +281,7 @@ test("a session exhausts its own budget without failing the chat or another sess
     void f.world.resume().catch(() => undefined)
     await until(() => f.world.execution(broken)?.status === "terminal" && healthyTurns === 1)
     assert.equal(f.world.execution(healthy)?.status, "waiting")
-    assert.equal(rootTurns, 1)
+    assert.ok(rootTurns >= 1 && rootTurns <= 2, "the caller consumes the failed result, possibly with its initial turn")
     assert.equal(f.world.failure, undefined)
     await f.finish(healthy)
     await f.world.resume()

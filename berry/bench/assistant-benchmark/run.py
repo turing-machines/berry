@@ -476,7 +476,7 @@ def main():
             "chromium": command([chromium, "--version"]), "today": args.today, "attempts": args.attempts, "workers": args.workers,
             "generations": args.generations, "dimensions": sorted({key for _, key in jobs}), "interface": "POST /send, GET /conversation: the chat road of Glass",
             "bounds": {key: value for key, value in os.environ.items() if key in (
-                "BERRY_STEPS", "BERRY_MAX_OUTPUT", "BERRY_CONTEXT_TOKENS", "BERRY_CONTEXT_BYTES", "BERRY_REASONING_CHARS", "BERRY_BUDGET_USD", "BERRY_COMPLETION")}})
+                "BERRY_STEPS", "BERRY_MAX_OUTPUT", "BERRY_CONTEXT_TOKENS", "BERRY_CONTEXT_BYTES", "BERRY_REASONING_CHARS", "BERRY_BUDGET_USD")}})
         (output / "RUBRIC.md").write_text(rubric(tasks))
         # Every attempt directory stands before the first machine is born: a computer hides only what exists at its birth.
         for attempt, key in jobs:

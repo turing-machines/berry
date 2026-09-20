@@ -5,6 +5,8 @@ import { classifierQuestions, routineModel, type ClassifierQuestions, type Routi
 import { decodeText } from "./text.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
+import { continuationDefinition, continuationCalls, type Continuation } from "./continuation.ts"
+import { parseReference } from "./references.ts"
 
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
@@ -24,8 +26,9 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
  * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). `model` says
  * which class of model its frames run on and by which role the catalog binds the row, generation by its own name
  * when the block is absent, the language's own law; a routine of the classifier class carries `questions`, the ones
- * its frame asks over its argument as the state, and has no tools and is no session. */
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: RoutineModel; questions?: ClassifierQuestions }>
+ * its frame asks over its argument as the state. Tool calling is a model capability;
+ * declarative calls belong to the Processor regardless of that capability. */
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: RoutineModel; questions?: ClassifierQuestions; on_stop?: Continuation }>
 
 /** The class a routine runs on, generation when it says nothing. */
 export const routineClass = (policy: Pick<ContextPolicy, "model">): RoutineModel["class"] => policy.model?.class ?? "generation"
@@ -37,14 +40,18 @@ export const contextPolicy = (value: Readonly<Record<string, unknown>>): Context
   if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
   const model = value.model === undefined ? undefined : routineModel(value.model)
   const questions = value.questions === undefined ? undefined : classifierQuestions(value.questions)
+  const on_stop = value.on_stop === undefined ? undefined : continuationDefinition(value.on_stop)
   const cls = model?.class ?? "generation"
   if (cls === "classifier" && questions === undefined) throw new Error("a routine of the classifier class asks questions: name them under questions")
   if (cls !== "classifier" && questions !== undefined) throw new Error("a routine with questions is of the classifier class: say model: {class: classifier}")
-  return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
+  return { ...(on_stop === undefined ? {} : { on_stop }), ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
 }
 
-export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy): Uint8Array =>
-  encodeJson({ ...toolDefinition({ name: definition.name, description: definition.description, parameters: definition.parameters }, "context definition"), ...contextPolicy(definition) })
+export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy, continuationReference?: string): Uint8Array => {
+  const { on_stop, ...policy } = contextPolicy(definition)
+  if (on_stop !== undefined && continuationReference === undefined) throw new Error("a continuation descriptor requires its linked reference")
+  return encodeJson({ ...toolDefinition({ name: definition.name, description: definition.description, parameters: definition.parameters }, "context definition"), ...policy, ...(on_stop === undefined ? {} : { on_stop: continuationReference! }) })
+}
 
 export const toolDefinition = (value: unknown, subject: string): ToolDefinition => {
   const object = jsonObject(value, subject)
@@ -68,9 +75,9 @@ export const toolDefinitionData = (definition: ToolDefinition): Uint8Array =>
  * names as an edge, the same bytes wherever it is appended. */
 export const toolDefinitionAddress = (memory: Memory, definition: ToolDefinition): Address => memory.append(toolDefinitionData(definition), [])
 
-export const contextDescriptorData = (definition: ToolDefinition & ContextPolicy, system: number): Uint8Array => {
+export const contextDescriptorData = (definition: ToolDefinition & ContextPolicy, system: number, continuationReference?: string): Uint8Array => {
   if (!Number.isSafeInteger(system) || system < 0 || system > 0xffffffff) throw new Error(`${definition.name}: context descriptor system is not a u32`)
-  const encoded = contextDefinitionData(definition)
+  const encoded = contextDefinitionData(definition, continuationReference)
   const data = new Uint8Array(INDEX_BYTES + encoded.length)
   const view = new DataView(data.buffer)
   view.setUint32(0, system)
@@ -90,11 +97,24 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
   if (system === undefined) return undefined
   let definition: ToolDefinition
   let policy: ContextPolicy
+  let continuationAddress: Address | undefined
+  // Read dependency bytes outside the format catch: storage corruption is never a failed descriptor match.
+  let raw: Readonly<Record<string, Json>>
+  try { raw = jsonObject(decodeJson(data.slice(INDEX_BYTES)), "context descriptor") } catch { return undefined }
+  if (raw["on_stop"] !== undefined) {
+    try { continuationAddress = parseReference(raw["on_stop"], "on_stop") } catch { return undefined }
+    if (!block.edges.some(edge => edge.equals(continuationAddress!))) return undefined
+  }
+  const continuationBlock = continuationAddress === undefined ? undefined : memory.get(continuationAddress)
+  if (continuationAddress !== undefined && continuationBlock === undefined) throw new Error(`context descriptor continuation does not stand: ${continuationAddress}`)
   try {
-    const value = jsonObject(decodeJson(data.slice(INDEX_BYTES)), "context descriptor")
-    const { effects, wait, returns, session, model, questions, ...tool } = value
+    const { effects, wait, returns, session, model, questions, on_stop: _, ...tool } = raw
     definition = toolDefinition(tool, `context descriptor ${address}`)
-    policy = contextPolicy({ effects, wait, returns, session, model, questions })
+    policy = contextPolicy({ effects, wait, returns, session, model, questions, ...(continuationBlock === undefined ? {} : { on_stop: decodeJson(continuationBlock.data()) }) })
+    for (const node of continuationCalls(policy.on_stop)) {
+      const target = parseReference(node.call, "continuation call")
+      if (!continuationBlock!.edges.some(edge => edge.equals(target))) throw new Error("continuation call has no bound edge")
+    }
     schemaDefinition(definition.parameters, "parameters")
   } catch { return undefined }
   const text = memory.get(system)
@@ -104,7 +124,7 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
     ...definition,
     ...policy,
     system,
-    tools: Object.freeze(block.edges.filter((_, index) => index !== systemIndex)),
+    tools: Object.freeze(block.edges.filter((edge, index) => index !== systemIndex && (continuationAddress === undefined || !edge.equals(continuationAddress)))),
   })
 }
 

@@ -57,17 +57,11 @@ test("the roles name rows explicitly and the environment overrides them for a ru
   await assert.rejects(boot(catalog(two), { BERRY_MODEL_CLASSIFIER: "chat" }, classify), /binds chat, a generation row, to a program of the classifier class/)
 })
 
-test("the completion check stands where the seed has the program and a classifier row binds it, and BERRY_COMPLETION=off leaves it out of a run", async () => {
-  const classify = (): Classifier => ({ classify: async () => ({ answers: {} }) })
-  for (const [name, held, environment, offered] of [
-    ["a classifier row", catalog(classifierRow), {}, true],
-    ["switched off for a comparison run", catalog(classifierRow), { BERRY_COMPLETION: "off" }, false],
-    ["no classifier row", catalog(""), {}, false],
-  ] as const) {
-    const booted = await boot(held, environment, classify)
-    try {
-      assert.equal(booted.composition.completion.offered, offered, name)
-      assert.ok(!booted.composition.world.compile().tools.some(tool => tool.name === "completion"), `${name}: the check is the machine's own, never on the model's surface`)
-    } finally { await booted.close() }
-  }
+test("completion belongs to the task's declaration and is not exposed to the chat as a tool", async () => {
+  const booted = await boot(catalog(classifierRow), {}, () => ({ classify: async () => ({ answers: {} }) }))
+  try {
+    assert.ok(!booted.composition.world.compile().tools.some(tool => tool.name === "completion"))
+    const task = booted.composition.world.compile().tools.find(tool => tool.name === "task")
+    assert.ok(task)
+  } finally { await booted.close() }
 })

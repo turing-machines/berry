@@ -464,6 +464,6 @@ export const classifierFrame = (decision: Classifier, questions: ClassifierQuest
     }
     const words = context.system.trim()
     const classified = await decision.classify(words === "" ? argument : { context: words, input: argument }, questions, signal)
-    return { items: [{ kind: "text", text: jsonText(classified.answers) }], finishReason: "stop", ...(classified.usage === undefined ? {} : { usage: classified.usage }) }
+    return { items: [{ kind: "text", text: jsonText(classifierAnswers(questions, classified.answers)) }], finishReason: "stop", ...(classified.usage === undefined ? {} : { usage: classified.usage }) }
   },
 })

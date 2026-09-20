@@ -39,6 +39,17 @@ const fixture = (respond: (request: Record<string, Json>, attempt: number, init:
 const store = { name: "store", description: "Store a value", parameters: { type: "object", properties: { value: { type: "string" } } }, address: "sha256:" + "a".repeat(64) }
 const picture = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 
+test("native Messages output preserves the schema and combines format with reasoning effort", async () => {
+  const schema = { type: "object", required: ["answer"], properties: { answer: { type: "string" } }, additionalProperties: false }
+  for (const capability of [undefined, false, true]) for (const structured of [false, true]) for (const effort of ["none", "high"] as const) {
+    const { model, requests } = fixture(() => sse(events([{ type: "text", text: '{"answer":"ok"}' }])), { ...(capability === undefined ? {} : { structuredOutput: capability }) })
+    await model.generate({ request: "structured", system: "Answer", messages: [], tools: [store], addresses: [], ...(structured ? { responseSchema: schema } : {}) }, undefined, { reasoningEffort: effort })
+    const config = { ...(effort === "none" ? {} : { effort }), ...(capability === true && structured ? { format: { type: "json_schema", schema } } : {}) }
+    assert.deepEqual(requests[0]!["output_config"], Object.keys(config).length ? config : undefined)
+    assert.equal((requests[0]!["tools"] as unknown[]).length, 1, "structured answers keep model-selected tools")
+  }
+})
+
 test("the request is the window as the Messages API takes it: cached instructions, tools with their schemas, alternating turns with results first, thinking adaptive at the effort", async () => {
   const { model, requests } = fixture(() => sse(events([{ type: "text", text: "Stored." }])))
   const context: Context = {

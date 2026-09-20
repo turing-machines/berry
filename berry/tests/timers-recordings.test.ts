@@ -22,10 +22,10 @@ import { Notices } from "../server/notices.ts"
 import { feedRows } from "../clients/app/src/feed-rows.ts"
 
 const NOW = Date.parse("2026-09-16T12:00:00Z")
-const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
+const descriptor = (memory: Memory, name: string, tools: readonly Address[] = [], session = false) => {
   const system = memory.append(Buffer.from(name), [])
   const edges = edgeSet([system, ...tools])
-  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(system))), edges)
+  return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" }, ...(session ? { session: true } : {}) }, edges.findIndex(edge => edge.equals(system))), edges)
 }
 const valueAt = (memory: Memory, address: Address) => jsonObject(decodeJson(memory.get(address)!.data()), "test value")
 const until = async (condition: () => boolean) => {
@@ -42,6 +42,7 @@ async function fixture(options: { memory?: Memory; heads?: HeadStorage; generate
   }, { entries: 128, valueBytes: 65536 })
   const recordings = new Recordings(memory, () => world, { entries: 128, valueBytes: 65536 })
   const worker = descriptor(memory, "worker")
+  const background = descriptor(memory, "background", [], true)
   const root = descriptor(memory, "root", [worker, appendValue(memory, timers.definition), appendValue(memory, recordings.definition)])
   const machine = new Machine({ memory, heads, resultBytes: 16000, tools: [timers, recordings], model: target => ({ generate: async context => {
     contexts.push(context)
@@ -50,7 +51,7 @@ async function fixture(options: { memory?: Memory; heads?: HeadStorage; generate
   if (heads.read()) await machine.start()
   else await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
-  return { memory, heads, machine, world, timers, recordings, root, worker, contexts, faults,
+  return { memory, heads, machine, world, timers, recordings, root, worker, background, contexts, faults,
     time: (instant: number) => { now = instant },
     clock: () => { const ready = [...callbacks]; callbacks.clear(); for (const callback of ready) callback() },
     close: async () => { await timers.close(); await world.shutdown() },
@@ -128,7 +129,7 @@ test("due and cancelled timers admit no early work; duplicate callbacks publish 
 test("overdue launch recovers without a second queue and creates one independent session", async t => {
   const f = await fixture(); t.after(f.close)
   await f.world.resume()
-  const state = valueAt(f.memory, await f.timers.set("2026-09-16T12:01:00Z", { kind: "launch", tool: reference(f.worker), args: { task: "After restart" } }))
+  const state = valueAt(f.memory, await f.timers.set("2026-09-16T12:01:00Z", { kind: "invoke", tool: reference(f.background), args: { task: "After restart" } }))
   const memory = volatileMemory(), head = importBundle(memory, f.world.export()), heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   const g = await fixture({ memory, heads }); t.after(g.close)
@@ -139,7 +140,7 @@ test("overdue launch recovers without a second queue and creates one independent
   const session = g.world.sessions().find(item => !item.sessid.equals(g.machine.registers.sessid))!
   assert.equal(g.world.sessions().length, 2)
   assert.equal(g.world.execution(session.sessid)?.registers.frame, undefined)
-  assert.equal(g.contexts.length, 1, "independent work does not wake a returned parent")
+  assert.equal(g.contexts.length, 2, "the returned result wakes its initiating conversation")
   await g.timers.fire(state.id as string)
   assert.equal(g.world.sessions().length, 2)
 })
@@ -219,7 +220,7 @@ test("failed publication cannot claim a fire or create an executable effect; rec
   } }
   const f = await fixture({ heads }); t.after(() => f.close().catch(() => undefined))
   await f.world.resume()
-  const id = valueAt(f.memory, await f.timers.set("2026-09-16T12:00:00Z", { kind: "launch", tool: reference(f.worker), args: {} })).id as string
+  const id = valueAt(f.memory, await f.timers.set("2026-09-16T12:00:00Z", { kind: "invoke", tool: reference(f.background), args: {} })).id as string
   const before = f.world.head
   fail = true
   await assert.rejects(f.timers.fire(id), /disk failed/)
@@ -282,7 +283,7 @@ test("a call's action is read once, at the admission, against the union its kind
   assert.equal(refusals.length, 4, "each malformed action is refused at the door, before anything is recorded or run")
   assert.match(refusals[0]!, /timer arguments\.action: args is not a field here; the fields are kind, to, value, wake/, "the variant the kind names refuses in its own words")
   assert.doesNotMatch(refusals[0]!, /Received fields/, "the tool's own check, which listed a filled default as received, is gone")
-  assert.match(refusals[1]!, /matches no alternative; the alternatives are \{kind:"say", words\}, \{kind:"input", to, value, wake\?\}, \{kind:"launch", args, tool\}, \{kind:"invoke", args, tool\}/, "a wrapper form reads the kinds and their fields")
+  assert.match(refusals[1]!, /matches no alternative; the alternatives are \{kind:"say", words\}, \{kind:"input", to, value, wake\?\}, \{kind:"invoke", args, tool\}/, "a wrapper form reads the kinds and their fields")
   assert.match(refusals[2]!, /timer arguments\.action\.to: expected "root" or string matching \^sha256:/, "a recipient that is neither reads what a recipient is")
   assert.match(refusals[3]!, /missing required field words/)
   assert.equal(f.world.trace().events.filter(({ event }) => event.kind === "result").length, 1, "one call was admitted and ran")

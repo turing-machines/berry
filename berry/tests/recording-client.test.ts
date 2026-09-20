@@ -17,6 +17,18 @@ class Wire {
 }
 const media = (close: () => void): CallMedia => ({ offer: async () => {}, signal: async () => {}, mute() {}, close })
 
+test("capture attaches to a model-invoked recording by its existing session identity", async () => {
+  const wire = new Wire(), sessid = `sha256:${"cd".repeat(32)}`
+  const client = new RecordingClient("ws://test/record", { socket: async () => wire as unknown as WebSocket, media: async () => media(() => {}) }, () => {}, sessid)
+  await setImmediate()
+  wire.receive({ type: "available", iceServers: [] })
+  await setImmediate()
+  assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start", sessid }])
+  wire.receive({ type: "ready", recording: "sha256:recording" })
+  client.close()
+  assert.equal(wire.sent.filter(value => value.type === "start").length, 1)
+})
+
 test("a recording starts on the offer without a model, names its recording when ready, and explains its own endings", async () => {
   const wire = new Wire()
   const states: RecordingState[] = []

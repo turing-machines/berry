@@ -1,10 +1,13 @@
+import { continuationCalls } from "../processor/continuation.ts"
 import { encodeUtf8 } from "../utils/utf8.ts"
 import type { RelocatableBlock, RelocatableGraph } from "./link.ts"
 import type { ToolDefinition } from "../model.ts"
 import { toolDefinitionData, contextDefinitionData } from "../processor/context-descriptor.ts"
 import { sourceFence, type SourceFence, type ContextDescriptorSource, type SourceSet } from "./source-format.ts"
+import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 
 const systemSymbol = (name: string): string => `${name}\u0000system`
+const continuationSymbol = (name: string): string => `${name}\u0000on_stop`
 /** The symbol of a world tool's definition Block: linked once, named by every descriptor that holds the tool. */
 const toolSymbol = (name: string): string => `${name}\u0000tool`
 
@@ -112,11 +115,21 @@ const bodyParts = (symbol: string, descriptor: ContextDescriptorSource, source: 
 
 /** The tool list is the surface: every name in a descriptor's tools is an edge, to a definition of this source (a
  * routine) or to the definition Block of a world tool the composition offers; the edge is the grant. */
+const jsonParts = (value: Json, references: ReadonlyMap<string, string>, path: string[] = []): RelocatableBlock["data"] => {
+  const symbol = references.get(path.join("\u0000"))
+  if (symbol !== undefined) return [encodeUtf8('"'), { symbol, value: "reference" }, encodeUtf8('"')]
+  if (Array.isArray(value)) return [encodeUtf8("["), ...value.flatMap((item, index) => [...(index === 0 ? [] : [encodeUtf8(",")]), ...jsonParts(item, references, [...path, String(index)])]), encodeUtf8("]")]
+  if (isJsonObject(value)) return [encodeUtf8("{"), ...Object.keys(value).sort().flatMap((key, index) => [...(index === 0 ? [] : [encodeUtf8(",")]), encodeJson(key), encodeUtf8(":"), ...jsonParts(value[key]!, references, [...path, key])]), encodeUtf8("}")]
+  return [encodeJson(value)]
+}
+
 const target = (symbol: string, descriptor: ContextDescriptorSource, tools: readonly string[]): RelocatableBlock => {
   const system = systemSymbol(symbol)
+  const continuation = descriptor.on_stop === undefined ? undefined : continuationSymbol(symbol)
+  const data = contextDefinitionData(descriptor, continuation)
   return Object.freeze({
-    data: Object.freeze([{ symbol: system, value: "index" as const }, contextDefinitionData(descriptor)]),
-    edges: Object.freeze([system, ...tools]),
+    data: Object.freeze([{ symbol: system, value: "index" as const }, ...(continuation === undefined ? [data] : jsonParts(decodeJson(data), new Map([["on_stop", continuation]])))]),
+    edges: Object.freeze([system, ...tools, ...(continuation === undefined ? [] : [continuation])]),
   })
 }
 
@@ -130,6 +143,10 @@ const reachable = (source: SourceSet, root: string): ReadonlyMap<string, ReturnT
     found.set(name, body)
     for (const tool of descriptor.tools) {
       const entry = sourceEntry(source, tool, descriptor)
+      if (entry !== undefined) visit(entry[0])
+    }
+    for (const node of continuationCalls(descriptor.on_stop)) {
+      const entry = sourceEntry(source, node.call, descriptor)
       if (entry !== undefined) visit(entry[0])
     }
     for (const reference of body.references) visit(reference)
@@ -156,6 +173,7 @@ export const compileSource = (source: SourceSet, root: string, offered: Readonly
   if (entry === undefined) throw new Error(`source root is missing: ${root}`)
   const held = new Set<string>()
   const interfaces = new Map<string, readonly string[]>()
+  const continuations = new Map<string, RelocatableBlock>()
   for (const [symbol, descriptor] of source) {
     const names = new Set<string>()
     interfaces.set(symbol, descriptor.tools.map(spelling => {
@@ -168,6 +186,16 @@ export const compileSource = (source: SourceSet, root: string, offered: Readonly
       held.add(spelling)
       return toolSymbol(spelling)
     }))
+    if (descriptor.on_stop !== undefined) {
+      const references = new Map<string, string>()
+      for (const node of continuationCalls(descriptor.on_stop)) {
+        const resolved = sourceEntry(source, node.call, descriptor)
+        if (resolved === undefined && !offered.has(node.call)) throw new Error(`${descriptor.name}: continuation call names no callable: ${node.call}`)
+        if (resolved === undefined) held.add(node.call)
+        references.set(node.path.join("\u0000"), resolved?.[0] ?? toolSymbol(node.call))
+      }
+      continuations.set(symbol, { data: jsonParts(descriptor.on_stop as unknown as Json, references), edges: [...new Set(references.values())] })
+    }
   }
   const live = reachable(source, entry[0])
   if (live.size !== source.size) {
@@ -178,6 +206,8 @@ export const compileSource = (source: SourceSet, root: string, offered: Readonly
   for (const name of held) blocks.set(toolSymbol(name), Object.freeze({ data: Object.freeze([toolDefinitionData(offered.get(name)!)]), edges: Object.freeze([]) }))
   for (const [symbol, descriptor] of source) {
     const body = live.get(symbol)!
+    const continuation = continuations.get(symbol)
+    if (continuation !== undefined) blocks.set(continuationSymbol(symbol), continuation)
     blocks.set(systemSymbol(symbol), Object.freeze({ data: body.parts, edges: Object.freeze(body.references) }))
     blocks.set(symbol, target(symbol, descriptor, interfaces.get(symbol)!))
   }

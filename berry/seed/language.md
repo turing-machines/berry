@@ -89,9 +89,12 @@ The admitted frontmatter fields are exactly:
   it before returning; without it, output is free-form. Use nested YAML just as
   for `parameters`. Validation checks structure, not correctness of claims.
 - `session: true` launches an independent session instead of a child frame.
+  The immediate receipt names it; its final result later arrives as input to
+  the initiating session. That session's model produces the user-facing reply.
 - `questions` is required only for classifier models: named `noul`, `choice` or
   `score` questions with instructions and their criteria. A classifier has no
-  tools and cannot declare `session: true`.
+  native tool calls. Its declared continuation can call routines or tools, and
+  `session: true` is independent of the model class.
 - `wait: true` suspends the caller until the child settles; operator input can
   interrupt the wait. Omission keeps asynchronous calls.
 - `effects: memory` allows only Memory operations, even through raw call or loaded
@@ -99,6 +102,29 @@ The admitted frontmatter fields are exactly:
 - `tools` is an optional array of unique definition names or connected tools
   offered by composition. Omission means []. These are the definition's direct
   tools; transitive tools are not automatically offered.
+- `on_stop` declares a continuation after a complete model result. Without it,
+  the result returns normally. A continuation is `if/matches/then/else`, `return`,
+  or `resume: true`. `matches` is JSON Schema. A call is an expression:
+  `{$call: ./next.md, args: {at: head}}` evaluates to its result.
+  Nested calls compose in dependency order. Unquoted values are expressions:
+  `head` is the frozen stop address; `$head` reads the physical Block.
+  `$head.edges`, `$head.address`, `$head.dataSize`, `$head.data()` and
+  `$head.bytes()` expose its existing members. `json($argument.data())`
+  explicitly decodes the invocation argument. JSON fields and array elements use
+  `.field`, `[0]` or `["field name"]`. Any address expression can be
+  dereferenced with `$`, for example `$($head.edges[0])`. There are no
+  implicit Event fields on Block. At a JSON boundary, a Block becomes
+  `{data: number[], edges: string[]}`; bytes become number arrays.
+  A Block-valued return must contain valid Content. Use YAML block mappings
+  for expressions with brackets; quotes would turn the expression into text.
+  `history(head)` reads the invocation from origin/frame through stop;
+  `history(start, end)` reads an inclusive range on that same line.
+  `base` is the moving context window, not the invocation's start.
+  Quote literal strings: `"head"` and `"$head"` stay text. `{$literal: ...}`
+  escapes whole expression-shaped objects. There is no `value` register,
+  data `$ref`, `$register`, `$read`, `$select` or `$history` operator. Call targets
+  accept the same relative source paths as tools. `resume` continues the same
+  model invocation with its history and call results; it creates no user input.
 - Outside code fences, `{{name}}` on a line includes that definition's body at
   build time. A name in double square brackets renders its description and descriptor address for
   deferred reading. Names refer to definitions, not filenames. Both forms allow

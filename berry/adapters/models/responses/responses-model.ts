@@ -21,6 +21,7 @@ export type ResponsesModelOptions = Readonly<{
   endpoint?: string
   maxOutput: number
   maxRequestBytes: number
+  structuredOutput?: boolean
   /** Whether the model takes image input; default true. */
   modalities?: ModalityDefinition
   dialect?: ResponsesDialect
@@ -198,14 +199,20 @@ export class ResponsesModel implements Model {
     const options = this.#options
     {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
-      const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
+      const schema = options.structuredOutput === true ? context.responseSchema : undefined
+      if (schema !== undefined && !isJsonObject(schema)) throw new Error("native structured output requires an object JSON Schema")
+      const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order?: readonly string[]; allow_fallbacks?: false; require_parameters?: true }> }> = {
         model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, dialect),
         tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(dialect.parameters(tool)) as Readonly<Record<string, Json>> : dialect.parameters(tool), context.addresses, options.addressFormat)),
         ...(options.provider === "openrouter" ? { modalities: this.#identity.modalities!.output } : {}),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
-        ...(options.provider !== "openrouter" || options.upstream === undefined ? {} : { provider: { order: options.upstream, allow_fallbacks: false } }),
+        ...(schema === undefined ? {} : { text: { format: { type: "json_schema", name: "result", schema, strict: true } } }),
+        ...(options.provider !== "openrouter" || options.upstream === undefined && schema === undefined ? {} : { provider: {
+          ...(options.upstream === undefined ? {} : { order: options.upstream, allow_fallbacks: false }),
+          ...(schema === undefined ? {} : { require_parameters: true }),
+        } }),
         // A document always reaches the model on the router road: the model's own reader where it has one, the router's free
         // text extraction otherwise; OCR is never bought silently.
         ...(options.provider === "openrouter" && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))

@@ -25,7 +25,7 @@ test("attention is the machine's own classification, once per reply the person h
     asked.push(state as Record<string, unknown>)
     // The fake judges the reply's own words, as the glimpse of the recent exchange mentions the backup too.
     const words = String((state as { input?: { reply?: unknown } }).input?.reply ?? "")
-    return { answers: { urgency: { type: "score", score: words.includes("backup") ? 2.8 : 0.3, probabilities: {}, confidence: 0.9 }, interrupt: { type: "noul", noul: words.includes("backup") ? 0.9 : 0.1 } }, usage: { input: 300, output: 40, model: "typesafe/jev-1.13" } }
+    return { answers: { urgency: { type: "score", score: words.includes("backup") ? 2.8 : 0.3, probabilities: words.includes("backup") ? { "2": 0.2, "3": 0.8 } : { "0": 0.7, "1": 0.3 }, confidence: 0.9 }, interrupt: { type: "noul", noul: words.includes("backup") ? 0.9 : 0.1 } }, usage: { input: 300, output: 40, model: "typesafe/jev-1.13" } }
   } }
   const scripted = new ScriptedModel([ScriptedModel.say("The nightly backup has been failing since Monday."), ScriptedModel.say("Noted, metric units from now on.")])
   const composition = new Composition({ environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_COMPUTER_UNSAFE: "1", BERRY_MODEL: "chat", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" },
@@ -58,7 +58,7 @@ test("attention is the machine's own classification, once per reply the person h
     const spelled = sessions.map(session => `${session.sessid.toString().slice(0, 8)}:${session.status}`).join(", ")
     assert.equal(sessions.slice(1).filter(session => session.status === "terminal").length, 1, `beside the main line, one classification session, ended: ${spelled}`)
     const window = JSON.stringify(composition.world.compile().messages)
-    assert.ok(!/host:sessions/.test(window), "a classification's ending is data, never words delivered to the conversation")
+    assert.ok(!/runtime:return/.test(window), "an internal classification does not deliver its result to the conversation")
     assert.ok(!/attention sha256/.test(window), "not a session the model addresses")
     // The classification's identity is the reply's: another reply, another classification.
     await composition.world.input([{ kind: "text", text: "Prefer metric units from now on." }])

@@ -1,16 +1,23 @@
 import type { Address } from "../memory/address.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
 import type { VoiceCall, VoiceCallOptions } from "../world/voice-call.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
-import { reference } from "../processor/references.ts"
+import { parseReference, reference } from "../processor/references.ts"
 import { contextInvocation, type Registers } from "../processor/registers.ts"
 import type { World } from "../world/world.ts"
 import { voiceCallHistory } from "./voice-call-history.ts"
 import { MediaSessions, type MediaSessionLifecycle } from "./media-sessions.ts"
+
+/** Closing media records its outcome. Subsequent routines read the execution through on_stop. */
+const callResult = (memory: Memory, head: Address, sessid: Address, reason: string, code?: string): Address => {
+  const value = appendValue(memory, { source: reference(head), session: reference(sessid),
+    status: "ended", reason, ...(code === undefined ? {} : { code }) })
+  return appendContent(memory, [{ kind: "data", address: value, mediaType: "application/json" }])
+}
 
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
@@ -46,9 +53,13 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
 
   protected async open(options: VoiceCallOptions, lifecycle: MediaSessionLifecycle): Promise<BoundVoiceCall> {
     this.#startingModel = options.model
-    const sessid = await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: voiceCallHistory(this.#memory, this.#world.head, target => this.#reserved(target)) }))
+    const sessid = options.sessid === undefined ? await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: voiceCallHistory(this.#memory, this.#world.head, target => this.#reserved(target)) })) : parseReference(options.sessid, "media session")
+    const execution = this.#world.execution(sessid)
+    if (execution === undefined || execution.status === "terminal" || execution.control !== undefined || !this.#reserved(contextInvocation(this.#memory, execution.registers).target)) throw new Error("call requires an open voice invocation")
     return new BoundVoiceCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle)
   }
+
+  owns(sessid: Address): boolean { return this.current?.identity.equals(sessid) === true }
 
   select(target: Address, registers: Registers): Model | undefined {
     if (!this.#reserved(target)) return undefined
@@ -60,8 +71,11 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
     } }
     const call = this.current
     if (call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity)) return call
-    // Restoring graph state cannot resurrect a microphone or spend a new grant.
-    return { generate: async () => { throw new Error("live computation has no active media owner; only the user's Call control can open media. Do not invoke this descriptor again. Continue any delegated work in its owning computation") } }
+    return { generate: async (context, signal) => {
+      if (registers.frame !== undefined) throw new Error("live media requires an independent invocation")
+      const attached = await this.attached(call => call.identity.equals(registers.sessid), signal)
+      return attached.generate(context, signal)
+    } }
   }
 
   modelName(registers: Registers): string | undefined {
@@ -77,12 +91,14 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
     if (this.#world.busy || this.current !== undefined) throw new Error("live recovery requires an idle composition")
     const orphaned = this.#world.sessions().filter(session => {
       const origin = readEvent(this.#memory, session.sessid)
-      return session.status !== "terminal" && origin.kind === "origin" && this.#reserved(origin.target)
+      if (session.status === "terminal" || origin.kind !== "origin" || !this.#reserved(origin.target)) return false
+      return this.#world.execution(session.sessid)?.control === undefined
     }).map(session => session.sessid)
     if (!orphaned.length) return
-    const value = appendValue(this.#memory, { status: "ended", reason: "media_owner_lost" })
-    const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
-    for (const sessid of orphaned) await this.#world.finish(sessid, content, { resume: false })
+    for (const sessid of orphaned) {
+      const head = this.#world.execution(sessid)!.registers.head
+      await this.#world.complete(sessid, callResult(this.#memory, head, sessid, "media_owner_lost"), { resume: false })
+    }
   }
 }
 
@@ -189,12 +205,10 @@ class BoundVoiceCall implements VoiceCall, Model {
     // A provider end after the world stopped still releases the resource; the stopped world cannot be read.
     let head = this.identity
     try { head = this.#world.execution(this.identity)?.registers.head ?? this.identity } catch { /* Machine stopped: finish from the origin. */ }
-    const value = appendValue(this.#memory, { status: "ended", reason, conversation: voiceCallHistory(this.#memory, head, () => false), ...(error instanceof LiveFault ? { code: error.code } : {}) })
-    const content = appendContent(this.#memory, [{ kind: "data", address: value, mediaType: "application/json" }])
+    const content = callResult(this.#memory, head, this.identity, reason, error instanceof LiveFault ? error.code : undefined)
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(async () => {
-      // What the call leaves, its summary, is the session registry's to launch from the record's own line.
-      return await this.#world.finish(this.identity, content)
+      return await this.#world.complete(this.identity, content)
     })
     this.#retire(error)
     return this.#ending

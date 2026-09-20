@@ -89,7 +89,7 @@ test("production Composition boots the complete shell seed and shared routine te
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "chat")
     const chat = readContextDescriptor(restored, origin.target)
-    assert.deepEqual(restored.get(chat.system)!.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["recording-summary", "voice-summary"], "the two summary routines the machine launches, and no skill: the chat holds no hands for work (phone tape 2026-09-19T22:54–23:11Z)")
+    assert.deepEqual(restored.get(chat.system)!.edges, [], "media routines declare their own summary calls; chat receives their returned results")
     for (const address of restored.get(chat.system)!.edges) assert.ok(context.system.includes(`sha256:${String(address).slice(0, 12)}`))
     // The work skills are the task's: read from the program the chat launches for work.
     const taskProgram = readContextDescriptor(restored, chat.tools.find(address => contextDescriptorAt(restored, address)?.name === "task")!)

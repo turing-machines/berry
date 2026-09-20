@@ -2,53 +2,48 @@
 model:
   class: generation
 name: voice-summary
-description: Summarize one finished voice call with Berry from its transcript.
-parameters:
+description: Summarize one finished voice call with Berry from its execution history.
+tools:
+  - write_file
+returns:
   type: object
   additionalProperties: false
-  required:
-    - source
-    - link
-    - transcript
+  required: [text, artifact]
   properties:
-    source:
-      type: string
-      description: the call session's execution head
-    session:
-      type: string
-      description: the call session's reference, what a link to the call names
-    transcript:
+    text: {type: string, minLength: 1}
+    artifact: {type: string, pattern: '^sha256:[0-9a-f]{12,64}$'}
+parameters:
+  type: object
+  required:
+    - history
+  properties:
+    history:
       type: array
-      items:
-        type: string
-      description: the call as lines in order, `you` for the person, `Berry` for its own spoken replies, `heard` for what the microphone took in that was no turn to Berry
-    unread:
-      type: string
-      description: where the transcript was cut when it did not fit; absent when it is whole
-    link:
-      type: string
-      description: the link target the summary opens with, to copy exactly
+      items: {type: object}
+      description: the call's predecessor events in chronological order, from origin to its final stop
 ---
-The argument carries the call as `transcript` lines in the order they were
-spoken: `you` is the person, `Berry` its own spoken replies. A `heard` line is
-what the microphone took in that was no turn to Berry: sound in the room, other
-people's talk, a long stretch written down while it was still going on, or
-words whose answer was cut short. It stands as `heard` wherever it is, before
-an answer, after one, or at the call's end. It is not what the person asked of
-Berry and never "you said": leave it out unless the lines around it show the
-person meant it, as when the `you` line right after it carries the same
-sentence on. When `unread` is present the transcript was cut there: summarize
-the lines given and say where the unread part begins. Read nothing else: the transcript is the call as it
-was spoken, and `source` and `session` are only what the link opens.
+The argument carries the call as chronological execution history. Input events
+without source: machine contain microphone text; output text without source:
+machine contains Berry's spoken replies. The origin argument is setup and quoted
+earlier conversation, not speech during this call. Tool calls and machine events
+are not spoken words.
+
+An input with wake: false is a passage heard in the room, not a request to Berry.
+An input followed by an empty model output may also be room sound or a cut-off
+question; the record does not distinguish those. Do not attribute such a passage
+to the person as "you said" unless surrounding turns support that reading.
+Preserve the distinction even at the call's tail where no reply follows.
+The history is complete for the supplied range; addresses to other executions
+are not expanded speech. Read nothing else.
 
 Write to the person, in the language they spoke, briefly: what was discussed,
 what Berry did or promised during the call, decisions, and open questions.
 Their words are "you said". Do not repeat the conversation or invent what was
-not said. Open with one Markdown link whose words are your own short title of
-what the call was about, a few words in the person's language, and whose
-target is the argument's `link`, copied exactly, as in
-`[Flight options for the Lisbon trip](session:sha256:...)`; never another
-address, your own argument's is not the call's. No bare address and no time
-stamp in the words, the feed shows when it was. Return the summary
-as ordinary final text: it is delivered to the person as it stands. The call's
-record is not changed.
+not said. Write a complete Markdown report with write_file to a new file under
+summaries/. Include the discussion, decisions, commitments and open questions;
+preserve uncertainty and distinguish room speech from requests to Berry.
+Store its existing screen descriptor with store:
+{value: {title: "A short descriptive title", content: "the write_file receipt's file reference", mediaType: "text/markdown"}}.
+Return text with a short account for the caller and artifact with the descriptor
+reference returned by store. The caller will answer the person. The report may
+be long; the returned text should be brief. Do not modify the call's record.

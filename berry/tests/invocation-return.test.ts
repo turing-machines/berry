@@ -1,0 +1,110 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { setImmediate as tick } from "node:timers/promises"
+import { Machine } from "../machine.ts"
+import { World } from "../world/world.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { exportBundle } from "../memory/bundle.ts"
+import { edgeSet } from "../memory/block.ts"
+import { appendValue, RETURN_VIA, RETURN_RECEIPT_VIA } from "../processor/invocation.ts"
+import { contextDescriptorData } from "../processor/context-descriptor.ts"
+import { readEvent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
+import { Conversation } from "../server/conversation.ts"
+import { Screens } from "../server/screen.ts"
+import { sessionEnd } from "../processor/session-view.ts"
+import { encodeJson } from "../utils/json.ts"
+import type { Context } from "../model.ts"
+
+for (const continuation of [false, true]) test(`application result fields cannot cancel delivery (${continuation ? "declared return" : "model return"})`, async t => {
+  const memory = volatileMemory()
+  const system = memory.append(Buffer.from("Return the report"), [])
+  const on_stop = { return: { $expr: "$($head.edges[json($head.data()).content])" } }
+  const flow = continuation ? appendValue(memory, on_stop) : undefined
+  const edges = edgeSet([system, ...(flow === undefined ? [] : [flow])])
+  const worker = memory.append(contextDescriptorData({ name: "report", description: "Report", session: true, parameters: { type: "object" },
+    ...(continuation ? { on_stop } : {}),
+  }, edges.findIndex(edge => edge.equals(system)), flow === undefined ? undefined : reference(flow)), edges)
+  const root = memory.append(contextDescriptorData({ name: "chat", description: "Chat", parameters: { type: "object" } }, 0), [system])
+  let received = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000, model: target => ({ generate: async context => {
+    if (target.equals(worker)) return { items: [{ kind: "data", mediaType: "application/json", data: encodeJson({ cancelled: true, by: "customer", error: "Order was cancelled" }) }], finishReason: "stop" }
+    if (context.messages.some(message => message.role === "user" && message.origin?.via === RETURN_VIA)) received++
+    return ScriptedModel.say("The customer cancelled the order.")
+  } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 20 })
+  t.after(() => world.shutdown())
+  const session = await world.launch(worker, appendValue(memory, {}))
+  await world.resume()
+  assert.equal(received, 1, "application JSON wakes its caller normally")
+  assert.deepEqual(sessionEnd(memory, world.execution(session)!.registers.head), { returned: true })
+})
+
+for (const trigger of ["interface", "model"] as const) test(`${trigger} invocation returns structured data and a large artifact once; the caller writes the answer`, async t => {
+  const memory = volatileMemory(), heads = new VolatileHead()
+  const report = memory.append(Buffer.from("# Meeting report\n" + "A recorded decision.\n".repeat(20000)), [])
+  const artifact = appendValue(memory, { title: "Meeting report", content: reference(report), mediaType: "text/markdown" })
+  const system = memory.append(Buffer.from("Create a report"), [])
+  const worker = memory.append(contextDescriptorData({ name: "report", description: "Report", session: true,
+    parameters: { type: "object", required: ["artifact"], properties: { artifact: { type: "string" } }, additionalProperties: false },
+    returns: { type: "object", required: ["text", "artifact"], properties: { text: { type: "string" }, artifact: { type: "string" } }, additionalProperties: false },
+  }, 0), [system])
+  const rootSystem = memory.append(Buffer.from("Answer from returned evidence"), [])
+  const edges = edgeSet([rootSystem, worker])
+  const root = memory.append(contextDescriptorData({ name: "chat", description: "Chat", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(rootSystem))), edges)
+  const contexts: Context[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let work = 0
+  const machine = new Machine({ memory, heads, resultBytes: 16000, model: target => ({ generate: async context => {
+    if (target.equals(worker)) {
+      work++
+      await gate
+      return ScriptedModel.say(JSON.stringify({ text: "We agreed on the next step.", artifact: reference(artifact) }))
+    }
+    contexts.push(context)
+    if (context.messages.some(message => message.role === "user" && message.origin?.via === RETURN_VIA)) return ScriptedModel.say("The report is ready. We agreed on the next step.")
+    if (trigger === "model" && !JSON.stringify(context.messages).includes('\\"sessid\\"')) return ScriptedModel.call("report", { artifact: reference(artifact) })
+    return ScriptedModel.say("Underway")
+  } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, { artifact: reference(artifact) }))
+  const world = new World(machine, { maxSteps: 20 })
+  t.after(() => world.shutdown())
+  if (trigger === "interface") await world.launch(worker, appendValue(memory, { artifact: reference(artifact) }))
+  else void world.resume()
+  for (let n = 0; work === 0 && n < 100; n++) await tick()
+  assert.equal(work, 1)
+  await world.accept([{ kind: "text", text: "Keep the reply short" }])
+  release()
+  await world.resume()
+  const session = world.sessions()[1]!
+  const origin = readEvent(memory, session.sessid)
+  assert.equal(origin.kind, "origin")
+  if (origin.kind !== "origin") throw new Error("missing origin")
+  const request = readEvent(memory, origin.parent!)
+  assert.equal(request.kind, "output")
+  assert.equal(request.kind === "output" ? request.source : undefined, trigger === "interface" ? "machine" : undefined)
+  const returned = contexts.filter(context => context.messages.some(message => message.role === "user" && message.origin?.via === RETURN_VIA))
+  assert.equal(returned.length, 1)
+  assert.match(JSON.stringify(returned[0]!.messages), /Keep the reply short/)
+  assert.match(JSON.stringify(returned[0]!.messages), /We agreed on the next step/)
+  assert.ok(JSON.stringify(returned[0]!.messages).length < 20000, "the full report stays in its file")
+  const page = new Conversation(world).page()
+  const attachments = page.messages.flatMap(message => message.content.filter(part => part.kind === "data" && part.address === report.toString()))
+  assert.equal(attachments.length, 1, "the artifact chip does not depend on the caller copying its address")
+  assert.ok(page.messages.some(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "The report is ready. We agreed on the next step.")))
+  assert.deepEqual(new Screens(world).list(world.trace()), [{ address: artifact.toString(), title: "Meeting report" }])
+  const receipts = () => world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_RECEIPT_VIA)
+  assert.equal(receipts().length, 1)
+  await world.resume()
+  assert.equal(receipts().length, 1)
+  const restored = new Machine({ memory, heads, resultBytes: 16000, model: () => ({ generate: async () => { throw new Error("restoration must not replay") } }) })
+  await restored.start()
+  assert.equal(restored.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_RECEIPT_VIA).length, 1)
+  const before = world.head
+  await assert.rejects(world.launch(worker, appendValue(memory, {})), /artifact/)
+  assert.ok(world.head.equals(before), "invalid arguments cannot publish a partial launch")
+})

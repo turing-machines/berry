@@ -4,14 +4,14 @@ import { setImmediate as tick } from "node:timers/promises"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
-import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
 import { IndependentExecution, executeIndependent, type ExecutionWorld } from "../composition/execution.ts"
 import { VoiceCalls } from "../composition/voice-calls.ts"
 import { Machine } from "../machine.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { contextDescriptorData, type ContextPolicy } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { appendContent, readEvent } from "../processor/record.ts"
+import { appendContent } from "../processor/record.ts"
 import { World } from "../world/world.ts"
 
 const fixture = async (t: test.TestContext) => {
@@ -79,7 +79,7 @@ test("execution wait closes a synchronously notified subscription and observes a
 test("routine names and model protocols confer neither assistant roles nor media ownership", async t => {
   const f = await fixture(t)
   const voice = f.routine("voice"), summary = f.routine("voice-summary")
-  const assistant = new AssistantSessions(f.memory, () => f.world, { chat: f.root, voice, summaries: { voice: summary } })
+  const assistant = new AssistantSessions(f.memory, () => f.world, { chat: f.root, voice, summaries: [summary] })
   const foreignVoice = f.routine("voice", "A library routine unrelated to the assistant")
   const foreignSummary = f.routine("voice-summary", "A library report")
   const classifier = f.routine("judge", "Classify input", { session: true, model: { class: "classifier", role: "classifier" }, questions: { ok: { type: "noul", instructions: "Is it correct?" } } })
@@ -94,75 +94,28 @@ test("routine names and model protocols confer neither assistant roles nor media
 
 test("assistant bindings survive source updates without reinterpreting equal names", async t => {
   const f = await fixture(t)
-  const task = f.routine("research"), summary = f.routine("report")
-  const old = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task, summaries: { voice: summary } })
+  const task = f.routine("research", "research", { session: true }), summary = f.routine("report")
+  const old = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task, summaries: [summary] })
   await old.retain()
   const identity = await f.world.launch(task, appendValue(f.memory, { request: "Research this" }))
   await f.world.finish(identity, appendContent(f.memory, [{ kind: "text", text: "The result" }]))
-  const changed = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task: f.routine("research", "Revised instructions"), summaries: {} })
+  const changed = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task: f.routine("research", "Revised instructions"), summaries: [] })
   assert.equal(changed.hidden(summary), true)
   assert.equal(changed.isTask(identity), true)
   assert.equal(changed.hidden(f.routine("report", "Unrelated library report")), false)
-  await changed.deliver()
-  assert.equal(changed.published(identity.toString()), true, "an old execution still receives its application's delivery")
-  await changed.deliver()
-  const publications = f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === SESSIONS_VIA)
+  const publications = f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA)
   assert.equal(publications.length, 1)
 })
 
-test("upgrading pre-binding histories freezes old roles once and never applies their name rules to new launches", async t => {
+test("return delivery belongs to Machine and survives replacement of assistant presentation", async t => {
   const f = await fixture(t)
-  const oldVoice = f.routine("voice", "Old distribution"), currentVoice = f.routine("voice", "New distribution")
-  const old = await f.world.launch(oldVoice, appendValue(f.memory, {}))
-  const routines = { chat: f.root, voice: currentVoice, summaries: {} }
-  const assistant = new AssistantSessions(f.memory, () => f.world, routines)
-  await assistant.upgradeBindings()
-  assert.equal(assistant.isCall(old), true)
-  const unrelated = f.routine("voice", "Unrelated library routine")
-  const fresh = await f.world.launch(unrelated, appendValue(f.memory, {}))
-  const restored = new AssistantSessions(f.memory, () => f.world, routines)
-  await restored.upgradeBindings()
-  assert.equal(restored.isCall(old), true)
-  assert.equal(restored.isCall(fresh), false)
-  assert.equal(restored.isTask(fresh), false)
-})
-
-test("summary admission failure permits retry and concurrent owners commit only one launch", async t => {
-  const f = await fixture(t)
-  const summary = f.routine("report")
-  const routines = { chat: f.root, summaries: { voice: summary } }
-  const assistant = new AssistantSessions(f.memory, () => f.world, routines)
-  const source = appendValue(f.memory, { transcript: "Hello" })
-  const ending = { source, link: "session:source", transcript: ["you: Hello"] }
-  const publish = f.world.publish.bind(f.world)
-  let attempts = 0
-  t.mock.method(f.world, "publish", async (via: Parameters<typeof publish>[0], derive: Parameters<typeof publish>[1]) => {
-    if (attempts === 0) { attempts++; throw new Error("admission temporarily refused") }
-    return publish(via, head => {
-      const proposal = derive(head)
-      if (proposal?.effect?.kind === "launch") attempts++
-      return proposal
-    })
-  })
-  await assistant.summarize("voice", ending)
-  const replacement = new AssistantSessions(f.memory, () => f.world, routines)
-  await Promise.all([assistant.summarize("voice", ending), replacement.summarize("voice", ending)])
-  assert.equal(attempts, 2)
-  await new AssistantSessions(f.memory, () => f.world, routines).summarize("voice", ending)
-  assert.equal(attempts, 2)
-  assert.equal(f.world.sessions().filter(session => { const origin = readEvent(f.memory, session.sessid); return origin.kind === "origin" && origin.target.equals(summary) }).length, 1)
-})
-
-test("stopping the assistant invalidates queued delivery without discarding the graph result", async t => {
-  const f = await fixture(t)
-  const task = f.routine("research")
-  const assistant = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task, summaries: {} })
+  const task = f.routine("research", "research", { session: true })
+  const assistant = new AssistantSessions(f.memory, () => f.world, { chat: f.root, task, summaries: [] })
   const identity = await f.world.launch(task, appendValue(f.memory, {}))
   await f.world.finish(identity, appendContent(f.memory, [{ kind: "text", text: "Done" }]))
-  assistant.start()
-  assistant.stop()
+  await assistant.retain()
   await tick()
-  assert.equal(assistant.published(identity.toString()), false)
-  await assistant.deliver()
-  assert.equal(assistant.published(identity.toString()), true)
+  assert.equal(f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA).length, 1)
+  await assistant.retain()
+  assert.equal(f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA).length, 1)
 })

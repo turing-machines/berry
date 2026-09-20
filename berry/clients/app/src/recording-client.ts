@@ -13,9 +13,11 @@ export class RecordingClient extends MediaSessionClient<RecordingState> {
   protected readonly setupFailure = "Could not start the recording. Please try again."
   protected readonly microphoneWords = "Allow microphone access in system settings to record."
   #recording: string | undefined
+  readonly #sessid: string | undefined
 
-  constructor(url: string, dependencies: MediaDependencies, changed: (state: RecordingState) => void) {
+  constructor(url: string, dependencies: MediaDependencies, changed: (state: RecordingState) => void, sessid?: string) {
     super(dependencies, changed)
+    this.#sessid = sessid
     this.begin(url)
   }
 
@@ -26,7 +28,7 @@ export class RecordingClient extends MediaSessionClient<RecordingState> {
 
   protected async start(offer: Record<string, any>): Promise<void> {
     const media = await this.capture(offer.iceServers ?? [])
-    this.send({ type: "start" })
+    this.send({ type: "start", ...(this.#sessid === undefined ? {} : { sessid: this.#sessid }) })
     await media.offer()
   }
 

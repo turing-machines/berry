@@ -18,6 +18,20 @@ class Wire {
 }
 const media = (close: () => void): CallMedia => ({ offer: async () => {}, signal: async () => {}, mute() {}, close })
 
+test("capture attaches to a model-invoked call by its existing session identity", async () => {
+  const wire = new Wire(), sessid = `sha256:${"ab".repeat(32)}`
+  const client = new CallClient("ws://test", { socket: async () => wire as unknown as WebSocket, media: async () => media(() => {}) }, () => {}, sessid)
+  await setImmediate()
+  wire.receive({ type: "available", models: ["voice"] })
+  await setImmediate()
+  const starts = wire.sent.filter(value => value.type === "start")
+  assert.equal(starts.length, 1)
+  assert.equal(starts[0].sessid, sessid)
+  wire.receive({ type: "ready", sessid })
+  client.close()
+  assert.equal(wire.sent.filter(value => value.type === "start").length, 1)
+})
+
 test("hangup during a microphone prompt releases the late capture without starting inference", async () => {
   const wire = new Wire()
   let capture!: (value: CallMedia) => void

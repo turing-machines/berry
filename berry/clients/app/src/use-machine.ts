@@ -11,6 +11,7 @@ import { sessionForming, withForming } from "./forming.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 
 export type MachineHandle = Readonly<{
+  mediaRequests: NonNullable<StatePage["mediaRequests"]>
   callUrl: string
   recordUrl: string
   identity: string | undefined
@@ -231,6 +232,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     },
     live,
     callUrl: api.events().replace(/\/events$/, "/voice"),
+    mediaRequests: state.mediaRequests ?? [],
     recordUrl: api.events().replace(/\/events$/, "/record"),
     head: state.head,
     // A recording's transcript is no computation: nothing is ever thinking in it. The machine's own busy belongs
