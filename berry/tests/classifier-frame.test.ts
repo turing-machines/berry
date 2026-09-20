@@ -46,13 +46,13 @@ const answers: Classified["answers"] = {
   mood: { type: "score", score: 1.4, probabilities: { "0": 0.1, "1": 0.4, "2": 0.5 }, confidence: 0.4 },
 }
 
-test("a program that classifies is a seed definition: its questions are its frontmatter, it calls no tools and is no session", () => {
+test("a classifier routine declares its questions and can run independently; the classifier protocol has no tool calls", () => {
   const [source] = parseSourceBlock(triage, "triage.md")
   assert.deepEqual(Object.keys(source!.questions!), ["urgent", "team", "mood"])
   assert.equal(source!.questions!["team"]!.type, "choice")
   assert.deepEqual(source!.tools, [])
   assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the classifier class and tools exclude each other/)
-  assert.throws(() => parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md"), /the classifier class and session exclude each other/)
+  assert.equal(parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md")[0]!.session, true)
   assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /say model: \{class: classifier\}/, "the class is declared, never inferred from the questions")
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /is of the classifier class/)

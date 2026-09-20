@@ -6,8 +6,8 @@ import type { Logger } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { isJsonObject } from "../utils/json.ts"
 import { voiceCallHistory } from "./voice-call-history.ts"
-import { ClassificationSession } from "./sessions/classification-session.ts"
-import type { SessionWorld } from "./sessions/session.ts"
+import { classify } from "./classification.ts"
+import type { ExecutionWorld } from "./execution.ts"
 
 /** `live` says whether the asking line is a voice call: there a receipt that takes seconds is heard, so the
  * classification has a bound of its own. */
@@ -19,15 +19,12 @@ export const ROUTE_NEW = "new"
 export type RouteAnswer = Readonly<{ route: string; probabilities: Readonly<Record<string, number>> }>
 
 /** The routing classification: which of the line's tasks a request for work goes on with, or none. */
-export class RoutingClassification extends ClassificationSession<RouteAnswer> {
-  parse(answers: Record<string, Json>): RouteAnswer | undefined {
-    const held = answers["route"]
-    if (!isJsonObject(held) || typeof held["choice"] !== "string" || !isJsonObject(held["probabilities"])) return undefined
-    const probabilities: Record<string, number> = {}
-    for (const [option, value] of Object.entries(held["probabilities"])) if (typeof value === "number" && Number.isFinite(value) && value >= 0) probabilities[option] = value
-    return { route: held["choice"], probabilities }
-  }
-  async onEnded(): Promise<void> { /* The routing that asked reads the answer. */ }
+const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => {
+  const held = answers["route"]
+  if (!isJsonObject(held) || typeof held["choice"] !== "string" || !isJsonObject(held["probabilities"])) return undefined
+  const probabilities: Record<string, number> = {}
+  for (const [option, value] of Object.entries(held["probabilities"])) if (typeof value === "number" && Number.isFinite(value) && value >= 0) probabilities[option] = value
+  return { route: held["choice"], probabilities }
 }
 
 /** The routing owner: the seed's routing program, a program of the classifier class the composition withholds from
@@ -39,7 +36,7 @@ export class RoutingClassification extends ClassificationSession<RouteAnswer> {
  * started a new task instead (desktop 2026-09-18). */
 export class Routing {
   readonly #memory: Memory
-  readonly #world: () => SessionWorld
+  readonly #world: () => ExecutionWorld
   readonly #target: Address | undefined
   readonly #logger: Logger | undefined
   readonly #timeoutMs: number
@@ -47,7 +44,7 @@ export class Routing {
   readonly #live: ((line: Address) => boolean) | undefined
   readonly #threshold: number
 
-  constructor(memory: Memory, world: () => SessionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
+  constructor(memory: Memory, world: () => ExecutionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
     this.#memory = memory
     this.#world = world
     this.#target = target
@@ -84,7 +81,6 @@ export class Routing {
   async classify(ask: RoutingAsk): Promise<RouteAnswer | undefined> {
     if (this.#target === undefined) return undefined
     try {
-      const make = (sessid: Address): RoutingClassification => new RoutingClassification(this.#memory, this.#world, sessid, "routing")
       const tasks = ask.candidates.slice(0, ROUTE_SLOTS.length).map((candidate, index) => ({ slot: ROUTE_SLOTS[index]!, ...(candidate.request === undefined ? {} : { request: candidate.request }),
         // How a task ended is the view's one fact: a failed one is gone on with as an ended one is, and says it failed.
         status: candidate.status === "terminal" ? candidate.failed === undefined ? "ended" : "failed" : candidate.busy ? "working" : "waiting", ...(candidate.doing === undefined ? {} : { doing: candidate.doing }),
@@ -94,7 +90,7 @@ export class Routing {
       const state = { request: ask.request, tasks, recent: this.#recent(ask.line).map(line => ({ ...line })) }
       const bound = this.#live?.(ask.line) === true ? Math.min(this.#liveTimeoutMs, this.#timeoutMs) : this.#timeoutMs
       const began = performance.now()
-      const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, state, bound)
+      const answers = await classify(this.#memory, this.#world(), this.#target, state, routeAnswer, bound)
       // The ask stands in the log whole, as the classifier read it: a wrong route is read from what it was given.
       this.#logger?.info("routing.classified", { line: ask.line.toString(), candidates: tasks.length, request: ask.request.slice(0, 200), tasks: tasks.map(task => ({ slot: task.slot, status: task.status, request: ("request" in task ? String(task.request) : "").slice(0, 120), doing: ("doing" in task ? String(task.doing) : "").slice(0, 120),
           ...("holds" in task ? { holds: task.holds } : {}), ...("made" in task ? { made: task.made } : {}), ...("heard" in task ? { heard: task.heard } : {}) })),

@@ -36,7 +36,7 @@ export class Build implements Tool {
     this.#limits = Object.freeze({ ...limits })
     this.definition = Object.freeze({
       name: "build",
-      description: `Developer operation used only when the operator asks to create or rebuild Berry context definitions; never use it to run an existing ContextDescriptor. Compile and link one closed set of visible UTF-8 source Blocks containing at most ${limits.bytes} total bytes into the current graph Memory. Each Block contains one or more top-level Markdown definitions with frontmatter fields name, description, parameters, and tools followed by system text. Exactly one definition is named main; it becomes the returned root ContextDescriptor Address, immediately callable through call.`,
+      description: `Developer operation used only when the operator asks to create or rebuild Berry context definitions; never use it to run an existing ContextDescriptor. Compile and link one closed set of visible UTF-8 source Blocks containing at most ${limits.bytes} total bytes into the current graph Memory. Each Block contains one or more top-level Markdown definitions beginning with model and its explicit class, then name and description, optional parameters and tools, followed by system text. Exactly one definition is named main; it becomes the returned root ContextDescriptor Address, immediately callable through call.`,
       parameters: {
         type: "object",
         required: ["sources"],

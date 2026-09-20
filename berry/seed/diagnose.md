@@ -72,7 +72,6 @@ returns:
             type: string
     next_check:
       type: string
-tools: []
 ---
 Read the original task and ordered operator corrections, then the failure and
 relevant attempted fixes by their given references. Separate observed facts from

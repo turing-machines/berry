@@ -16,8 +16,8 @@ import { appendContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { InterruptTool, INTERRUPT_DEFINITION } from "../world/interrupt-tool.ts"
-import { SessionRegistry } from "../composition/sessions/registry.ts"
-import { SESSIONS_VIA } from "../composition/sessions/via.ts"
+import { AssistantSessions } from "../composition/assistant-sessions.ts"
+import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
 import { Speaking } from "../composition/speaking.ts"
 import { Routing } from "../composition/routing.ts"
 import { Completion } from "../composition/completion.ts"
@@ -85,7 +85,7 @@ const COMPLETION_QUESTIONS: Readonly<Record<string, Json>> = {
 
 /** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
  * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
-export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<{ threshold?: number; timeoutMs?: number; checks?: number; living?: () => readonly Readonly<{ process: string; command?: string }>[]; stands?: (path: string) => boolean }> }> = {}) {
+export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<{ tickMs?: number; holdMs?: number; timeoutMs?: number }>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<{ threshold?: number; timeoutMs?: number; living?: () => readonly Readonly<{ process: string; command?: string }>[]; stands?: (path: string) => boolean }> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   const tools = [toolDefinitionAddress(memory, SEND_DEFINITION), toolDefinitionAddress(memory, INTERRUPT_DEFINITION)]
   const descriptor = (name: string, others: readonly Address[] = [], parameters: Readonly<Record<string, Json>> = { type: "object" }, session = false, questions?: Readonly<Record<string, Json>>) => {
@@ -106,9 +106,9 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   const completionProgram = options.completion === undefined ? undefined : descriptor("completion", [], { type: "object" }, false, COMPLETION_QUESTIONS)
   const main = descriptor("chat", [task, voice])
   const turns: Turn[] = []
-  let sessions!: SessionRegistry
+  let sessions!: AssistantSessions
   const trace: (MachineTrace | ProcessorTrace)[] = []
-  const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000, maxSessions: options.maxSessions ?? 64, inputTimeoutMs: options.inputTimeoutMs ?? 30_000,
+  const machine: Machine = new Machine({ memory, heads, own: target => sessions !== undefined && sessions.hidden(target), resultBytes: 16_000, maxSessions: options.maxSessions ?? 64, inputTimeoutMs: options.inputTimeoutMs ?? 30_000,
     tools: [new MessageTool(async (...args) => (await machine.send(...args))),
       // The line's word for the one road that interrupts, wired as the composition wires it.
       new InterruptTool(async (invocation, session, reason) => {
@@ -129,9 +129,9 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   routing = routingProgram === undefined ? undefined : new Routing(memory, () => world, routingProgram, undefined, options.routing)
   // The owners of endings as a life of the process makes them: a restart is a new completion and a new registry over
   // the same record, nothing of the old ones' memory carried over.
-  const born = (): Readonly<{ completion: Completion | undefined; sessions: SessionRegistry }> => {
+  const born = (): Readonly<{ completion: Completion | undefined; sessions: AssistantSessions }> => {
     const completion = completionProgram === undefined ? undefined : new Completion(memory, () => world, completionProgram, undefined, options.completion)
-    return { completion, sessions: new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), ...(completion === undefined ? {} : { completion }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") }) }
+    return { completion, sessions: new AssistantSessions(memory, () => world, { chat: main, voice, task, classifications: [speakingProgram, routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: {} }, { ...(speaking === undefined ? {} : { speaking }), ...(completion === undefined ? {} : { completion }), now: options.now ?? (() => "2026-09-18T15:00:00.000Z") }) }
   }
   let life = born()
   sessions = life.sessions

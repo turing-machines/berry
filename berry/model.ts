@@ -306,21 +306,21 @@ export const REASONING_WALL_REASON = "nothing visible arrived within the wall, h
 /** The classes of the compute organ, one axis in the catalog and in the seed, named by what a frame does on them:
  * generation writes the window's next turn through `Model`, the whole family of language models; live hears and
  * speaks in duplex through `LiveSession`, the calls; classifier answers typed questions over a state with calibrated
- * probabilities and writes no text through `Classifier`, the System One models. A row declares its class, a program
+ * probabilities and writes no text through `Classifier`, the System One models. A row declares its class, a routine
  * declares the class it runs on, and the composition binds the one to the other by role. */
 export const MODEL_CLASSES = ["generation", "live", "classifier"] as const
 export type ModelClass = (typeof MODEL_CLASSES)[number]
 
-/** A role is a name a program binds a model by and a catalog binds a row to: the class names are roles too, the
+/** A role is a name a routine binds a model by and a catalog binds a row to: the class names are roles too, the
  * defaults of their class. Spelled as a tool name is. */
 export const ROLE_NAME = /^[A-Za-z0-9_-]{1,64}$/
 
-/** What a program says of the model it runs on: its class, generation unless said otherwise; its role, the class
+/** What a routine says of the model it runs on: its class, generation unless said otherwise; its role, the class
  * unless said otherwise; and what it asks of the class within the row's own ceilings: a reasoning effort or a
- * working window for generation, a voice for live. A program names no provider and no wire: the catalog binds. */
-export type ProgramModel = Readonly<{ class: ModelClass; role: string; effort?: ReasoningEffort; window?: number; voice?: string }>
+ * working window for generation, a voice for live. A routine names no provider and no wire: the catalog binds. */
+export type RoutineModel = Readonly<{ class: ModelClass; role: string; effort?: ReasoningEffort; window?: number; voice?: string }>
 
-export const programModel = (value: unknown): ProgramModel => {
+export const routineModel = (value: unknown): RoutineModel => {
   if (!isJsonObject(value)) throw new Error("model: a mapping of class, role and the class's parameters")
   const known = ["class", "role", "effort", "window", "voice"]
   const unknown = Object.keys(value).find(key => !known.includes(key))
@@ -451,8 +451,8 @@ export const classifierAnswers = (questions: ClassifierQuestions, value: unknown
   return Object.freeze(answers)
 }
 
-/** A program that decides, run as a frame: the frame's argument is the state, the program's words are the context
- * beside it, the program's questions are asked of the Classifier port, and the answers come back as the frame's one
+/** A routine that decides, run as a frame: the frame's argument is the state, the routine's words are the context
+ * beside it, the routine's questions are asked of the Classifier port, and the answers come back as the frame's one
  * generation, a stop whose text is the answers as JSON with the road's usage. So the record keeps a classification as it
  * keeps a generation, the frame returns the answers as its result, and nothing in the machine's frame path changes:
  * a classification is a frame whose model classifies. The window's messages are not sent: a classification reads its argument. */

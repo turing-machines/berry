@@ -8,7 +8,6 @@ parameters:
   additionalProperties: false
   properties: {}
 effects: memory
-tools: []
 ---
 Summarize the inherited conversation. It is a frozen window of the caller's
 history, supplied before your own invocation argument as messages preserving

@@ -2,7 +2,7 @@ import { systemOf, pinnedArgument } from "../scripts/eval-value.ts"
 import { resultMessages, pendingCalls, presentedResult, whole } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -121,6 +121,44 @@ test("source paths resolve from their own container and erase to the same graph 
   check("{{./main}}", /includes itself/)
   writeFileSync(join(directory, "browser/intro.md"), `${source("intro", "a")}\n${source("second", "b")}`)
   check("[[browser/intro]]", /names multiple definitions/)
+})
+
+test("source containers scope routine names; paths select exports without changing callable identity", t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-source-modules-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  for (const side of ["left", "right"]) {
+    mkdirSync(join(directory, side))
+    writeFileSync(join(directory, side, "main.md"), `${source(`run_${side}`, "[[#helper]]", ["helper"])}\n${source("helper", `${side} helper`)}`)
+  }
+  const main = (left: string) => source("main", "Use both libraries", [`./${left}/main.md#run_left`, "./right/main.md#run_right"])
+  writeFileSync(join(directory, "main.md"), main("left"))
+  const compile = () => compileSeed(readSource(directory), "./main.md")
+  const original = compile()
+  const memory = volatileMemory()
+  const root = importBundle(memory, original)
+  const runners = routinesOf(memory, readContextDescriptor(memory, root))
+  assert.equal(runners.length, 2)
+  const helpers = runners.map(address => {
+    const routine = readContextDescriptor(memory, address)
+    const helper = routinesOf(memory, routine)[0]!
+    assert.equal(readContextDescriptor(memory, helper).name, "helper")
+    assert.match(system(memory, address), /helper — helper context \(load: sha256:/)
+    assert.doesNotMatch(system(memory, address), /main\.md|run_left|run_right/)
+    return system(memory, helper)
+  })
+  assert.deepEqual(helpers.sort(), ["left helper", "right helper"])
+  assert.throws(() => compileSeed(readSource(directory), "helper"), /names multiple definitions/)
+
+  renameSync(join(directory, "left"), join(directory, "relocated"))
+  writeFileSync(join(directory, "main.md"), main("relocated"))
+  assert.deepEqual(compile(), original, "moving a module and updating its import preserves every compiled byte")
+
+  writeFileSync(join(directory, "main.md"), source("main", "[[helper]]"))
+  assert.throws(compile, /names multiple definitions/, "a nonlocal ambiguous symbol never selects by directory order")
+  writeFileSync(join(directory, "main.md"), source("main", "Two helpers", ["./relocated/main#helper", "./right/main#helper"]))
+  assert.throws(compile, /duplicate callable name helper/, "a single native tool interface must remain unambiguous")
+  writeFileSync(join(directory, "main.md"), `${source("main", "one")}\n${source("main", "two")}`)
+  assert.throws(() => readSource(directory), /duplicate context descriptor name main/, "one container cannot export the same name twice")
 })
 
 test("build links visible source Blocks reproducibly and preserves prior versions", async () => {

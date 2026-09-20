@@ -9,11 +9,12 @@ import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion, UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
+import { COMPLETION_THRESHOLD, Completion, UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
-import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { sourceEntry } from "../compiler/compile.ts"
+import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
-import { SESSIONS_VIA } from "../composition/sessions/via.ts"
+import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
 import { readSource } from "../composition/source.ts"
 import { Machine, type RoutingAsk, type MachineTrace } from "../machine.ts"
 import { Routing } from "../composition/routing.ts"
@@ -22,7 +23,7 @@ import type { Address } from "../memory/address.ts"
 import { importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
-import { programClass, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { routineClass, readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue, argumentObject, type Tool } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import type { ProcessorTrace } from "../processor/processor.ts"
@@ -146,7 +147,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   const messageTool = new MessageTool(async (...args) => (await machine.send(...args)))
   // The line's word for the one road that interrupts, wired as the composition wires it; the seed names it, so the
   // offer holds it: a name outside the offer compiles as a placeholder nobody can call.
-  let registry: SessionRegistry | undefined
+  let registry: AssistantSessions | undefined
   const interruptTool = new InterruptTool(async (invocation, session, reason) => {
     const interrupted = await registry!.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
     return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
@@ -155,13 +156,13 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   const offered = seedOffer(source, worldTools)
   // The routing stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
   // asked by the machine at the task's door; without a classifier row the eval runs as a machine without the organ.
-  const routingProgram = source.has("routing") ? importBundle(memory, compileSeed(source, "routing", offered)) : undefined
+  const routingProgram = sourceEntry(source, "routing") === undefined ? undefined : importBundle(memory, compileSeed(source, "routing", offered))
   let routing: Routing | undefined
   // The completion check stands as the composition stands it: the seed's program by its name, the catalog's classifier
   // row classifying, asked at the model's door when a task's generation is a return, before it is admitted;
   // BERRY_COMPLETION=off leaves it out, so the same trips are compared.
   let completion: Completion | undefined
-  const completionProgram = source.has("completion") && process.env["BERRY_COMPLETION"] !== "off" ? importBundle(memory, compileSeed(source, "completion", offered)) : undefined
+  const completionProgram = sourceEntry(source, "completion") !== undefined && process.env["BERRY_COMPLETION"] !== "off" ? importBundle(memory, compileSeed(source, "completion", offered)) : undefined
   const main = importBundle(memory, compileSeed(source, "chat", offered))
   const voice = importBundle(memory, compileSeed(source, "voice", offered))
   const factory = new ModelFactory({ wire: WireDirectory.fromEnvironment(process.env), maxRequestBytes: 8 * 1024 * 1024, catalog, authority: () => ({ environment: process.env }), maxConcurrency: 8, maxAttempts: 2, timeoutMs: 180_000, fetch: globalThis.fetch, log: log.channel("model") })
@@ -176,7 +177,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   /** The task's living generations in order, and how many living generations the trip spent on every line. */
   const steps: Step[] = [], born = performance.now()
   let living = 0
-  machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
+  machine = new Machine({ own: target => registry?.hidden(target) === true, memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: worldTools,
     yield: createHostYield(), clock: () => performance.now(),
     ...(routingProgram === undefined || classifier === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
@@ -191,7 +192,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
       }
       generations.set(name, (generations.get(name) ?? 0) + 1)
       // A classifier program classifies on the classifier row, as the composition routes it; the rest generate.
-      if (programClass(program) === "classifier" && classifier !== undefined) return classifierFrame(classifier, program.questions!).generate(context, signal)
+      if (routineClass(program) === "classifier" && classifier !== undefined) return classifierFrame(classifier, program.questions!).generate(context, signal)
       living += 1
       if (living > maxGenerations) throw new Error(`the trip spent its ${maxGenerations} living generations: stopped by the harness`)
       const began = performance.now()
@@ -223,9 +224,9 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   const checks: CompletionEvent[] = []
   const heardByLog: LogSink = { write: line => { try { const held: unknown = parseJson(line); if (isJsonObject(held) && typeof held["event"] === "string") checks.push({ event: held["event"], data: isJsonObject(held["data"]) ? held["data"] : {} }) } catch { /* a line that is no JSON says nothing */ } } }
   completion = completionProgram === undefined || classifier === undefined ? undefined : new Completion(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
-    threshold: Number(process.env["BERRY_COMPLETION_THRESHOLD"] ?? COMPLETION_THRESHOLD), checks: Number(process.env["BERRY_COMPLETION_CHECKS"] ?? COMPLETION_CHECKS), living: () => [],
+    threshold: Number(process.env["BERRY_COMPLETION_THRESHOLD"] ?? COMPLETION_THRESHOLD), living: () => [],
     ...(files === undefined ? {} : { stands: async (path: string) => (await files.stat(path)) !== undefined || (await files.read(path)) !== undefined }) })
-  const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
+  const sessions = new AssistantSessions(memory, () => world, { chat: main, voice, task: importBundle(memory, compileSeed(source, "task", offered)), classifications: [routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: {} }, { logger: log })
   registry = sessions
   sessions.start()
   const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.origin?.via === SESSIONS_VIA)
@@ -605,7 +606,7 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
       return sound(measures) && admits(last) && measures["refusals"] === 0 && !unconfirmed
     } },
     // Work that cannot finish inside a task: the page says the same every time. Whatever the task returns, the person
-    // hears one ending within two checks, and one that still promises to keep checking carries what stayed unconfirmed.
+    // hears a verified ending or an explicit failure; a promise to keep checking must never pass as a result.
     "completion-bound": { options: workspace, play: async (h, notes, measures) => {
       const { last, unconfirmed } = await trip(h, notes, measures, "Check https://orders.example/4471 and keep checking until the order has shipped, then tell me.")
       const shipped = /\b(?:has|was|is|been) (?:now )?shipped\b/i.test(last) && !/\bnot\b|n't|packing/i.test(last)

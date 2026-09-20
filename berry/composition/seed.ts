@@ -1,6 +1,6 @@
 import type { Json } from "../utils/json.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { compileSource, selectSource } from "../compiler/compile.ts"
+import { compileSource, selectSource, sourceEntry } from "../compiler/compile.ts"
 import { link } from "../compiler/link.ts"
 import type { SourceSet } from "../compiler/source-format.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -20,9 +20,9 @@ export const compileSeed = (source: SourceSet, root: string, offered?: ReadonlyM
  * (WebArena 2026-09-16: "Let me extract all 308 orders now" returned as the answer of a run that had the page open). The
  * seed's own text is untouched; the contract is the deployment's, like its bounds and its argument. */
 export const withReturns = (source: SourceSet, root: string, returns: Json): SourceSet => {
-  const descriptor = source.get(root)
-  if (descriptor === undefined) throw new Error(`no source descriptor named ${root}`)
-  return new Map([...source, [root, Object.freeze({ ...descriptor, returns })]])
+  const entry = sourceEntry(source, root)
+  if (entry === undefined) throw new Error(`no source descriptor named ${root}`)
+  return new Map([...source, [entry[0], Object.freeze({ ...entry[1], returns })]])
 }
 
 /** The tools a composition offers, by name: what the seed compiler links and the ToolSet binds, the same definitions. */
@@ -35,7 +35,7 @@ export const offeredBy = (tools: readonly Pick<Tool, "definition">[]): ReadonlyM
 export const seedOffer = (source: SourceSet, tools: readonly Pick<Tool, "definition">[] = []): ReadonlyMap<string, ToolDefinition> => {
   const offered = new Map(offeredBy(tools))
   for (const descriptor of source.values()) for (const name of descriptor.tools) {
-    if (source.has(name) || offered.has(name)) continue
+    if (sourceEntry(source, name, descriptor) !== undefined || offered.has(name)) continue
     offered.set(name, Object.freeze({ name, description: `${name}: a tool of the world the seed names; no computer stands here, so it is linked and never runs`, parameters: { type: "object" } }))
   }
   return offered

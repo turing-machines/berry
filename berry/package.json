@@ -14,7 +14,8 @@
     "dist",
     "scripts/vendor",
     "README.md",
-    "ARCHITECTURE.md"
+    "ARCHITECTURE.md",
+    "FORMAT.md"
   ],
   "engines": {
     "node": ">=24"

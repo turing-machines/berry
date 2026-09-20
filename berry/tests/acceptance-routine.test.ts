@@ -7,6 +7,7 @@ import { Composition } from "../composition/runtime.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
+import { sourceEntry } from "../compiler/compile.ts"
 import { readSource } from "../composition/source.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinition } from "../processor/context-descriptor.ts"
@@ -84,7 +85,7 @@ test("production Composition boots the complete shell seed and shared routine te
     for (const name of ["acceptance", "diagnose", "counterexample", "replan", "exec", "read_file", "write_file", "edit_file"]) assert.ok(!context.tools.some(tool => tool.name === name), `${name} is deferred`)
     const restored = volatileMemory()
     const head = importBundle(restored, composition.world.export())
-    const origin = readEvent(restored, head)
+    const origin = readEvent(restored, new Processor(restored, { resultBytes: 16_384 }).registers(head).sessid)
     assert.ok(origin.kind === "origin")
     assert.equal(readContextDescriptor(restored, origin.target).name, "chat")
     const chat = readContextDescriptor(restored, origin.target)
@@ -94,7 +95,7 @@ test("production Composition boots the complete shell seed and shared routine te
     const taskProgram = readContextDescriptor(restored, chat.tools.find(address => contextDescriptorAt(restored, address)?.name === "task")!)
     const system = restored.get(taskProgram.system)!
     assert.deepEqual(system.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "screen-work", "terminal-work"])
-    for (const address of system.edges) assert.ok(source.has(readContextDescriptor(restored, address).name))
+    for (const address of system.edges) assert.ok(sourceEntry(source, readContextDescriptor(restored, address).name) !== undefined)
     const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
     const screen = system.edges.find(address => readContextDescriptor(restored, address).name === "screen-work")!
     const browser = system.edges.find(address => readContextDescriptor(restored, address).name === "browser-work")!

@@ -3,7 +3,7 @@ import test from "node:test"
 import { setTimeout as sleep } from "node:timers/promises"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { VoiceCalls } from "../composition/voice-calls.ts"
 import { Machine } from "../machine.ts"
 import { exportBundle } from "../memory/bundle.ts"
@@ -61,7 +61,7 @@ const callFixture = async (held: boolean) => {
   const voice = descriptor(memory, "voice"), root = descriptor(memory, "root")
   const lives: Array<{ options: LiveOptions; session: LiveSession; closed: number }> = []
   let calls!: VoiceCalls
-  let registry!: SessionRegistry
+  let registry!: AssistantSessions
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: INPUT_BOUND_MS,
     ...(held ? { held: registers => registry.held(registers) } : {}),
     model: (target, registers) => calls.select(target, registers) ?? { generate: async (): Promise<Generation> => ({ items: [{ kind: "text", text: "Chat" }], finishReason: "stop" }) } })
@@ -73,7 +73,7 @@ const callFixture = async (held: boolean) => {
     lives.push(live)
     return session
   } })
-  registry = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: {} })
+  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: {} })
   return { world, calls, lives }
 }
 

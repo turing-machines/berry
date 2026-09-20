@@ -66,10 +66,18 @@ reading. Both forms allow internal whitespace and leave fenced code literal.
 Filesystem sources also accept relative container paths such as
 `{{browser/intro}}` or `[[browser/browser-work.md]]`, with `.md` optional.
 Nested references resolve from their own source file, including `./` and `../`.
-Each referenced file must contain one definition; bare names address definitions.
-Frontmatter requires only name and
-description; omitted parameters mean `{type: object, additionalProperties: false}`
+For a file with multiple definitions, `path.md#name` selects one; `#name` selects
+within the current file. The same paths work in `tools`. Bare names resolve within
+the current file first, otherwise uniquely across the library. Independent files
+may define the same routine name; ambiguous imports are errors. File names and
+routine names are independent. Frontmatter begins with `model` and its explicit
+`class`, and requires `name` and `description`;
+omitted parameters mean `{type: object, additionalProperties: false}`
 and omitted tools mean `[]`. Explicit defaults compile to the same graph.
+
+The [format contract](FORMAT.md) distinguishes the implemented language from
+the remaining control-flow work. `parameters` and `returns` are JSON Schema
+contracts; structured output needs no separate mode flag.
 
 An unwindowed `load` of a descriptor exposes its direct callable interface while
 the read receipt remains in the current Context. A moved base removes those
@@ -1076,22 +1084,26 @@ admitted (`composition/completion.ts`, at the composition's model door, after th
 published): the machine reads the task's line, and the lines it continues, into bounded facts, the request, the
 words heard, the return, what was made, the last calls with their outcomes, the processes left running and how each
 link's target stands, and the program's questions are of evidence alone, `covered`, `claimed`, `failed`,
-`unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question
-under it: the return is admitted, the session ends and its ending is delivered as ever. Otherwise the answers alone
-refuse nothing: a finding refuses the return only when the machine holds a ground for its question, a fact the task
-can go and see (words heard after the last call, no act on the record, things made that the return neither links nor
-names, a link that does not stand, a process of the task's still running, the last call failed, and for `unfinished` the return's own words), and then as a generation is refused, a
-rejection of cause `unfinished_work` whose reason is the grounded findings, in the words of the program's own
-criteria with the ground beside each, and the same session generates again on the same line: one task, one session.
-A finding with no ground admits the return with `unconfirmed` beside it (phone 2026-09-19: a return refused on a
-score of 0.62 alone, nothing named to fix, cost 13 generations). The checks a line has spent are its rejections of that cause, so a restart counts from where
-it was; the last of `BERRY_COMPLETION_CHECKS`, 2, refuses nothing and admits the return with `unconfirmed` beside
-it in the record, which the ending carries and the chat and the voice are told to say plainly. A return under a
-result schema is a value and passes unread, and a frame's last generation is never refused. A classification that
-fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, its retries within it, admits as ever, and
-`BERRY_COMPLETION=off` leaves the check out of a run. The log says `completion.check` with the facts as the
-classifier read them, then `completion.pass`, `completion.refuse` or `completion.unconfirmed` with the answers and
-the time taken. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
+`unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.5, or over and every other
+question below it. A negative verdict rejects the generation with cause `unfinished_work` and the program's
+criteria as findings; the same task session continues and its next stop is checked again. Only a passing return
+is delivered. There is no heuristic veto on a negative verdict and no check-count override. Machine's existing run
+bound and caller cancellation bound repeated work. Empty stops, structured results and tool-free final steps are
+checked too. Missing or invalid answers and a failure or timeout of `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, fail the
+task explicitly; they never approve its proposed result. Timeout and cancellation stop the classification session.
+`BERRY_COMPLETION=off`, a missing program or a missing classifier row leaves the check disabled. The log records
+`completion.check` with the facts, followed by `completion.pass`, `completion.refuse` or `completion.failed`.
+
+Jev 1.13 uses the Decisions API, with `model`, `state` and typed `questions`; it has no chat sampling or reasoning
+parameters. Noul answers are probabilities of yes, not a separate confidence score. The OpenRouter row is pinned
+to `typesafe/jev-1.13`, with a 32K context and $0.042 per million input tokens, output free. TypeSafe documents a
+64K total request budget and 32K for state plus the longest question on its native API. English is its strongest
+language; keep questions direct and evaluate the languages the product uses. See [TypeSafe models](https://docs.typesafe.ai/models),
+[known limitations](https://docs.typesafe.ai/model-jaggedness/jev-1.13) and the
+[router card](https://openrouter.ai/api/v1/models/typesafe/jev-1.13/endpoints). The completion fixtures include
+invented Russian and English next-step promises and completed results.
+
+Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the
 tool: a program of the seed, one of the machine's own, or a connection's (an MCP server's), since every one of them
 carries a schema. The arguments are read as the tool will read them, a text parameter given as a reference read
 through to its words; a field the schema both requires and gives a default is filled with it (`withSchemaDefaults`:
@@ -1103,10 +1115,13 @@ empty arguments as "argument text that did not arrive whole" is gone, since it n
 `{}` ten times against it. A session is stopped by one road, `interrupt`: the composer's Stop
 (`POST /interrupt` with no session, the chat's reply cut and the line resting, since a chat never ends), a task's
 Stop in Glass (`POST /interrupt {session}`) and the `interrupt {session, reason?}` tool the chat and the voice hold
-all reach `SessionRegistry.interrupt`, and what it means is the session's own (`Session.interrupt`): a task's work is
+all reach the assistant’s `AssistantSessions.interrupt` policy: a task’s work is
 cut and it ends cancelled (`World.interrupt(session)`, `Machine.cancel`, a return whose one value is
 `{cancelled, by, reason?}`), a call refuses, since a call ends only by the person's hangup, and the machine's own
-sessions refuse. A cancelled task reports nothing: no words in the feed, nothing held for a call; the chat line, and
+private executions refuse through that UI policy. Machine itself has one execution mechanism for every routine.
+The assistant binds roles by compiled address and retains those bindings in the graph; names and model protocols
+do not select behavior. `IndependentExecution` is a handle for input, bounded waiting, cancellation and addressed
+results, not another executor. A cancelled task reports nothing: no words in the feed, nothing held for a call; the chat line, and
 a call that asked for the task, keep the fact as the machine's data and are not woken, the sessions view and the
 wire say `cancelled`, and routing never sends a request into a task the person turned down. A server over a world
 alone has the chat's Stop and nothing else. `EVAL_SCENARIOS=interrupt` proves the word on the living model (never

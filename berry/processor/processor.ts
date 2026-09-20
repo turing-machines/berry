@@ -154,10 +154,15 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
       : `unknown tool: ${item.tool}; the tools offered to this invocation are ${context.tools.map((tool) => tool.name).join(", ")}${head === undefined ? "" : reloadRoad(memory, tools, head, item.tool)}${item.tool.startsWith("browser_") ? "; browser_* tools are offered once browser {action:\"open\"} connects the page's automation in this frame" : ""}`)
   }
   const definition = context.tools.find((tool) => tool.name === item.tool)!
-  // The defaults a schema states are the call's where it names none: filled here, at the one door, for every tool.
-  const args = withSchemaDefaults(singleIntent(jsonObject(item.arguments, `${item.tool} arguments`), definition), definition.parameters) as Readonly<Record<string, Json>>
+  const routine = compiled.contexts.find(binding => binding.definition.name === item.tool)
+  const target = routine?.address ?? tools.named(item.tool)?.address
+  const supplied = jsonObject(item.arguments, `${item.tool} arguments`)
+  // Routine contracts validate the supplied value identically for named and addressed calls. Default filling
+  // and wrapper repair belong to the connected-tool boundary, whose foreign schemas and emissions need them.
+  const isRoutine = target !== undefined && contextDescriptorAt(memory, target) !== undefined
+  const args = isRoutine ? supplied : withSchemaDefaults(singleIntent(supplied, definition), definition.parameters) as Readonly<Record<string, Json>>
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
-    : { kind: "invoke", tool: compiled.contexts.find(binding => binding.definition.name === item.tool)?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
+    : { kind: "invoke", tool: routine?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   const connected = tools.addressed(held.tool)
   if (compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
   if (connected === undefined) {

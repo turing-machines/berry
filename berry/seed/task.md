@@ -86,11 +86,9 @@ so, with what was tried.
 Before a return is admitted the machine reads it against the record of the
 work. A generation rejected as `unfinished_work` was such a return: it was not
 delivered, nobody heard it, and the task is still open on this same line.
-`unconfirmed` in the rejection lists what the record does not show, each
-finding with the `evidence` it was read from, what was made and whether the
-return points at any of it (`made_not_named`: name it or link it, since the
-return is all the person reads), the calls and how they came out, the words
-heard, the links and whether their targets stand. Act on it first: do what is missing, or find out why it failed, and
+`unconfirmed` in the rejection lists the completion questions that did not pass,
+in the classifier program's words. Compare them with your request and recorded
+work. Act on it first: do what is missing, or find out why it failed, and
 only then return again with what is true now: what was done, and plainly
 what could not be and what was tried. Never return the same words again, and
 never argue with the rejection or answer it in a return: the return is the

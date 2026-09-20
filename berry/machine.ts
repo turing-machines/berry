@@ -15,7 +15,7 @@ import { appendValue, encodeValue, INTERRUPT_NAME, type Tool, type ToolInvocatio
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
-import { contextDescriptorAt, programClass, readContextDescriptor, toolNameAt } from "./processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, toolNameAt } from "./processor/context-descriptor.ts"
 import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
@@ -487,8 +487,7 @@ export class Machine {
       if (origin.kind !== "origin") continue
       if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
       let name = "session"
-      // A classification's session is the machine's own by its class: its ending is data for whoever asked, never a line.
-      try { const program = readContextDescriptor(this.#memory, origin.target); if (programClass(program) === "classifier") continue; name = program.name } catch { /* A session without a readable program keeps the plain name. */ }
+      try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable program keeps the plain name. */ }
       let launcher: Address | undefined, launchedBy: string | undefined
       if (origin.parent !== undefined) {
         try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
@@ -614,8 +613,11 @@ export class Machine {
     // the calls of a batch run in no order, and a request routed into a session the same batch cuts dies with it
     // (living model 2026-09-19: a misheard request's correction rode into the wrong task, which was then interrupted).
     const interrupted = this.#interruptedBy(invocation.request)
-    const own = this.sessionsView({ ended: true }).filter(session => session.name === program && session.launcher?.equals(line) === true
-      && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled)))
+    const own = this.sessionsView({ ended: true }).filter(session => {
+      const origin = readEvent(this.#memory, session.sessid)
+      return origin.kind === "origin" && origin.target.equals(target) && session.launcher?.equals(line) === true
+      && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled))
+    })
     if (continues !== undefined) {
       // The request names the session it goes on with: a running one takes the words at once, no classifier asked
       // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch

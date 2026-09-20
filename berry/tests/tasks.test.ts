@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { reference } from "../processor/references.ts"
-import { SESSIONS_VIA } from "../composition/sessions/via.ts"
+import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
 import { heardResults, launched, messaged, parked, scenario, spoken, stress, until, words } from "../scripts/sessions-scenario.ts"
 import { reference as ref } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
@@ -497,7 +497,7 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   await until(() => !f.world.busy, 6000)
   assert.equal(f.world.sessionsView({ ended: true }).length, before, "no continuation of a task the person turned down")
   const receipts = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) ? [value["result"]["value"]] : [])
-  assert.ok(receipts.some(receipt => receipt["delivered"] === false && typeof receipt["reason"] === "string" && receipt["reason"].startsWith("computation_cancelled")), "the receipt says the person interrupted it")
+  assert.ok(receipts.some(receipt => receipt["delivered"] === false && typeof receipt["reason"] === "string" && receipt["reason"].startsWith("computation_cancelled")), `the receipt says the person interrupted it: ${JSON.stringify(receipts)}`)
 })
 
 test("a root that sends to caller before anyone messaged it is told what would work: the open sessions by reference and request, and that a refinement is asked with task", { timeout: 15_000 }, async t => {

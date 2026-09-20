@@ -49,7 +49,7 @@ import { appendValue, CALL_NAME } from "../processor/invocation.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { ContextBindings } from "./context-bindings.ts"
 import { RuntimeCompatibility } from "./runtime-compatibility.ts"
-import { contextDescriptorAt, programClass, readContextDescriptor, type ContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, routineClass, readContextDescriptor, type ContextDescriptor } from "../processor/context-descriptor.ts"
 import { closure } from "../memory/graph.ts"
 import { reference } from "../processor/references.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
@@ -60,8 +60,8 @@ import { Attention } from "./attention.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
 import { Speaking } from "./speaking.ts"
 import { Routing } from "./routing.ts"
-import { COMPLETION_CHECKS, COMPLETION_CLASSIFY_MS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
-import { SessionRegistry } from "./sessions/registry.ts"
+import { COMPLETION_CLASSIFY_MS, COMPLETION_THRESHOLD, Completion } from "./completion.ts"
+import { AssistantSessions } from "./assistant-sessions.ts"
 import type { SessionKind } from "../world/session.ts"
 import { ComputerTools } from "../world/computer-tools.ts"
 import { Mcp } from "../world/mcp.ts"
@@ -74,6 +74,7 @@ import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
 import { Diagnostics } from "./diagnostics.ts"
 import { compileSeed, offeredBy, withReturns } from "./seed.ts"
+import { sourceEntry } from "../compiler/compile.ts"
 import type { Tool, ToolInvocation } from "../processor/invocation.ts"
 import { requestId } from "../processor/record.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -159,7 +160,7 @@ class Runtime {
   readonly liveModelNames: readonly string[]
   readonly #calls: VoiceCalls
   readonly #recorders: Recorders
-  readonly #registry: SessionRegistry
+  readonly #assistant: AssistantSessions
   /** How loudly words the person has not seen reach them: the seed's attention program, classified once per reply. */
   readonly attention: Attention
   /** Where words nobody saw are told, when the host named a deliverer: the server's one road to a client that is not running. */
@@ -394,7 +395,7 @@ class Runtime {
       // A line's word for the one road that interrupts: the registry decides what may be, the receipt names what ended.
       new InterruptTool(async (invocation, session, reason) => {
         const line = machine.identityOf(invocation.request)
-        const interrupted = await this.#registry.interrupt(session, { by: reference(line), ...(reason === undefined ? {} : { reason }) })
+        const interrupted = await this.#assistant.interrupt(session, { by: reference(line), ...(reason === undefined ? {} : { reason }) })
         return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
       }),
       this.browsers,
@@ -421,7 +422,7 @@ class Runtime {
     // own root: the chat, the call, and the machine's own, the compaction, attention and the speaking classifier. A program the seed
     // lacks leaves the machine without that organ; none of them is linked from the chat, so none stands on the
     // model's surface, and the chat's tools are what the model calls, nothing else.
-    const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => source.has(name) ? compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered) : undefined
+    const compiled = (name: string): ReturnType<typeof compileSeed> | undefined => sourceEntry(source, name) === undefined ? undefined : compileSeed(name === "chat" && options.returns !== undefined ? withReturns(source, "chat", options.returns) : source, name, offered)
     const program = (name: string): Address | undefined => { const held = compiled(name); return held === undefined ? undefined : importBundle(memory, held) }
     const bundle = compiled("chat")
     if (bundle === undefined) throw new Error("the seed has no chat program: seed/chat.md is the machine's conversation")
@@ -434,13 +435,13 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), completion: program("completion"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
+    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), speaking: program("speaking"), routing: program("routing"), completion: program("completion"), voiceSummary: program("voice-summary"), recordingSummary: program("recording-summary") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
       const program = contextDescriptorAt(memory, block.address)
       if (program === undefined) continue
-      const cls = programClass(program)
+      const cls = routineClass(program)
       const role = program.model?.role ?? cls
       if (cls === "generation" && role === "generation") continue
       const binding = this.#bindings.get(role) ?? this.#bind(role, cls)
@@ -462,7 +463,7 @@ class Runtime {
         // A program that decides runs on the Classifier port: its frame's argument is the state, its questions are
         // asked, its answers are its one generation, metered and guarded as any generation is.
         const program = readContextDescriptor(memory, target)
-        if (programClass(program) === "classifier") {
+        if (routineClass(program) === "classifier") {
           const classifies = classifierFrame(this.#classifier(program), program.questions!)
           return { generate: async (context, signal) => {
             meter.admit()
@@ -512,7 +513,7 @@ class Runtime {
           if (live !== undefined) return guardGeneration(redactor, generation)
           const arrived = performance.now()
           const pages = await this.pages.published(guardGeneration(redactor, generation))
-          const task = registers.frame === undefined && this.#registry.kindOf(registers.sessid) === "task"
+          const task = registers.frame === undefined && this.#assistant.isTask(registers.sessid)
           const completion = task ? await this.completion.checked(registers.sessid, context, pages.generation, signal) : undefined
           const admitted = completion?.generation ?? pages.generation
           // The door says what it did with every generation that would end a turn or return, and of each check that
@@ -521,7 +522,7 @@ class Runtime {
           // one completion.check, another task's). A generation that calls is its tools' lines, never one here.
           if (!generation.items.some(item => item.kind === "call")) this.logger.channel("door").info("door.generation", () => {
             const absent = pages.links.some(link => link.outcome === "absent")
-            return { ...this.#registry.tag(registers.sessid), request: context.request, turn: context.messages.length, ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }),
+            return { ...this.#assistant.tag(registers.sessid), request: context.request, turn: context.messages.length, ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }),
               finish: generation.finishReason, characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0), generationMs: Math.round(arrived - began), doorMs: Math.round(performance.now() - arrived),
               pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}) },
               completion: completion === undefined ? { ran: false, skipped: "not_a_task" } : (({ generation: _, ...said }) => said)(completion),
@@ -571,8 +572,8 @@ class Runtime {
       },
       tools: guardTools(this.redactor, connected),
       withheld: program => this.#withheld.get(program.toString()),
-      own: program => this.#registry.hidden(program),
-      held: registers => this.#registry.held(registers),
+      own: program => this.#assistant.hidden(program),
+      held: registers => this.#assistant.held(registers),
       // Where a request for work lives is the machine's classification at the task's door, by the seed's routing program.
       routing: ask => this.routing.choose(ask),
       observe: diagnostics.observe,
@@ -603,12 +604,12 @@ class Runtime {
         if (event.kind === "trace") { live.info(`voice.live.${event.event}`, event.data); return }
         options.onEvent(event)
       } }),
-    })
+    }, target => this.#assistant.isCallRoutine(target))
     // The speaking stands where the seed has the program and the catalog binds a classifier row to it: a call hears a
     // task's ending when the people pause, the machine asking, never the model.
     this.routing = new Routing(memory, () => this.world, own.routing !== undefined && !this.#withheld.has(own.routing.toString()) ? own.routing : undefined, this.logger.channel("routing"),
       { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
-        liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#registry.kindOf(line) === "voice" })
+        liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
     this.speaking = new Speaking(memory, () => this.world, own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()) ? own.speaking : undefined, this.logger.channel("speaking"),
       // The classification's own bound is wide: the road rate-limits and retries (desktop 2026-09-18: a 429 held the first
       // ask 20 s), and a classification that runs out speaks the words, so a tight bound only speaks over the people.
@@ -617,14 +618,12 @@ class Runtime {
     // BERRY_COMPLETION=off leaves it out for a run, so the same work is compared with the check and without it. It
     // is asked at the model's door above, never by the sessions owner: a task that ended is delivered, no more.
     this.completion = new Completion(memory, () => this.world, own.completion !== undefined && !this.#withheld.has(own.completion.toString()) && this.environment.get("BERRY_COMPLETION") !== "off" ? own.completion : undefined, this.logger.channel("completion"),
-      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS),
+      { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS),
         absent: own.completion === undefined ? "no_program" : this.#withheld.has(own.completion.toString()) ? "no_classifier" : "switched_off",
         living: () => this.#computerTools.living, stands: async path => (await files.stat?.(path)) !== undefined || (await files.read(path)) !== undefined })
-    // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
-    // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
-    // classification's answers to whoever asked. A recording that ends with words in it asks the registry for its summary.
-    this.#registry = new SessionRegistry(memory, () => this.world, { chat: "chat", voice: "voice", summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
-    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#registry.summarize("recording", ending))
+    // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
+    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.speaking, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: { ...(own.voiceSummary === undefined ? {} : { voice: own.voiceSummary }), ...(own.recordingSummary === undefined ? {} : { recording: own.recordingSummary }) } }, { speaking: this.speaking, logger: this.logger })
+    this.#recorders = new Recorders(this.recordings, services.speech, address => this.world.read(address), () => new Date().toISOString(), this.logger, ending => this.#assistant.summarize("recording", ending))
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.delivery = services.notices
@@ -635,14 +634,16 @@ class Runtime {
       seed: { chat: chat.toString(), voice: voice.toString(), ...Object.fromEntries(Object.entries(own).flatMap(([name, address]) => address === undefined ? [] : [[name, address.toString()]])) },
       withheld: [...this.#withheld.values()].map(reason => reason.slice(0, 200)),
       switches: { LOG: this.environment.get("LOG") ?? "warn", LOG_FILE: this.environment.get("LOG_FILE") ?? null,
-        completion: { offered: this.completion.offered, BERRY_COMPLETION: this.environment.get("BERRY_COMPLETION") ?? null, threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), classifyMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS) },
+        completion: { offered: this.completion.offered, BERRY_COMPLETION: this.environment.get("BERRY_COMPLETION") ?? null, threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), classifyMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS) },
         routing: { offered: this.routing.offered, threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7") }, speaking: own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()),
         generationWallMs, returnReserveMs, deadline: this.#deadlineAt !== undefined, steps: this.environment.integer("BERRY_STEPS", 256), frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256), compaction: this.environment.get("BERRY_COMPACTION") ?? "classifier", contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75") } }))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
+      if (restored) await this.#assistant.upgradeBindings()
+      else await this.#assistant.retain()
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
-      this.#registry.start()
+      this.#assistant.start()
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -665,12 +666,9 @@ class Runtime {
   }
 
   get callName(): string { return this.#calls.name }
-  /** Whether a session on this target is the host's own summary routine, whose words the host delivers to the feed. */
-  /** The kind of session a program runs as, by the registry's one law: the chat, a voice call, a task, or one of the
-   * machine's own, a summary or a classification, which no client lists. */
   /** The person's Stop, through the one road: the chat's reply when no session is named. */
-  interrupt(session?: Address): Promise<boolean> { return this.#registry.interrupt(session) }
-  sessionKind(target: Address): SessionKind { return this.#registry.kindOfProgram(target) }
+  interrupt(session?: Address): Promise<boolean> { return this.#assistant.interrupt(session) }
+  sessionKind(target: Address): SessionKind { return this.#assistant.kindOfRoutine(target) }
 
   startCall(options: VoiceCallOptions): Promise<VoiceCall> {
     if (!this.liveModelNames.includes(options.model)) throw new Error("live model is unavailable in this composition")
@@ -700,8 +698,8 @@ class Runtime {
 
   /** The row a program's frames run on: the default generation model, a role's row, or the call's live model. */
   #rowOf(program: ContextDescriptor): string {
-    const role = program.model?.role ?? programClass(program)
-    if (programClass(program) === "generation" && role === "generation") return this.#modelName
+    const role = program.model?.role ?? routineClass(program)
+    if (routineClass(program) === "generation" && role === "generation") return this.#modelName
     const binding = this.#bindings.get(role)
     if (binding === undefined || "absent" in binding) throw new Error(`${program.name} is withheld on this machine: ${binding === undefined ? "its role was never bound" : binding.absent}`)
     return binding.row
@@ -741,7 +739,7 @@ class Runtime {
   async shutdown(force = false): Promise<void> {
     await this.timers.close()
     await this.#recall?.close()
-    this.#registry.stop()
+    this.#assistant.stop()
     this.speaking.close()
     await this.#calls.shutdown()
     await this.#recorders.shutdown()
@@ -809,7 +807,9 @@ class Runtime {
     if (this.world.busy) return { ready: false, reason: "Berry is finishing your work." }
     if (this.#computerTools.running) return { ready: false, reason: "Commands are still running on this computer." }
     const trace = this.world.trace()
-    const untouched = trace.events.every(({ event }) => event.kind === "origin" || event.kind === "context")
+    // Background facts do not activate the root. Retaining application bindings at boot must not make an
+    // otherwise dormant computation look like unfinished model work.
+    const untouched = trace.events.every(({ event }) => event.kind === "origin" || event.kind === "context" || (event.kind === "input" && event.source === "machine" && event.wake === false))
     const pending = this.world.sessions().map(session => session.sessid)
     while (pending.length) {
       const state = this.world.execution(pending.pop()!)

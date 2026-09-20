@@ -158,7 +158,7 @@ test("Composition upgrades a persisted shell on ordinary boot and leaves an unch
     assert.equal(runtime.world.status, "terminal")
     assert.equal(runtime.world.execution(sessid)?.registers.sessid.toString(), sessid.toString())
     const head = runtime.world.head, generation = runtime.generation
-    const event = readEvent(memory, head)
+    const event = runtime.world.trace().events.find(entry => entry.event.kind === "context")!.event
     assert.equal(event.kind, "context")
     assert.ok(event.kind === "context" && event.predecessor.equals(previous))
     assert.match(systemOf(runtime.world.compile()), /Saving a value/)

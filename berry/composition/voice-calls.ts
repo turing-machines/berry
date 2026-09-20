@@ -4,7 +4,7 @@ import type { Context, Generation, LiveOptions, LiveSession, Model } from "../mo
 import { LiveFault } from "../model.ts"
 import type { VoiceCall, VoiceCallOptions } from "../world/voice-call.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { contextDescriptorAt, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { contextInvocation, type Registers } from "../processor/registers.ts"
@@ -23,6 +23,7 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
   readonly #target: Address
   readonly #models: LiveModels | undefined
   readonly #name: string
+  readonly #isTarget: ((target: Address) => boolean) | undefined
   #startingModel: string | undefined
   protected readonly refusal = "live inference is unavailable in this composition"
   protected readonly noun = "call"
@@ -33,12 +34,13 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
   /** The call context's name: the name its sessions carry. */
   get name(): string { return this.#name }
 
-  constructor(memory: Memory, world: World, target: Address, models?: LiveModels) {
+  constructor(memory: Memory, world: World, target: Address, models?: LiveModels, isTarget?: (target: Address) => boolean) {
     super()
     this.#memory = memory
     this.#world = world
     this.#target = target
     this.#models = models
+    this.#isTarget = isTarget
     this.#name = readContextDescriptor(memory, target).name
   }
 
@@ -68,7 +70,7 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
     return call !== undefined && registers.frame === undefined && registers.sessid.equals(call.identity) ? call.modelName : undefined
   }
 
-  #reserved(target: Address): boolean { return target.equals(this.#target) || contextDescriptorAt(this.#memory, target)?.name === this.#name }
+  #reserved(target: Address): boolean { return target.equals(this.#target) || this.#isTarget?.(target) === true }
 
   /** A durable session can survive its socket; recovery never recreates that socket. */
   async recover(): Promise<void> {

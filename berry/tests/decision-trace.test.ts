@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { Composition } from "../composition/runtime.ts"
-import { SESSIONS_VIA } from "../composition/sessions/via.ts"
+import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
 import type { Classifier, Context, Generation } from "../model.ts"
 import { until } from "../scripts/sessions-scenario.ts"
 import { parseJson } from "../utils/parse-json.cjs"
@@ -26,7 +26,7 @@ models:
 
 // The owner's question of 2026-09-20, asked of a log alone: was the completion classifier called for the task, and
 // why did the return pass. One life of the composition with the seed's own programs answers every part of it.
-test("a session is explained from the log alone: the door says which checks ran on every ending and why one did not, the pages say what became of each link, the check says its grounds and its rule, and the machine names its code, its calls, its launch and its ending", { timeout: 20_000 }, async t => {
+test("a session is explained from the log alone: the door says which checks ran on every ending and why one did not, the pages say what became of each link, the check says its answers and its rule, and the machine names its code, its calls, its launch and its ending", { timeout: 20_000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "berry-trace-"))
   mkdirSync(join(root, "workspace", "harbour"), { recursive: true })
   writeFileSync(join(root, "workspace", "harbour", "index.html"), "<!doctype html><h1>Harbour</h1>")
@@ -36,8 +36,9 @@ test("a session is explained from the log alone: the door says which checks ran 
     if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: "Make the harbour page" })
     return ScriptedModel.say(rejected(context, "harbor/index.html") ? "The page is ready and published: [Harbour](harbour/index.html)" : "The page is ready: [Harbour](harbor/index.html)")
   }
-  const classify = (): Classifier => ({ classify: async (_state, questions) => "covered" in questions
-    ? { answers: Object.fromEntries(Object.keys(questions).map(name => [name, { type: "noul" as const, noul: name === "covered" ? 0.9 : name === "claimed" ? 0.93 : 0.04 }])) } : { answers: {} } })
+  let checks = 0
+  const classify = (): Classifier => ({ classify: async (_state, questions) => "covered" in questions && ++checks
+    ? { answers: Object.fromEntries(Object.keys(questions).map(name => [name, { type: "noul" as const, noul: name === "covered" ? 0.9 : name === "claimed" && checks === 1 ? 0.93 : 0.04 }])) } : { answers: {} } })
   const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "chat", BERRY_COMPUTER_UNSAFE: "1", OPENROUTER_API_KEY: "fixture-key-never-logged", SERPER_API_KEY: "", LOG: "info", LOG_FILE: log }, catalog, models: { create: () => ({ generate }), classify } })
   await runtime.ready
   t.after(async () => { await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) })
@@ -50,7 +51,7 @@ test("a session is explained from the log alone: the door says which checks ran 
   const boot = of("machine.boot")[0]!
   assert.match(boot.data.code.digest, /^[0-9a-f]{64}$/, "the code's digest")
   assert.match(boot.data.seed.completion, /^[0-9a-f]{64}$/, "the seed's programs by their addresses")
-  assert.deepEqual([boot.data.switches.LOG, boot.data.switches.completion.offered, boot.data.switches.completion.checks, boot.data.switches.generationWallMs], ["info", true, 2, 600_000])
+  assert.deepEqual([boot.data.switches.LOG, boot.data.switches.completion.offered, boot.data.switches.completion.threshold, boot.data.switches.generationWallMs], ["info", true, 0.5, 600_000])
 
   // (a) The chat's endings pass the door and are never asked about, and the line says so.
   const doors = of("door.generation")
@@ -60,21 +61,20 @@ test("a session is explained from the log alone: the door says which checks ran 
   assert.equal(doors.some(line => line.data.finish === "tool"), false, "a generation that calls is its tools' lines, never the door's")
 
   // (c) The pages: the link that names nothing refuses the words, and the check is not asked, which the line says too.
-  const [absent, published] = doors.filter(line => line.data.session === task)
+  const [absent, published, passed] = doors.filter(line => line.data.session === task)
   assert.deepEqual([absent!.data.kind, absent!.data.title], ["task", "Make the harbour page"])
   assert.deepEqual(absent!.data.pages.links.map((link: Record<string, string>) => [link.path, link.outcome]), [["harbor/index.html", "absent"]])
   assert.deepEqual([absent!.data.pages.refused, absent!.data.completion, absent!.data.admitted, absent!.data.cause], [true, { ran: false, skipped: "already_refused_limit" }, false, "absent_page"])
   assert.deepEqual(published!.data.pages.links.map((link: Record<string, string>) => [link.path, link.outcome, /^screen:sha256:[0-9a-f]{64}$/.test(link.as!)]), [["harbour/index.html", "page", true]])
 
-  // (b) The check: the facts, then the verdict with the ground evaluation of every question and the rule that decided.
-  assert.deepEqual(of("completion.check").map(line => [line.data.session, line.data.check, line.data.of]), [[task, 1, 2]])
-  const verdict = of("completion.unconfirmed")[0]!
-  assert.deepEqual([verdict.data.session, verdict.data.rule, verdict.data.questions, verdict.data.grounded], [task, "finding_without_ground", ["claimed"], []])
-  const claimed = verdict.data.grounds.find((ground: Record<string, unknown>) => ground.question === "claimed")
-  assert.deepEqual(claimed, { question: "claimed", answer: 0.93, side: "finding", looked: ["absent_links", "unopened_links", "processes", "no_act"], held: false }, "over its side, and the machine held none of the facts the rule looks for")
-  assert.deepEqual(verdict.data.grounds.find((ground: Record<string, unknown>) => ground.question === "covered"), { question: "covered", answer: 0.9, side: "ok", looked: ["heard_after_last_call", "no_act", "made_not_named"], held: false })
-  assert.deepEqual([verdict.data.holds.acts, verdict.data.holds.absent_links], [1, 0], "the page the door published is the return's one act")
-  assert.deepEqual([published!.data.completion.ran, published!.data.completion.verdict, published!.data.completion.rule, published!.data.admitted, published!.data.unconfirmed], [true, "unconfirmed", "finding_without_ground", true, 1])
+  // (b) A negative answer rejects the proposed return; the next stop passes and only it is delivered.
+  assert.deepEqual(of("completion.check").map(line => [line.data.session, line.data.check]), [[task, 1], [task, 2]])
+  const verdict = of("completion.refuse")[0]!
+  assert.deepEqual([verdict.data.session, verdict.data.rule, verdict.data.answers.claimed], [task, "negative_verdict", 0.93])
+  assert.deepEqual(verdict.data.findings.map((finding: Record<string, unknown>) => finding.question), ["claimed"])
+  assert.deepEqual([published!.data.completion.ran, published!.data.completion.verdict, published!.data.admitted], [true, "refuse", false])
+  assert.deepEqual([passed!.data.completion.verdict, passed!.data.admitted], ["pass", true])
+  assert.equal(of("completion.pass").length, 1)
 
   // The task's life beside the door: its launch and how it was routed, the call that asked for it, its return, its ending.
   assert.deepEqual(of("machine.launch").map(line => [line.data.session, line.data.program, line.data.request, line.data.how]), [[task, "task", "Make the harbour page", "no_candidates"]])
@@ -84,10 +84,10 @@ test("a session is explained from the log alone: the door says which checks ran 
   const rejection = of("processor.rejection").find(line => line.data.sessid === task)!
   assert.deepEqual([rejection.level, rejection.data.cause], ["warn", "absent_page"])
   const returned = of("processor.return").find(line => line.data.sessid === task)!
-  assert.deepEqual([returned.data.made, returned.data.unconfirmed], [1, 1])
+  assert.deepEqual([returned.data.made, returned.data.unconfirmed], [1, undefined])
   assert.match(returned.data.words, /^The page is ready and published/)
   const delivered = of("task.delivered")[0]!
-  assert.deepEqual([delivered.data.session, delivered.data.title, delivered.data.receivers, delivered.data.unconfirmed], [task, "Make the harbour page", [{ line: runtime.world.sessions()[0]!.sessid.toString(), kind: "chat", how: "publication" }], 1])
+  assert.deepEqual([delivered.data.session, delivered.data.title, delivered.data.receivers, delivered.data.unconfirmed], [task, "Make the harbour page", [{ line: runtime.world.sessions()[0]!.sessid.toString(), kind: "chat", how: "publication" }], undefined])
   assert.ok(of("machine.publication").some(line => line.data.via === SESSIONS_VIA && /^task /.test(line.data.words)), "the ending's publication on the chat line")
   assert.doesNotMatch(readFileSync(log, "utf8"), /fixture-key-never-logged/)
 

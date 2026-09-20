@@ -16,7 +16,7 @@ import type { ClassifierAnswers } from "../model.ts"
  * example states of its fixture (tests/fixtures/classifiers/<name>.json), on the row the catalog binds to its role,
  * and each answer is judged by the bounds the fixture states: a noul or a score within min and max, a choice named,
  * and at least as probable as its min where the machine acts on a threshold.
- * The fixtures are invented English examples, never a person's own words. The seed is the prompt; this proves it.
+ * The fixtures are invented multilingual examples, never a person's own words. The seed is the prompt; this proves it.
  *
  *   npm run eval:classifiers                 every program with a fixture, one run each
  *   npm run eval:classifiers -- routing --runs 3

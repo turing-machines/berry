@@ -63,7 +63,6 @@ parameters:
     text:
       type: string
   additionalProperties: true
-tools: []
 ---
 Return a concise analysis of argument.text without calling tools.
 ```
@@ -89,6 +88,10 @@ The admitted frontmatter fields are exactly:
 - `returns` optionally specifies the final JSON value's schema. Processor checks
   it before returning; without it, output is free-form. Use nested YAML just as
   for `parameters`. Validation checks structure, not correctness of claims.
+- `session: true` launches an independent session instead of a child frame.
+- `questions` is required only for classifier models: named `noul`, `choice` or
+  `score` questions with instructions and their criteria. A classifier has no
+  tools and cannot declare `session: true`.
 - `wait: true` suspends the caller until the child settles; operator input can
   interrupt the wait. Omission keeps asynchronous calls.
 - `effects: memory` allows only Memory operations, even through raw call or loaded
@@ -113,7 +116,7 @@ The admitted frontmatter fields are exactly:
 
 Exactly one definition is named `main`; `build` always links it as the root ContextDescriptor. Definition names are unique across all supplied source Blocks. Every
 definition must be reachable from `main` through tools, references or inclusions, and dependency
-cycles are rejected. The compiler removes source names after resolving them.
+cycles are rejected. The compiler resolves symbols to addresses; callable names remain in interfaces.
 This limits static dependencies, not runtime recursion: a definition may receive
 its own already-built Address in an argument and invoke it through raw `call`.
 Pass that reference onward in each recursive argument to preserve visibility
@@ -147,9 +150,8 @@ execution: body text is always the model system. Keep executable source in a
 workspace file or addressed Block and have the model invoke the available
 computer and filesystem tools explicitly.
 
-Connected host tools such as filesystem operations remain host capabilities,
-not definitions in the source set. Do not list `write_file`, `build`, `load`,
-`store`, `call`, or other connected tools in frontmatter.
+Connected host tools remain host capabilities. List only those the build
+composition offers; the Processor's Memory tools are available automatically.
 
 ## Build, test, and iterate
 

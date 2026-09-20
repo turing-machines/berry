@@ -70,7 +70,6 @@ returns:
             type: string
     next_action:
       type: string
-tools: []
 ---
 Read the original task and ordered operator corrections, then the current state
 and necessary evidence. Keep the goal and constraints fixed; change the route,

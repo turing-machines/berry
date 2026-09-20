@@ -6,21 +6,18 @@ import type { Logger } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import type { SpeakingAnswer, SpeakingAsk, SpeakingHold, SpeakingPort, HeldDelivery } from "../world/speaking.ts"
 import { voiceCallHistory } from "./voice-call-history.ts"
-import { ClassificationSession, noul, score } from "./sessions/classification-session.ts"
-import type { SessionWorld } from "./sessions/session.ts"
-import { SESSIONS_VIA } from "./sessions/via.ts"
+import { classify, noul, score } from "./classification.ts"
+import type { ExecutionWorld } from "./execution.ts"
+import { SESSIONS_VIA } from "./assistant-delivery.ts"
 export type { SpeakingAnswer, SpeakingAsk, SpeakingHold, SpeakingPort, HeldDelivery } from "../world/speaking.ts"
 
 /** The speaking classification: whether words the machine holds for a call are spoken now, and how long they can wait. */
-export class SpeakingClassification extends ClassificationSession<SpeakingAnswer> {
-  parse(answers: Record<string, Json>): SpeakingAnswer | undefined {
-    const now = noul(answers, "now"), urgency = score(answers, "urgency")
-    return now === undefined || urgency === undefined ? undefined : { now, urgency }
-  }
-  async onEnded(): Promise<void> { /* The speaking that asked reads the answer. */ }
+const speakingAnswer = (answers: Record<string, Json>): SpeakingAnswer | undefined => {
+  const now = noul(answers, "now"), urgency = score(answers, "urgency")
+  return now === undefined || urgency === undefined ? undefined : { now, urgency }
 }
 
-type FloorWorld = SessionWorld
+type FloorWorld = ExecutionWorld
 type Options = Readonly<{ timeoutMs?: number; tickMs?: number; holdMs?: number; threshold?: number; now?: () => number }>
 type Held = { delivery: HeldDelivery; since: number; lastWordAt: number; head: string | undefined; attempts: number; busy: boolean; again: boolean; timer: ReturnType<typeof setTimeout> | undefined; unsubscribe: () => void }
 
@@ -81,8 +78,7 @@ export class Speaking implements SpeakingPort, SpeakingHold {
   async classify(ask: SpeakingAsk, signal?: AbortSignal): Promise<SpeakingAnswer | undefined> {
     if (this.#target === undefined) return undefined
     try {
-      const make = (sessid: Address): SpeakingClassification => new SpeakingClassification(this.#memory, this.#world, sessid, "speaking")
-      const { answers: answer } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, { id: ask.id, words: ask.words, kind: ask.kind, transcript: [...ask.transcript], silence_ms: ask.silenceMs }, this.#timeoutMs, signal)
+      const answer = await classify(this.#memory, this.#world(), this.#target, { id: ask.id, words: ask.words, kind: ask.kind, transcript: [...ask.transcript], silence_ms: ask.silenceMs }, speakingAnswer, this.#timeoutMs, signal)
       this.#logger?.info("speaking.classified", { id: ask.id, silenceMs: ask.silenceMs, ...(answer ?? { failed: true }) })
       return answer
     } catch (error) {

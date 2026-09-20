@@ -9,7 +9,7 @@ import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { VoiceCalls, type LiveModels } from "../composition/voice-calls.ts"
 import { voiceCallHistory } from "../composition/voice-call-history.ts"
-import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { Machine } from "../machine.ts"
 import { edgeSet } from "../memory/block.ts"
 import type { Address } from "../memory/address.ts"
@@ -60,7 +60,7 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   const root = descriptor("root")
   const voiceSummary = descriptor("voice-summary")
   let calls!: VoiceCalls
-  let registry!: SessionRegistry
+  let registry!: AssistantSessions
   const heads = new VolatileHead()
   const machine: Machine = new Machine({ memory, heads, resultBytes: 16_000,
     // The machine hides the registry's own sessions from every view, as the composition has it hide them.
@@ -72,10 +72,10 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   const world = new World(machine, { maxSteps: 100 })
   calls = new VoiceCalls(memory, world, voice, models)
   // The registry launches a call's summary from the record's own line once the call has ended with words in it.
-  registry = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { voice: voiceSummary } })
+  registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: { voice: voiceSummary } })
   // The summaries as the record holds them: the view hides them, being the machine's own.
   const summaries = () => world.sessions().slice(1).filter(session => { const origin = readEvent(memory, session.sessid); return origin.kind === "origin" && origin.target.equals(voiceSummary) }).map(session => JSON.parse(new TextDecoder().decode(memory.get((readEvent(memory, session.sessid) as { argument: Address }).argument)!.data())) as { source: string; link: string; session?: string; transcript: string[] })
-  return { memory, world, calls, machine, heads, voice, summaries, registry }
+  return { memory, world, calls, machine, heads, root, voice, summaries, registry }
 }
 
 test("call setup retains an explicit bounded Unicode excerpt of an oversized recent message", { timeout: 5000 }, async () => {
@@ -382,6 +382,7 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const call = (await f.calls.start({ model: "test", onEvent: () => undefined }))
     await call.ready
     await tick()
+    await f.registry.retain()
     await f.world.shutdown()
     // An abrupt world stop is not a hangup: only the call owner releases the media session.
     assert.equal(session.closed, 0)
@@ -396,7 +397,8 @@ test("an interrupted call cannot redial from its saved graph", { timeout: 5000 }
     const newSystem = f.memory.append(new TextEncoder().encode("Updated voice instructions"), [])
     const updatedVoice = f.memory.append(contextDescriptorData({ name: "voice", description: "updated", parameters: { type: "object" } }, 0), [newSystem])
     assert.ok(!updatedVoice.equals(f.voice))
-    const recovery = new VoiceCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } })
+    const assistant = new AssistantSessions(f.memory, () => world, { chat: f.root, voice: updatedVoice, summaries: {} })
+    const recovery = new VoiceCalls(f.memory, world, updatedVoice, { openLive: async () => { throw new Error("must not redial") } }, target => assistant.isCallRoutine(target))
     try {
       await recovery.recover()
       const sessid = world.trace().events.find(entry => entry.event.kind === "origin" && entry.event.parent !== undefined)!.address

@@ -77,7 +77,6 @@ returns:
       type:
         - string
         - "null"
-tools: []
 ---
 You reconstruct the acceptance contract in a separate computation. Your argument
 names the original task and selected evidence. Read the task and operator

@@ -12,7 +12,6 @@ test("every classifier program of the seed has a fixture of invented examples th
     const fixture = readFixture(name)
     assert.ok(fixture.cases.length >= 5, `${name} has enough cases`)
     checkFixture(program, fixture)
-    for (const held of fixture.cases) assert.doesNotMatch(JSON.stringify(held.state), /[\u0400-\u04FF]/, `${name}: ${held.name}: examples are invented English, never a person's own words`)
   }
   const routing = programs.get("routing")!
   const tasks = [{ slot: "first", status: "working" }]

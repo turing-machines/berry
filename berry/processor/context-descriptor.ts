@@ -1,7 +1,7 @@
 import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import { classifierQuestions, programModel, type ClassifierQuestions, type ProgramModel, type ToolDefinition } from "../model.ts"
+import { classifierQuestions, routineModel, type ClassifierQuestions, type RoutineModel, type ToolDefinition } from "../model.ts"
 import { decodeText } from "./text.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
@@ -19,28 +19,27 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
   tools: readonly Address[]
 }> & ContextPolicy
 
-/** How a program runs when invoked: `session` says it is a session of its own, launched however it is invoked, a
- * call on it being a launch whose receipt names the session, since the program's nature is the program's to declare
+/** How a routine runs when invoked: `session` says it is a session of its own, launched however it is invoked, a
+ * call on it being a launch whose receipt names the session, since the routine's nature is the routine's to declare
  * and not the caller's verb to get right (MiniMax 2026-09-18: told to launch the task, it called it). `model` says
  * which class of model its frames run on and by which role the catalog binds the row, generation by its own name
- * when the block is absent, the language's own law; a program of the classifier class carries `questions`, the ones
+ * when the block is absent, the language's own law; a routine of the classifier class carries `questions`, the ones
  * its frame asks over its argument as the state, and has no tools and is no session. */
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: ProgramModel; questions?: ClassifierQuestions }>
+export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: RoutineModel; questions?: ClassifierQuestions }>
 
-/** The class a program runs on, generation when it says nothing. */
-export const programClass = (policy: Pick<ContextPolicy, "model">): ProgramModel["class"] => policy.model?.class ?? "generation"
+/** The class a routine runs on, generation when it says nothing. */
+export const routineClass = (policy: Pick<ContextPolicy, "model">): RoutineModel["class"] => policy.model?.class ?? "generation"
 
 export const contextPolicy = (value: Readonly<Record<string, unknown>>): ContextPolicy => {
   if (value.effects !== undefined && value.effects !== "memory") throw new Error("effects must be memory")
   if (value.wait !== undefined && value.wait !== true) throw new Error("wait must be true when specified")
   if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
   if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
-  const model = value.model === undefined ? undefined : programModel(value.model)
+  const model = value.model === undefined ? undefined : routineModel(value.model)
   const questions = value.questions === undefined ? undefined : classifierQuestions(value.questions)
   const cls = model?.class ?? "generation"
-  if (cls === "classifier" && questions === undefined) throw new Error("a program of the classifier class asks questions: name them under questions")
-  if (cls !== "classifier" && questions !== undefined) throw new Error("a program with questions is of the classifier class: say model: {class: classifier}")
-  if (cls === "classifier" && value.session === true) throw new Error("a program that classifies is no session: the classifier class and session exclude each other")
+  if (cls === "classifier" && questions === undefined) throw new Error("a routine of the classifier class asks questions: name them under questions")
+  if (cls !== "classifier" && questions !== undefined) throw new Error("a routine with questions is of the classifier class: say model: {class: classifier}")
   return { ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
 }
 

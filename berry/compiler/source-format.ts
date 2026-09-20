@@ -14,6 +14,7 @@ export type ContextDescriptorSource = ToolDefinition & ContextPolicy & Readonly<
   sourcePath?: string
 }>
 
+/** Keys identify source definitions; callable names need only be unique within their source container. */
 export type SourceSet = ReadonlyMap<string, ContextDescriptorSource>
 
 export type SourceFence = Readonly<{ marker: string; length: number }>
@@ -50,7 +51,7 @@ const starts = (text: string): readonly number[] => {
 
 const definition = (text: string, origin: string): ContextDescriptorSource => {
   // A definition says the class of model it runs on before anything else, its name included: which of the three
-  // classes a program belongs to is read from its first lines and never from an absence.
+  // classes a routine belongs to is read from its first lines and never from an absence.
   if (!text.startsWith("---\nmodel:")) throw new Error(`${origin}: definition must begin with frontmatter whose first field is model, as model: then class: generation, live or classifier on the next line`)
   const end = text.indexOf("\n---\n", 4)
   if (end < 0) throw new Error(`${origin}: unterminated frontmatter`)
@@ -73,10 +74,10 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (!isJsonObject(parameters) || parameters["type"] !== "object") throw new Error(`${origin}: context descriptor parameters must be an object JSON Schema`)
   encodeJson(parameters as Json)
   schemaDefinition(parameters as Json, `${name}.parameters`)
-  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || !TOOL_NAME.test(tool))) throw new Error(`${origin}: tools must be names of definitions or of the world's tools`)
+  if (!Array.isArray(tools) || tools.some((tool) => typeof tool !== "string" || tool.trim() !== tool || tool === "")) throw new Error(`${origin}: tools must be definition names, relative source paths or names of the world's tools`)
   const names = tools as string[]
   if (new Set(names).size !== names.length) throw new Error(`${origin}: tools contain a duplicate`)
-  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a program that classifies calls no tools: the classifier class and tools exclude each other`)
+  if (fields["questions"] !== undefined && names.length > 0) throw new Error(`${origin}: a routine that classifies calls no tools: the classifier class and tools exclude each other`)
   const body = text.slice(end + 5)
   return Object.freeze({
     name,

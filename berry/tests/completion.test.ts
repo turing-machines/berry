@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -8,8 +7,7 @@ import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { Completion, UNFINISHED_WORK_CAUSE, taskProcesses } from "../composition/completion.ts"
 import { Composition } from "../composition/runtime.ts"
-import { readSource } from "../composition/source.ts"
-import { SESSIONS_VIA } from "../composition/sessions/via.ts"
+import { SESSIONS_VIA } from "../composition/assistant-delivery.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { classifierQuestions, type Classifier, type Context, type Generation } from "../model.ts"
@@ -119,89 +117,60 @@ test("a return the record does not bear out is refused at the door: the session 
   assert.match(text(f.delivered()[0]!), /^The page is stored now\.\n\n\[Make a page about table lamps\]\(session:sha256:/)
   assert.equal(endings(f)[0]!["unconfirmed"], undefined)
   assert.equal(tasks(f).length, 1, "one task, one session: no continuation stands beside it")
-  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [{ words: "The page is ready and published.", findings: { check: 1, of: 2, unconfirmed: [{ question: "claimed", finding: "An act said done stands nowhere in the record.", evidence: { made: 0, calls_ok: 0 } }] } }],
-    "the finding is the program's own criterion for the side the answer fell on, beside it the fact the machine holds for it, a record with no act at all, and the refused words rest as data")
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head), [{ words: "The page is ready and published.", findings: { check: 1, unconfirmed: [{ question: "claimed", finding: "An act said done stands nowhere in the record." }] } }],
+    "the finding uses the program's criterion and the rejected words remain in the record")
   assert.equal(asks.length, 2, "each return was checked")
   assert.deepEqual(asks[1]!["made"], ["screen: Table lamps"], "the second check reads what the task did after the refusal")
   assert.equal(asks[1]!["returned"], "The page is stored now.")
 })
 
-test("the last check refuses nothing: the second return is admitted whatever the answers, the ending carries what stayed unconfirmed, and no third return is asked for", { timeout: 10_000 }, async t => {
-  let f!: Scenario
-  let asks = 0
+test("negative verdicts keep the same task open beyond the former two-check cap, including after restart", { timeout: 10_000 }, async t => {
+  let f!: Scenario, asks = 0
   f = await scenario(door(() => f, turn => {
-    if (turn.name === "chat") return chat(() => f, "Find pictures of table lamps")(turn)
-    if (turn.name === "completion") { asks += 1; return answers(0.4, 0.1, 0.9) }
-    return ScriptedModel.say(refused(turn.context) ? "Still looking for pictures." : "I continue working.")
+    if (turn.name === "chat") return chat(() => f, "Find lamp pictures")(turn)
+    if (turn.name === "completion") { asks += 1; return asks < 4 ? answers(0.9, 0.1, 0.55) : PASS }
+    if (asks === 2) f.reborn()
+    assert.equal(f.delivered().length, 0, "no rejected ending reached the caller")
+    return ScriptedModel.say(asks < 3 ? "I will take a screenshot." : "The pictures are ready.")
   }), { completion: { timeoutMs: 3000 } })
   t.after(() => f.close())
-  await f.say("Find pictures of table lamps")
+  await f.say("Find lamp pictures")
   await until(() => f.delivered().length === 1)
   await f.settled()
+  assert.equal(asks, 4)
+  assert.equal(tasks(f).length, 1)
+  assert.deepEqual(refusals(f, tasks(f)[0]!.head).map(held => held.findings["check"]).sort(), [1, 2, 3])
+  assert.match(text(f.delivered()[0]!), /^The pictures are ready/)
   await f.sessions.deliver()
   assert.equal(f.delivered().length, 1)
-  assert.match(text(f.delivered()[0]!), /^Still looking for pictures\./, "the person hears an end, the second return")
-  assert.deepEqual(endings(f)[0]!["unconfirmed"], ["A part asked for has no trace.", "The return says the work is still going on."], "what stayed unconfirmed rides with the ending, a question without criteria worded by its instructions")
-  assert.deepEqual(refusals(f, tasks(f)[0]!.head).map(held => held.findings["unconfirmed"]), [[{ question: "covered", finding: "A part asked for has no trace.", evidence: { made: 0, calls_ok: 0 } }, { question: "unfinished", finding: "The return says the work is still going on." }]],
-    "one refusal, each finding beside the fact the machine holds for it; a return that says the work goes on is its own fact, the words the rejection holds whole")
-  assert.equal(asks, 2, "two checks and no more")
-  assert.equal(tasks(f).length, 1, "one session")
-  assert.equal(f.turns.filter(turn => turn.name === "task").length, 2, "and no third return")
 })
 
-test("a classification that fails or runs past its bound admits the return as ever, and a machine without the program never asks", { timeout: 10_000 }, async t => {
-  for (const [name, play, options] of [
-    ["answers that are no answers", () => ScriptedModel.say("not the answers"), { completion: { timeoutMs: 3000 } }],
-    ["a classifier past its bound", () => new Promise(resolve => setTimeout(() => resolve(CLAIMED), 1500)) as never, { completion: { timeoutMs: 150 } }],
-    ["no completion program", () => { throw new Error("never asked") }, {}],
+test("malformed, incomplete and timed-out classifications never deliver unchecked success", { timeout: 10_000 }, async t => {
+  for (const [name, play, timeoutMs] of [
+    ["not JSON", () => ScriptedModel.say("not the answers"), 3000],
+    ["missing questions", () => ScriptedModel.say('{"covered":{"noul":0.99}}'), 3000],
+    ["invalid probability", () => answers(2, 0, 0), 3000],
+    ["timeout", () => parked, 25],
   ] as const) {
     let f!: Scenario
-    f = await scenario(door(() => f, turn => turn.name === "chat" ? chat(() => f, "Find the three latest quotes")(turn) : turn.name === "completion" ? play() : ScriptedModel.say("Found three quotes: A, B and C")), options)
+    f = await scenario(door(() => f, turn => turn.name === "chat" ? chat(() => f, "Find quotes")(turn) : turn.name === "completion" ? play() : ScriptedModel.say("Found three quotes")), { completion: { timeoutMs } })
     t.after(() => f.close())
-    await f.say("Find the three latest quotes")
-    await until(() => f.delivered().length === 1)
+    await f.say("Find quotes")
+    await until(() => tasks(f)[0]?.status === "terminal")
     await f.sessions.deliver()
-    assert.equal(f.delivered().length, 1, name)
-    assert.match(text(f.delivered()[0]!), /^Found three quotes: A, B and C\n\n\[Find the three latest quotes\]\(session:/, name)
-    assert.deepEqual(Object.keys(endings(f)[0]!).sort(), ["at", "id", "kind", "link", "requester", "routine", "text", "title"], `${name}: the ending is the value it always was`)
-    assert.equal(tasks(f).length, 1, name)
-    assert.deepEqual(refusals(f, tasks(f)[0]!.head), [], `${name}: nothing was refused`)
+    assert.ok(!f.delivered().some(message => text(message).startsWith("Found three quotes")), name)
+    assert.ok(f.world.sessionsView({ ended: true }).find(session => session.name === "task")?.failed, name)
+    await until(() => f.world.sessions().filter(session => f.sessions.kindOf(session.sessid) === "classification").every(session => session.status === "terminal"))
   }
 })
 
-test("a restart loses nothing and repeats nothing: the record alone says how many checks a line has spent, and what stayed unconfirmed stands beside the return for the life that delivers it", { timeout: 10_000 }, async t => {
+test("a machine without a completion program preserves its explicit unchecked mode", { timeout: 10_000 }, async t => {
   let f!: Scenario
-  let asks = 0
-  let release!: () => void
-  const waiting = new Promise<void>(resolve => { release = resolve })
-  f = await scenario(door(() => f, async turn => {
-    if (turn.name === "chat") return chat(() => f, "Make a page about table lamps")(turn)
-    // Every check finds the same defect: only the count of checks spent lets the second return through.
-    if (turn.name === "completion") { asks += 1; return CLAIMED }
-    if (!refused(turn.context)) return ScriptedModel.say("The page is ready and published.")
-    await waiting
-    return ScriptedModel.say("The page could not be published: the store refused it.")
-  }), { completion: { timeoutMs: 3000 } })
+  f = await scenario(door(() => f, turn => turn.name === "chat" ? chat(() => f, "Find quotes")(turn) : ScriptedModel.say("Three quotes")))
   t.after(() => f.close())
-  await f.say("Make a page about table lamps")
-  await until(() => f.turns.some(turn => turn.name === "task" && refused(turn.context)))
-  // The process's next life between the refusal and the return that follows: new owners over the same record.
-  f.reborn()
-  // And no owner of endings at all while the task returns, so its ending waits for the life after that one.
-  f.sessions.stop()
-  release()
-  await until(() => tasks(f)[0]!.status === "terminal")
-  assert.equal(asks, 2, "the second check was asked, and counted as the last from the record")
-  assert.equal(f.delivered().length, 0)
-  f.reborn()
+  await f.say("Find quotes")
   await until(() => f.delivered().length === 1)
-  await f.settled()
-  await f.sessions.deliver()
-  assert.equal(f.delivered().length, 1, "one ending, once")
-  assert.match(text(f.delivered()[0]!), /^The page could not be published/)
-  assert.deepEqual(endings(f)[0]!["unconfirmed"], ["An act said done stands nowhere in the record."], "read from the return's own event, by a life that never asked the classifier")
-  assert.equal(tasks(f).length, 1)
-  assert.equal(refusals(f, tasks(f)[0]!.head).length, 1)
+  assert.match(text(f.delivered()[0]!), /^Three quotes/)
 })
 
 test("a person's Stop during the check cancels cleanly: the check is withdrawn with the generation, nothing is refused or admitted, and the task ends cancelled with no result", { timeout: 10_000 }, async t => {
@@ -260,7 +229,7 @@ test("words that reach the task while its return is checked enter its line as af
   }
 })
 
-test("what is no task's return in words is never asked about, and a frame's last generation is never refused", { timeout: 10_000 }, async t => {
+test("calls and yields skip completion; structured, empty and tool-free stops cannot bypass it", { timeout: 10_000 }, async t => {
   let f!: Scenario
   let asks = 0
   f = await scenario(turn => {
@@ -272,22 +241,20 @@ test("what is no task's return in words is never asked about, and a frame's last
   await f.say("Compare two kettles")
   await until(() => tasks(f).length === 1 && f.turns.some(turn => turn.name === "task"))
   const task = tasks(f)[0]!.sessid, context = f.world.compile(task), said = ScriptedModel.say("Both kettles are compared and the table is saved.")
-  // Deliberately exempt: words under a result schema are a value a program reads against that schema, the Processor's
-  // own gate, and claim nothing to a person.
-  const value = ScriptedModel.say("{\"kettles\":2}"), call = ScriptedModel.call("store", { value: { title: "Kettles", url: "https://example.com/kettles" } })
-  assert.equal(await f.completion!.gate(task, { ...context, responseSchema: { type: "object" } }, value), value, "a structured value passes unread")
-  assert.equal(await f.completion!.gate(task, context, call), call, "a call is no return")
-  assert.equal(await f.completion!.gate(task, context, parked), parked, "a wait is no return")
+  const call = ScriptedModel.call("store", { value: { title: "Kettles", url: "https://example.com/kettles" } })
+  assert.equal(await f.completion!.gate(task, context, call), call)
+  assert.equal(await f.completion!.gate(task, context, parked), parked)
   const absent: Generation = { ...said, finishReason: "limit", limit: "the page does not stand", cause: ABSENT_PAGE_CAUSE }
-  assert.equal(await f.completion!.gate(task, context, absent), absent, "words another check refused already are no return")
-  assert.equal(asks, 0, "none of them was asked about")
-  // A frame's last generation accepts no call, so a refusal would leave it nothing to do: it is admitted with what
-  // stayed unconfirmed, as the bound's is.
-  const last = await f.completion!.gate(task, { ...context, toolChoice: "none" }, said)
-  assert.deepEqual({ finishReason: last.finishReason, unconfirmed: last.unconfirmed }, { finishReason: "stop", unconfirmed: ["An act said done stands nowhere in the record."] })
-  const first = await f.completion!.gate(task, context, said)
-  assert.deepEqual({ finishReason: first.finishReason, cause: first.cause, unconfirmed: first.unconfirmed }, { finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, unconfirmed: undefined }, "the same words with calls still open to them are refused")
-  assert.equal(asks, 2)
+  assert.equal(await f.completion!.gate(task, context, absent), absent)
+  assert.equal(asks, 0)
+  for (const [ctx, generation] of [[{ ...context, responseSchema: { type: "object" } }, ScriptedModel.say('{"kettles":2}')], [{ ...context, toolChoice: "none" as const }, said], [context, ScriptedModel.say("")]] as const) {
+    assert.equal((await f.completion!.gate(task, ctx, generation)).finishReason, "limit")
+  }
+  assert.equal(asks, 3)
+  const stop = new AbortController()
+  stop.abort(new Error("cancelled before checking"))
+  await assert.rejects(f.completion!.gate(task, context, said, stop.signal), /cancelled before checking/)
+  assert.equal(asks, 3, "an already-cancelled check launches no classification")
 })
 
 /** The refusal rule's cases share one play: the task does its acts, one call a generation, waits for words where the
@@ -325,49 +292,21 @@ const played = async (t: { after(fn: () => unknown): void }, play: Play) => {
 }
 const lamp = (title: string): Readonly<Record<string, Json>> => ({ tool: "store", arguments: { value: { title, url: `https://example.com/${title.toLowerCase()}` } } })
 
-test("a score alone refuses nothing: with the work made and nothing the machine holds against the return, a classifier under the threshold leaves it unconfirmed and admitted at the first check, no generation spent", { timeout: 20_000 }, async t => {
-  // Phone 2026-09-19T22:13Z: three files in `made`, the link standing, covered 0.62 and claimed 0.52; refused on the
-  // score, told nothing it could fix, the task spent 13 generations and passed at 0.72 on wording.
-  const tape = await played(t, { acts: [lamp("Brass"), lamp("Glass"), lamp("Paper")], returned: "All three lamp pages are on screens: Brass, Glass and Paper.", answers: { covered: 0.62, claimed: 0.52 } })
-  assert.deepEqual({ ...tape, asks: tape.asks.length }, { asks: 1, refused: [], delivered: "All three lamp pages are on screens: Brass, Glass and Paper.", unconfirmed: ["covered is false"] })
-  // Every defect over the threshold at once, and still no fact under any: made, no failed call, no link, no process, nothing heard.
-  const loud = await played(t, { acts: [lamp("Brass")], returned: "The brass lamp page is on a screen.", answers: { covered: 0.1, claimed: 0.95, failed: 0.95, unanswered: 0.95 } })
-  assert.deepEqual({ ...loud, asks: loud.asks.length }, { asks: 1, refused: [], delivered: "The brass lamp page is on a screen.", unconfirmed: ["covered is false", "claimed is true", "failed is true", "unanswered is true"] })
-  // Words heard that a call followed are words an act may have taken up: the machine cannot name them as left aside.
-  const followed = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", after: [lamp("Glass")], returned: "Both lamp pages are on screens: Brass and Glass.", answers: { covered: 0.5, unanswered: 0.9 } })
-  assert.deepEqual({ refused: followed.refused, delivered: followed.delivered, heard: followed.asks[0]!["heard"] }, { refused: [], delivered: "Both lamp pages are on screens: Brass and Glass.", heard: ["Add a glass one"] })
+test("every negative question refuses, even when calls succeeded and files exist", { timeout: 20_000 }, async t => {
+  for (const [question, probability] of [["covered", 0.49], ["claimed", 0.51], ["failed", 0.7], ["unfinished", 0.55], ["unanswered", 0.8]] as const) {
+    const tape = await played(t, { acts: [lamp("Brass")], returned: "The Brass page is on a screen.", answers: { [question]: probability } })
+    assert.deepEqual(tape.refused, [[{ question, finding: `${question} is ${question === "covered" ? "false" : "true"}` }]])
+    assert.equal(tape.asks.length, 2)
+    assert.equal(tape.delivered, "The second return.")
+  }
 })
 
-test("work that made something and returns words that point at none of it is refused when the classifier says the request is not covered: the ground is what was made, and naming or linking it is enough", { timeout: 20_000 }, async t => {
-  // Phone 2026-09-20, twice: a site written, the return "I will take a screenshot to check it", covered 0.46 and 0.31,
-  // unfinished 0.67 and 0.6 under the threshold, and no ground to refuse on: the note was delivered as the result.
-  const note = await played(t, { acts: [lamp("Brass")], returned: "The only error is a missing icon. I will take a screenshot to check the look.", answers: { covered: 0.31, unfinished: 0.6 } })
-  assert.deepEqual(note.refused, [[{ question: "covered", finding: "covered is false", evidence: { made_not_named: ["screen: Brass"] } }]])
-  assert.deepEqual({ asks: note.asks.length, delivered: note.delivered }, { asks: 2, delivered: "The second return." }, "the same session goes on and ends with the return that follows")
-  // The same doubt of the classifier over a return that names what was made refuses nothing: a score alone never does.
-  const named = await played(t, { acts: [lamp("Brass")], returned: "The Brass page is on a screen; its icon is missing, which harms nothing.", answers: { covered: 0.31, unfinished: 0.6 } })
-  assert.deepEqual({ refused: named.refused, delivered: named.delivered }, { refused: [], delivered: "The Brass page is on a screen; its icon is missing, which harms nothing." })
-  // The machine's own connection, launched under the call that asked for it, is no process the task left running:
-  // the browser's automation server stood in `processes` and was a ground for `claimed` (2026-09-20).
+test("phone regression: a next-step promise with unfinished=0.55 is refused", { timeout: 20_000 }, async t => {
+  const tape = await played(t, { acts: [lamp("Brass")], returned: "The browser is open; I will take a screenshot.", answers: { covered: 0.72, unfinished: 0.55 } })
+  assert.deepEqual(tape.refused, [[{ question: "unfinished", finding: "unfinished is true" }]])
+  assert.equal(tape.delivered, "The second return.")
   assert.deepEqual(taskProcesses([{ id: "a", tool: "spawn" }, { id: "b", tool: "browser" }, { id: "c", tool: "mcp" }],
-    [{ process: "a", command: "npm run serve" }, { process: "b", command: "node mcp-client browser-server" }, { process: "c", command: "node mcp-client notes" }, { process: "z", command: "another line's" }]), ["npm run serve"])
-  // And a return that points at nothing while the classifier is content is admitted: the ground alone refuses nothing.
-  const content = await played(t, { acts: [lamp("Brass")], returned: "Done, have a look.", answers: {} })
-  assert.deepEqual({ refused: content.refused, delivered: content.delivered }, { refused: [], delivered: "Done, have a look." })
-})
-
-test("a refusal names the fact the machine holds: the failed last call, the link that does not stand, the process left running, the words heard that no call followed; only a grounded finding rides it, and the return that follows ends the task", { timeout: 20_000 }, async t => {
-  const failed = await played(t, { acts: [lamp("Brass"), { tool: "send" }], returned: "The brass lamp page is on a screen and sent.", answers: { covered: 0.5, failed: 0.9 } })
-  const call = (failed.refused[0]![0]!["evidence"] as Record<string, Record<string, Json>>)["last_call"]!
-  assert.deepEqual(failed.refused, [[{ question: "failed", finding: "failed is true", evidence: { last_call: { tool: "send", subject: call["subject"]!, error: call["error"]! } } }]], "covered fell short too, with no fact under it, so it rides no refusal")
-  assert.match(`${call["subject"]}: ${call["error"]}`, /^[0-9a-f]{12} to no one: send\.to must name a frame/, "the call is named by what it was about and the head of its fault")
-  assert.deepEqual({ asks: failed.asks.length, delivered: failed.delivered, unconfirmed: failed.unconfirmed }, { asks: 2, delivered: "The second return.", unconfirmed: undefined })
-  const absent = await played(t, { acts: [lamp("Brass")], returned: "The page is on a screen, notes in [the plan](notes/plan.md).", answers: { claimed: 0.9 }, stands: false })
-  assert.deepEqual(absent.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { absent_links: ["notes/plan.md"] } }]])
-  const running = await played(t, { acts: [lamp("Brass")], returned: "The page is on a screen and the server is stopped.", answers: { claimed: 0.9, unfinished: 0.8 }, runs: true })
-  assert.deepEqual(running.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { processes: ["npm run serve"] } }, { question: "unfinished", finding: "unfinished is true", evidence: { processes: ["npm run serve"] } }]])
-  const heard = await played(t, { acts: [lamp("Brass")], heard: "Add a glass one", returned: "The brass lamp page is on a screen.", answers: { covered: 0.4, unanswered: 0.9 } })
-  assert.deepEqual(heard.refused, [[{ question: "covered", finding: "covered is false", evidence: { heard_after_last_call: ["Add a glass one"] } }, { question: "unanswered", finding: "unanswered is true", evidence: { heard_after_last_call: ["Add a glass one"] } }]])
+    [{ process: "a", command: "npm run serve" }, { process: "b", command: "node browser-server" }, { process: "c", command: "node mcp-client" }]), ["npm run serve"])
 })
 
 test("a cut is said beside the text as data and never inside it: a long return is shown from its beginning with its whole length, a long list with how many it leaves out, every link of the whole return is read, and no refusal quotes a cut text", { timeout: 20_000 }, async t => {
@@ -378,13 +317,13 @@ test("a cut is said beside the text as data and never inside it: a long return i
   assert.equal(ask["returned"], long.slice(0, 4000), "the beginning, with no mark inside it")
   assert.deepEqual({ returned_chars: ask["returned_chars"], made: (ask["made"] as Json[]).length, made_more: ask["made_more"], calls: (ask["calls"] as Json[]).length, calls_more: ask["calls_more"], links: ask["links"] },
     { returned_chars: long.length, made: 12, made_more: 2, calls: 10, calls_more: 4, links: [{ target: "notes/lamp.md", standing: "absent" }] }, "the link past the cut is read from the whole return")
-  assert.deepEqual(cut.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { absent_links: ["notes/lamp.md"] } }]])
+  assert.deepEqual(cut.refused, [[{ question: "claimed", finding: "claimed is true" }]])
   assert.ok(!JSON.stringify(cut.refused).includes("…"), "the refusal quotes neither the request nor the return")
   const whole = await played(t, { acts: [lamp("Brass")], returned: "The brass lamp page is on a screen.", answers: {} })
   assert.deepEqual(Object.keys(whole.asks[0]!).sort(), ["calls", "last_failed", "made", "request", "returned"], "what was not cut carries no count")
 })
 
-test("the composition's door, with the seed's own programs: a task's return that links a page that does not stand is refused for that first and asks nothing, and the return that follows, its page published by its link and standing, is never refused on a score alone: it is admitted at its first check with what stayed unconfirmed, in the seed's words, in one session", { timeout: 20_000 }, async t => {
+test("the composition's door, with the seed's own programs: a task's return that links a page that does not stand is refused for that first and asks nothing, and the published return is checked until it passes, in one session", { timeout: 20_000 }, async t => {
   const root = mkdtempSync(join(tmpdir(), "berry-completion-"))
   mkdirSync(join(root, "workspace", "harbour"), { recursive: true })
   writeFileSync(join(root, "workspace", "harbour", "index.html"), "<!doctype html><h1>Harbour</h1>")
@@ -406,7 +345,7 @@ models:
   const classify = (): Classifier => ({ classify: async (_state, questions) => {
     if (!("covered" in questions)) return { answers: {} }
     asks += 1
-    return { answers: Object.fromEntries(Object.keys(questions).map(name => [name, { type: "noul" as const, noul: name === "covered" ? 0.9 : name === "claimed" ? 0.93 : 0.04 }])) }
+    return { answers: Object.fromEntries(Object.keys(questions).map(name => [name, { type: "noul" as const, noul: name === "covered" ? 0.9 : name === "claimed" && asks === 1 ? 0.93 : 0.04 }])) }
   } })
   const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "chat", BERRY_COMPUTER_UNSAFE: "1", OPENROUTER_API_KEY: "fixture", SERPER_API_KEY: "", LOG: "off" }, catalog, models: { create: () => ({ generate }), classify } })
   await runtime.ready
@@ -417,18 +356,8 @@ models:
   const shown = runtime.world.sessionsView({ ended: true }).filter(session => session.name === "task")
   assert.equal(shown.length, 1, "one task, one session, one chip")
   const events = line({ get: address => runtime.world.read(address) } as Memory, shown[0]!.head).map(({ event }) => event)
-  // The classifier finds a claim unshown, and the machine holds nothing against the return: the door made a screen of
-  // its link, which stands, no process runs and no call failed. A score with no fact under it refuses nothing.
-  assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []), [ABSENT_PAGE_CAUSE], "the page's refusal, and none of the check's")
-  assert.equal(asks, 1, "the return the page refused was never asked about, and the one that stood was asked about once")
-  assert.deepEqual(ending()!["unconfirmed"], [(readSource(new URL("../seed", import.meta.url).pathname).get("completion")!.questions!["claimed"] as Readonly<{ criteria: Record<string, string> }>).criteria["true"]], "the ending says what the check could not confirm, in the seed's own criterion")
+  assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []).sort(), [ABSENT_PAGE_CAUSE, UNFINISHED_WORK_CAUSE].sort())
+  assert.equal(asks, 2, "the absent page skips classification; both later stops are checked")
+  assert.equal(ending()!["unconfirmed"], undefined)
   assert.match(ending()!["text"] as string, /\[Harbour\]\(screen:sha256:[0-9a-f]{64}\)/, "and the page the return linked was published before the check read it")
-})
-
-test("a return that says it read a page no call opened is refused on that ground, and a page only linked is not", () => {
-  // The ground is the machine's fact alone: which linked web addresses no call of the task opened. Whether the return
-  // claims to have read them is the classifier's answer; both are needed for a refusal (GROUNDS.claimed).
-  const source = readFileSync(new URL("../composition/completion.ts", import.meta.url), "utf8")
-  assert.match(source, /looks: \["absent_links", "unopened_links", "processes", "no_act"\]/)
-  assert.match(source, /unopened: links\.flatMap\(link => link\.standing === "unopened"/)
 })

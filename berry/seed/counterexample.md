@@ -67,7 +67,6 @@ returns:
       type:
         - string
         - "null"
-tools: []
 ---
 Read the original task and ordered operator corrections before inspecting the
 candidate and its claimed success.

@@ -592,9 +592,14 @@ whole ContextDescriptor, rendered as its name, frontmatter description and spell
 load address. The containing system Block carries the descriptor edge. The
 transclusion `{{name}}` on a line writes that definition's body here whole.
 Both forms accept whitespace inside their delimiters. A bare name identifies a
-definition. A spelling containing `/` or ending in `.md` names a Markdown container
-relative to the referring source file, with the `.md` suffix optional. The
-container must hold exactly one definition; paths cannot escape the source root.
+definition in the same source container, otherwise the library's unique definition
+of that name. Ambiguous names are refused. A relative path names a Markdown container,
+with the `.md` suffix optional; `path.md#name` selects one definition within it.
+Without a selector the container must hold exactly one definition. `#name` selects
+within the referring file. Paths cannot escape the source root; `#` is reserved
+as the selector separator. The same resolution law applies to `tools`. A callable
+name is unique within its source container and within each direct tool interface,
+not across independent containers. File names need not match callable names.
 Nested inclusions resolve paths from their own source file before expansion.
 Container paths exist only in the filesystem frontend and are erased before
 linking; sources built from graph Blocks use definition names. The seed defers routine-work, screen-work, browser-work,
@@ -611,31 +616,32 @@ It may know canonical Memory and Processor encodings but owns no authority,
 storage, provider, selected head, or lifecycle. `composition/` only chooses its
 source containers, destination Memory, limits, and the moment it is invoked.
 
-The linker returns only the Address of the linked root. Its source name is
-absent from Memory. `exportBundle` is the separate composition that serializes
+The linker returns only the Address of the linked root. Source symbols and paths
+are absent from Memory; callable names remain in descriptor interfaces. `exportBundle` serializes
 its closure.
 
 Berry's first source frontend reads one or more top-level Markdown definitions
-per source Block, each with required `name` and `description`, optional
+per source Block, each beginning with required `model` and its explicit `class`,
+followed by required `name` and `description`, optional
 `parameters` and `tools`, and a text body. Omitted `parameters` means
 `{type: "object", additionalProperties: false}`; omitted `tools` means `[]`.
 Only omission supplies defaults: explicit invalid values are refused. The
 normalized definition and its linked graph equal the explicitly written form.
 An omitted schema therefore declares a zero-parameter callable, whose invocation
 still carries the ordinary empty-object argument.
-The root name is supplied explicitly to the compiler. Boot supplies `shell`;
-the runtime `build` frontend always supplies `main`. `tools` names direct
-ContextDescriptor dependencies. Files and directories are merely source containers: no
+The root selector is supplied explicitly to the compiler. Boot supplies `chat`;
+the runtime `build` frontend always supplies `main`. `tools` selects direct
+routine dependencies or offered world tools. Files and directories are source containers: no
 file name or entry-file convention has runtime meaning. The compiler emits one
 text Block and one ContextDescriptor Block per definition. Frontmatter, source locations,
 and source symbols are erased. Another source grammar may compile to the same
 RelocatableGraph; it does not require another linker.
 
 The seed is operating-system source, not an evaluation fixture. Its `language`
-definition is an ordinary ContextDescriptor linked as one of `shell`'s direct
-tools. Only its ToolDefinition is projected in the shell;
+definition is an ordinary ContextDescriptor linked as one of `task`'s direct
+tools. Only its ToolDefinition is initially projected in the task;
 its full language and development guide becomes system text only after the model
-invokes it. The source name `language` is erased by linking: runtime invocation
+invokes it. Linking resolves the source symbol `language`: runtime invocation
 records its descriptor Address, not a name-to-address table.
 Its required `task` argument carries the operator's development request across
 the clean frame boundary; a child never relies on its caller's unprojected input.
@@ -649,7 +655,7 @@ BuildArgument = Block(canonical JSON {sources: ["sha256:..."]}, finite-set(Sourc
 ```
 
 Every source Address selects one UTF-8 leaf Block containing one or more complete
-definitions. A repeated top-level frontmatter whose first field is `name` begins
+definitions. A repeated top-level frontmatter whose first field is `model` begins
 the next definition; fenced examples remain body text. One terminal LF belongs
 to the source container and is not part of the entry body, so distributing an
 unchanged definition among files cannot change its compiled value. Exactly one definition is
@@ -763,6 +769,18 @@ JSON Schema for the final JSON text. The compiler presents it to the Model, and
 Processor refuses a malformed return before joining it. Omission retains ordinary
 free-form output. Schema validation establishes shape, never semantic correctness.
 Unsupported validation keywords fail at definition time rather than being ignored.
+For routine arguments, `default` is a schema annotation, not an instruction to
+fill missing values; named and addressed calls validate the same supplied JSON.
+Connected tools retain their boundary adaptation for foreign schemas and emissions.
+
+The Memory dependency DAG, a program's control graph and an execution's event
+history are different structures. Repeating an instruction creates new events,
+not a backward dependency in Memory. A return belongs to one invocation; a file
+path names source, not a running session or a return destination. The current
+frontend admits runtime recursion through addressed calls, but rejects static
+descriptor dependency cycles. It has no general declarative control-flow syntax;
+the task completion gate remains composition policy. These are frontend and
+execution capabilities, not a ban on cyclic programs imposed by Memory.
 
 `effects: memory` restricts admitted calls to the Processor's Memory operations,
 including through raw call and after loading another descriptor. Context selection
@@ -1308,8 +1326,8 @@ surface (`Processor` compiles it out of the offered routines) and refused by
 address with the reason, as a computer's tools are absent without the computer,
 so a catalog without an organ still boots, and the compaction ladder skips the
 rung. The words of a question are a prompt and live in the seed, never in code:
-a program of the classifier class carries `questions:` in its frontmatter, is
-compiled and linked as any definition (no `tools`, no `session`), and its frame
+a routine of the classifier class carries `questions:` in its frontmatter, is
+compiled and linked as any definition (no `tools`; `session` remains independent of model class), and its frame
 runs the same frame path as every other, with one difference the composition
 makes at model selection: a frame of such a program gets `classifierFrame`, a
 `Model` whose one generation asks the questions of the Classifier port over the
@@ -1325,10 +1343,9 @@ client's word on its events socket. When a client asks for its notices while
 nobody is, the notices page asks the composition's attention owner once per
 reply it names, by the reply's event address; the owner launches the program
 as a session of its own off the chat line, waits for its ending, and reads its
-answers, urgency and interrupt, into the notice. A classification's ending is data,
-never words: the sessions owner leaves programs of the classifier class to
-whoever launched them, and the machine lists no session of a withheld program
-among those the model addresses. The record is the only memory: the launch's
+answers, urgency and interrupt, into the notice. This private decision’s ending is data for its caller. The assistant explicitly
+binds the routine as private; classifier protocol alone never hides a session.
+Machine lists no session of a withheld routine among those the model addresses. The record is the only memory: the launch's
 argument names the reply, so a second client, a second page or a restart finds
 the classification and never asks twice. A client under 0.5 on `interrupt` shows the
 notice silently; an unclassified notice shows as it always did, so a machine
@@ -1337,7 +1354,7 @@ without a classifier row loses nothing but the quiet.
 The seed's completion program is asked where a task would return and before the
 return is admitted: at the composition's model door (`composition/runtime.ts`,
 `composition/completion.ts`), for a generation of a task session's own line that
-ends the turn in words, after the pages those words link are published, so a
+proposes a return, including an empty or structured result, after the pages its words link are published, so a
 link to a page that does not stand is refused for that first. A model cannot
 tell whether it finished; what its return claims and what the record shows can
 be compared. The machine collects the facts of the task's line and of the lines
@@ -1348,28 +1365,21 @@ classifier answers questions of evidence about them, never of quality. One
 fixed rule reads the answers: done when `covered` stands at the threshold or
 over and every other question under it. Done, the return is admitted exactly as
 without a check, the session ends and the sessions owner delivers its ending.
-Not done, the answers are necessary to refuse and never sufficient: a finding
-refuses only when the machine holds a ground for its question, a checkable fact
-of the record (`GROUNDS` in `composition/completion.ts`: words heard after the
-last call, no act at all, things made of which the return links or names none,
-a link that does not stand, a process of the task's still running, the machine's
-own connections never counted, the last call failed; `unfinished` rests on the return's own words). Grounded,
-the generation is refused on the rejection road with the cause
-`unfinished_work`, its reason the grounded findings as data, each worded by the
-program's own criterion for the side the answer fell on, with its ground beside
-it, and the same session generates again on the same line: a task is one
-session from its launch to its one ending. With no ground the return is
-admitted with `unconfirmed` on its event: a score is a reading of words, and a
-refusal that names nothing to look at cost 13 generations (phone 2026-09-19). The record is the only memory: the
-checks a line has spent are its rejections of that cause, so a restart counts
-from where it was. The last of `BERRY_COMPLETION_CHECKS` refuses nothing: the
-return is admitted with `unconfirmed` on its event, read by whichever life
-delivers the ending, so the line that asked can say so. A return under a result
-schema is a value the Processor reads against that schema and passes unread; a
-frame's last generation accepts no call and is never refused. No program, no
-classifier row, a classification that fails or runs past its bound, a few
-seconds since a line waits on it: the return is admitted as it always was. A
-Stop during the check is the generation's own abort.
+Not done, the generation is refused on the rejection road with cause
+`unfinished_work` and the program's criteria as findings. The same session
+continues until a later stop passes. There is no second set of heuristic grounds
+and no check-count escape hatch. The default threshold is 0.5: Noul is P(yes),
+so a defect above one half cannot be treated as absent. All declared questions
+must have valid answers. Empty stops, structured results and tool-free final
+steps cannot bypass the check. The existing Machine run bound and caller
+cancellation bound repeated work; exhausting a bound never certifies success.
+The record's rejections supply the check number for diagnostics after restart.
+A classification error, malformed answer or timeout fails the task explicitly,
+without delivering its proposed result. The timeout cancels the classification
+session as well as its wait. A Stop during the check aborts both. A machine with
+no program, no classifier row, or the explicit completion-off switch retains
+its unchecked mode.
+
 
 Call composition supplies a bounded recent conversation as an explicit initial
 argument, derived solely from the standing root and its host-owned voice sessions.
@@ -2498,6 +2508,11 @@ only when it cannot be expressed as a finite composition of these laws.
 
 ## 14. Machine
 
+The language entity is a **routine**: model selection, contracts, instructions
+and routine references. Invocations and their execution state are distinct from
+that immutable definition. Generation, classifier and live are model protocols;
+they do not form execution subclasses.
+
 A `sessid` identifies one Berry session: a persistent language-computation space,
 analogous to an ASID. It is neither a provider connection nor an operating-system
 process. Frames inherit their session's `sessid`.
@@ -2506,6 +2521,33 @@ base and trajectory. An origin's optional parent names the initiating computatio
 head as immutable causality; its presence also distinguishes repeated launches
 of equal instructions and arguments. It grants neither inherited context nor
 additional tools. Session identity is not itself a read capability.
+
+`composition/execution.ts` supplies an `IndependentExecution` handle over World,
+not another executor or frame store. It preserves the addressed return, exposes
+text and JSON projections independent of protocol, and waits under a validated
+bound or caller cancellation. An abandoned host invocation cancels its independent
+execution without waiting for a provider that ignores abort.
+
+Assistant presentation and result delivery belong to `AssistantSessions`, not to
+a session subclass. Exact compiled routine addresses bind assistant roles; names
+and classifier protocols grant none. Bindings are retained as `host:assistant`
+values in the same graph before recovery, so source updates preserve the meaning
+of older executions. A role conflict for an already bound address is refused.
+Restoring a graph from before these bindings performs one explicit upgrade: the
+removed registry's interpretation is frozen for its already standing origins.
+A version receipt is committed last; interrupted upgrades retry before admission.
+After that receipt, names never classify a new execution, including after restart.
+Only bound task routines enter the assistant completion gate. Private summaries
+and decisions are hidden by composition, never by a Machine model-class test.
+A stop invalidates queued delivery; admitted publications may settle. A summary
+launch and its `host:sessions` receipt commit atomically through the ordinary
+host-publication operation. Concurrent owners cannot launch a source twice;
+failed admission leaves no receipt and permits a later retry. No process-local
+summary latch owns that decision. Background facts without activation do not
+make a dormant root unfinished work for the update barrier.
+General declarative pipelines and static mutual recursion are specified in
+`FORMAT.md` as language work still to be implemented; these handles do not
+substitute for their graph-recorded continuations.
 
 The root trajectory carries `session(predecessor, head)` selections for independent
 spaces. First selection names the origin; later selections strictly extend that

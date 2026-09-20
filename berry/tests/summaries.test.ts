@@ -16,7 +16,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { appendEvent, type Event } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { clipTranscript, lineTranscript, spokenLine, unheardLine } from "../composition/transcript.ts"
-import { SessionRegistry } from "../composition/sessions/registry.ts"
+import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { Conversation } from "../server/conversation.ts"
 import { noticeBody } from "../server/notices.ts"
 
@@ -52,11 +52,11 @@ test("a media session's ending launches its summary as a session of its own; its
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 20 })
   t.after(() => world.shutdown())
-  const endings = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: { recording: recordingSummary, voice: voiceSummary } }, { now: () => "2026-09-17T12:00:05.000Z" })
+  const endings = new AssistantSessions(memory, () => world, { chat: root, summaries: { recording: recordingSummary, voice: voiceSummary } }, { now: () => "2026-09-17T12:00:05.000Z" })
   t.after(() => endings.stop())
-  assert.equal(endings.kindOfProgram(recordingSummary), "summary")
-  assert.equal(endings.kindOfProgram(voiceSummary), "summary")
-  assert.equal(endings.kindOfProgram(root), "chat", "the root is the chat, nobody's routine")
+  assert.equal(endings.kindOfRoutine(recordingSummary), "summary")
+  assert.equal(endings.kindOfRoutine(voiceSummary), "summary")
+  assert.equal(endings.kindOfRoutine(root), "chat", "the root is the chat, nobody's routine")
   assert.equal(endings.hidden(recordingSummary), true, "a summary is the machine's own: no client lists it")
   assert.equal(endings.hidden(root), false)
   endings.start()
@@ -97,7 +97,7 @@ test("a media session's ending launches its summary as a session of its own; its
   assert.ok(reply !== undefined, "the person's message wakes the root")
   assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine"
     && entry.content.some(part => part.kind === "data" && Buffer.from(part.data).toString("utf8").includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
-  const none = new SessionRegistry(memory, () => world, { chat: "root", voice: "voice", summaries: {} })
+  const none = new AssistantSessions(memory, () => world, { chat: root, summaries: {} })
   await none.summarize("voice", { source, link: `session:${session}`, transcript: ["you: a word"] })
   await endings.summarize("voice", { source, link: `session:${session}`, transcript: [] })
   assert.equal(world.sessions().length, 2, "without the program nothing is launched, and an ending with nothing said asks for none")

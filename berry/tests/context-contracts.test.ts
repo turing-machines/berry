@@ -45,6 +45,49 @@ test("descriptor contracts reject missing arguments and malformed returns; Memor
   assert.equal(readContextDescriptor(cold, review).effects, "memory")
 })
 
+test("named and addressed routines validate identical input; schema defaults are annotations", () => {
+  const memory = volatileMemory()
+  const body = memory.append(new TextEncoder().encode("Return the input"), [])
+  const parameters = { type: "object", required: ["value"], additionalProperties: false, properties: { value: { type: "integer", default: 3 } } }
+  const child = memory.append(contextDescriptorData({ name: "child", description: "child", parameters }, 0), [body])
+  const edges = edgeSet([body, child])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(body))), edges)
+  const processor = new Processor(memory, { resultBytes: 10000 })
+  const head = processor.origin(root, appendValue(memory, {}))
+  for (const args of [{}, { wrapper: { value: 3 } }]) {
+    for (const generation of [ScriptedModel.call("child", args), ScriptedModel.call("call", { tool: reference(child), argument: args })]) {
+      const refused = processor.step(processor.state(head), generation)
+      assert.equal(readEvent(memory, refused).kind, "rejection")
+      assert.equal(processor.state(refused).children.length, 0)
+    }
+  }
+  for (const generation of [ScriptedModel.call("child", { value: 3 }), ScriptedModel.call("call", { tool: reference(child), argument: { value: 3 } })]) {
+    const called = processor.step(processor.state(head), generation)
+    assert.equal(processor.state(called).children.length, 1)
+  }
+})
+
+test("independent routines preserve their input contract when exposed through the launch tool binding", () => {
+  const memory = volatileMemory()
+  const body = memory.append(Buffer.from("Return the input"), [])
+  const parameters = { type: "object", required: ["value"], additionalProperties: false, properties: { value: { type: "integer", default: 3 } } }
+  const child = memory.append(contextDescriptorData({ name: "child", description: "child", parameters, session: true }, 0), [body])
+  const edges = edgeSet([body, child])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(body))), edges)
+  const processor = new Processor(memory, { resultBytes: 10000, launch: async () => { throw new Error("this test only admits calls") } })
+  const head = processor.origin(root, appendValue(memory, {}))
+  for (const args of [{}, { wrapper: { value: 3 } }]) {
+    for (const generation of [ScriptedModel.call("child", args), ScriptedModel.call("call", { tool: reference(child), argument: args })]) {
+      const refused = processor.step(processor.state(head), generation)
+      assert.equal(readEvent(memory, refused).kind, "rejection")
+      assert.equal(processor.state(refused).tools.length, 0)
+    }
+  }
+  for (const generation of [ScriptedModel.call("child", { value: 3 }), ScriptedModel.call("call", { tool: reference(child), argument: { value: 3 } })]) {
+    assert.equal(processor.state(processor.step(processor.state(head), generation)).tools.length, 1)
+  }
+})
+
 test("a waiting descriptor suspends its caller until a result; operator input interrupts the wait", () => {
   const memory = volatileMemory()
   const body = memory.append(new TextEncoder().encode("answer"), [])
