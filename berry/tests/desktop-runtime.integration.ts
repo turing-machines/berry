@@ -13,7 +13,7 @@ const quote = (word: string): string => `'${word.replace(/'/g, process.platform 
 test("installed runtime performs a native file task, isolates provider credentials and restores without replay", { timeout: 45000 }, async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-installed-"))
   const executable = process.env["BERRY_NODE"] ?? process.execPath
-  let calls = 0, chats = 0, steps = 0
+  let calls = 0, chats = 0, steps = 0, completions = 0
   const provider = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
@@ -26,6 +26,15 @@ test("installed runtime performs a native file task, isolates provider credentia
       response.end(JSON.stringify((body.texts as string[]).map(() => [1, 0, 0])))
       return
     }
+    if (request.url?.endsWith("/decisions")) {
+      if (body.questions.covered) completions++
+      const answers = Object.fromEntries(Object.entries(body.questions as Record<string, { type: string }>).map(([key, question]) => [key,
+        question.type === "score" ? { type: "score", score: 0 } : question.type === "choice" ? { type: "choice", choice: "new" }
+          : { type: "noul", noul: key === "covered" ? 1 : 0 }]))
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ answers }))
+      return
+    }
     let output
     calls++
     // Work is a task's: the chat sends the request out with one call and says so in a line, and the task, a session
@@ -35,7 +44,7 @@ test("installed runtime performs a native file task, isolates provider credentia
       assert.doesNotMatch(written, /computer-work.{0,600}?load: sha256:/, "the chat is offered no work skill")
       output = ++chats === 1
         ? [{ type: "function_call", name: "task", call_id: "send_out", arguments: JSON.stringify({ request: "Create the local report using the attached computer." }) }]
-        : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "The report is underway." }] }]
+        : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: chats === 2 ? "The report is underway." : "The report is ready." }] }]
     } else if (++steps === 1) {
       const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(written)
       assert.ok(match, "the installed seed publishes the computer descriptor to the task")
@@ -61,13 +70,23 @@ test("installed runtime performs a native file task, isolates provider credentia
   writeFileSync(join(directory, "workspace", "task.cjs"), 'const fs=require("node:fs"); const path=require("node:path"); fs.mkdirSync(process.env.LOCALAPPDATA,{recursive:true}); fs.writeFileSync(path.join(process.env.LOCALAPPDATA,"service-cache.bin"),"cache"); fs.writeFileSync("report.txt", "native task: "+(process.env.BERRY_CLOUD_TOKEN ?? process.env.FIXTURE_KEY ?? "no provider credential")); console.log("saved report.txt")')
   const gateway = `http://127.0.0.1:${address.port}/api/inference`
   const configuration = { directory, executable, model: "fixture", gateway, credentials: { BERRY_CLOUD_TOKEN: "fixture-account-token" },
-    catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: gateway } }, models: { fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 } } }) }
+    catalog: JSON.stringify({ providers: { fixture: { protocol: "openrouter", auth_env: "BERRY_CLOUD_TOKEN", base_url: gateway } }, models: {
+      fixture: { provider: "fixture", wire: "fixture/test", max_output: 4096, context: 128000 },
+      decision: { provider: "fixture", wire: "fixture/decision", class: "classifier", context: 32000, modalities: { input: ["text"], output: [] } },
+    } }) }
   try {
     const [origin, same] = await Promise.all([runtime.start(configuration), runtime.start(configuration)])
     assert.equal(origin, same, "concurrent startup owns one backend")
     const response = await fetch(`${origin}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "Create the local report using the attached computer." }] }), signal: AbortSignal.timeout(20000) })
     assert.equal(response.status, 202, await response.text())
-    for (let at = 0; (await (await fetch(`${origin}/state`)).json() as { busy: boolean }).busy; at++) {
+    // The chat becomes idle while its task runs. Wait for the task's verified
+    // return and the caller's reply, not just the root's activity indicator.
+    for (let at = 0; ; at++) {
+      const state = await (await fetch(`${origin}/state`)).json() as { busy: boolean; failure?: string }
+      const sessions = await (await fetch(`${origin}/sessions`)).json() as { kind: string; status: string; busy: boolean; failed?: boolean }[]
+      assert.equal(state.failure, undefined)
+      assert.ok(sessions.every(session => !session.failed), `the installed task must succeed: ${JSON.stringify(sessions)}`)
+      if (!state.busy && chats === 3 && completions === 1 && sessions.some(session => session.kind === "task") && sessions.every(session => !session.busy && session.status === "terminal")) break
       assert.ok(at < 200, "the accepted input settles within the runtime test bound")
       await new Promise(resolve => setTimeout(resolve, 50))
     }
@@ -77,7 +96,8 @@ test("installed runtime performs a native file task, isolates provider credentia
     await assert.rejects(fetch(`${origin}/state`))
     const restarted = await runtime.start(configuration)
     assert.equal((await (await fetch(`${restarted}/state`)).json() as { head: string }).head, head)
-    assert.equal(calls, 5, "two generations of the chat and three of the task; restart does not replay the user's request or call the provider")
+    assert.equal(calls, 6, "three generations of the chat and three of the task; restart does not replay the user's request or call the provider")
+    assert.equal(completions, 1, "the task returns only after its completion classifier approves")
     assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
   } finally {
     await runtime.stop()
