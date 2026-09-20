@@ -37,6 +37,16 @@ class ScriptedClock implements RetryClock {
 /** Every promise chain queued so far runs before the next macrotask. */
 const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 
+test("a classifier does not retry a gateway's permanent refusal hidden behind HTTP 502", async () => {
+  let attempts = 0
+  const classifier = new ClassifierModel({ provider: "openrouter", model: "typesafe/jev", key: "fixture", maxRequestBytes: 100_000, maxAttempts: 12, timeoutMs: 4000, fetch: async () => {
+    attempts++
+    return Response.json({ error: { code: "provider_outcome_unknown", retryable: false } }, { status: 502 })
+  } })
+  await assert.rejects(classifier.classify("state", classifierQuestions({ q: { type: "noul", instructions: "Done?" } })), /classification refused/)
+  assert.equal(attempts, 1)
+})
+
 /** Runs the work to its end, taking time to the next deadline whenever the work only waits. */
 const drive = async <T>(clock: ScriptedClock, work: Promise<T>): Promise<T> => {
   let ended = false

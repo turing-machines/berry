@@ -390,15 +390,17 @@ test("the assembled text is the concatenation of the provider's text deltas, byt
   assert.deepEqual(cut.items, [{ kind: "text", text: words }], "a message in flight at the cut is its deltas, joined as they came")
 })
 
-test("a generation tells what it is making as its stream names it: hidden reasoning, then the note before a call and the call by its tool with the head of its argument, whatever the tool", async () => {
+test("progress exposes forming calls but no raw prose or echoed address labels", async () => {
   // Phone 2026-09-20: a call whose argument, a whole file, took two minutes to write showed a typing indicator alone.
   const note = { type: "message", id: "msg", role: "assistant", status: "in_progress", content: [] }
   const call = { type: "function_call", call_id: "call", id: "fc", name: "any_tool_at_all", arguments: "", status: "in_progress" }
   const argument = `{"path":"site/index.html","content":"${"x".repeat(900)}"}`
   const done = { ...call, arguments: argument, status: "completed" }
-  const said = { ...note, status: "completed", content: [{ type: "output_text", text: "Writing the page now.", annotations: [] }] }
+  const words = "[address=sha256:0123456789ab]\nWriting the page now."
+  const said = { ...note, status: "completed", content: [{ type: "output_text", text: words, annotations: [] }] }
   const body = created + frame({ type: "response.reasoning_text.delta", output_index: 0, content_index: 0, delta: "thinking it over" })
-    + frame({ type: "response.output_item.added", output_index: 1, item: note }) + frame({ type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Writing the page now." })
+    + frame({ type: "response.output_item.added", output_index: 1, item: note })
+    + [...words].map(delta => frame({ type: "response.output_text.delta", output_index: 1, content_index: 0, delta })).join("")
     + frame({ type: "response.output_item.done", output_index: 1, item: said }) + frame({ type: "response.output_item.added", output_index: 2, item: call })
     + frame({ type: "response.function_call_arguments.delta", output_index: 2, delta: argument.slice(0, 40) }) + frame({ type: "response.function_call_arguments.delta", output_index: 2, delta: argument.slice(40) })
     + frame({ type: "response.output_item.done", output_index: 2, item: done }) + frame({ type: "response.completed", response: { id: "resp_1", status: "completed", output: [said, done] } })
@@ -408,8 +410,9 @@ test("a generation tells what it is making as its stream names it: hidden reason
   assert.equal(generation.finishReason, "tool")
   assert.deepEqual(told[0], { thinking: 16, calls: [] }, "reasoning is told as hidden characters and nothing of it")
   const named = told.find(progress => progress.calls.length === 1)!
-  assert.deepEqual(named, { thinking: 16, text: "Writing the page now.", calls: [{ tool: "any_tool_at_all", chars: 0, head: "" }] }, "the call is told the moment the stream names it, with the note before it")
+  assert.deepEqual(named, { thinking: 16, calls: [{ tool: "any_tool_at_all", chars: 0, head: "" }] }, "the call is told the moment the stream names it")
   const last = told.at(-1)!
   assert.deepEqual([last.calls[0]!.chars, last.calls[0]!.head.length, last.calls[0]!.head.startsWith('{"path":"site/index.html"')], [argument.length, 300, true], "the argument's size grows and its head stays bounded")
-  assert.ok(told.every(progress => progress.calls.length > 0 || progress.text === undefined), "words alone are never told: they may be the reply itself")
+  assert.ok(told.every(progress => !Object.hasOwn(progress, "text")), "neither complete nor partial echoed labels enter progress, even beside calls")
+  assert.deepEqual(generation.items[0], { kind: "text", text: words }, "prose reaches the processor's admission boundary through the generation alone")
 })

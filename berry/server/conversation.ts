@@ -52,6 +52,7 @@ export class Conversation {
     }
     if (window.before !== undefined && window.since !== undefined) throw new Error("a window reads before an event or since one, not both")
     const requests = new Map<string, Event>()
+    const candidates = new Set<string>()
     const request = (address: Address): Event => {
       const key = address.toString()
       let held = requests.get(key)
@@ -61,7 +62,8 @@ export class Conversation {
     // Whether an event stands in the feed: a person's or the model's words, a reply, a tool's answer to a call the
     // model made, or the launch of a session the machine lists. A result finds its call by its own request, so a
     // page cut between the two changes nothing.
-    const speaks = (event: Event): boolean =>
+    const speaks = (event: Event, address?: Address): boolean =>
+      event.kind === "output" && address !== undefined && candidates.has(address.toString()) ? false :
       (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (opening(event) !== undefined || event.origin?.via === RETURN_VIA && new Screens(this.#world).referenced(event.content).length > 0))
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
@@ -79,9 +81,10 @@ export class Conversation {
       if (window.limit !== undefined && counted >= window.limit) break
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
+      if (event.kind === "control") candidates.add(event.at.toString())
       page.push({ address: cursor, event })
       walked += 1
-      if (speaks(event)) counted += 1
+      if (speaks(event, cursor)) counted += 1
       const last = event.kind === "origin"
       if (last) origin = true
       if (window.since !== undefined && cursor.equals(window.since)) met = true
@@ -97,8 +100,9 @@ export class Conversation {
     while (cursor !== undefined && prior.length < LOOKBACK) {
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
+      if (event.kind === "control") candidates.add(event.at.toString())
       prior.push({ address: cursor, event })
-      if (speaks(event)) beyond = true
+      if (speaks(event, cursor)) beyond = true
       cursor = event.kind === "origin" ? undefined : event.predecessor
     }
     if (cursor !== undefined) beyond = true
@@ -193,6 +197,7 @@ export class Conversation {
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
         content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {
+        if (candidates.has(address.toString())) continue
         const invocations = event.items.filter(item => item.kind === "invoke").map((item, slot) => {
           const block = this.#world.read(item.tool)!
           let definition

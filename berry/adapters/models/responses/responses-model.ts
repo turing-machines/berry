@@ -97,8 +97,6 @@ const withUsage = (generation: Generation, completion: Response, model: string):
 
 /** How much of a call's argument text the progress carries: where a call names its subject. */
 const PROGRESS_HEAD = 300
-/** How much of the note before a call it carries: what the work stream shows of a note. */
-const PROGRESS_NOTE = 600
 
 /** The characters an output item carries, whatever its type spells them as: a message's or a reasoning's parts, a call's arguments. */
 const outputChars = (item: unknown): number => {
@@ -253,14 +251,13 @@ export class ResponsesModel implements Model {
    * inside an event, which the SDK, parsing each event as it arrives, surfaces as a syntax error. */
   async #walled(fetch: typeof globalThis.fetch, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect, progress?: GenerationOptions["progress"]): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
-    // What the stream is making, told to whoever watches in the shape the step will land in: the note before the
-    // calls and each call the stream has named. A listener's fault is its own and never the generation's.
+    // Calls can be watched before admission; prose follows the ordinary content boundary.
+    // A listener's fault is its own and never the generation's.
     const forming = new Map<number, { tool: string; text: string }>()
-    let said = ""
     const making = (): void => {
       if (progress === undefined) return
       const calls = [...forming.values()].map(call => ({ tool: call.tool, chars: call.text.length, head: call.text.slice(0, PROGRESS_HEAD) }))
-      try { progress({ thinking: hidden, ...(calls.length > 0 && said.trim() !== "" ? { text: said.slice(0, PROGRESS_NOTE) } : {}), calls }) } catch { /* the watcher's */ }
+      try { progress({ thinking: hidden, calls }) } catch { /* the watcher's */ }
     }
     let hidden = 0
     let visible = false
@@ -337,7 +334,6 @@ export class ResponsesModel implements Model {
           visibleChars += event.delta.length
           if (!visible) { visible = true; visibleMs = performance.now() - began }
           const item = inFlight.get(event.output_index)
-          said += event.delta
           if (item !== undefined) {
             const content = (item["content"] ?? []) as Array<Record<string, unknown>>
             item["content"] = content

@@ -38,7 +38,8 @@ on_stop:
     args:
       request: json($argument.data()).request
       returned: json($($head.edges[json($head.data()).content]).data())
-      history: history(head)
+      calls: calls(head)
+      inputs: inputs(head)
   matches:
     type: object
     required: [covered, claimed, failed, unfinished, unanswered]

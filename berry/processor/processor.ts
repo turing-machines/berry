@@ -22,6 +22,7 @@ import { canonicalized, parseReference, reference, spokenReferences } from "./re
 import { continuationAt, continuationJson, continuationMatches, continuationValue, type ContinuationValue } from "./continuation.ts"
 import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
+import { sessionCalls } from "./session-view.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
@@ -440,6 +441,17 @@ export class Processor {
     const forwarded = new Map<string, Address>()
     const key = (path: readonly string[]): string => JSON.stringify(path)
     const bounded = inspectionReader(this.#memory, this.#inspection)
+    // Projections carry their omissions, never pretend that a bounded view is the whole record.
+    const projection = (items: readonly Json[], bytes: number): Json => {
+      const selected: Json[] = []
+      let used = 0
+      for (const item of items) {
+        const size = encodeUtf8(jsonText(item)).length
+        if (used + size > bytes) continue
+        selected.push(item); used += size
+      }
+      return { items: selected, omitted: items.length - selected.length }
+    }
     const plain = (item: unknown): Json => {
       if (item instanceof Address) { retain(item); return reference(item) }
       if (Array.isArray(item)) return item.map(plain)
@@ -458,6 +470,26 @@ export class Processor {
         const address = addressOf(value)
         retain(address)
         return bounded.get(address)!
+      },
+      calls: value => {
+        const calls = sessionCalls(bounded, addressOf(value), address => readEvent(bounded, address), { items: Number.MAX_SAFE_INTEGER, reach: Number.MAX_SAFE_INTEGER })
+        for (const call of calls) if (call.result !== undefined) retain(parseReference(call.result.address, "call result"))
+        // Unresolved and failed acts have first claim on the finite viewport; successful acts follow newest first.
+        return projection([...calls.filter(call => call.outcome !== "returned"), ...calls.filter(call => call.outcome === "returned")], 24_576)
+      },
+      inputs: value => {
+        const inputs: Json[] = []
+        for (let cursor: Address | undefined = addressOf(value); cursor !== undefined;) {
+          const event = readEvent(bounded, cursor)
+          if (event.kind === "origin" || event.kind === "frame") break
+          if (event.kind === "input" && event.source !== "machine") {
+            retain(cursor)
+            const text = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
+            inputs.push({ address: reference(cursor), text: text.slice(0, 2048), omittedCharacters: Math.max(0, text.length - 2048), ...(event.origin === undefined ? {} : { source: event.origin.via }) })
+          }
+          cursor = event.predecessor
+        }
+        return projection(inputs, 8192)
       },
       history: (value, from) => {
         const end = addressOf(value), begin = from === undefined ? undefined : addressOf(from)
@@ -520,7 +552,7 @@ export class Processor {
           if (isJsonObject(value) && typeof value["error"] === "string") {
             const selected = since.find(({ event }) => event.kind === "selection" && contextInvocation(this.#memory, this.execution(event.head).registers).request === requestId(request, 0))?.event
             const ending = selected?.kind === "selection" ? read(selected.head) : undefined
-            if (contract === undefined || ending?.kind === "return" && ending.source === "machine") throw new Error(`continuation call failed: ${value["error"]}`)
+            if (contract === undefined || ending?.kind !== "return" || ending.source === "machine") throw new Error(`continuation call failed: ${value["error"]}`)
           }
           forwarded.set(key(at), receipt.value)
           return value

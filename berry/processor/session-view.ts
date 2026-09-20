@@ -4,6 +4,7 @@ import { contextDescriptorAt } from "./context-descriptor.ts"
 import { decodeContent, isInvocation, readEvent, requestId, wakesInput, type Event, type EventReader } from "./record.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { parseReference } from "./references.ts"
+import { resultText } from "./compile.ts"
 
 /** How much of a session's request and of its newest words a view carries: enough to tell sessions apart and to
  * say what each is at, never a transcript. */
@@ -274,7 +275,7 @@ export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: E
 /** One call of a session's line as its receipt shows it: its identity, `<request>:<slot>`, which a process it started
  * carries too, the tool, what the call was about, and how it came out, `failed` with the head of the fault when the
  * receipt is the machine's failure value or a command's exit other than zero, `pending` while no receipt stands. */
-export type SessionCall = Readonly<{ id: string; tool: string; subject?: string; outcome: "ok" | "failed" | "pending"; error?: string }>
+export type SessionCall = Readonly<{ id: string; tool: string; subject?: string; outcome: "returned" | "failed" | "pending"; error?: string; result?: Readonly<{ address: string; text: string; bytes: number; facts?: Readonly<Record<string, number | boolean | null>> }> }>
 
 /** A session's calls, newest first, each with its outcome read from its receipt: what `holds` says a call was about,
  * this says of how it ended, so a return that speaks of a step can be read against the step (phone 2026-09-19: a
@@ -285,21 +286,24 @@ export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: E
   const items = bounds.items ?? HOLDS_ITEMS, reach = bounds.reach ?? HOLDS_REACH
   let cursor: Address | undefined = head
   for (let steps = 0; cursor !== undefined && steps < reach && calls.length < items; steps++) {
-    let event: Event
-    try { event = read(cursor) } catch { break }
+    const event: Event = read(cursor)
     if (event.kind === "origin" || event.kind === "frame") break
     if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
-    if (event.kind === "output") {
+    if (event.kind === "output" && event.source !== "machine") {
       const invoked = event.items.filter(isInvocation)
       for (let slot = invoked.length - 1; slot >= 0 && calls.length < items; slot--) {
         const id = requestId(cursor, slot), receipt = receipts.get(id), subject = callSubject(argumentOf(memory, invoked[slot]!.argument))
-        let outcome: SessionCall["outcome"] = receipt === undefined ? "pending" : "ok", error: string | undefined
+        let outcome: SessionCall["outcome"] = receipt === undefined ? "pending" : "returned", error: string | undefined
+        let facts: Record<string, number | boolean | null> | undefined
         try {
           const value = receipt === undefined ? undefined : decodeJson(memory.get(receipt)!.data())
+          if (isJsonObject(value)) facts = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number | boolean | null] => entry[1] === null || typeof entry[1] === "number" || typeof entry[1] === "boolean"))
           if (isJsonObject(value) && typeof value["error"] === "string") { outcome = "failed"; error = glimpse(value["error"], DOING_GLIMPSE) }
           else if (isJsonObject(value) && typeof value["exitCode"] === "number" && value["exitCode"] !== 0) { outcome = "failed"; error = glimpse(`exit ${value["exitCode"]}${typeof value["stderr"] === "string" && value["stderr"].trim() !== "" ? `: ${value["stderr"]}` : ""}`, DOING_GLIMPSE) }
+          else if (isJsonObject(value) && (value["ok"] === false || value["isError"] === true)) outcome = "failed"
         } catch { /* A receipt that is no JSON value says nothing of a failure. */ }
-        calls.push({ id, tool: toolNameOf(memory, invoked[slot]!.tool), ...(subject === undefined ? {} : { subject: glimpse(subject, HOLDS_GLIMPSE) }), outcome, ...(error === undefined ? {} : { error }) })
+        calls.push({ id, tool: toolNameOf(memory, invoked[slot]!.tool), ...(subject === undefined ? {} : { subject: glimpse(subject, HOLDS_GLIMPSE) }), outcome, ...(error === undefined ? {} : { error }),
+          ...(receipt === undefined ? {} : { result: { address: `sha256:${receipt}`, ...resultText(memory, receipt, 512), ...(facts === undefined ? {} : { facts }) } }) })
       }
     }
     cursor = event.predecessor

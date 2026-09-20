@@ -33,6 +33,8 @@ export type ModelFactoryOptions = Readonly<{
  * 25 s): a slow answer was never retried, only lost with its asker's bound (2026-09-20: a completion check admitted a
  * task's return unchecked at 5 s). */
 const CLASSIFY_ATTEMPT_MS = 4000
+/** Interactive decisions have a shorter total retry budget than open-ended generation. */
+const CLASSIFY_PATIENCE_MS = 25_000
 
 /** Constructs a Model from one catalog row and explicit host configuration. */
 export class ModelFactory {
@@ -98,7 +100,7 @@ export class ModelFactory {
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
       maxRequestBytes: this.#options.maxRequestBytes, maxAttempts: this.#options.maxAttempts,
       timeoutMs: Math.min(this.#options.timeoutMs, this.#options.classifyTimeoutMs ?? CLASSIFY_ATTEMPT_MS),
-      ...(this.#options.patienceMs === undefined ? {} : { patienceMs: this.#options.patienceMs }),
+      patienceMs: Math.min(this.#options.patienceMs || CLASSIFY_PATIENCE_MS, CLASSIFY_PATIENCE_MS),
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),
       ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),

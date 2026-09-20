@@ -46,7 +46,11 @@ export class ClassifierFailure extends Error {
  * then a refusal by its status, the provider's Retry-After with it, and a broken transport. The attempt's clock is
  * the loop's, so its fall is the loop's to name. */
 const failure = (error: unknown): RetryFailure | undefined => {
-  if (error instanceof ClassifierFailure) { const reason = statusReason(error.status); return gatewayFailure(error.status, error.refusal, error.headers) ?? (reason === undefined ? undefined : { reason, headers: error.headers }) }
+  if (error instanceof ClassifierFailure) {
+    if (isJsonObject(error.refusal) && error.refusal["retryable"] === false) return undefined
+    const reason = statusReason(error.status)
+    return gatewayFailure(error.status, error.refusal, error.headers) ?? (reason === undefined ? undefined : { reason, headers: error.headers })
+  }
   return brokenTransport(error) ? { reason: "connection" } : undefined
 }
 

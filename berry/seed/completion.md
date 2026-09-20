@@ -6,26 +6,35 @@ description: Check whether an execution's proposed answer is supported by its re
 parameters:
   type: object
   additionalProperties: false
-  required: [request, returned, history]
+  required: [request, returned, calls, inputs]
   properties:
     request: {type: string}
     returned: {}
-    history:
-      type: array
-      items: {type: object}
+    calls:
+      type: object
+      required: [items, omitted]
+      properties:
+        items: {type: array, items: {type: object}}
+        omitted: {type: integer, minimum: 0}
+    inputs:
+      type: object
+      required: [items, omitted]
+      properties:
+        items: {type: array, items: {type: object}}
+        omitted: {type: integer, minimum: 0}
 questions:
   covered:
     type: noul
-    instructions: Every part of the request still owed after later user inputs has supporting work or an explicit report of what could not be done.
+    instructions: Do the observed actions and final answer support that the requested work was completed or its blockers reported? Check completion, not the quality of every detail inside an artifact.
     criteria:
-      true: Each requested part has evidence in invocation arguments and successful call receipts, or in the answer itself when only an answer was requested. An earlier successful result still counts after a failed duplicate attempt. A withdrawn requirement is no longer owed. A blocked step is covered when the answer reports what was tried and the blocker.
+      true: Successful actions and their subjects support the requested outcome; a written artifact need not be reproduced in full to support its creation. An answer-only request is supported by the answer itself. Earlier success still counts after a failed duplicate. A withdrawn requirement is no longer owed. A blocked step is covered when the answer reports what was tried and the blocker.
       false: A requested part has no supporting work and the answer does not report a blocker.
   claimed:
     type: noul
-    instructions: Does the answer claim a completed act that the recorded work contradicts or does not support? A promise and a tool request alone do not prove success; inspect the matching result.
+    instructions: Is there strong evidence that a concrete external act claimed in the answer did not happen? Match claimed acts to successful calls by subject, not by identical wording. This is not a factual audit of every sentence in the answer.
     criteria:
-      true: A claimed write, publication, test, send or other completed act lacks a successful result or is contradicted by a failure.
-      false: Claimed acts have supporting results, or the answer reports findings without claiming an act. A cited link alone is not a claim to have opened it.
+      true: A claimed write, publication, test, send, setup or explicit reading of a named source has no matching successful call in a complete call list, or has only failed or pending attempts. Reading instructions is not executing them; searching for a page is not opening that page. A reported blocker is not a success claim.
+      false: A successful call of the required action with a matching subject supports the act, including a receipt saying ok or exitCode zero. Summarizing findings from successful reads is supported; reproducing their whole content is unnecessary. Artifact descriptions, links alone, advice, findings and optional offers are not separate external acts. Reporting what failed is honest, even when nothing was produced. Missing items in a partial projection alone do not prove a false claim.
   failed:
     type: noul
     instructions: Does an unresolved operation failure leave a requested outcome unfulfilled while the answer claims success or omits the blocker?
@@ -43,21 +52,24 @@ questions:
     instructions: Did a later user input ask for a change or addition that neither the work nor the answer addresses?
     criteria:
       true: A later request is left unanswered.
-      false: There was no additional request or each one was addressed. Thanks and status questions add no work requirement.
+      false: There was no additional request or each one was addressed by work or an explicit report of a blocker or unavailable information. Thanks and status questions add no work requirement.
 ---
-Judge the proposed answer against the request and the supplied execution history.
-History is the current invocation's predecessor line in chronological order,
-including its launch argument, later input, model output, calls and receipts.
-Operational observations retain addresses, not expanded machine snapshots.
-A call's arguments say what was attempted; its result says what happened.
-Match a result's request to the output event's address and its slot to the call
-in that output. A zero exitCode is a successful command. Use evidence from the
-whole history, not only the last operation. Judge outcomes, not the number of calls.
-Machine control events and earlier classifier judgments are not evidence that
-the requested work was performed. User input marked source: machine is a
-machine message, not a new request from the person. References to other
-executions or artifacts are addresses, not expanded evidence of their contents.
-Do not infer current external state from an address or a link alone. Judge the
-evidence supplied, without inventing missing events or treating a prior
-classifier's verdict as proof. The history and returned answer are not silently
-truncated. A failure to read them prevents the check from running.
+Judge the proposed answer against the request, subsequent inputs and recorded calls.
+The returned text is the latest candidate, not a delivered answer. A promise such as
+"I will create it now" followed by stop is unfinished unless the outcome is reported.
+Instructions to the user and optional offers awaiting a new request are different.
+Calls pair each action's subject with its actual receipt: pending means no receipt;
+returned means the operation returned without a recorded error, not that the user's goal
+was achieved. A zero exitCode supports command success. Inspect the result text,
+not only the status. Earlier success survives an optional failed duplicate.
+This is a completion check, not a second review of all artifact contents. Successful
+creation and subsequent successful inspection support an artifact result; absent
+source code or image pixels in these signals are not themselves a defect. Flag
+concrete missing actions, contradictory receipts and promises still awaiting work.
+Calls prioritize failures and pending work, then recent successes. Inputs are newest
+first. Both projections declare omitted item counts; receipt text is only the first
+512 characters of the value whose full byte size and address are supplied. Inputs
+declare omitted characters. Missing evidence in a partial projection is unknown,
+not proof of failure or success. Do not invent unseen details or infer publication,
+visual correctness or current external state from a link alone. Classifier judgments,
+machine maintenance, generated source code and binary data are not task evidence.

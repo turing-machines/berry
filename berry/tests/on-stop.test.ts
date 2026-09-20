@@ -17,6 +17,7 @@ import { continuationDefinition, continuationJson, continuationValue } from "../
 import { parseReference, reference } from "../processor/references.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import { Block } from "../memory/block.ts"
+import { Conversation } from "../server/conversation.ts"
 
 const source = `---
 model: {class: generation}
@@ -70,6 +71,9 @@ test("a declared loop checks each stop and resumes the same model invocation; on
   const f = await fixture(source, name => ({ generate: async context => {
     if (name === "check") {
       checks++
+      const page = new Conversation({ get head() { return f.machine.head }, read: address => f.memory.get(address) }).page()
+      assert.equal(page.messages.filter(message => message.role === "assistant").length, 0, "candidates awaiting or rejected by on_stop are not delivered answers")
+      assert.equal(f.machine.sessionsView()[0]!.doing, "finishing")
       assert.equal(JSON.parse(context.argument!.text).answer, checks === 1 ? "unfinished" : "finished")
       return ScriptedModel.say(JSON.stringify({ ok: { noul: checks === 2 ? 0.9 : 0.1 } }))
     }
@@ -86,6 +90,8 @@ test("a declared loop checks each stop and resumes the same model invocation; on
   assert.equal(f.machine.status, "terminal")
   const returned = standingReturn(f.memory, f.machine.head)!
   assert.deepEqual(decodeContent(f.memory.get(returned.value)!), [{ kind: "text", text: "finished" }])
+  const conversation = new Conversation({ head: f.machine.head, read: address => f.memory.get(address) })
+  for (const window of [{}, { limit: 1 }]) assert.deepEqual(conversation.page(undefined, [], window).messages.filter(message => message.role === "assistant").map(message => message.content), [[{ kind: "text", text: "finished" }]], "one final answer, including after pagination or reopening")
 })
 
 test("a routine must declare its model; a graph is not a model-free routine", () => {
@@ -95,6 +101,19 @@ test("a routine must declare its model; a graph is not a model-free routine", ()
 test("missing branch data fails instead of certifying completion", async () => {
   const f = await fixture(source.replace("answer: json($($head.edges[json($head.data()).content]).data())[0].text", "answer: json($argument.data()).missing"), () => ({ generate: async () => ScriptedModel.say("candidate") }))
   await assert.rejects(f.machine.run(5), /continuation field is unavailable/)
+})
+
+test("a failed continuation call cannot become a negative verdict and restart the caller", async () => {
+  let generations = 0, checks = 0
+  const f = await fixture(source, name => ({ generate: async () => {
+    if (name === "check") { checks++; throw new Error("classification refused") }
+    generations++
+    return ScriptedModel.say("candidate")
+  } }))
+  await assert.rejects(f.machine.run(10), /continuation call failed:.*classification refused/)
+  assert.equal(generations, 1)
+  assert.equal(checks, 1)
+  assert.equal(standingReturn(f.memory, f.machine.head), undefined, "an unavailable check cannot approve the candidate")
 })
 
 test("the former graph language is rejected; continuation forms have no aliases or implicit coercion", () => {
@@ -329,6 +348,29 @@ parameters: {type: object}
 Inspect.
 `
 
+test("signal projections bound large payloads, retain failures and the latest stop, and exclude maintenance", async () => {
+  const text = historySource("calls(head)").replace("      start: sessid", "      start: sessid\n      inputs: inputs(head)\n      returned: json($($head.edges[json($head.data()).content]).data())[0].text")
+  const f = await fixture(text, () => ({ generate: async () => ScriptedModel.say("unused") }))
+  const processor = new Processor(f.memory, { resultBytes: 16000 })
+  let head = processor.input(f.machine.head, [{ kind: "text", text: "Also test it on a phone" }])
+  head = processor.input(head, [{ kind: "text", text: "internal maintenance" }], { source: "machine", wake: false })
+  for (let index = 0; index < 50; index++) {
+    head = processor.step(processor.state(head), ScriptedModel.call("store", { value: { path: `file-${index}`, text: "SOURCE_CODE".repeat(4000) } }))
+    const called = processor.state(head).tools[0]!
+    head = processor.result(head, called.request, called.slot, appendValue(f.memory, index === 0 ? { error: "verification failed" } : { exitCode: 0, stdout: "large receipt ".repeat(300) }))
+  }
+  head = processor.step(processor.state(head), ScriptedModel.say("I will test it now."))
+  head = processor.control(head)!
+  const args = JSON.parse(processor.compile(processor.execution(head).children[0]!.head).argument!.text)
+  assert.equal(args.returned, "I will test it now.", "the promise at stop is not lost in a history tail")
+  assert.ok(Buffer.byteLength(JSON.stringify(args.events)) < 25_000)
+  assert.ok(args.events.omitted > 0, "selection never masquerades as the whole history")
+  assert.equal(args.events.items[0].outcome, "failed", "an old failure survives newer successful bulk output")
+  assert.match(args.events.items[0].error, /verification failed/)
+  assert.ok(!JSON.stringify(args.events).includes("SOURCE_CODE"))
+  assert.deepEqual(args.inputs.items.map((input: { text: string }) => input.text), ["Also test it on a phone"])
+})
+
 test("history carries raw binary receipts by address and preserves complete UTF-8 and JSON receipts", async () => {
   const f = await fixture(historySource(), () => ({ generate: async () => ScriptedModel.say("done") }))
   const processor = new Processor(f.memory, { resultBytes: 16000 })
@@ -460,6 +502,8 @@ test("address expressions distinguish references, dereferences and own-field sel
     register: () => "first",
     read: (address: Json) => { assert.equal(typeof address, "string"); return values[address as string]! },
     history: () => [],
+    calls: () => ({ items: [], omitted: 0 }),
+    inputs: () => ({ items: [], omitted: 0 }),
     call: () => { throw new Error("a data read cannot invoke a callable") },
   }
   const evaluate = (expression: string): Json => {

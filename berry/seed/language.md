@@ -119,6 +119,13 @@ The admitted frontmatter fields are exactly:
   for expressions with brackets; quotes would turn the expression into text.
   `history(head)` reads the invocation from origin/frame through stop;
   `history(start, end)` reads an inclusive range on that same line.
+  `calls(head)` reads paired actions and receipts as bounded signals: failures and
+  pending calls first, then recent successes, within 24 KiB. Each receipt has its
+  address, full byte size and first 512 characters; source code arguments do not
+  ride. `inputs(head)` reads subsequent external input, newest first, within 8 KiB,
+  with at most 2048 characters per input. Both return `{items, omitted}`; input
+  entries also state `omittedCharacters`. These are views, never complete evidence
+  when omissions are nonzero. Machine maintenance is not an external action.
   `base` is the moving context window, not the invocation's start.
   Quote literal strings: `"head"` and `"$head"` stay text. `{$literal: ...}`
   escapes whole expression-shaped objects. There is no `value` register,

@@ -15,16 +15,14 @@ export const partialArgs = (head: string): WireJson => {
   return fields
 }
 
-/** The step a generation is making, in the shape it will have once it lands: the note said before its calls, and each
- * call the stream has named, with what is whole of its argument and how much of it has come. It stands at the end of
+/** The calls a generation is making, with what is whole of each argument and how much of it has come. They stand at the end of
  * the conversation while the generation lasts, so whatever reads the conversation, the work stream with its spinner,
  * the presence pill, a session's standing, shows it by the one rule it shows any running call by; when the step lands,
- * the record's own message takes its place. Nothing of it while no call is named: words alone may be the reply
- * itself, which the feed shows whole. */
+ * the record's own message takes their place. Text comes only from the admitted record. */
 export const formingMessage = (generating: WireGenerating | undefined): Message | undefined => {
   if (generating === undefined || (generating.calls ?? []).length === 0) return undefined
   const id = `forming:${generating.at}`
-  return { id, at: generating.at, role: "assistant", content: generating.text === undefined ? [] : [{ kind: "text", text: generating.text }],
+  return { id, at: generating.at, role: "assistant", content: [],
     calls: generating.calls!.map((call, index) => ({ id: `${id}:${index}`, tool: call.tool, args: partialArgs(call.head), forming: call.chars })) }
 }
 
@@ -37,6 +35,7 @@ export const withForming = <T extends Readonly<{ messages: readonly Message[]; s
 
 /** A session as it stands with the call its generation is writing: the list's own word for it, `calling <tool>`. */
 export const sessionForming = (session: WireSession, generating: WireGenerating | undefined): WireSession => {
+  if (!session.busy || session.status === "terminal") return session
   const tool = generating?.done === true ? undefined : generating?.calls?.at(-1)?.tool
-  return tool === undefined ? session : { ...session, busy: true, doing: `calling ${tool}` }
+  return tool === undefined ? session : { ...session, doing: `calling ${tool}` }
 }

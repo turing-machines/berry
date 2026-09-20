@@ -11,7 +11,7 @@ import { formingMessage, partialArgs, sessionForming, withForming } from "../cli
 import { feedRows, streamRows, workStatus } from "../clients/app/src/feed-rows.ts"
 import type { WireConversation, WireGenerating, WireSession } from "../server/wire.ts"
 
-test("what a generation is making is told at once when a call or the note appears, its growth at a bounded pace, and its end whatever the end", () => {
+test("a forming call is told at once, its growth at a bounded pace, and its end whatever the end", () => {
   let now = 0
   const activity = new GenerationActivity(() => now, 500)
   const told: SessionProgress[] = []
@@ -48,32 +48,34 @@ test("the fields of an argument that have come whole are read from its head, a s
 
 test("the step being made stands at the conversation's end in the shape it will land in, and every reader of the conversation shows it by its one rule", () => {
   const messages: WireConversation["messages"] = [{ id: "1", role: "user", content: [{ kind: "text", text: "Make the site" }], time: "2026-09-20T10:00:00.000Z" }]
-  const generating: WireGenerating = { kind: "generating", session: "abc", at: "observation", root: false, thinking: 120, text: "Writing the page now.",
+  const generating: WireGenerating = { kind: "generating", session: "abc", at: "observation", root: false, thinking: 120,
     calls: [{ tool: "write_file", chars: 13_312, head: '{"path":"site/index.html","content":"<!doctype' }] }
   const conversation = withForming({ head: "h", addresses: [], messages }, generating)!
   assert.equal(conversation.messages.length, 2)
   const rows = streamRows(conversation.messages, true, new Date("2026-09-20T12:00:00Z"))
-  assert.deepEqual(rows.slice(-2), [{ kind: "note", id: "observation:note", text: "Writing the page now." },
-    { kind: "call", id: "observation:0", text: "Wrote site/index.html", detail: "Preparing… 13.0 KB", state: "running" }], "the note, then the call with any running call's spinner")
+  assert.deepEqual(rows.at(-1), { kind: "call", id: "observation:0", text: "Wrote site/index.html", detail: "Preparing… 13.0 KB", state: "running" }, "the call streams with its arguments and spinner")
+  assert.equal(rows.some(row => row.kind === "note"), false, "prose cannot enter the feed before admission")
   assert.equal(workStatus(conversation.messages, true), "Saving…", "the pill names the activity by the tool, as for a call that runs")
   assert.equal(feedRows(conversation.messages, new Date("2026-09-20T12:00:00Z")).filter(row => row.kind === "message").length, 1, "the chat's feed shows none of the work, as ever")
-  const { text: _note, ...bare } = generating
-  const unknown = withForming({ messages }, { ...bare, calls: [{ tool: "brand_new_tool", chars: 3, head: "{" }] })!
+  const unknown = withForming({ messages }, { ...generating, calls: [{ tool: "brand_new_tool", chars: 3, head: "{" }] })!
   assert.deepEqual(streamRows(unknown.messages, true).at(-1), { kind: "call", id: "observation:0", text: "Used brand new tool", detail: "Preparing… 3 bytes", state: "running" }, "a tool nobody named here reads as any tool does")
   assert.equal(formingMessage({ kind: "generating", session: "abc", at: "observation", root: true, thinking: 40, calls: [] }), undefined, "reasoning and words alone make no step: the typing bubble and Thinking… stand")
   assert.equal(formingMessage({ kind: "generating", session: "abc", at: "observation", root: true, done: true }), undefined)
   assert.equal(withForming(undefined, generating), undefined)
-  const session = { sessid: "abc", status: "running", busy: false } as unknown as WireSession
+  const session = { sessid: "abc", status: "ready", busy: true } as unknown as WireSession
   assert.equal(sessionForming(session, generating).doing, "calling write_file")
   assert.equal(sessionForming(session, undefined), session)
+  for (const stopped of [{ ...session, busy: false }, { ...session, status: "terminal" as const }]) assert.equal(sessionForming(stopped, generating), stopped, "a delayed progress event cannot resurrect running state")
   const ended = { ...generating, done: true as const }
   assert.equal(withForming({ messages }, ended)!.messages.length, 2, "provider completion cannot erase an uncommitted draft")
   const committed: WireConversation = { head: "next", addresses: [], settled: [generating.at], messages: [...messages, {
-    id: "output", at: generating.at, role: "assistant", content: [{ kind: "text", text: generating.text! }],
+    id: "output", at: generating.at, role: "assistant", content: [{ kind: "text", text: "Writing the page now." }],
     calls: [{ id: "output:0", tool: "write_file", args: { path: "site/index.html", content: "finished" } }],
   }] }
   assert.equal(withForming(committed, ended), committed, "the recorded generation acknowledges its draft")
-  assert.deepEqual(streamRows(committed.messages, true).slice(-2).map(row => row.id), rows.slice(-2).map(row => row.id), "admission preserves the row identities and expansion state")
+  const admitted = streamRows(committed.messages, true)
+  assert.deepEqual(admitted.filter(row => row.kind === "call").map(row => row.id), rows.filter(row => row.kind === "call").map(row => row.id), "admission preserves call identities and expansion state")
+  assert.deepEqual(admitted.find(row => row.kind === "note"), { kind: "note", id: "observation:note", text: "Writing the page now." }, "the admitted note appears once and stays in history")
 })
 
 test("the events socket carries what the chat's generation is making, whole in the word, and its end; a watcher that arrives in the middle reads what stands", async t => {
@@ -83,7 +85,7 @@ test("the events socket carries what the chat's generation is making, whole in t
   const catalog = ModelCatalog.fromText("providers:\n  test: { protocol: openai, auth_env: UNUSED }\nmodels:\n  test: { provider: test, wire: test, max_output: 128 }\n")
   const runtime = new Composition({ environment: { BERRY_DIR: join(root, "state"), BERRY_WORKSPACE: join(root, "workspace"), BERRY_MODEL: "test", BERRY_COMPUTER_UNSAFE: "1", LOG: "off" }, catalog,
     models: { create: () => ({ generate: async (_context, _signal, options) => {
-      options?.progress?.({ thinking: 12, text: "Writing it.", calls: [{ tool: "write_file", chars: 2048, head: '{"path":"a.html","content":"<' }] })
+      options?.progress?.({ thinking: 12, calls: [{ tool: "write_file", chars: 2048, head: '{"path":"a.html","content":"<' }] })
       await held
       return { items: [{ kind: "text", text: "Done." }], finishReason: "stop" }
     } }) } })
@@ -106,7 +108,7 @@ test("the events socket carries what the chat's generation is making, whole in t
   await once(late, "open")
   for (let attempt = 0; lateHeard.length === 0; attempt++) { if (attempt > 200) throw new Error("a late watcher was told nothing"); await new Promise(resolve => setTimeout(resolve, 10)) }
   t.after(() => { early.terminate(); late.terminate() })
-  const making = { kind: "generating", root: true, thinking: 12, text: "Writing it.", calls: [{ tool: "write_file", chars: 2048, head: '{"path":"a.html","content":"<' }] }
+  const making = { kind: "generating", root: true, thinking: 12, calls: [{ tool: "write_file", chars: 2048, head: '{"path":"a.html","content":"<' }] }
   const { session, at, ...first } = earlyHeard[0]!
   assert.match(at, /^[a-f0-9]{64}$/)
   assert.deepEqual(first, making)

@@ -60,11 +60,11 @@ test("a session's calls are read with how each came out: the machine's failure v
   head = processor.input(head, [{ kind: "text", text: "and keep the old name" }])
   call("exec", { command: "npm test" }, { exitCode: 1, signal: null, stdout: "", stderr: "1 failing" })
   call("exec", { command: "npm run build" })
-  assert.deepEqual(sessionCalls(memory, head, undefined, { items: 8 }).map(({ id: _id, ...held }) => held), [
+  assert.deepEqual(sessionCalls(memory, head, undefined, { items: 8 }).map(({ id: _id, result: _result, ...held }) => held), [
     { tool: "exec", subject: "npm run build", outcome: "pending" },
     { tool: "exec", subject: "npm test", outcome: "failed", error: "exit 1: 1 failing" },
     { tool: "web_fetch", subject: "https://example.com/missing", outcome: "failed", error: "web_fetch failed: 404 Not Found" },
-    { tool: "web_fetch", subject: "https://example.com/build-notes", outcome: "ok" },
+    { tool: "web_fetch", subject: "https://example.com/build-notes", outcome: "returned" },
   ], "newest first")
   assert.match(sessionCalls(memory, head)[0]!.id, /^[0-9a-f]{64}:0$/, "a call is named as a process it starts is, by its request and slot")
   assert.deepEqual(sessionHeard(memory, head, undefined, { items: 1 }), ["and keep the old name"])

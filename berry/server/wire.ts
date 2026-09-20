@@ -171,7 +171,7 @@ export type TracePage = Readonly<{
   events: readonly Readonly<{ address: string; event: WireTraceEvent }>[]
 }>
 
-export type WireGenerating = Readonly<{ kind: "generating"; session: string; at: string; root: boolean; done?: true; thinking?: number; text?: string
+export type WireGenerating = Readonly<{ kind: "generating"; session: string; at: string; root: boolean; done?: true; thinking?: number
   calls?: readonly Readonly<{ tool: string; chars: number; head: string }>[] }>
 
 export type Notification =
@@ -180,8 +180,8 @@ export type Notification =
   /** The machine's browsers changed: one opened or closed, a host or driver came or went. A viewer refreshes. */
   | Readonly<{ kind: "browsers" }>
   | Readonly<{ kind: "heartbeat" }>
-  /** What a session's generation is making right now, in the shape its step will land in: the note before its calls
-   * and each call the stream has named, by its tool, with the beginning of its argument and its size so far; `done`
+  /** What a session's generation is making right now: each call the stream has
+   * named, by its tool, with the beginning of its argument and its size so far; `done`
    * when the generation ended. `root` says the chat's own line. It carries its news whole: no client refreshes on it. */
   | WireGenerating
 

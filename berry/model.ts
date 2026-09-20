@@ -203,17 +203,12 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
  * wall; whichever is crossed first ends it. The walls are clocks: they fall at their time whether the stream speaks. */
 /** generationWallMs bounds the whole generation, hidden and visible alike, at the clock's reserve, so a return
  * still fits before the deadline whatever channel the model spent the clock in. */
-/** What a generation is making right now, as its stream shows it, in the shape its step will have once it lands: the
- * words said before a call, the step's own note, and each call by its tool as soon as the stream names it, with the
- * beginning of its argument text, where a call names its subject, and how many characters of it have come. Agnostic
- * of any tool. For the people watching alone: disposable, never in the record, and no generation depends on it being
- * heard (phone 2026-09-20: a call whose argument, a whole file, took two minutes to write showed a typing indicator
- * and nothing else, neither the note that stood before it nor the tool the stream had long named). */
+/** Disposable progress names calls and their forming arguments. Prose is shown
+ * only after admission, so raw source notation and rejected words cannot flash
+ * in the activity feed. No generation depends on progress being heard. */
 export type GenerationProgress = Readonly<{
   /** Characters of hidden reasoning so far. */
   thinking: number
-  /** The words that came before the first call, bounded; absent until a call is named, since words alone may be the reply itself. */
-  text?: string
   calls: readonly Readonly<{ tool: string; chars: number; head: string }>[]
 }>
 export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number; generationWallMs?: number; progress?: (progress: GenerationProgress) => void }>

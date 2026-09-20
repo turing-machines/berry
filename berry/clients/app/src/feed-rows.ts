@@ -195,7 +195,9 @@ export const sessionStanding = (session: Readonly<{ status: string; busy: boolea
 
 /** What a session is at, in the words a person expects: the machine says `calling web_search`, a person reads
  * "Searching the web…"; a session that waits says so. */
-export const doingWords = (session: Readonly<{ busy: boolean; doing?: string }>): string => {
+export const doingWords = (session: Readonly<{ busy: boolean; doing?: string; status?: string }>): string => {
+  if (!session.busy) return session.status === "ready" ? "Paused" : "Waiting for you"
+  if (session.doing === "finishing") return "Finishing up…"
   const tool = /^calling ([a-z0-9_.-]+)/i.exec(session.doing ?? "")?.[1]
   if (tool !== undefined) return ACTIVITY.find(([pattern]) => pattern.test(tool))?.[1] ?? "Working…"
   return session.busy ? "Working…" : "Waiting for you"

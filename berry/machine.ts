@@ -489,7 +489,7 @@ export class Machine {
       // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
       // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
       // follow-up about the same thing at another source fell just under the threshold and began the search again).
-      const doing = sessionDoing(this.#memory, session.head, read)
+      const doing = this.#processor.execution(session.head, read).control !== undefined ? "finishing" : sessionDoing(this.#memory, session.head, read)
       const end = status === "terminal" ? sessionEnd(this.#memory, session.head, read) : undefined
       // The root's own line is the conversation: what it holds and heard is its window, never a view's.
       const conversation = session.sessid.equals(root.registers.sessid)

@@ -5,7 +5,7 @@ import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { DaySeparator } from "./day-separator.tsx"
-import { feedRows, streamRows, workStatus } from "./feed-rows.ts"
+import { doingWords, feedRows, streamRows, workStatus } from "./feed-rows.ts"
 import { currentMessages } from "./feed-store.ts"
 import { ActivityCall, ActivityNote } from "./activity-line.tsx"
 import { Typing } from "./typing.tsx"
@@ -184,7 +184,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
         {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}
-        {working !== undefined && (onActivity === undefined ? <Typing />
+        {working !== undefined && (stream ? <View style={styles.typing} accessibilityLiveRegion="polite"><Text style={styles.progress}>{doingWords({ busy: machine.busy, doing: machine.sessions.find(held => held.sessid === session)?.doing })}</Text></View> : onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
         {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
           <Text style={styles.troubleText}>{machine.error.kind === "refresh" ? "Couldn't update this conversation." : "That request didn't go through. Please try again."}</Text>
@@ -225,6 +225,7 @@ const styles = themedStyles(() => ({
   feed: { width: "100%", maxWidth: layout.contentMaxWidth, alignSelf: "center", paddingHorizontal: 18, gap: 10 },
   empty: { color: color.inkMuted, fontSize: 13, textAlign: "center", paddingTop: 36 },
   typing: { alignSelf: "flex-start" },
+  progress: { color: color.inkMuted, fontSize: 13, paddingVertical: 8 },
   heard: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-end", backgroundColor: color.bubbleOut, opacity: 0.72, borderRadius: 18, borderBottomRightRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
   heardText: { color: color.bubbleOutInk, fontSize: 15, lineHeight: 21 },
   said: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-start", backgroundColor: color.bubbleIn, opacity: 0.72, borderRadius: 18, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },

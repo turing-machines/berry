@@ -318,7 +318,7 @@ const contextFrame = (memory: Memory, head: Address, read: EventReader) => {
 /** A result's words and size as the window would show them: a content's text parts and its text or JSON data parts
  * read from their blocks, a value's own spelling, else the bytes as text; the size counts the data the content names,
  * since a load's result is a content whose words stand in the block it names. Bounded by `limit` characters. */
-export const resultText = (memory: Memory, value: Address, limit: number): Readonly<{ text: string; bytes: number }> => {
+export const resultText = (memory: Pick<Memory, "get">, value: Address, limit: number): Readonly<{ text: string; bytes: number }> => {
   const block = memory.get(value)
   if (block === undefined) return { text: "", bytes: 0 }
   let bytes = block.data().length

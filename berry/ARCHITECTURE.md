@@ -1420,13 +1420,24 @@ notice silently; an unclassified notice shows as it always did, so a machine
 without a classifier row loses nothing but the quiet.
 
 The task seed declares its completion policy in `on_stop`. A model stop retains
-the candidate; register and history expressions bind the request, candidate and
-execution trajectory to an ordinary classifier invocation. The declaration
+the candidate; register and projection expressions bind the request, the entire latest
+candidate, subsequent external inputs and paired actions/receipts to an ordinary
+classifier invocation. `calls(head)` projects the existing call view within 24 KiB:
+failed and pending acts first, then recent successes. It excludes machine maintenance,
+source-code bodies and binary payloads, retaining action subjects and receipts' address,
+full byte size and first 512 characters. `inputs(head)` projects subsequent external
+inputs newest first within 8 KiB and 2048 characters per input. Both declare omitted
+item counts, and inputs declare omitted characters. Partial evidence is unknown,
+never proof of absence; raw `history` remains available for flows that need a transcript.
+The candidate remains separate: a promise of future action at stop is unfinished work.
+The declaration
 requires `covered >= 0.5` and all declared defects below `0.5` to return the
 candidate. Otherwise it resumes the same task, whose context includes the call
 receipt. There is no TypeScript completion gate, completion-off switch, implicit
 unchecked fallback or retry-count success override. Invalid classifier answers,
-unavailable classifiers and provider failures fail the invocation. Cancellation
+unavailable classifiers and provider failures fail the invocation. A failure receipt
+without a successful child return cannot become branch data, even if it has an `error`
+field just like a valid structured return. Cancellation
 ends the check and its owner. Existing model bounds and a deterministic-transition
 bound of 64 times the run step allowance prevent unbounded continuation work.
 Outside input received after the candidate forces model resumption before return.
@@ -1919,7 +1930,9 @@ sources and refuse a wait, a backoff or a retry's word anywhere else. An attempt
 `timeout`, retried like a rate, server or connection failure; a classification
 attempt's clock is its own (4 s, ten measured answers) where the generation's
 clock, the wait for the response's head, would outlive every bound a
-classification is asked under. Every retry is one log line of one shape,
+classification is asked under. Classifications additionally cap total retry patience
+at 25 seconds; a permanent provider HTTP refusal remains permanent through the Cloud
+gateway and the adapter. Every retry is one log line of one shape,
 `model.retry` with the attempt, the reason, the wait, the time elapsed and the
 bounds, and the attempt that ends the retries says which bound ended them
 (`model.retry.exhausted`). Live sessions are sockets and redial by their own
@@ -3366,16 +3379,23 @@ they are never another state channel. Requests admit absent origins, loopback,
 configured origins; no other `berry:` authority is admitted.
 
 One notification carries its news whole, `generating`: what a session's generation is making right now, in the shape
-its step will land in, the note said before its calls and each call the stream has named, by its tool, with the
+its step will land in, each call the stream has named, by its tool, with the
 beginning of its argument text and how many characters of it have come, and `done` when the generation ended; `root`
 marks the chat's own line. The model port reports it (`GenerationOptions.progress`, agnostic of any tool), the
-composition's `GenerationActivity` tells a call or a note at once and the growth of the same thing at most twice a
+composition's `GenerationActivity` tells a call at once and the growth of the same thing at most twice a
 second, and a watcher that connects in the middle reads what stands. It is a projection over the model's stream for
 the people watching: never in the record, nothing depends on it being heard, and a listener's fault is its own. A
 client sets the step at the end of the conversation it holds (`clients/app/src/forming.ts`), so the work stream, the
 presence pill and a session's standing show it by the one rule they show a running call by, the fields of the
 argument that are whole read from its head, and the record's own message takes its place when the step lands. Words
-alone are never told: they may be the reply itself, which the feed shows whole.
+never ride progress: notes and replies are shown only from admitted events.
+An output selected by `control.at` is a candidate, not a delivered reply; conversation
+projection withholds it and its attachments across pagination and restoration. Only
+the final return publishes that answer. An active continuation projects `finishing`;
+activity shows its phase rather than a typing bubble. Historical `doing` text cannot
+override `busy: false`: a ready inactive session is paused, not working.
+Progress cannot bypass the content boundary with echoed source labels or words
+that admission may reject. Tool names, forming parameters and spinners remain live.
 The generation's observation address identifies both its draft and committed
 activity rows. Provider `done` ends streaming, not persistence: the draft stays
 until a conversation read acknowledges the recorded outcome. A child frame is

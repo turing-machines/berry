@@ -22,6 +22,7 @@ type Expression =
   | Readonly<{ kind: "method"; from: Expression; name: "data" | "bytes" }>
   | Readonly<{ kind: "decode"; from: Expression }>
   | Readonly<{ kind: "history"; end: Expression; start?: Expression }>
+  | Readonly<{ kind: "projection"; name: "calls" | "inputs"; head: Expression }>
 
 /** One address language: $ dereferences an atom before its following field selectors. */
 const parseExpression = (source: string): Expression => {
@@ -54,6 +55,12 @@ const parseExpression = (source: string): Expression => {
     const number = /^(0|[1-9][0-9]*)/.exec(source.slice(at))?.[0]
     if (number !== undefined) { at += number.length; return { kind: "literal", value: Number(number) } }
     const name = word()
+    if (name === "calls" || name === "inputs") {
+      need("(")
+      const head = expr(depth + 1)
+      need(")")
+      return { kind: "projection", name, head }
+    }
     if (name === "json") {
       need("(")
       const from = expr(depth + 1)
@@ -166,6 +173,8 @@ export type ExpressionReader = Readonly<{
   register(name: string): Json
   read(address: Json): Block
   history(head: Json, from?: Json): Json
+  calls(head: Json): Json
+  inputs(head: Json): Json
   call(target: string, args: Json, path: readonly string[]): Json
 }>
 
@@ -208,6 +217,7 @@ const evaluate = (node: Expression, reader: ExpressionReader): ContinuationValue
       return decodeJson(value)
     }
     case "history": return reader.history(continuationJson(child(node.end)), node.start === undefined ? undefined : continuationJson(child(node.start)))
+    case "projection": return reader[node.name](continuationJson(child(node.head)))
   }
 }
 
