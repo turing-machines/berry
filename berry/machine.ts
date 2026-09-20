@@ -1479,7 +1479,7 @@ export class Machine {
       const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
       const receiver = this.#tree.locate(head, to)
       if (receiver === undefined) continue
-      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, content, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
+      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
       deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled })
       delivered.add(from)
     }

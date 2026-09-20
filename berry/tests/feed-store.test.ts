@@ -1,10 +1,27 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { joinFeed, nextWindow, PAGE } from "../clients/app/src/feed-store.ts"
-import type { WireConversation } from "../server/wire.ts"
+import { currentMessages, joinFeed, nextWindow, PAGE } from "../clients/app/src/feed-store.ts"
+import type { WireConversation, WireRecording, WireSession } from "../server/wire.ts"
 
 const message = (id: string, text = id) => ({ id, role: "user" as const, content: [{ kind: "text" as const, text }] })
 const page = (head: string, ids: readonly string[], extra: Partial<WireConversation> = {}): WireConversation => ({ head, messages: ids.map(id => message(id)), addresses: ids.map(id => `a-${id}`), ...extra })
+
+test("paged occurrences follow current recording and session state without rewriting their history", () => {
+  const recording: WireRecording = { id: "capture", head: "opened", status: "open", count: 0, began: "2026-09-20T18:20:00Z" }
+  const session: WireSession = { sessid: "call", head: "calling", name: "conversation", kind: "voice", status: "ready", busy: true }
+  const initial = page("h1", [], { messages: [{ ...message("m1"), recording }, { ...message("m2"), session }] })
+  const held = joinFeed(initial, page("h2", ["m3"]), "newer")
+  const closed: WireRecording = { ...recording, head: "closed", status: "closed", count: 69, ended: "2026-09-20T18:27:00Z" }
+  const ended: WireSession = { ...session, head: "returned", status: "terminal", busy: false }
+  const shown = currentMessages(held.messages, [ended], [closed])
+  assert.deepEqual(shown.map(item => item.id), ["m1", "m2", "m3"])
+  assert.deepEqual(shown[0]!.recording, closed)
+  assert.deepEqual(shown[1]!.session, ended)
+  assert.deepEqual(initial.messages[0]!.recording, recording, "historical input is immutable")
+  assert.deepEqual(currentMessages(held.messages, [], []), held.messages, "absent current entities retain their recorded snapshot")
+  const older = joinFeed(held, page("h2", ["m0"]), "older")
+  assert.deepEqual(currentMessages(older.messages, [ended], [closed])[1]!.recording, closed)
+})
 
 test("the feed store is one window onto the line: a tail, older pages in front, newer pages at the end, a stale page starting over", () => {
   assert.deepEqual(nextWindow(undefined), { limit: PAGE }, "a first look asks for the tail")

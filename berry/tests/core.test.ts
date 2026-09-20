@@ -24,7 +24,7 @@ import { reference, parseReference } from "../processor/references.ts"
 import { REFERENCE_PATTERN, REFERENCE_PREFIX, SHORT_HEX, shortSpellings, shortened } from "../utils/reference-text.ts"
 import { decodeJson, encodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context, Model } from "../model.ts"
-import { appendEvent, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
+import { appendEvent, contentBlock, decodeContent, invocationAt, readEvent, requestId } from "../processor/record.ts"
 import { computationStart } from "../processor/registers.ts"
 import { presentedResult, isResultMessage, resultMessages, pendingCalls, whole, spelled, spoken } from "../scripts/eval-value.ts"
 import { isObservation } from "../processor/compile.ts"
@@ -478,6 +478,16 @@ test("displayed input references grant their actual edges, never unbound literal
   }
   const head = processor.input(origin, [{ kind: "text", text: `Evidence: ${reference(linked)}` }])
   assert.ok(!processor.compile(head).addresses.includes(linked.toString()), "operator text has no bound edge")
+  const content = contentBlock([{ kind: "text", text: `Evidence: ${reference(linked)}` }])
+  const addressed = memory.append(content.data(), content.edges)
+  const transferred = processor.input(origin, addressed)
+  const context = processor.compile(transferred)
+  assert.ok(context.addresses.includes(linked.toString()), "addressed input preserves bound evidence")
+  assert.ok(!context.addresses.includes(unbound.toString()))
+  assert.ok(!context.addresses.includes(hidden.toString()))
+  const cold = volatileMemory()
+  const restored = importBundle(cold, exportBundle(memory, transferred))
+  assert.deepEqual(new Processor(cold, processorOptions).compile(restored), context)
 })
 
 test("store observations retain structured values and opaque Blocks retain their byte presentation", async () => {

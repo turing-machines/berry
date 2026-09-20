@@ -6,12 +6,13 @@ import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
 import { DaySeparator } from "./day-separator.tsx"
 import { feedRows, streamRows, workStatus } from "./feed-rows.ts"
+import { currentMessages } from "./feed-store.ts"
 import { ActivityCall, ActivityNote } from "./activity-line.tsx"
 import { Typing } from "./typing.tsx"
 import { callCaptions } from "./call-captions.ts"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
-import type { WireJson, WireMessage } from "../../../server/wire.ts"
+import type { WireJson } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
 import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
 import { writeClipboard } from "./clipboard"
@@ -68,7 +69,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   }, [])
   useEffect(() => () => clearTimeout(flashed.current), [])
   const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
-  const messages = machine.conversation?.messages ?? []
+  const messages = useMemo(() => currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), [machine.conversation?.messages, machine.sessions, machine.recordings])
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
   const working = workStatus(messages, machine.busy)
   const answers = new Map<string, WireJson[]>()
@@ -125,10 +126,6 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     if (contentOffset.y < TOP_REACH && !tail) reachOlder(contentSize.height, contentOffset.y)
   }
 
-  // A launch row says what its session is now, not what it was when the row was read: the machine's list stands over
-  // the feed's copy (desktop 2026-09-18: two ended tasks stood as Working, since the feed only grows at its end).
-  const liveSessions = useMemo(() => new Map(machine.sessions.map(session => [session.sessid, session])), [machine.sessions])
-  const current = (message: WireMessage): WireMessage => message.session === undefined ? message : { ...message, session: liveSessions.get(message.session.sessid) ?? message.session }
   const openScreen = (prefix: string): void => {
     const addresses = machine.conversation?.addresses.filter(address => address.startsWith(prefix)) ?? []
     if (addresses.length === 1) onScreen(addresses[0]!)
@@ -156,7 +153,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
             ? <DaySeparator label={entry.label} />
             : entry.kind === "call" ? <ActivityCall line={entry} />
             : entry.kind === "note" ? <ActivityNote text={entry.text} />
-            : <FeedRow id={entry.id} message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
+            : <FeedRow id={entry.id} message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
         {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}

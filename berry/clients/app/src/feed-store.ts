@@ -1,4 +1,14 @@
-import type { WireConversation } from "../../../server/wire.ts"
+import type { WireConversation, WireRecording, WireSession } from "../../../server/wire.ts"
+
+/** Occurrences stay in their historical positions; entity state comes from the current projection. */
+export const currentMessages = (messages: WireConversation["messages"], sessions: readonly WireSession[], recordings: readonly WireRecording[]): WireConversation["messages"] => {
+  const running = new Map(sessions.map(session => [session.sessid, session]))
+  const captured = new Map(recordings.map(recording => [recording.id, recording]))
+  return messages.map(message => ({ ...message,
+    ...(message.session === undefined ? {} : { session: running.get(message.session.sessid) ?? message.session }),
+    ...(message.recording === undefined ? {} : { recording: captured.get(message.recording.id) ?? message.recording }),
+  }))
+}
 
 /** What a client holds of one line, read by the server's window law: a tail first, older pages joined at the
  * front as the person scrolls up, the messages since the newest held joined at the end as the machine speaks.

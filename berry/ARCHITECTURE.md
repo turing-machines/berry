@@ -814,7 +814,10 @@ if that session ended, its causal ancestry selects the nearest open session.
 Routine and declared continuation returns preserve their own authorship. Only
 a lifecycle return with `source: machine` carries runtime cancellation/failure;
 fields named `cancelled` or `error` in an ordinary result are application data.
-Machine commits the returned Content as runtime:return input. That input is the
+Machine commits the original returned Content address as runtime:return input,
+preserving its bound edges. Delivery never re-encodes it as unbound operator text.
+Visible references grant only edges carried by that value; raw address-shaped
+input text still grants none. That input is the
 delivery receipt; scanning selected trajectories prevents duplicate delivery,
 including after its recipient ends or the machine restarts. No second journal exists.
 Cancellation is returned as non-waking data; empty Content creates no answer.
@@ -2633,7 +2636,23 @@ own execution tree; machine shutdown cancels all active spaces and awaits cleanu
 Conversation endpoints select a session by `sessid` and derive its feed from the same
 event projection used for the chat. A launch chip has the first selection's
 stable identity and the session's current graph-derived status. It opens the
-same Glass ChatPane in the continuation, including after termination or restart. Viewing
+same Glass ChatPane in the continuation, including after termination or restart.
+Historical feed rows retain their occurrence and position; current session and
+recording projections supply their status, count and ending. Incremental pagination
+cannot freeze a recording at its opening state. Standalone document attachments
+retain their title and readable width, independently of adjacent message text.
+In the mobile viewer, the gallery owns horizontal paging and the document owns
+vertical scrolling; reaching a document boundary never dismisses it. Only visual
+media use vertical swipe dismissal. The viewer labels files by title, size and type.
+Mobile documents fill the available area below the toolbar, without an inset card
+or a desktop width cap; safe areas keep controls clear of system bars. Text padding
+belongs to the scroll content so the last line can clear the bottom edge.
+Docking is a desktop action. Every attachment can be downloaded through the
+platform's save flow; native sharing is a separate action with its standard icon.
+Downloads retain a readable filename and extension. Summary routines keep runtime
+metadata in their evidence and write only human-readable discussion and outcomes
+into reports and replies; returned artifacts stand as chips, not duplicate links.
+Viewing
 never resumes execution. Machine activity notifications only request a refresh;
 they cannot overwrite the selected session's working status.
 

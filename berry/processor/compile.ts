@@ -667,7 +667,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     }
     if (event.kind === "input") {
       addresses.add((event.contentAddress ?? address).toString())
-      for (const visible of contentEdges(event.content)) addresses.add(visible.toString())
+      for (const visible of event.contentAddress === undefined ? contentEdges(event.content) : memory.get(event.contentAddress)!.edges) addresses.add(visible.toString())
       // Input bytes already shown as text are a read. Only their actual graph
       // edges can grant referenced values; arbitrary address-shaped text cannot.
       for (const part of event.content) if (part.kind === "data" && ["application/json", "text/plain"].includes(part.mediaType)) {

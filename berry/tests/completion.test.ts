@@ -230,5 +230,7 @@ models:
   assert.deepEqual(events.flatMap(event => event.kind === "rejection" ? [event.cause] : []).sort(), [ABSENT_PAGE_CAUSE])
   assert.equal(asks, 2, "the absent page skips classification; both later stops are checked")
   assert.equal(ending()!["unconfirmed"], undefined)
-  assert.match(ending()!["text"] as string, /\[Harbour\]\(screen:sha256:[0-9a-f]{64}\)/, "and the page the return linked was published before the check read it")
+  const linked = /\[Harbour\]\(screen:sha256:([0-9a-f]{12,64})\)/.exec(ending()!["text"] as string)
+  assert.ok(linked, "the published return carries the page link")
+  assert.equal(runtime.world.compile().addresses.filter(address => address.startsWith(linked[1]!)).length, 1, "the caller can resolve the returned page's visible spelling")
 })

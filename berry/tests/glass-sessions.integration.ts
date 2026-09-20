@@ -10,15 +10,17 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent } from "../processor/record.ts"
+import { reference } from "../processor/references.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
+import { Conversation } from "../server/conversation.ts"
 
 test("a session chip opens the same Glass feed and keeps its transcript after completion", { timeout: 60000 }, async t => {
   const memory = volatileMemory()
   const descriptor = (name: string) => {
     const system = memory.append(new TextEncoder().encode(name), [])
-    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [system])
+    return memory.append(contextDescriptorData({ name, description: name, session: true, parameters: { type: "object" } }, 0), [system])
   }
   const root = descriptor("chat"), voice = descriptor("conversation")
   let turns = 0
@@ -53,15 +55,44 @@ test("a session chip opens the same Glass feed and keeps its transcript after co
   await page.goto(`http://127.0.0.1:${(glass.address() as { port: number }).port}`)
   await page.getByText("Main chat is ready", { exact: true }).waitFor()
   const sessid = (await world.launch(voice, appendValue(memory, {})))
-  const chip = page.getByLabel("Open conversation conversation", { exact: true })
+  const chip = page.getByLabel("Open Main chat input session", { exact: true })
   await chip.waitFor()
   await chip.click()
   await page.getByText("A response in the separate session", { exact: true }).waitFor()
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 1, "the archived/session dock cannot create a second main-chat composer")
   const admissions = turns
-  await world.finish(sessid, appendContent(memory, [{ kind: "text", text: "Session ended" }]))
+  const reportText = "# Meeting report\n" + "\nA recorded decision.\n".repeat(100) + "\nFinal line of the report."
+  const report = memory.append(Buffer.from(reportText), [])
+  const artifact = appendValue(memory, { title: "Meeting report", content: reference(report), mediaType: "text/markdown" })
+  await world.finish(sessid, appendContent(memory, [{ kind: "text", text: JSON.stringify({ text: "Session ended", artifact: reference(artifact) }) }]))
   await chip.getByText("Ended", { exact: true }).waitFor()
   await page.getByLabel("Close side dock", { exact: true }).last().click()
+  assert.ok(new Conversation(world).page().messages.some(message => message.content.some(part => part.kind === "data" && part.name === "Meeting report")), "the completed result publishes its named artifact")
+  const document = page.getByRole("button", { name: "Open Meeting report", exact: true })
+  await document.waitFor()
+  for (const width of [1280, 393]) {
+    await page.setViewportSize({ width, height: 900 })
+    const title = await document.getByText("Meeting report", { exact: true }).boundingBox()
+    const bounds = await document.boundingBox()
+    assert.ok(title !== null && title.width > 80, `the standalone document title stays readable at ${width}px`)
+    assert.ok(bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= width, "the chip stays inside the viewport")
+  }
+  await document.click()
+  assert.equal(await page.getByLabel("Open in side dock", { exact: true }).count(), 0, "a narrow viewer has no docking action")
+  const lastLine = page.getByText("Final line of the report.", { exact: true })
+  await lastLine.scrollIntoViewIfNeeded()
+  const lastBounds = await lastLine.boundingBox()
+  assert.ok(lastBounds !== null && lastBounds.y >= 0 && lastBounds.y + lastBounds.height <= 900, "the entire last line can be scrolled into view")
+  const downloading = page.waitForEvent("download")
+  await page.getByRole("button", { name: "Download file", exact: true }).click()
+  const downloaded = await downloading
+  assert.equal(downloaded.suggestedFilename(), "Meeting report.md")
+  assert.equal(readFileSync((await downloaded.path())!, "utf8"), reportText)
+  await page.getByLabel("Close viewer", { exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await document.click()
+  assert.equal(await page.getByLabel("Open in side dock", { exact: true }).count(), 1, "the desktop viewer retains docking")
+  await page.getByLabel("Close viewer", { exact: true }).click()
   await chip.click()
   await page.getByText("A response in the separate session", { exact: true }).waitFor()
   assert.equal(turns, admissions, "opening a finished feed cannot restart its model")

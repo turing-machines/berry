@@ -284,7 +284,9 @@ export const appendEvent = (memory: Memory, event: Event): Address => {
   // records remain readable; every new admission uses the addressed spelling.
   if (event.kind === "input" || event.kind === "output") {
     const content = event.kind === "input" ? event.content : event.items.filter(isOutputContent)
-    if (event.kind === "input" || content.length > 0) {
+    // Addressed input transfers an existing Content value, including its bindings.
+    // Fresh operator text has no bound references merely because it spells hashes.
+    if (event.kind === "input" ? event.contentAddress === undefined : content.length > 0) {
       const block = contentBlock(content, event.kind !== "input")
       event = { ...event, contentAddress: memory.append(block.data(), block.edges) }
     }

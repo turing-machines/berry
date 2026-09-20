@@ -247,14 +247,14 @@ export class Processor {
     return selected
   }
 
-  input(head: Address, content: InputContent, options: InputOptions = {}): Address {
+  input(head: Address, content: InputContent | Address, options: InputOptions = {}): Address {
     const metadata = inputOptions(options)
     registers(this.#memory, line(this.#memory, head))
-    const recorded: Content = content.map((part) => {
+    const recorded: Content = content instanceof Address ? decodeContent(this.#memory.get(content)!) : content.map((part) => {
       if (part.kind !== "data" || "address" in part) return part
       return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType), ...(part.name === undefined ? {} : { name: part.name }) }
     })
-    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...metadata })
+    const after = appendEvent(this.#memory, { kind: "input", predecessor: head, content: recorded, ...(content instanceof Address ? { contentAddress: content } : {}), ...metadata })
     this.#observe?.({ kind: "processor.input", before: head.toString(), after: after.toString() })
     return after
   }

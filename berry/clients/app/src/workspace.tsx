@@ -293,7 +293,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
           <MenuItem icon="settings-outline" label="Settings" onPress={() => { setMenu(false); onPlace("settings") }} />
         </View>
       </>}
-      {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} onDock={() => dockMedia(viewer.entries, viewer.index)} />}
+      {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} {...(Platform.OS === "web" && !narrow ? { onDock: () => dockMedia(viewer.entries, viewer.index) } : {})} />}
     </SafeAreaView>
   )
 }

@@ -1,9 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Alert, BackHandler, Platform, Pressable, Text, View } from "react-native"
+import { BackHandler, Platform, Pressable, Text, View } from "react-native"
 import type { Slot } from "./browser-layer.tsx"
-import { clientEnvironment } from "./client-environment"
-import { downloadUri, MediaSurface } from "./attachments.tsx"
+import { AttachmentActions, MediaSurface } from "./attachments.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { InfoPane } from "./info-pane.tsx"
 import { StatePanel } from "./state-panel.tsx"
@@ -60,10 +59,8 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
     const held = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true })
     return () => held.remove()
   }, [narrow, back])
-  const download = content.kind === "media" && content.entries[content.index] !== undefined && <Pressable role="button" accessibilityLabel="Download file" hitSlop={7} style={styles.close}
-    onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again.")) }}>
-    <Ionicons name="download-outline" size={narrow ? 20 : 16} color={color.inkSecondary} />
-  </Pressable>
+  const entry = content.kind === "media" ? content.entries[content.index] : undefined
+  const actions = entry !== undefined && <AttachmentActions entry={entry} size={narrow ? 20 : 16} />
   // On a phone the dock is a screen of the app, the way a messenger shows a chat's details, and it is one frame
   // whatever it shows: the app's own ground from edge to edge, so that no band stands against the status bar, the
   // same room at the top for every page, and in that room a round way back, with the row of a call or a recording
@@ -77,7 +74,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
       <Pressable role="button" accessibilityLabel={toCard ? "Back to Berry" : "Back to chat"} onPress={back} hitSlop={8} style={({ pressed }) => [styles.float, styles.back, pressed && { opacity: 0.7 }]}>
         <Ionicons name="chevron-back" size={22} color={color.ink} />
       </Pressable>
-      <View style={[styles.float, styles.live]} pointerEvents="box-none">{download}<LiveMediaRow /></View>
+      <View style={[styles.float, styles.live]} pointerEvents="box-none">{actions}<LiveMediaRow /></View>
     </View>
   )
   return (
@@ -90,9 +87,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
         <Ionicons name={content.kind === "state" ? "options-outline" : content.kind === "info" ? "information-circle-outline" : content.kind === "recording" ? "recording-outline" : "document-outline"} size={13} color={color.inkSecondary} />
         <Text numberOfLines={1} style={styles.tabText}>{label}</Text>
       </View>
-      {content.kind === "media" && content.entries[content.index] !== undefined && <Pressable role="button" accessibilityLabel="Download file" onPress={() => { const entry = content.entries[content.index]; if (entry !== undefined) void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again.")) }} hitSlop={7} style={styles.close}>
-        <Ionicons name="download-outline" size={16} color={color.inkSecondary} />
-      </Pressable>}
+      {actions}
       <Pressable role="button" accessibilityLabel="Close side dock" onPress={onClose} hitSlop={7} style={styles.close}>
         <Ionicons name={narrow ? "chevron-back" : "chevron-forward"} size={16} color={color.inkSecondary} />
       </Pressable>

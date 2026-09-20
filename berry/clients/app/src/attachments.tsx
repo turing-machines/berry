@@ -19,7 +19,8 @@ import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
   const url = new URL(entry.uri)
-  url.searchParams.set("filename", (entry.name ?? `${entry.address}.${extension(entry.mediaType)}`).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200) || entry.address)
+  const name = (entry.name ?? entry.address).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 180) || entry.address
+  url.searchParams.set("filename", /\.[a-z0-9]{1,10}$/i.test(name) ? name : `${name}.${extension(entry.mediaType)}`)
   return url.toString()
 }
 
@@ -134,7 +135,7 @@ const TextMedia = ({ entry, binary = false }: Readonly<{ entry: MediaEntry; bina
     return () => { clearTimeout(timer); controller.abort() }
   }, [entry.uri, entry.mediaType, binary])
   const html = useMemo(() => document.prose ? renderMarkdown(document.text, { resolve: () => undefined, inline: new Set(), linked: new Set(), screens: false }) : undefined, [document])
-  return <ScrollView style={styles.textReader}>{html === undefined ? <Text selectable style={styles.fileText}>{document.text}</Text>
+  return <ScrollView style={styles.textReader} contentContainerStyle={styles.textContent}>{html === undefined ? <Text selectable style={styles.fileText}>{document.text}</Text>
     : <ProseView html={html} />}</ScrollView>
 }
 
@@ -181,29 +182,27 @@ export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEn
   return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} binary /></View>
 }
 
-/** A phone's viewer is handled the way a messenger's is: a swipe aside turns the page, a swipe up or down puts the
- * viewer away, and the picture follows the finger. Both are the platform's own paging scrolls, one inside the other,
- * the vertical one with an empty page above and below the media whose arrival is the closing: a responder written in
- * JavaScript is never asked about a move inside a modal on Android (2026-09-19). Only the page shown and its
- * neighbours hold their media, and only the page shown plays. */
+/** Horizontal paging belongs to the gallery. Only pictures and videos have a vertical dismissal scroll;
+ * documents own their vertical gestures, including at either end of the document. */
 const SwipePages = ({ entries, index, onIndex, onClose, label }: Readonly<{ entries: readonly MediaEntry[]; index: number; onIndex(index: number): void; onClose(): void; label: string }>) => {
   const [box, setBox] = useState<Readonly<{ width: number; height: number }>>()
   const pages = useRef<ScrollView>(null)
   useEffect(() => { if (box) pages.current?.scrollTo({ x: index * box.width, animated: true }) }, [index, box?.width])
+  const paging = box && <ScrollView ref={pages} horizontal pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false} overScrollMode="never" bounces={false}
+    contentOffset={{ x: index * box.width, y: 0 }} style={{ height: box.height }}
+    onMomentumScrollEnd={event => { const page = Math.round(event.nativeEvent.contentOffset.x / box.width); if (page !== index && entries[page] !== undefined) onIndex(page) }}>
+    {entries.map((entry, at) => <View key={`${entry.address}:${at}`} style={{ width: box.width, height: box.height }}>
+      <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
+      <View style={styles.viewerBody} pointerEvents="box-none">{Math.abs(at - index) <= 1 && <MediaPane entry={entry} tone="overlay" autoplay={at === index} />}</View>
+    </View>)}
+  </ScrollView>
   return <View style={styles.surface} onLayout={event => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-    {box && <ScrollView pagingEnabled showsVerticalScrollIndicator={false} overScrollMode="never" bounces={false} contentOffset={{ x: 0, y: box.height }}
+    {box && VISUAL.test(entries[index]!.mediaType) ? <ScrollView pagingEnabled showsVerticalScrollIndicator={false} overScrollMode="never" bounces={false} contentOffset={{ x: 0, y: box.height }}
       onMomentumScrollEnd={event => { if (Math.round(event.nativeEvent.contentOffset.y / box.height) !== 1) onClose() }}>
       <View style={{ height: box.height }} />
-      <ScrollView ref={pages} horizontal pagingEnabled nestedScrollEnabled showsHorizontalScrollIndicator={false} overScrollMode="never" bounces={false}
-        contentOffset={{ x: index * box.width, y: 0 }} style={{ height: box.height }}
-        onMomentumScrollEnd={event => { const page = Math.round(event.nativeEvent.contentOffset.x / box.width); if (page !== index && entries[page] !== undefined) onIndex(page) }}>
-        {entries.map((entry, at) => <View key={`${entry.address}:${at}`} style={{ width: box.width, height: box.height }}>
-          <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
-          <View style={styles.viewerBody} pointerEvents="box-none">{Math.abs(at - index) <= 1 && <MediaPane entry={entry} tone="overlay" autoplay={at === index} />}</View>
-        </View>)}
-      </ScrollView>
+      {paging}
       <View style={{ height: box.height }} />
-    </ScrollView>}
+    </ScrollView> : paging}
   </View>
 }
 
@@ -219,7 +218,7 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
 }>) => {
   const entry = entries[index]
   if (entry === undefined) return null
-  const ink = tone === "overlay" ? color.overlayInk : color.inkSecondary
+  const ink = tone === "overlay" && Platform.OS === "web" ? color.overlayInk : color.inkSecondary
   return (
     <View style={styles.surface}>
       {tone === "overlay" && Platform.OS !== "web" ? <SwipePages entries={entries} index={index} onIndex={onIndex} onClose={onClose} label={label} /> : <>
@@ -239,6 +238,15 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
   )
 }
 
+export const AttachmentActions = ({ entry, ink = color.inkSecondary, size = 20 }: Readonly<{ entry: MediaEntry; ink?: string; size?: number }>) => <>
+  <Pressable accessibilityRole="button" accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+    <Ionicons name="download-outline" size={size} color={ink} />
+  </Pressable>
+  {clientEnvironment.share && <Pressable accessibilityRole="button" accessibilityLabel="Share file" onPress={() => void clientEnvironment.share!(downloadUri(entry)).catch(error => Alert.alert("Sharing failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+    <Ionicons name={Platform.OS === "android" ? "share-social-outline" : "share-outline"} size={size} color={ink} />
+  </Pressable>}
+</>
+
 export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   entries: readonly MediaEntry[]
   index: number
@@ -257,22 +265,21 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   const insets = useContext(SafeAreaInsetsContext)
   const entry = entries[index]
   if (entry === undefined) return null
+  const ink = Platform.OS === "web" ? color.overlayInk : color.ink
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={[styles.viewer, { paddingTop: insets?.top ?? 0, paddingBottom: insets?.bottom ?? 0 }]}>
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitle}>
             <Text style={styles.viewerName} numberOfLines={1}>{entry.name ?? entry.mediaType}</Text>
-            <Text selectable style={styles.viewerAddress} numberOfLines={1}>{entry.address}</Text>
+            <Text style={styles.viewerMeta} numberOfLines={1}>{[entry.bytes === undefined ? undefined : size(entry.bytes), entry.mediaType].filter(Boolean).join(" · ")}</Text>
           </View>
-          <Pressable accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
-            <Ionicons name="open-outline" size={18} color={color.overlayInk} />
-          </Pressable>
+          <AttachmentActions entry={entry} ink={ink} />
           {onDock && <Pressable accessibilityLabel="Open in side dock" onPress={onDock} hitSlop={8}>
-            <Ionicons name="albums-outline" size={19} color={color.overlayInk} />
+            <Ionicons name="albums-outline" size={19} color={ink} />
           </Pressable>}
           <Pressable accessibilityLabel="Close viewer" onPress={onClose} hitSlop={8}>
-            <Ionicons name="close" size={20} color={color.overlayInk} />
+            <Ionicons name="close" size={20} color={ink} />
           </Pressable>
         </View>
         <MediaSurface entries={entries} index={index} onIndex={onIndex} onClose={onClose} label="Dismiss viewer" />
@@ -311,25 +318,26 @@ const styles = themedStyles(() => ({
   playGlyph: { width: 46, height: 46, borderRadius: 23, backgroundColor: "rgba(0,0,0,0.45)", textAlign: "center", lineHeight: 46, paddingLeft: 3, overflow: "hidden" },
   audio: { alignSelf: "stretch", maxWidth: MOSAIC_WIDTH, borderRadius: 14, backgroundColor: color.fill, paddingHorizontal: 10, paddingVertical: 6 },
   chip: { flexDirection: "row", alignItems: "center", gap: 10, maxWidth: MOSAIC_WIDTH, borderRadius: 14, backgroundColor: color.fill, paddingHorizontal: 10, paddingVertical: 8 },
-  chipGlyph: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
-  chipText: { flex: 1, minWidth: 0, gap: 1 },
+  chipGlyph: { flexShrink: 0, width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: color.surface },
+  chipText: { flexShrink: 1, minWidth: 0, gap: 1 },
   chipName: { color: color.ink, fontSize: 13, fontWeight: "600" },
   chipMeta: { color: color.inkMuted, fontSize: 11 },
   viewerPlayer: { width: "100%", maxWidth: 960, padding: 12, borderRadius: 12, backgroundColor: color.surface },
   viewerType: { color: color.overlayInk, fontSize: 14 },
-  viewer: { flex: 1, backgroundColor: color.overlayBackdrop },
+  viewer: { flex: 1, backgroundColor: Platform.OS === "web" ? color.overlayBackdrop : color.surface },
   surface: { flex: 1, minHeight: 0, alignSelf: "stretch" },
   viewerHeader: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 18, paddingVertical: 14 },
   viewerTitle: { flex: 1, minWidth: 0, gap: 2 },
-  viewerName: { color: color.overlayInk, fontSize: 14, fontWeight: "600" },
-  viewerAddress: { color: color.overlayMuted, fontFamily: font.mono, fontSize: 10 },
-  viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: 20 },
+  viewerName: { color: Platform.OS === "web" ? color.overlayInk : color.ink, fontSize: 14, fontWeight: "600" },
+  viewerMeta: { color: Platform.OS === "web" ? color.overlayMuted : color.inkMuted, fontSize: 11 },
+  viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: Platform.OS === "web" ? 20 : 0 },
   fitBox: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
-  document: { flex: 1, alignSelf: "center", width: "100%", maxWidth: 1100 },
-  textReader: { alignSelf: "stretch", flex: 1, backgroundColor: color.surface, padding: 16, borderRadius: 8 },
+  document: { flex: 1, alignSelf: "center", width: "100%", ...(Platform.OS === "web" ? { maxWidth: 1100 } : {}) },
+  textReader: { alignSelf: "stretch", flex: 1, backgroundColor: color.surface, borderRadius: Platform.OS === "web" ? 8 : 0 },
+  textContent: { padding: 16 },
   fileText: { color: color.ink, fontFamily: font.mono, fontSize: 12, lineHeight: 18 },
   pager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 18, padding: 14 },
-  pagerText: { color: color.overlayMuted, fontSize: 12 },
+  pagerText: { color: Platform.OS === "web" ? color.overlayMuted : color.inkMuted, fontSize: 12 },
   strip: { gap: 8, paddingHorizontal: 2 },
   draft: { width: 210, height: 54, flexDirection: "row", alignItems: "center", gap: 9, borderRadius: 11, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill, paddingHorizontal: 10 },
   draftText: { flex: 1, minWidth: 0 },

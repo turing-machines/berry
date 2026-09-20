@@ -18,6 +18,28 @@ import { sessionEnd } from "../processor/session-view.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Context } from "../model.ts"
 
+test("return delivery preserves newly created Content bindings across restart", async () => {
+  const memory = volatileMemory(), heads = new VolatileHead()
+  const system = memory.append(Buffer.from("Read returned evidence"), [])
+  const routine = memory.append(contextDescriptorData({ name: "worker", description: "Worker", session: true, parameters: { type: "object" } }, 0), [system])
+  const options = { memory, heads, resultBytes: 16000, model: () => ({ generate: async () => { throw new Error("This test only commits transitions") } }) }
+  const machine = new Machine(options)
+  await machine.start(exportBundle(memory, routine), appendValue(memory, {}))
+  const child = await machine.launch(routine, appendValue(memory, {}))
+  const report = memory.append(Buffer.from("# Newly created report"), [])
+  const artifact = appendValue(memory, { title: "New report", content: reference(report), mediaType: "text/markdown" })
+  const value = appendContent(memory, [{ kind: "text", text: JSON.stringify({ text: "Ready", artifact: reference(artifact) }) }])
+  assert.ok(!machine.compile().addresses.includes(artifact.toString()), "the caller has not seen the child's result")
+  await machine.finish(child, value)
+  const received = machine.trace().events.find(({ event }) => event.kind === "input" && event.origin?.via === RETURN_VIA)!.event
+  assert.ok(received.kind === "input" && received.contentAddress?.equals(value), "delivery uses the same immutable Content")
+  assert.ok(machine.compile().addresses.includes(artifact.toString()), "the returned reference can be used by the caller")
+  assert.ok(!machine.compile().addresses.includes(report.toString()), "delivery does not recursively grant unseen descendants")
+  const restored = new Machine(options)
+  await restored.start()
+  assert.ok(restored.compile().addresses.includes(artifact.toString()))
+})
+
 test("a return delivered to a nested caller is not delivered again after that caller ends and the machine restarts", async () => {
   const memory = volatileMemory(), heads = new VolatileHead()
   const system = memory.append(Buffer.from("Handle input"), [])
@@ -118,6 +140,7 @@ for (const trigger of ["interface", "model"] as const) test(`${trigger} invocati
   const page = new Conversation(world).page()
   const attachments = page.messages.flatMap(message => message.content.filter(part => part.kind === "data" && part.address === report.toString()))
   assert.equal(attachments.length, 1, "the artifact chip does not depend on the caller copying its address")
+  assert.equal(attachments[0]!.kind === "data" ? attachments[0]!.name : undefined, "Meeting report")
   assert.ok(page.messages.some(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "The report is ready. We agreed on the next step.")))
   assert.deepEqual(new Screens(world).list(world.trace()), [{ address: artifact.toString(), title: "Meeting report" }])
   const receipts = () => world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA)

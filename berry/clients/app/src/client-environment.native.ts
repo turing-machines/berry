@@ -44,12 +44,15 @@ class NativeClientEnvironment {
   readFile = (uri: string): Promise<ArrayBuffer> => new File(uri).arrayBuffer()
   releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.
 
-  async download(uri: string): Promise<void> {
+  download = (uri: string): Promise<void> => this.#attachment(uri, false)
+  share = (uri: string): Promise<void> => this.#attachment(uri, true)
+
+  async #attachment(uri: string, share: boolean): Promise<void> {
     const url = new URL(uri)
     if (url.origin !== cloudOrigin) throw new Error("The attachment must belong to this cloud workspace")
-    const name = (url.searchParams.get("filename") ?? "attachment").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 150)
+    const name = (url.searchParams.get("filename") ?? "attachment").replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200)
     const response = await this.request(uri, { signal: AbortSignal.timeout(60_000) })
-    await saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024)
+    await saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024, share)
   }
 
   async headers(url: string): Promise<Record<string, string>> {

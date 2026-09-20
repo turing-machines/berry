@@ -1,4 +1,5 @@
-import { File, Paths } from "expo-file-system"
+import { Directory, File, Paths } from "expo-file-system"
+import { Platform } from "react-native"
 import { isAvailableAsync, shareAsync } from "expo-sharing"
 import { randomUUID } from "expo-crypto"
 import type { AccountClient } from "./account-client.ts"
@@ -7,11 +8,13 @@ export async function saveDownload(client: AccountClient, path: string, name: st
   await saveResponse(name, await client.download(path), type, 16 * 1024 ** 3)
 }
 
-export async function saveResponse(name: string, response: Response, type: string, maxBytes: number): Promise<void> {
-  if (!await isAvailableAsync()) throw new Error("File sharing is unavailable on this device.")
+export async function saveResponse(name: string, response: Response, type: string, maxBytes: number, share = false): Promise<void> {
   if (!response.ok || !response.body) throw new Error("Could not download this file.")
-  const file = new File(Paths.cache, `${randomUUID()}-${name}`)
+  const directory = new Directory(Paths.cache, randomUUID())
+  directory.create()
+  const file = new File(directory, name)
   const reader = response.body.getReader()
+  let shared = false
   try {
     file.create()
     const writer = file.open()
@@ -25,7 +28,20 @@ export async function saveResponse(name: string, response: Response, type: strin
         writer.writeBytes(chunk.value)
       }
     } finally { writer.close() }
-    await shareAsync(file.uri, { mimeType: type, dialogTitle: "Save file" })
+    if (share || Platform.OS !== "android") {
+      if (!await isAvailableAsync()) throw new Error("File sharing is unavailable on this device.")
+      await shareAsync(file.uri, { mimeType: type, dialogTitle: share ? "Share file" : "Save file" })
+      shared = true
+    } else {
+      let destination: Directory
+      try { destination = await Directory.pickDirectoryAsync() }
+      catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ERR_PICKER_CANCELLED") return
+        throw error
+      }
+      await file.copy(destination)
+    }
   }
-  finally { try { await reader.cancel() } finally { if (file.exists) file.delete() } }
+  // A selected recipient can read after the share sheet closes; the OS owns cache eviction.
+  finally { try { await reader.cancel() } finally { if (!shared && directory.exists) directory.delete() } }
 }

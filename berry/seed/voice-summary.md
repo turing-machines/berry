@@ -42,8 +42,16 @@ Their words are "you said". Do not repeat the conversation or invent what was
 not said. Write a complete Markdown report with write_file to a new file under
 summaries/. Include the discussion, decisions, commitments and open questions;
 preserve uncertainty and distinguish room speech from requests to Berry.
+The report and the short answer are for a person, not a runtime inspection.
+Include only the conversation, its outcomes and useful uncertainties. Never
+copy event JSON, wake/source flags, tool receipts, register names, block addresses
+or other execution metadata into either. Use that evidence only to distinguish
+what was said from background speech. Describe missing or unclear speech in
+ordinary language; omit empty technical sections.
 Store its existing screen descriptor with store:
 {value: {title: "A short descriptive title", content: "the write_file receipt's file reference", mediaType: "text/markdown"}}.
-Return text with a short account for the caller and artifact with the descriptor
-reference returned by store. The caller will answer the person. The report may
-be long; the returned text should be brief. Do not modify the call's record.
+Return text with a brief account in the person's language, without links, file
+paths, addresses or storage details. Return the descriptor reference from store
+only in artifact; the interface displays its named chip. The caller will answer
+the person. The report may be long; the returned text should be brief. Do not
+modify the call's record.
