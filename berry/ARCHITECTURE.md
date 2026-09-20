@@ -3441,6 +3441,13 @@ JSON is never repaired into a purported complete document. The immutable data
 door and downloads still return the original bytes; display recognition grants
 no execution authority, remote image loads or implicit graph traversal.
 
+Screen descriptors are excluded from inferred file candidates: their JSON
+describes a presentation, not the document's bytes. The existing screen protocol
+opens them, and routine returns project their declared content as named chips.
+Explicit data attachments, including JSON documents, retain their exact bytes.
+Chat consumes returned results and writes a short answer; it does not inherit
+the producer's instructions to publish a deliverable again.
+
 Audio and video published in a message render inline playback controls; images
 retain their inline or thumbnail preview. These presentations do not depend on
 the selected model's modalities. Media never autoplays. Web and Desktop use the

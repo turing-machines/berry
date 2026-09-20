@@ -4,6 +4,7 @@ import { fileMediaType, imageType } from "../utils/media.ts"
 import type { WirePart, WireMessage } from "./wire.ts"
 import { Address } from "../memory/address.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { Screens } from "./screen.ts"
 
 type Media = Extract<WirePart, { kind: "data" }>
 type Reader = Readonly<{ read(address: Address): Block | undefined }>
@@ -52,6 +53,7 @@ export class MessageMedia {
   project<T extends WireMessage>(messages: readonly T[]): readonly T[] {
     const calls = new Map<string, Readonly<{ tool: string; path: string }>>()
     const files = new Map<string, Media>()
+    const screens = new Screens(this.#reader)
     return messages.map(message => {
       if (message.role === "assistant") for (const call of message.calls ?? []) {
         if (!["read_file", "write_file", "edit_file"].includes(call.tool)) continue
@@ -84,7 +86,11 @@ export class MessageMedia {
       for (const edge of block?.edges ?? []) {
         if (!text.includes(edge.toString().slice(0, 12)) || media.some(part => part.address === edge.toString())) continue
         const file = this.#reader.read(edge)
-        if (file !== undefined) media.push(filePart(file))
+        if (file === undefined) continue
+        // A screen descriptor selects a presentation; its JSON is not the document.
+        // Explicit data parts still carry their exact bytes, including JSON files.
+        try { screens.resolve(edge); continue } catch { /* Ordinary content. */ }
+        media.push(filePart(file))
       }
       return media.length === 0 ? message : { ...message, files: media }
     })

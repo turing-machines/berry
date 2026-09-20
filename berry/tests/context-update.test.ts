@@ -162,7 +162,8 @@ test("Composition upgrades a persisted shell on ordinary boot and leaves an unch
     const event = runtime.world.trace().events.find(entry => entry.event.kind === "context")!.event
     assert.equal(event.kind, "context")
     assert.ok(event.kind === "context" && event.predecessor.equals(previous))
-    assert.match(systemOf(runtime.world.compile()), /Saving a value/)
+    assert.match(systemOf(runtime.world.compile()), /Returned artifact descriptors are displayed as chips automatically/)
+    assert.doesNotMatch(systemOf(runtime.world.compile()), /publish the full material/)
     assert.match(JSON.stringify(runtime.world.compile().messages), /Retained reply/)
     assert.equal(readFileSync(join(workspace, "retained.txt"), "utf8"), "Retained file")
     await runtime.shutdown()

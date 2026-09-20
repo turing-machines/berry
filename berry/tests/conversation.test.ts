@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { appendContent, appendEvent } from "../processor/record.ts"
+import { appendContent, appendEvent, decodeContent } from "../processor/record.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -59,6 +59,32 @@ test("conversation retains tool result pairing and observed file attachments bey
   const binary = memory.append(new Uint8Array([0xff, 0xfe, 0x80]), [])
   const binaryResult = appendEvent(memory, { kind: "result", predecessor: head, request, slot: 0, value: binary })
   assert.doesNotThrow(() => new Conversation({ head: binaryResult, read: address => memory.get(address) }).page(), "arbitrary binary receipts cannot break the conversation endpoint")
+})
+
+test("returned documents publish content once; a link to their descriptor cannot manufacture a JSON attachment", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const file = memory.append(new TextEncoder().encode("# Meeting\n\nDecisions and next steps."), [])
+  const descriptor = appendValue(memory, { title: "Meeting report", content: `sha256:${file}`, mediaType: "text/markdown" })
+  const returned = appendContent(memory, [{ kind: "text", text: JSON.stringify({ text: "Report ready.", artifact: `sha256:${descriptor}` }) }])
+  const delivery = appendEvent(memory, { kind: "input", predecessor: origin, source: "machine", origin: { via: "runtime:return" }, contentAddress: returned, content: decodeContent(memory.get(returned)!) })
+  const reply = appendContent(memory, [{ kind: "text", text: `Done. [Summary](sha256:${descriptor})` }])
+  const head = appendEvent(memory, { kind: "return", predecessor: delivery, value: reply })
+  const page = new Conversation({ head, read: address => memory.get(address) }).page()
+  assert.equal(page.messages.length, 2)
+  assert.deepEqual(page.messages[0]!.content, [{ kind: "data", address: file.toString(), mediaType: "text/markdown", name: "Meeting report", bytes: memory.get(file)!.dataSize }])
+  assert.equal(page.messages[1]!.files, undefined, "a descriptor link is not a second document")
+  const replay = volatileMemory()
+  const restored = importBundle(replay, exportBundle(memory, head))
+  assert.deepEqual(new Conversation({ head: restored, read: address => replay.get(address) }).page(), page)
+
+  const json = appendValue(memory, { count: 5 })
+  const jsonReply = appendContent(memory, [{ kind: "text", text: `[Data](sha256:${json})` }, { kind: "data", address: descriptor, mediaType: "application/json", name: "descriptor.json" }])
+  const jsonHead = appendEvent(memory, { kind: "return", predecessor: head, value: jsonReply })
+  const shown = new Conversation({ head: jsonHead, read: address => memory.get(address) }).page().messages.at(-1)!
+  assert.equal(shown.files?.[0]?.address, json.toString(), "ordinary JSON documents remain publishable")
+  assert.deepEqual(shown.content[1], { kind: "data", address: descriptor.toString(), mediaType: "application/json", name: "descriptor.json" }, "explicit attachments preserve their exact bytes")
 })
 
 test("a session's span is the first and last admission clock its own record shows", () => {
