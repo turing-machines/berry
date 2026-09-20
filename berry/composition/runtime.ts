@@ -496,9 +496,12 @@ class Runtime {
           const began = performance.now()
           // What the generation is making is told to whoever watches, by its session, and its end whatever the end.
           const session = registers.sessid.toString()
-          try { generation = await (live === undefined ? model.generate(context, signal, { ...wall(), progress: progress => this.generations.report(session, progress) }) : live.generate(context, signal)) }
+          try { generation = await (live === undefined ? model.generate(context, signal, { ...wall(), progress: progress => {
+            // A child frame is represented by its caller's pending invocation.
+            if (registers.frame === undefined) this.generations.report(session, registers.head.toString(), progress)
+          } }) : live.generate(context, signal)) }
           catch (error) { throw redactor.error(error) }
-          finally { this.generations.done(session) }
+          finally { if (registers.frame === undefined) this.generations.done(session) }
           if (generation.usage !== undefined) meter.add(generation.usage)
           // A call's turn leaves a line in the log as a generation does: what was spoken, what was called, and a turn
           // that ended with nothing, since the record keeps the words but not why they stopped.

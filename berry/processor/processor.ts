@@ -5,7 +5,7 @@ import { decodeJson, isJsonObject, jsonObject, jsonText } from "../utils/json.ts
 import { validateSchema, withSchemaDefaults } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
-import { mediaType } from "../utils/media.ts"
+import { mediaType, binaryMediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -470,7 +470,16 @@ export class Processor {
           retain(address)
           const block = bounded.get(address)!
           let parts: Content
-          try { parts = decodeContent(block) } catch { return decodeJson(block.data()) }
+          try { parts = decodeContent(block) } catch {
+            // A tool result is an arbitrary Block, not necessarily Content or JSON.
+            const bytes = block.data()
+            try {
+              const text = decodeUtf8(bytes)
+              try { return decodeJson(bytes) } catch { /* Raw text need not be JSON. */ }
+              if (!/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text)) return text
+            } catch { /* Arbitrary bytes have no implied UTF-8 contract. */ }
+            return { kind: "data", address: reference(address), mediaType: binaryMediaType(bytes) ?? "application/octet-stream" }
+          }
           return content(parts)
         }
         let reached = begin === undefined
@@ -489,7 +498,7 @@ export class Processor {
           if (event.kind === "output") own["items"] = event.items.map(item => isInvocation(item)
             ? { kind: "invoke", tool: reference(item.tool), name: this.#tools.addressed(item.tool)?.definition.name ?? contextDescriptorAt(this.#memory, item.tool)?.name ?? reference(item.tool), argument: event.source === "machine" ? plain(item.argument) : payload(item.argument) }
             : (content([item]) as Json[])[0]!)
-          if (event.kind === "result" || event.kind === "return" || event.kind === "observation" || event.kind === "rejection" && event.value !== undefined) own["value"] = payload(event.value!)
+          if (event.kind === "result" || event.kind === "return" || event.kind === "rejection" && event.value !== undefined) own["value"] = payload(event.value!)
           events.push(own)
           if (begin?.equals(cursor)) { reached = true; break }
           if (event.kind === "origin" || event.kind === "frame") break

@@ -9,7 +9,7 @@ import { Machine } from "../machine.ts"
 import type { Context, Model } from "../model.ts"
 import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { decodeContent, readEvent } from "../processor/record.ts"
+import { appendEvent, decodeContent, readEvent } from "../processor/record.ts"
 import { standingReturn } from "../processor/execution.ts"
 import { Processor } from "../processor/processor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -24,7 +24,7 @@ name: main
 description: Generate until the declared check approves.
 on_stop:
   if:
-    $call: check
+    call: check
     args:
       answer: json($($head.edges[json($head.data()).content]).data())[0].text
   matches:
@@ -98,8 +98,10 @@ test("missing branch data fails instead of certifying completion", async () => {
 })
 
 test("the former graph language is rejected; continuation forms have no aliases or implicit coercion", () => {
+  assert.throws(() => parseSourceBlock(source.replace("call: check", "$call: check"), "routine.md"), /unknown continuation operator/)
+  assert.throws(() => continuationDefinition({ return: { $call: "check", args: {} } }), /unknown continuation operator/)
   assert.throws(() => parseSourceBlock(source.replace("on_stop:", "flow:"), "routine.md"), /unknown frontmatter field flow/)
-  for (const value of [{ resume: false }, { $call: "x", args: {} }, { return: "x", next: "y" }, { if: true, matches: {}, then: { resume: true } }]) assert.throws(() => continuationDefinition(value))
+  for (const value of [{ resume: false }, { call: "x", args: {} }, { return: "x", next: "y" }, { if: true, matches: {}, then: { resume: true } }]) assert.throws(() => continuationDefinition(value))
   for (const op of ["$ref", "$register", "$read", "$select", "$history"]) assert.throws(() => continuationDefinition({ return: { [op]: "head" } }), /unknown continuation operator/)
 })
 
@@ -166,7 +168,7 @@ name: main
 description: Transform a result.
 on_stop:
   return:
-    $call: transform
+    call: transform
     args:
       text: json($($head.edges[json($head.data()).content]).data())[0].text
 ---
@@ -206,7 +208,7 @@ returns:
   additionalProperties: false
 on_stop:
   if:
-    $call: consume
+    call: consume
     args: json(json($($head.edges[json($head.data()).content]).data())[0].text)
   matches: {const: accepted}
   then:
@@ -271,10 +273,10 @@ name: main
 description: Compose two calls of the same routine.
 on_stop:
   return:
-    $call: echo
+    call: echo
     args:
       text:
-        $call: echo
+        call: echo
         args:
           text: json($($head.edges[json($head.data()).content]).data())[0].text
 ---
@@ -311,7 +313,7 @@ name: main
 description: Read the stopped invocation.
 on_stop:
   return:
-    $call: inspect
+    call: inspect
     args:
       snapshot: head
       start: sessid
@@ -326,6 +328,34 @@ parameters: {type: object}
 ---
 Inspect.
 `
+
+test("history carries raw binary receipts by address and preserves complete UTF-8 and JSON receipts", async () => {
+  const f = await fixture(historySource(), () => ({ generate: async () => ScriptedModel.say("done") }))
+  const processor = new Processor(f.memory, { resultBytes: 16000 })
+  const values = [
+    f.memory.append(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 255]), []),
+    f.memory.append(new TextEncoder().encode("Verified: site ready ✓ 🚀"), []),
+    appendValue(f.memory, { ok: true }),
+    f.memory.append(Uint8Array.from([...new TextEncoder().encode("x".repeat(5000)), 255]), []),
+  ]
+  let head = f.machine.head
+  for (const value of values) {
+    const argument = f.memory.append(encodeJson({ from: reference(value) }), [value])
+    const request = appendEvent(f.memory, { kind: "output", predecessor: head, items: [{ kind: "invoke", tool: processor.tool("load")!, argument }] })
+    head = processor.result(request, request, 0, value)
+  }
+  head = processor.step(processor.state(head), ScriptedModel.say("done"))
+  const controlled = processor.control(head)!
+  const child = processor.execution(controlled).children[0]!
+  const events = JSON.parse(processor.compile(child.head).argument!.text).events
+  const receipts = events.filter((event: { kind: string }) => event.kind === "result")
+  assert.deepEqual(receipts.map((event: { value: unknown }) => event.value), [
+    { kind: "data", address: reference(values[0]!), mediaType: "image/png" },
+    "Verified: site ready ✓ 🚀",
+    { ok: true },
+    { kind: "data", address: reference(values[3]!), mediaType: "application/octet-stream" },
+  ])
+})
 
 test("history is an inclusive predecessor range frozen at stop, independent of the moving base and later input", async () => {
   const source = historySource().replace("  return:\n", "  if:\n").replace("---\nWork.", "  matches: {}\n  then:\n    return: $($head.edges[json($head.data()).content])\n  else: {resume: true}\n---\nWork.")
@@ -363,9 +393,9 @@ test("history with identical bounds contains one event; a foreign bound and exha
 })
 
 test("literal data that resembles expressions is not executed or linked", async () => {
-  const text = historySource().replace("events: history(head)", 'events: {$literal: {$call: missing, args: {$ref: "#/schema"}}}')
+  const text = historySource().replace("events: history(head)", 'events: {$literal: {call: missing, args: {$ref: "#/schema"}}}')
   const f = await fixture(text, name => ({ generate: async context => {
-    if (name === "inspect") assert.deepEqual(JSON.parse(context.argument!.text).events, { $call: "missing", args: { $ref: "#/schema" } })
+    if (name === "inspect") assert.deepEqual(JSON.parse(context.argument!.text).events, { call: "missing", args: { $ref: "#/schema" } })
     return ScriptedModel.say("done")
   } }))
   await f.machine.run(5)
@@ -404,15 +434,15 @@ test("a routine's valid structured error field is data, not a runtime failure en
   assert.deepEqual(decodeContent(f.memory.get(standingReturn(f.memory, f.machine.head)!.value)!), [{ kind: "text", text: '{"error":"measured error"}' }])
 })
 
-test("ordinary parameter names do not collide with expression operators", async () => {
-  const text = historySource().replace(/    args:[\s\S]*?\n---/, "    args:\n      history: history(head)\n      call: json($($head.edges[json($head.data()).content]).data())[0].text\n      read: {$literal: {register: head}}\n---")
+test("argument templates and escaped call fields remain data", async () => {
+  const text = historySource().replace(/    args:[\s\S]*?\n---/, "    args:\n      history: history(head)\n      returned: json($($head.edges[json($head.data()).content]).data())[0].text\n      read: {$literal: {call: head}}\n---")
   let inspected = false
   const f = await fixture(text, name => ({ generate: async context => {
     if (name === "inspect") {
       const args = JSON.parse(context.argument!.text)
       assert.ok(Array.isArray(args.history))
-      assert.equal(args.call, "done")
-      assert.deepEqual(args.read, { register: "head" })
+      assert.equal(args.returned, "done")
+      assert.deepEqual(args.read, { call: "head" })
       inspected = true
     }
     return ScriptedModel.say("done")

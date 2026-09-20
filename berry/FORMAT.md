@@ -174,7 +174,7 @@ has a model; there is no second entrypoint or list of named instruction nodes.
 ```yaml
 on_stop:
   if:
-    $call: ./completion.md
+    call: ./completion.md
     args:
       request: json($argument.data()).request
       returned: json($($head.edges[json($head.data()).content]).data())
@@ -207,9 +207,9 @@ passes execution history to review and its result to publish:
 ```yaml
 on_stop:
   return:
-    $call: ./publish.md
+    call: ./publish.md
     args:
-      $call: ./review.md
+      call: ./review.md
       args:
         history: history(head)
 ```
@@ -295,12 +295,13 @@ the callee should receive a reference.
 Use YAML block mappings for expressions containing brackets: YAML flow mappings
 also use brackets as syntax. Quoting an expression would make it literal data.
 
-The compiler preserves the quoted/unquoted distinction in the linked
-continuation with an internal `$expr` node. Authors do not write that node:
-source use is rejected. `{$call: target, args: value}` invokes a routine or
+The compiler preserves the quoted/unquoted distinction with internal `$expr`
+nodes; source use of that key is rejected. Calls retain the same `call` key
+in source and in the linked continuation.
+`{call: target, args: value}` invokes a routine or
 connected tool and evaluates to its result. `{$literal: value}` preserves an
 entire JSON value without evaluating or linking anything inside it. It is only
-needed for literal objects containing reserved dollar-prefixed keys; ordinary
+needed for literal objects containing reserved `call` or dollar-prefixed keys; ordinary
 literal text uses YAML quotes. Arrays and other objects are argument templates.
 
 History defaults to the current invocation's `frame` or `origin`, includes both
@@ -316,6 +317,8 @@ media remains addressed. Arguments of machine-generated invocations remain
 addresses: they can contain snapshots of this same history and must not be
 recursively copied into every subsequent snapshot. This applies to all
 deterministic calls, without recognizing classifier or summary names.
+Operational observations likewise keep their value addresses. Arbitrary binary
+tool results keep their addresses and media types rather than being decoded as text.
 The existing inspection block/byte bounds apply. Exceeding them fails the read;
 there is no silently clipped history or successful partial check.
 

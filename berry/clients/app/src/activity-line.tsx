@@ -11,12 +11,15 @@ const Glyph = ({ state }: Readonly<{ state: Extract<Line, { kind: "call" }>["sta
   return <Ionicons name="remove-circle-outline" size={15} color={color.inkFaint} />
 }
 
-/** One thing a session did, in words; what came of it unfolds on a tap, and a failure says so at once. */
-export const ActivityCall = ({ line }: Readonly<{ line: Extract<Line, { kind: "call" }> }>) => {
-  const [open, setOpen] = useState(false)
-  const shown = line.detail !== undefined && (open || line.state === "failed")
+/** Expansion belongs to the person's view, never a changing tool status. */
+export const ActivityCall = ({ line, expanded }: Readonly<{ line: Extract<Line, { kind: "call" }>; expanded?: Set<string> | undefined }>) => {
+  const [open, setOpen] = useState(expanded?.has(line.id) ?? false)
+  const shown = line.detail !== undefined && open
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={line.text} disabled={line.detail === undefined} onPress={() => setOpen(held => !held)} style={styles.line}>
+    <Pressable accessibilityRole="button" accessibilityLabel={line.text} aria-expanded={shown} disabled={line.detail === undefined} onPress={() => {
+      if (open) expanded?.delete(line.id); else expanded?.add(line.id)
+      setOpen(!open)
+    }} style={styles.line}>
       <View style={styles.glyph}><Glyph state={line.state} /></View>
       <View style={styles.words}>
         <Text style={styles.text}>{line.text}</Text>

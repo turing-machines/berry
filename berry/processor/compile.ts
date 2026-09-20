@@ -9,7 +9,7 @@ import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
-import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt, toolNameAt } from "./context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt, toolLabelAt } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, resolveReference, spokenReferences } from "./references.ts"
@@ -458,7 +458,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   if (base < 0) throw new Error("base is not on the selected line")
   /** Host invocations can address connected tools as well as routines. */
   const descriptorName = (tool: Address): string => tools.addressed(tool)?.definition.name ?? contexts.find(binding => binding.address.equals(tool))?.definition.name
-    ?? (tool.equals(invoked.target) ? descriptor.name : toolNameAt(memory, tool))
+    ?? (tool.equals(invoked.target) ? descriptor.name : toolLabelAt(memory, tool))
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(systemAddress.toString())
   addresses.add(invoked.argument.toString())
@@ -750,15 +750,14 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     }
     if (event.kind === "result") {
       const requested = invocationAt(memory, event.request, event.slot, read)
-      const target = memory.get(requested.tool)
-      if (target === undefined) throw new Error(`invocation tool does not stand: ${requested.tool}`)
+      if (memory.get(requested.tool) === undefined) throw new Error(`invocation tool does not stand: ${requested.tool}`)
       addresses.add(event.request.toString())
       addresses.add(event.value.toString())
       const id = requestId(event.request, event.slot)
       const binding = tools.addressed(requested.tool)
-      // A program that runs as a session is bound as a tool: its receipt is a tool's, no frame returns into the caller.
-      const terminal = target.edges.length === 0 || binding !== undefined ? undefined : selected.get(id)
-      if (target.edges.length !== 0 && binding === undefined && terminal === undefined) throw new Error("context result has no selected return")
+      // Selection events identify frame returns; a target's edges and today's
+      // connected handlers cannot change the meaning of a recorded receipt.
+      const terminal = selected.get(id)
       const args = inlineValue(argumentBlock(requested.argument))
       const window = binding?.window?.(args, resultBytes)
       // Presentation coverage rides this pass: a receipt's streams past the bound and a file's window are offered.

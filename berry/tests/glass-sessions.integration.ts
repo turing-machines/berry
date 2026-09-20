@@ -7,6 +7,7 @@ import { chromium } from "playwright"
 import { Machine } from "../machine.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent } from "../processor/record.ts"
@@ -14,20 +15,23 @@ import { reference } from "../processor/references.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
-import { Conversation } from "../server/conversation.ts"
+import { Conversation, recordingsAt } from "../server/conversation.ts"
+import { Recordings } from "../world/recordings.ts"
 
-test("a session chip opens the same Glass feed and keeps its transcript after completion", { timeout: 60000 }, async t => {
+test("an active session returns to its caller on completion and its archive remains readable", { timeout: 60000 }, async t => {
   const memory = volatileMemory()
   const descriptor = (name: string) => {
     const system = memory.append(new TextEncoder().encode(name), [])
     return memory.append(contextDescriptorData({ name, description: name, session: true, parameters: { type: "object" } }, 0), [system])
   }
-  const root = descriptor("chat"), voice = descriptor("conversation")
-  let turns = 0
+  const root = descriptor("chat"), voice = descriptor("conversation"), nested = descriptor("nested")
+  let turns = 0, voiceTurns = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000,
-    model: target => ({ generate: async () => target.equals(root)
+    model: target => ({ generate: async context => target.equals(voice) && voiceTurns++ === 0
+      ? ScriptedModel.call("load", { from: context.systemAddress! })
+      : target.equals(root)
       ? { items: [{ kind: "text", text: "Main chat is ready" }], finishReason: "stop" }
-      : (++turns, { items: [{ kind: "text", text: "A response in the separate session" }], finishReason: "yield" }) }),
+      : (++turns, { items: [{ kind: "text", text: target.equals(nested) ? "Nested session reply" : "A response in the separate session" }], finishReason: "yield" }) }),
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 20 })
@@ -50,23 +54,68 @@ test("a session chip opens the same Glass feed and keeps its transcript after co
   t.after(async () => { await browser.close(); await server.close(); await world.shutdown(); await new Promise<void>(resolve => glass.close(() => resolve())) })
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   const errors: string[] = []
+  let readsFail = true, contextReads = 0, resumes = 0
+  await page.route("**/compile**", async route => { contextReads++; await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ fault: { code: "request_failed", hint: "Unsupported code" } }) }) })
+  await page.route("**/browsers", async route => {
+    if (readsFail) await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ fault: { code: "machine_unavailable" } }) })
+    else await route.continue()
+  })
+  page.on("request", request => { if (new URL(request.url()).pathname === "/resume") resumes++ })
   page.on("pageerror", error => errors.push(error.message))
   await world.input([{ kind: "text", text: "Main chat input" }])
   await page.goto(`http://127.0.0.1:${(glass.address() as { port: number }).port}`)
+  await page.getByText("Couldn't update this conversation.", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Berry couldn't finish that reply. Give it another try in a moment.", { exact: true }).count(), 0)
+  readsFail = false
+  await page.getByRole("button", { name: "Refresh conversation", exact: true }).click()
   await page.getByText("Main chat is ready", { exact: true }).waitFor()
+  assert.equal(resumes, 0, "retrying a read must never resume the model")
+  assert.equal(contextReads, 0, "rendering a conversation does not compile executable context")
   const sessid = (await world.launch(voice, appendValue(memory, {})))
   const chip = page.getByLabel("Open Main chat input session", { exact: true })
   await chip.waitFor()
   await chip.click()
   await page.getByText("A response in the separate session", { exact: true }).waitFor()
+  const activity = page.getByRole("button", { name: "Read saved information", exact: true })
+  assert.equal(await activity.getByText("conversation", { exact: true }).count(), 0)
+  await activity.click()
+  await activity.getByText("conversation", { exact: true }).waitFor()
+  await page.getByLabel("Close side dock", { exact: true }).click()
+  await chip.click()
+  await activity.waitFor()
+  await activity.getByText("conversation", { exact: true }).waitFor()
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 1, "the archived/session dock cannot create a second main-chat composer")
+  const nestedId = await machine.launch(nested, appendValue(memory, { request: "Nested request" }), world.execution(sessid)!.registers.head)
+  await world.acceptTo(nestedId, [{ kind: "text", text: "Nested input" }])
+  await page.getByLabel("Open Nested request session", { exact: true }).click()
+  await page.getByText("Nested session reply", { exact: true }).first().waitFor()
+  await world.finish(nestedId, appendContent(memory, [{ kind: "text", text: "Nested completed" }]))
+  await page.getByText("Nested session reply", { exact: true }).first().waitFor({ state: "detached" })
+  await page.getByText("A response in the separate session", { exact: true }).first().waitFor()
+  await page.getByLabel("Close side dock", { exact: true }).click()
+
+  await page.setViewportSize({ width: 393, height: 900 })
+  const recordings = new Recordings(memory, () => world, { entries: 8, valueBytes: 4096 })
+  await recordings.open({ session: reference(sessid), source: "microphone", began: "2026-09-20T12:00:00Z" })
+  const recording = recordingsAt(world)[0]!
+  const recordingChip = page.getByLabel("Open recording transcript", { exact: true })
+  await recordingChip.click()
+  await page.getByLabel("Back to chat", { exact: true }).waitFor()
+  await recordings.close(recording.id)
+  await page.getByLabel("Back to chat", { exact: true }).waitFor({ state: "detached" })
+  await recordingChip.click()
+  await page.getByLabel("Back to chat", { exact: true }).waitFor()
+  await page.getByLabel("Back to chat", { exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await chip.click()
+  await page.getByText("A response in the separate session", { exact: true }).first().waitFor()
   const admissions = turns
   const reportText = "# Meeting report\n" + "\nA recorded decision.\n".repeat(100) + "\nFinal line of the report."
   const report = memory.append(Buffer.from(reportText), [])
   const artifact = appendValue(memory, { title: "Meeting report", content: reference(report), mediaType: "text/markdown" })
   await world.finish(sessid, appendContent(memory, [{ kind: "text", text: JSON.stringify({ text: "Session ended", artifact: reference(artifact) }) }]))
   await chip.getByText("Ended", { exact: true }).waitFor()
-  await page.getByLabel("Close side dock", { exact: true }).last().click()
+  await page.getByLabel("Close side dock", { exact: true }).waitFor({ state: "detached" })
   assert.ok(new Conversation(world).page().messages.some(message => message.content.some(part => part.kind === "data" && part.name === "Meeting report")), "the completed result publishes its named artifact")
   const document = page.getByRole("button", { name: "Open Meeting report", exact: true })
   await document.waitFor()
@@ -94,7 +143,8 @@ test("a session chip opens the same Glass feed and keeps its transcript after co
   assert.equal(await page.getByLabel("Open in side dock", { exact: true }).count(), 1, "the desktop viewer retains docking")
   await page.getByLabel("Close viewer", { exact: true }).click()
   await chip.click()
-  await page.getByText("A response in the separate session", { exact: true }).waitFor()
+  await page.getByText("A response in the separate session", { exact: true }).first().waitFor()
+  await page.getByLabel("Close side dock", { exact: true }).waitFor()
   assert.equal(turns, admissions, "opening a finished feed cannot restart its model")
   assert.deepEqual(errors, [])
 })

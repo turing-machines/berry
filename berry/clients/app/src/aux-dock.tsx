@@ -54,6 +54,21 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
   const back = useCallback((): void => {
     if (toCard) { setViaCard(false); onContent({ kind: "info", server }) } else onClose()
   }, [toCard, onContent, onClose, server])
+  const observed = useRef<Readonly<{ key: string; open: boolean }> | undefined>(undefined)
+  useEffect(() => {
+    const selected = content.kind === "session" ? machine.sessions.find(session => session.sessid === content.sessid)
+      : content.kind === "recording" ? machine.recordings.find(recording => recording.id.replace(/^sha256:/, "") === content.id.replace(/^sha256:/, "")) : undefined
+    const key = `${server}/${machine.generation}/${content.kind}/${content.kind === "session" ? content.sessid : content.kind === "recording" ? content.id : ""}`
+    const previous = observed.current
+    const open = selected === undefined ? undefined : selected.status !== "terminal" && selected.status !== "closed"
+    observed.current = open === undefined ? undefined : { key, open }
+    // Only a witnessed ending leaves the screen. Opening an archive is a read,
+    // and the completion of a different session cannot move this view.
+    if (open !== false || previous?.key !== key || !previous.open) return
+    setViaCard(false)
+    if (selected?.caller !== undefined && selected.caller !== machine.sessions[0]?.sessid) onContent({ kind: "session", sessid: selected.caller, server })
+    else onClose()
+  }, [content, server, machine.generation, machine.sessions, machine.recordings, onContent, onClose])
   useEffect(() => {
     if (!narrow) return
     const held = BackHandler.addEventListener("hardwareBackPress", () => { back(); return true })

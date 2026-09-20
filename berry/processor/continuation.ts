@@ -94,7 +94,7 @@ const parseExpression = (source: string): Expression => {
   return result
 }
 
-const operator = (value: Readonly<Record<string, Json>>): string | undefined => Object.keys(value).find(key => key.startsWith("$"))
+const operator = (value: Readonly<Record<string, Json>>): string | undefined => Object.keys(value).find(key => key === "call" || key.startsWith("$"))
 const expression = (value: Json, depth: number): void => {
   bound(depth)
   if (Array.isArray(value)) { value.forEach(item => expression(item, depth + 1)); return }
@@ -106,7 +106,7 @@ const expression = (value: Json, depth: number): void => {
       keys(value, [op])
       if (typeof value[op] !== "string") throw new Error("continuation expression must be text")
       parseExpression(value[op]); return
-    case "$call":
+    case "call":
       keys(value, [op, "args"])
       if (typeof value[op] !== "string" || value[op].trim() !== value[op] || value[op] === "") throw new Error("continuation call must name a callable")
       expression(value["args"]!, depth + 1); return
@@ -141,7 +141,7 @@ export const continuationCalls = (root?: Continuation): readonly Readonly<{ call
   const expr = (value: Json, path: readonly string[]): void => {
     if (Array.isArray(value)) { value.forEach((item, index) => expr(item, [...path, String(index)])); return }
     if (!isJsonObject(value) || Object.hasOwn(value, "$literal") || Object.hasOwn(value, "$expr")) return
-    if (Object.hasOwn(value, "$call")) calls.push({ call: value["$call"] as string, path: [...path, "$call"] })
+    if (Object.hasOwn(value, "call")) calls.push({ call: value["call"] as string, path: [...path, "call"] })
     Object.entries(value).forEach(([key, item]) => expr(item, [...path, key]))
   }
   const visit = (node: Continuation, path: readonly string[]): void => {
@@ -218,7 +218,7 @@ export const continuationValue = (value: Json, reader: ExpressionReader, path: r
   switch (operator(value)) {
     case "$literal": return value["$literal"]!
     case "$expr": return evaluate(parseExpression(value["$expr"] as string), reader)
-    case "$call": return reader.call(value["$call"] as string, child(value["args"]!, "args"), path)
+    case "call": return reader.call(value["call"] as string, child(value["args"]!, "args"), path)
     case undefined: return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, child(item, key)]))
     default: throw new Error("unknown continuation operator")
   }

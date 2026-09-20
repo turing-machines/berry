@@ -5,12 +5,15 @@ import { Api } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
-import { joinFeed, nextWindow, PAGE, type Feed } from "./feed-store.ts"
+import { joinFeed, nextWindow, PAGE } from "./feed-store.ts"
 import { useActive } from "./use-active.ts"
 import { sessionForming, withForming } from "./forming.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
+import { useWorkspacePresentation } from "./presentation-context"
+import type { ConversationPresentation, ConversationSnapshot } from "./workspace-presentation.ts"
 
 export type MachineHandle = Readonly<{
+  view?: ConversationPresentation
   mediaRequests: NonNullable<StatePage["mediaRequests"]>
   callUrl: string
   recordUrl: string
@@ -23,7 +26,8 @@ export type MachineHandle = Readonly<{
   status: StatePage["status"]
   currentModel: string | null
   models: readonly string[]
-  context: WireContext | undefined
+  compile(): Promise<WireContext>
+  refresh(): Promise<void>
   /** The window this client holds of the line: a tail, the older pages it asked for, the messages since. */
   conversation: WireConversation | undefined
   /** Whether a page of older messages waits before the window. */
@@ -43,7 +47,8 @@ export type MachineHandle = Readonly<{
   sessions: readonly WireSession[]
   /** The pages Berry made, as the machine lists them now: what a screen link may open. */
   screens(): Promise<readonly Readonly<{ address: string; title: string }>[]>
-  error: string | undefined
+  error: Readonly<{ kind: "refresh" | "request"; message: string }> | undefined
+  failure: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
   send(content: readonly WireInputPart[]): Promise<boolean>
@@ -68,58 +73,64 @@ const generatingOf = (data: unknown): WireGenerating | undefined => {
 export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
   const active = useActive()
   const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
-  const [state, setState] = useState<StatePage>(empty)
-  const [context, setContext] = useState<WireContext>()
-  const [feed, setFeed] = useState<Feed>()
-  const held = useRef<Feed>(undefined)
+  const presentation = useWorkspacePresentation()
+  const view = useMemo(() => presentation?.conversation(`${url}/${recording ?? sessid ?? "root"}`), [presentation, url, sessid, recording])
+  const [snapshot, setSnapshot] = useState<ConversationSnapshot>(view?.snapshot ?? { state: empty, browsers: [], recordings: [], sessions: [] })
+  const { state, feed, browsers, recordings, sessions } = snapshot
+  const held = useRef(snapshot)
   const [loadingOlder, setLoadingOlder] = useState(false)
   const loading = useRef(false)
-  const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
-  const [recordings, setRecordings] = useState<readonly WireRecording[]>([])
-  const [sessions, setSessions] = useState<readonly WireSession[]>([])
-  // What each session's generation is making right now, as the events socket tells it; gone with the socket.
+  // Drafts remain until the graph acknowledges them, including across socket reconnects.
   const [generating, setGenerating] = useState<ReadonlyMap<string, WireGenerating>>(new Map())
   const [live, setLive] = useState(false)
-  const [error, setError] = useState<string>()
+  const [error, setError] = useState<MachineHandle["error"]>()
   const refreshNumber = useRef(0)
-  const hold = (next: Feed | undefined): void => { held.current = next; setFeed(next) }
+  const refreshing = useRef<Promise<void> | undefined>(undefined)
+  const refreshEpoch = useRef(-1)
+  const dirty = useRef(false)
+  const hold = (next: ConversationSnapshot): void => {
+    held.current = next
+    if (view) view.snapshot = next
+    setSnapshot(next)
+  }
 
   const refresh = useCallback(async (): Promise<void> => {
-    const number = ++refreshNumber.current
-    try {
-      const before = await api.state()
-      if (before.resetting) {
-        if (number === refreshNumber.current) {
-          setState(before)
-          setContext(undefined)
-          hold(undefined)
-          setBrowsers([])
-          setRecordings([])
-          setSessions([])
+    dirty.current = true
+    if (refreshing.current && refreshEpoch.current === refreshNumber.current) return refreshing.current
+    const number = refreshNumber.current
+    refreshEpoch.current = number
+    refreshing.current = (async () => {
+      while (dirty.current && number === refreshNumber.current) {
+        dirty.current = false
+        try {
+          const before = await api.state()
+          if (before.resetting) {
+            if (number === refreshNumber.current) {
+              hold({ state: before, browsers: [], recordings: [], sessions: [] })
+              setGenerating(new Map())
+            }
+            break
+          }
+          const window = held.current.state.generation !== undefined && held.current.state.generation !== before.generation ? undefined : held.current.feed
+          const [page, nextBrowsers, nextRecordings, nextSessions] = await Promise.all([
+            api.conversation(nextWindow(window)), api.browsers(), api.recordings(), api.sessions(),
+          ])
+          const nextState = await api.state()
+          if (number !== refreshNumber.current) return
+          if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) { dirty.current = true; continue }
+          const replaced = held.current.state.generation !== undefined && held.current.state.generation !== nextState.generation
+          hold({ state: nextState, browsers: nextBrowsers, recordings: nextRecordings, sessions: nextSessions,
+            feed: joinFeed(window === undefined ? undefined : held.current.feed, page, window === undefined ? "tail" : "newer"),
+          })
+          setGenerating(held => replaced ? new Map() : new Map([...held].filter(([at, progress]) => !page.settled?.includes(at) && (!page.stale || progress.done !== true))))
+          setError(held => held?.kind === "refresh" ? undefined : held)
+        } catch (fault) {
+          if (number === refreshNumber.current) setError({ kind: "refresh", message: errorMessage(fault) })
         }
-        return
       }
-      const nextContext = await api.compile()
-      // The window grows at its end: only what the line says since the newest message held is asked for.
-      const window = held.current
-      const page = await api.conversation(nextWindow(window))
-      const nextState = await api.state()
-      const nextBrowsers = await api.browsers()
-      const nextRecordings = await api.recordings()
-      const nextSessions = await api.sessions()
-      if (number !== refreshNumber.current) return
-      if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) return
-      setState(nextState)
-      setBrowsers(nextBrowsers)
-      setRecordings(nextRecordings)
-      setSessions(nextSessions)
-      setContext(nextContext)
-      hold(joinFeed(window, page, window === undefined ? "tail" : "newer"))
-      setError(undefined)
-    } catch (fault) {
-      if (number === refreshNumber.current) setError(errorMessage(fault))
-    }
-  }, [api])
+    })().finally(() => { if (refreshEpoch.current === number) refreshing.current = undefined })
+    return refreshing.current
+  }, [api, view])
 
   useEffect(() => {
     if (!active) { setLive(false); return }
@@ -136,7 +147,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
       let current: WebSocket
       try { current = await clientEnvironment.socket(api.events()) }
       catch (fault) {
-        if (!disposed) { setError(errorMessage(fault)); reconnect = setTimeout(() => void connect(), 2000) }
+        if (!disposed) { setError({ kind: "refresh", message: errorMessage(fault) }); reconnect = setTimeout(() => void connect(), 2000) }
         return
       }
       if (disposed) { current.close(); return }
@@ -165,12 +176,20 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
         // Every other word is a wakeup: machine-wide activity, never the selected session's status.
         const told = generatingOf(event.data)
         if (told === undefined) { void refresh(); return }
-        setGenerating(held => { const next = new Map(held); if (told.done === true) next.delete(told.session); else next.set(told.session, told); return next })
+        setGenerating(current => {
+          const next = new Map(current)
+          const own = recording === undefined && (sessid === undefined ? told.root : told.session === sessid)
+          // Other sessions contribute only their current presence, not drafts
+          // that this conversation can never acknowledge from its own history.
+          if (!own) for (const [at, progress] of next) if (progress.session === told.session) next.delete(at)
+          if ((own || !told.done) && !held.current.feed?.settled?.includes(told.at)) next.set(told.at, { ...next.get(told.at), ...told })
+          return next
+        })
+        if (told.done) void refresh()
       }
       current.onerror = () => { if (!disposed) setLive(false); current.close() }
       current.onclose = () => {
         clearTimeout(heartbeat)
-        setGenerating(new Map())
         unwatch?.()
         if (disposed) return
         setLive(false)
@@ -189,16 +208,16 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
   }, [api, refresh, active])
 
   const older = useCallback(async (): Promise<void> => {
-    const window = held.current
+    const window = held.current.feed
     if (window?.older === undefined || loading.current) return
     loading.current = true
     setLoadingOlder(true)
     try {
       const page = await api.conversation({ limit: PAGE, before: window.older })
       // The window may have grown at its end meanwhile; the older page still joins its front unless the line changed.
-      const current = held.current
-      if (current?.older === window.older) hold(joinFeed(current, page, "older"))
-    } catch (fault) { setError(errorMessage(fault)) }
+      const current = held.current.feed
+      if (current?.older === window.older) hold({ ...held.current, feed: joinFeed(current, page, "older") })
+    } catch (fault) { setError({ kind: "refresh", message: errorMessage(fault) }) }
     finally { loading.current = false; setLoadingOlder(false) }
   }, [api])
 
@@ -208,26 +227,26 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
       await operation()
       return true
     } catch (fault) {
-      setError(errorMessage(fault))
+      setError({ kind: "request", message: errorMessage(fault) })
       return false
     } finally {
       void refresh()
     }
   }, [refresh])
 
-  const own = sessid === undefined ? [...generating.values()].find(told => told.root) : generating.get(sessid)
+  const compile = useCallback(() => api.compile(), [api])
+  const own = [...generating.values()].filter(told => sessid === undefined ? told.root : told.session === sessid)
   return {
+    ...(view === undefined ? {} : { view }),
     identity: state.identity,
     generation: state.generation,
     reset: async () => {
       if (!state.generation) throw new Error("This machine does not offer reset. Update its runtime first.")
       const next = await api.reset(state.generation)
       refreshNumber.current++
-      setContext(undefined)
-      hold(undefined)
-      setBrowsers([])
+      hold({ state: next, browsers: [], recordings: [], sessions: [] })
+      setGenerating(new Map())
       setError(undefined)
-      setState(next)
       void refresh()
     },
     live,
@@ -241,10 +260,11 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     status: state.status,
     currentModel: state.model,
     models: state.models,
-    context,
+    compile,
+    refresh,
     // The step being made stands at the conversation's end while its generation lasts: this line's own, a session's
     // by its name and the chat's by `root`.
-    conversation: recording === undefined ? withForming(feed, own) : feed,
+    conversation: recording === undefined ? own.reduce((held, progress) => withForming(held, progress), feed) : feed,
     olderAvailable: feed?.older !== undefined,
     loadingOlder,
     older,
@@ -252,9 +272,10 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     usage: () => api.usage(),
     browsers,
     recordings: [...recordings].sort((a, b) => (b.began ?? "").localeCompare(a.began ?? "")),
-    sessions: sessions.map(session => sessionForming(session, generating.get(session.sessid))),
+    sessions: sessions.map(session => sessionForming(session, [...generating.values()].findLast(progress => progress.session === session.sessid))),
     screens: () => api.screens(AbortSignal.timeout(10_000)),
-    error: error ?? state.failure,
+    error,
+    failure: state.failure,
     data: (address) => api.data(address),
     linkPreview: api.linkPreview,
     send: (content) => perform(() => api.send(content)),

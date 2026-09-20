@@ -15,7 +15,7 @@ on_stop:
   matches: {type: array, minItems: 1}
   then:
     return:
-      $call: ./recording-summary.md
+      call: ./recording-summary.md
       args: json($($($head.edges[json($head.data()).content]).edges[json($($head.edges[json($head.data()).content]).data())[0].data]).data())
   else:
     return: ""

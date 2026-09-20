@@ -30,7 +30,7 @@ on_stop:
             content: {type: array, minItems: 1}
   then:
     return:
-      $call: ../voice-summary.md
+      call: ../voice-summary.md
       args:
         history: history(head)
   else: {return: ""}

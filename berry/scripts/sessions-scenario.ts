@@ -103,7 +103,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   // The completion, when the scenario asks for it: the machine asks it when a task returns, the script plays the classifier.
   const completionProgram = options.completion === undefined ? undefined : descriptor("completion", [], { type: "object" }, false, COMPLETION_QUESTIONS)
   const task = descriptor("task", [], TASK_PARAMETERS, true, undefined, completionProgram === undefined ? undefined : {
-    if: { $call: reference(completionProgram), args: {
+    if: { call: reference(completionProgram), args: {
       request: { $expr: "json($argument.data()).request" },
       returned: { $expr: "json($($head.edges[json($head.data()).content]).data())" }, history: { $expr: "history(head)" },
     } }, matches: { type: "object", required: ["covered", "claimed", "unfinished"], properties: { covered: { type: "object", required: ["noul"], properties: { noul: { type: "number", minimum: 0.5 } } } }, additionalProperties: { type: "object", required: ["noul"], properties: { noul: { type: "number", exclusiveMaximum: 0.5 } } } },

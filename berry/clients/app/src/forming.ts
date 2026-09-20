@@ -22,16 +22,17 @@ export const partialArgs = (head: string): WireJson => {
  * the record's own message takes its place. Nothing of it while no call is named: words alone may be the reply
  * itself, which the feed shows whole. */
 export const formingMessage = (generating: WireGenerating | undefined): Message | undefined => {
-  if (generating === undefined || generating.done === true || (generating.calls ?? []).length === 0) return undefined
-  const id = `forming:${generating.session}`
-  return { id, role: "assistant", content: generating.text === undefined ? [] : [{ kind: "text", text: generating.text }],
+  if (generating === undefined || (generating.calls ?? []).length === 0) return undefined
+  const id = `forming:${generating.at}`
+  return { id, at: generating.at, role: "assistant", content: generating.text === undefined ? [] : [{ kind: "text", text: generating.text }],
     calls: generating.calls!.map((call, index) => ({ id: `${id}:${index}`, tool: call.tool, args: partialArgs(call.head), forming: call.chars })) }
 }
 
 /** A conversation with the step being made at its end. */
-export const withForming = <T extends Readonly<{ messages: readonly Message[] }>>(conversation: T | undefined, generating: WireGenerating | undefined): T | undefined => {
+export const withForming = <T extends Readonly<{ messages: readonly Message[]; settled?: readonly string[] }>>(conversation: T | undefined, generating: WireGenerating | undefined): T | undefined => {
   const forming = formingMessage(generating)
-  return conversation === undefined || forming === undefined ? conversation : { ...conversation, messages: [...conversation.messages, forming] }
+  return conversation === undefined || forming === undefined || conversation.settled?.includes(generating!.at) || conversation.messages.some(message => message.at === generating!.at)
+    ? conversation : { ...conversation, messages: [...conversation.messages, forming] }
 }
 
 /** A session as it stands with the call its generation is writing: the list's own word for it, `calling <tool>`. */

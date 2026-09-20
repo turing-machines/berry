@@ -9,9 +9,26 @@ import { readContextDescriptor, contextDescriptorData, toolDefinitionAddress } f
 import { edgeSet } from "../memory/block.ts"
 import { Processor } from "../processor/processor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { readEvent } from "../processor/record.ts"
+import { appendEvent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { schemaDefinition, validateSchema } from "../utils/schema.ts"
+
+test("past call identity does not require executable code; unavailable targets cannot be invoked", () => {
+  const memory = volatileMemory()
+  const body = memory.append(new TextEncoder().encode("Continue"), [])
+  const root = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [body])
+  const processor = new Processor(memory, { resultBytes: 10000 })
+  const argument = appendValue(memory, {})
+  const origin = processor.origin(root, argument)
+  const unavailable = memory.append(Uint8Array.from([255, 0, 1]), [body])
+  const request = appendEvent(memory, { kind: "output", predecessor: origin, source: "machine", items: [{ kind: "invoke", tool: unavailable, argument }] })
+  const head = appendEvent(memory, { kind: "result", predecessor: request, request, slot: 0, value: appendValue(memory, { done: true }) })
+  const compiled = processor.compile(head)
+  assert.ok(JSON.stringify(compiled.messages).includes(`sha256:${unavailable.toString().slice(0, 12)}`))
+  assert.ok(compiled.addresses.includes(unavailable.toString()))
+  assert.ok(!compiled.tools.some(tool => tool.address === reference(unavailable)))
+  assert.throws(() => processor.invoke(head, unavailable, argument), /invalid context descriptor/)
+})
 
 test("descriptor contracts reject missing arguments and malformed returns; Memory policy covers raw calls and loaded interfaces", async () => {
   const source = readSource(new URL("../seed", import.meta.url).pathname)

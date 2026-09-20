@@ -25,6 +25,13 @@ the standing algebra. Do not preserve legacy aliases. A tool invocation carries
 `args`; operator `input` is a distinct world event and must not be renamed or
 conflated with call arguments.
 
+User preference (2026-09-20): this project is in active development. Remove
+superseded forms completely when refactoring, including stored execution
+formats, compiler output and runtime readers. Do not retain legacy aliases,
+compatibility layers, fallback readers or parallel representations for backward
+compatibility unless the user explicitly requests them. Keep one canonical form.
+This does not authorize erasing or rewriting the user's runtime Memory.
+
 ## Repository map
 
 | Path | Responsibility |

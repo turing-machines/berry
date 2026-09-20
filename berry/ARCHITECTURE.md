@@ -798,7 +798,9 @@ Unknown data, unavailable targets and execution failure do not select success.
 An expression names an address with `head` and dereferences it with `$head`.
 Own-field and array selection use ordinary dot/bracket access. YAML quotes
 preserve literal strings; only unquoted value expressions are compiled to
-internal `$expr` nodes. Data read from Memory is never evaluated as source.
+internal `$expr` nodes. Calls use `call` in both source and execution, without
+alternate spellings. Literal objects with reserved
+keys are escaped with `$literal`. Data read from Memory is never evaluated as source.
 There are no legacy register/read/select operator objects or derived `value`
 name. All register addresses are frozen at the stop; `argument` derives from
 the invocation without additional mutable state. Dereference returns the physical
@@ -807,6 +809,13 @@ are accessible. JSON decoding is explicit through json(); no Event or Content
 projection is implicit. JSON argument transport preserves Block data bytes and
 edge addresses. A Block-valued return must satisfy the existing Content contract.
 Media summary arguments contain evidence, not preformatted navigation links.
+History preserves arbitrary tool results: JSON and UTF-8 text are readable
+values; binary results retain their address and media type. A binary result is
+not a text-decoding failure. Explicitly declared JSON still requires valid JSON.
+Operational observations remain addressed events; history expands invocation
+arguments and model/tool content, not repeated snapshots of machine state.
+Classifier inputs use the same unambiguous short reference spellings as other
+model windows. Canonical arguments and their full addressed edges remain in Memory.
 Independent routine calls record the same invoke, origin and launch receipt
 whether the interface or a model initiated them. Their origin binds the request.
 An independent return is delivered to the initiating session's current head;
@@ -2637,6 +2646,18 @@ Conversation endpoints select a session by `sessid` and derive its feed from the
 event projection used for the chat. A launch chip has the first selection's
 stable identity and the session's current graph-derived status. It opens the
 same Glass ChatPane in the continuation, including after termination or restart.
+Session and captured-recording projections expose the invoking session from the
+recorded call relation. When the currently viewed active session or recording
+ends, Glass returns to that caller's conversation. Merely opening an ended
+history does not navigate away, and another session's completion cannot move the
+selected screen. This is presentation behavior, not another runtime return path.
+Reading a conversation does not compile executable context. The inspector alone
+requests compilation. Refresh and request transport errors are distinct from
+recorded execution failure; retrying a read only reads and never resumes a model.
+Historical calls retain their addressed identity when their code is unsupported;
+only executable bindings and new invocations require a valid target descriptor.
+Frame-return projection follows recorded selection events, never the target's
+edge count or the currently connected handler set.
 Historical feed rows retain their occurrence and position; current session and
 recording projections supply their status, count and ending. Incremental pagination
 cannot freeze a recording at its opening state. Standalone document attachments
@@ -3355,6 +3376,17 @@ client sets the step at the end of the conversation it holds (`clients/app/src/f
 presence pill and a session's standing show it by the one rule they show a running call by, the fields of the
 argument that are whole read from its head, and the record's own message takes its place when the step lands. Words
 alone are never told: they may be the reply itself, which the feed shows whole.
+The generation's observation address identifies both its draft and committed
+activity rows. Provider `done` ends streaming, not persistence: the draft stays
+until a conversation read acknowledges the recorded outcome. A child frame is
+shown by its caller's pending invocation, never mixed into its session's draft.
+Conversation refreshes serialize and coalesce wakeups. The workspace retains
+bounded disposable conversation windows, scroll positions and explicit expansion
+choices across pane reopening; a machine reset discards those views. Tool status
+does not expand details. Initial positioning completes before revealing the feed.
+Scroll restoration anchors to an entry. Native prose reuses its measured size
+for the same content and viewport while its renderer loads, so opening a known
+message does not briefly replace its full height with a small placeholder.
 
 Notices are one more read of the same door: `GET /notices?since=<head>` is
 the root replies admitted after the head a client last saw with the person

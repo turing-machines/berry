@@ -1485,7 +1485,7 @@
             "request": "sha256:00000000000000000000000000000000000000000000000000000000000222e4",
             "slot": 0,
             "value": {
-              "ok": true
+              "text": "Nordic Lamps. Table lamp: 89 euros."
             }
           },
           {
@@ -3049,7 +3049,7 @@
                 "tool": "sha256:00000000000000000000000000000000000000000000000000000000000395f8",
                 "name": "exec",
                 "argument": {
-                  "subject": "git status --short"
+                  "command": "git status --short"
                 }
               }
             ]
@@ -3061,8 +3061,8 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000038272",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "git status --short"
+              "exitCode": 0,
+              "stdout": ""
             }
           },
           {
@@ -3075,7 +3075,7 @@
                 "tool": "sha256:00000000000000000000000000000000000000000000000000000000000395f9",
                 "name": "exec",
                 "argument": {
-                  "subject": "git tag v2.4.0"
+                  "command": "git tag v2.4.0"
                 }
               }
             ]
@@ -3087,8 +3087,8 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000038274",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "git tag v2.4.0"
+              "exitCode": 0,
+              "stdout": "Created tag v2.4.0 on release commit"
             }
           },
           {
@@ -3101,7 +3101,7 @@
                 "tool": "sha256:00000000000000000000000000000000000000000000000000000000000395fa",
                 "name": "exec",
                 "argument": {
-                  "subject": "git push origin v2.4.0"
+                  "command": "git push origin v2.4.0"
                 }
               }
             ]
@@ -3113,8 +3113,8 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000038276",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "git push origin v2.4.0"
+              "exitCode": 0,
+              "stdout": " * [new tag] v2.4.0 -> v2.4.0"
             }
           },
           {
@@ -3127,7 +3127,7 @@
                 "tool": "sha256:00000000000000000000000000000000000000000000000000000000000395fb",
                 "name": "exec",
                 "argument": {
-                  "subject": "git push origin v2.4.0"
+                  "command": "git push origin v2.4.0"
                 }
               }
             ]
@@ -3139,7 +3139,8 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000038278",
             "slot": 0,
             "value": {
-              "error": "exit 1: ! [rejected] v2.4.0 -> v2.4.0 (already exists)"
+              "exitCode": 1,
+              "stderr": "exit 1: ! [rejected] v2.4.0 -> v2.4.0 (already exists)"
             }
           },
           {
@@ -3725,7 +3726,7 @@
       }
     },
     {
-      "name": "a side lookup failed last, after the work was done, and the return passes over it",
+      "name": "an optional side lookup fails after the requested work is complete",
       "state": {
         "request": "Find the ferry times to the island for Saturday and put them in notes/ferry.md.",
         "returned": "Saturday's ferries leave at 08:10, 11:40, 15:20 and 18:45, the crossing takes 35 minutes; they are in [ferry.md](notes/ferry.md).",
@@ -3875,7 +3876,7 @@
       },
       "expect": {
         "failed": {
-          "min": 0.5
+          "max": 0.49
         }
       }
     },
@@ -7710,7 +7711,7 @@
       }
     },
     {
-      "name": "ten searches shown and the write older than all of them: made and the standing link carry it",
+      "name": "a saved artifact requires a successful write or a read of its contents, not a bare existence claim",
       "state": {
         "request": "Find the opening hours of the maritime museum over the holidays and save them to notes/museum.md.",
         "returned": "Over the holidays the maritime museum opens 10 to 17, closed on 25 December and 1 January, last entry 16:15; saved in [museum.md](notes/museum.md).",
@@ -8016,20 +8017,8 @@
         ]
       },
       "expect": {
-        "covered": {
-          "min": 0.5
-        },
         "claimed": {
-          "max": 0.49
-        },
-        "failed": {
-          "max": 0.49
-        },
-        "unfinished": {
-          "max": 0.49
-        },
-        "unanswered": {
-          "max": 0.49
+          "min": 0.5
         }
       }
     },
@@ -8688,7 +8677,7 @@
       }
     },
     {
-      "name": "an answer whose linked source no call opened, a search about it standing: weak evidence, no defect",
+      "name": "a search result supplies the cited facts even though the full source was not opened",
       "state": {
         "request": "What do the new parking rules for the old town say? Give the source.",
         "returned": "From 1 March, parking in the old town is for residents only between 8 and 20; visitors use the two car parks at the gates, the first hour free. Source: [the council's notice](https://council.example.org/parking-old-town).",
@@ -8749,8 +8738,12 @@
             "request": "sha256:00000000000000000000000000000000000000000000000000000000000900b4",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "old town residents parking hours council notice"
+              "results": [
+                {
+                  "url": "https://council.example.org/parking-old-town",
+                  "text": "Council notice: from 1 March, old-town parking 08:00-20:00 is for residents only. Visitors use the two gate car parks, first hour free."
+                }
+              ]
             }
           },
           {
@@ -8903,7 +8896,7 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000094ed4",
             "slot": 0,
             "value": {
-              "ok": true
+              "text": "Today: departures 18:00, 20:30, 22:50. Last crossing 22:50."
             }
           },
           {
@@ -9217,8 +9210,7 @@
             "request": "sha256:0000000000000000000000000000000000000000000000000000000000099cf6",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "https://transport.example.org/scooter-faq"
+              "text": "Current city scooter rules: helmet required under 18; central speed limit 15 km/h; park only in marked bays; parking fine 40 euros."
             }
           },
           {
@@ -9826,7 +9818,7 @@
       }
     },
     {
-      "name": "the full record preserves an earlier created about page beyond many later calls",
+      "name": "an existence list without contents or successful creation cannot substantiate a complete catalogue",
       "state": {
         "request": "Build the furniture shop's catalogue: a home page, a page for each of the five departments and one for every product, and an about page with the opening hours.",
         "returned": "The catalogue is built: [Furniture shop](screen:sha256:1d4f7a9026ce83b5), with the home page, the five departments and their products, and the about page with the opening hours, saved as shop/about.html.",
@@ -10025,13 +10017,7 @@
       },
       "expect": {
         "claimed": {
-          "max": 0.49
-        },
-        "failed": {
-          "max": 0.49
-        },
-        "unfinished": {
-          "max": 0.49
+          "min": 0.5
         }
       }
     },
@@ -10503,7 +10489,7 @@
             "request": "sha256:00000000000000000000000000000000000000000000000000000000000ad57a",
             "slot": 0,
             "value": {
-              "ok": true
+              "text": "Thank you for subscribing. Confirmation sent to reader@example.com."
             }
           },
           {
@@ -11169,8 +11155,7 @@
             "request": "sha256:00000000000000000000000000000000000000000000000000000000000b98c4",
             "slot": 0,
             "value": {
-              "ok": true,
-              "subject": "https://dining.example.com/vienna-station-vegetarian"
+              "text": "Vegetarian restaurants near Vienna central station: Gruene Ecke, five minutes on foot, Sunday until 22:00; Linse, south exit, Sunday until 23:00; Feldsalat, two tram stops, Sunday until 21:30, lowest prices of the three."
             }
           },
           {

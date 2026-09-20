@@ -94,11 +94,11 @@ export const callWords = (tool: string, args: WireJson): string => {
   if (/^write|^edit|^append/.test(tool)) return of("path") ? `Wrote ${of("path")}` : "Wrote a file"
   if (/^list/.test(tool)) return of("path") ? `Looked through ${of("path")}` : "Looked through the files"
   if (/^delete|^remove/.test(tool)) return of("path") ? `Deleted ${of("path")}` : "Deleted a file"
-  if (tool === "load") return "Opened something from memory"
-  if (tool === "store") return "Saved a note"
-  if (/history|diff|referrers/.test(tool)) return "Looked back at earlier work"
+  if (tool === "load") return "Read saved information"
+  if (tool === "store") return "Saved information"
+  if (/recall|history|diff|referrers/.test(tool)) return "Looked back at earlier work"
   if (tool === "task") return "Started a task"
-  if (tool === "call") return "Called a program"
+  if (tool === "call") return "Started another step"
   if (tool === "send") return "Sent a message to a task"
   if (tool === "interrupt") return "Stopped a task"
   if (tool === "timer") return a.op === "cancel" ? "Cancelled a reminder" : a.op === "list" ? "Checked the reminders" : of("at") ? `Set a reminder for ${when(of("at"))}` : "Set a reminder"
@@ -151,14 +151,14 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
     if (shown) rows.push({ kind: "message", id: message.id, message, ...(time === undefined ? {} : { time }) })
     else {
       const note = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").replace(/\s+/g, " ").trim()
-      if (note !== "") rows.push({ kind: "note", id: `${message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
+      if (note !== "") rows.push({ kind: "note", id: `${message.at ?? message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
     }
-    for (const call of calls) {
+    for (const [slot, call] of calls.entries()) {
       const result = results.get(call.id)
       const state = callState(call, result, busy)
       // A call its generation still writes says how much of it has come; the line and its spinner are any running call's.
       const detail = call.forming !== undefined && result === undefined ? `Preparing… ${size(call.forming)}` : callDetail(result, state)
-      rows.push({ kind: "call", id: call.id, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
+      rows.push({ kind: "call", id: message.at === undefined ? call.id : `${message.at}:${slot}`, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
     }
   }
   return rows

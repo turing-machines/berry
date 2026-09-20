@@ -4,7 +4,7 @@ import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { isObservation, resultText } from "./compile.ts"
 import { contextBytes, mediaBytes } from "./context-size.ts"
-import { toolNameAt } from "./context-descriptor.ts"
+import { toolLabelAt } from "./context-descriptor.ts"
 import { appendValue } from "./invocation.ts"
 import type { Processor, ProcessorState } from "./processor.ts"
 import { decodeContent, eventReader, invocationAt, isInvocation, requestId, wakesInput, type EventReader } from "./record.ts"
@@ -332,7 +332,7 @@ export class ClassifierCompaction implements Compactor {
     const goal = clip(view.state.compiled.task ?? "", 300)
     const calls = found.map(candidate => ({ tool: this.#target, argument: appendValue(memory, {
       goal, recent,
-      candidate: { request: candidate.request.toString(), slot: candidate.slot, call: requestId(candidate.request, candidate.slot), tool: toolNameAt(memory, candidate.tool), argument: textOf(memory, candidate.argument, 240),
+      candidate: { request: candidate.request.toString(), slot: candidate.slot, call: requestId(candidate.request, candidate.slot), tool: toolLabelAt(memory, candidate.tool), argument: textOf(memory, candidate.argument, 240),
         result: { head: textOf(memory, candidate.value, 240), bytes: candidate.bytes }, age: candidate.age },
     }) }))
     return { kind: "start", request: view.processor.invokeBatch(view.state.registers.head, calls), pressure: pressing, by: this.name }

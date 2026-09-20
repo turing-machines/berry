@@ -78,12 +78,14 @@ test("capture attaches to an already invoked speech routine and returns its repo
   const sessid = await f.world.launch(f.routine!, appendValue(f.memory, {}))
   const capture = await f.recorders.start({ sessid: `sha256:${sessid}`, onEvent: f.onEvent })
   await capture.ready
+  assert.equal(f.manifest(capture.id).caller, f.world.sessions()[0]!.sessid.toString(), "the capture projects its invocation's caller")
   assert.equal(f.world.sessions().length, 2)
   f.streams.listener!(utterance(0, "Publish on Monday", { label: "owner" }))
   await tick()
   const closing = capture.close()
   f.streams.listener!({ kind: "end" })
   await closing
+  assert.equal(f.manifest(capture.id).caller, f.world.sessions()[0]!.sessid.toString(), "closing retains the caller for navigation")
   await f.world.resume()
   assert.equal(f.summaries.length, 1)
   assert.equal(f.world.execution(sessid)?.status, "terminal")

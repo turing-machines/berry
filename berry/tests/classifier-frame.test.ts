@@ -79,6 +79,9 @@ test("a decision frame's model asks the program's questions over the frame's arg
   const bare = await classifierFrame(decision, source!.questions!).generate({ request: "r", system: "  ", argument: { address: "a", text: "not json", notice: "argument" }, messages: [], tools: [], addresses: [] })
   assert.deepEqual(asked[1]!.state, "not json", "words that are not JSON are the state as they stand; no words, no context wrapper")
   assert.equal(bare.finishReason, "stop")
+  const address = "abcd1234".repeat(8)
+  await model.generate({ request: "r", system: "", argument: { address: "a", text: JSON.stringify({ evidence: `sha256:${address}` }), notice: "argument" }, messages: [], tools: [], addresses: [address] })
+  assert.deepEqual(asked[2]!.state, { evidence: `sha256:${address.slice(0, 12)}` }, "classification uses the same unambiguous reference spelling as generation")
 })
 
 test("a caller invokes the program as any routine, the child frame decides in one generation and returns the answers as its result", async () => {

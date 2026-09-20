@@ -34,7 +34,7 @@ tools:
   - timer
 on_stop:
   if:
-    $call: ./completion.md
+    call: ./completion.md
     args:
       request: json($argument.data()).request
       returned: json($($head.edges[json($head.data()).content]).data())

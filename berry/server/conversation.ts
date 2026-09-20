@@ -152,6 +152,8 @@ export class Conversation {
     for (let at = 0, held: string | undefined; at < observed.length; at++) { held = observed[at] ?? held; before.push(held) }
     for (let at = observed.length - 1, held: string | undefined; at >= 0; at--) { held = observed[at] ?? held; after[at] = held }
     let at = 0, pageStart = 0
+    let generation: string | undefined
+    const settled = new Set<string>()
     const add = (id: Address, message: WireMessage, clock?: string): void => {
       const time = clock ?? (message.role === "user" && !("source" in message) ? after[at] ?? before[at] : before[at] ?? after[at])
       messages.push({ ...message, id: id.toString(), ...(time === undefined ? {} : { time }) })
@@ -165,6 +167,8 @@ export class Conversation {
       at = index
       if (index === prior.length) pageStart = messages.length
       visible = new Set()
+      if (event.kind === "observation") generation = address.toString()
+      if (generation !== undefined && (event.kind === "rejection" || event.kind === "return" || event.kind === "output" && event.source !== "machine")) settled.add(generation)
       if (event.kind === "session") {
         const session = sessions.find(session => session.sessid === event.head.toString())
         if (session && !launches.has(session.sessid)) {
@@ -199,7 +203,7 @@ export class Conversation {
           try { args = decodeJson(argument.data()) } catch { args = { from: `sha256:${item.argument}` } }
           return { id: requestId(address, slot), tool, args, request: address.toString(), target: item.tool.toString(), argument: item.argument.toString() }
         })
-        add(address, { role: "assistant", address: (event.contentAddress ?? address).toString(), content: content(event.items.filter(item => item.kind !== "invoke")), ...(invocations.length ? { calls: invocations } : {}) })
+        add(address, { role: "assistant", ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: content(event.items.filter(item => item.kind !== "invoke")), ...(invocations.length ? { calls: invocations } : {}) })
       } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: value(event.value) })
       else if (event.kind === "result" && speaks(event)) {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
@@ -210,7 +214,7 @@ export class Conversation {
     const addresses = new Set<string>()
     for (const message of shown) for (const address of owned.get(message.id) ?? []) addresses.add(address)
     const older = window.since === undefined && window.limit !== undefined && !origin && beyond && shown.length > 0 ? shown[0]!.id : undefined
-    return { head: head.toString(), addresses: [...addresses], messages: shown, ...(older === undefined ? {} : { older }) }
+    return { head: head.toString(), ...(settled.size === 0 ? {} : { settled: [...settled] }), addresses: [...addresses], messages: shown, ...(older === undefined ? {} : { older }) }
   }
 }
 
@@ -261,7 +265,7 @@ export function transcriptPage(world: Pick<World, "read" | "head">, recording: W
 }
 
 /** Every recording on the root line as its manifest stands at the head: the model's own and the captured ones. */
-export function recordingsAt(world: Pick<World, "read" | "head">): readonly WireRecording[] {
+export function recordingsAt(world: Pick<World, "read" | "head" | "sessionsView">): readonly WireRecording[] {
   const reader = { get: (address: Address) => world.read(address) }
   const value = (address: Address): Readonly<Record<string, unknown>> | undefined => {
     const block = reader.get(address)
@@ -269,12 +273,17 @@ export function recordingsAt(world: Pick<World, "read" | "head">): readonly Wire
     try { const value = decodeJson(block.data()); return isJsonObject(value) ? value : undefined } catch { return undefined }
   }
   const listed: WireRecording[] = []
+  const callers = new Map(world.sessionsView({ ended: true }).map(session => [
+    `sha256:${session.sessid}`, session.caller?.toString(),
+  ]))
   for (const item of new RecordedValues(reader as never, "host:recordings").at(world.head).values()) {
     const manifest = item.value
     if (typeof manifest["id"] !== "string" || (manifest["status"] !== "open" && manifest["status"] !== "closed") || typeof manifest["count"] !== "number") continue
     let metadata: Readonly<Record<string, unknown>> | undefined
     try { metadata = typeof manifest["metadata"] === "string" ? value(parseReference(manifest["metadata"], "recording metadata")) : undefined } catch { metadata = undefined }
+    const caller = typeof metadata?.["session"] === "string" ? callers.get(metadata["session"]) : undefined
     listed.push({ id: manifest["id"], head: item.address.toString(), status: manifest["status"], count: manifest["count"],
+      ...(caller === undefined ? {} : { caller }),
       ...(typeof metadata?.["source"] === "string" ? { source: metadata["source"] } : {}),
       ...(typeof metadata?.["began"] === "string" ? { began: metadata["began"] } : {}),
       ...(typeof manifest["ended"] === "string" ? { ended: manifest["ended"] } : {}) })

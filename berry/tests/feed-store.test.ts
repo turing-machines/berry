@@ -26,7 +26,7 @@ test("paged occurrences follow current recording and session state without rewri
 test("the feed store is one window onto the line: a tail, older pages in front, newer pages at the end, a stale page starting over", () => {
   assert.deepEqual(nextWindow(undefined), { limit: PAGE }, "a first look asks for the tail")
   const tail = joinFeed(undefined, page("h1", ["m5", "m6"], { older: "m5" }), "tail")
-  assert.deepEqual(tail, { head: "h1", messages: [message("m5"), message("m6")], addresses: ["a-m5", "a-m6"], older: "m5" })
+  assert.deepEqual(tail, { head: "h1", settled: [], messages: [message("m5"), message("m6")], addresses: ["a-m5", "a-m6"], older: "m5" })
   assert.deepEqual(nextWindow(tail), { since: "m6" }, "afterwards only what the line says since the newest held")
   const older = joinFeed(tail, page("h1", ["m3", "m4"], { older: "m3" }), "older")
   assert.deepEqual(older.messages.map(item => item.id), ["m3", "m4", "m5", "m6"])
@@ -45,7 +45,7 @@ test("the feed store is one window onto the line: a tail, older pages in front, 
   assert.equal(replaced.messages.at(-1)!.id, "m8")
   // A stale page is the line's newest page and replaces the window whole: what was held was of another line.
   const restarted = joinFeed(replaced, page("h9", ["x1", "x2"], { older: "x1", stale: true }), "newer")
-  assert.deepEqual(restarted, { head: "h9", messages: [message("x1"), message("x2")], addresses: ["a-x1", "a-x2"], older: "x1" })
+  assert.deepEqual(restarted, { head: "h9", settled: [], messages: [message("x1"), message("x2")], addresses: ["a-x1", "a-x2"], older: "x1" })
   assert.deepEqual(joinFeed(restarted, page("h9", [], {}), "older").messages.map(item => item.id), ["x1", "x2"], "an empty older page ends the paging")
   assert.equal(joinFeed(restarted, page("h9", [], {}), "older").older, undefined)
 })

@@ -1,6 +1,15 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { TextStorage } from "./text-storage.ts"
 import type { DockContent, DraftAttachment } from "./presentation-types.ts"
+import type { Feed } from "./feed-store.ts"
+import type { StatePage, WireBrowser, WireRecording, WireSession } from "../../../server/wire.ts"
+
+/** Disposable view state survives closing a pane, but never a machine reset. */
+export type ConversationSnapshot = Readonly<{
+  state: StatePage; feed?: Feed
+  browsers: readonly WireBrowser[]; recordings: readonly WireRecording[]; sessions: readonly WireSession[]
+}>
+export type ConversationPresentation = { snapshot?: ConversationSnapshot; expanded: Set<string>; anchor?: Exclude<ScrollPosition, null> }
 
 export type Draft = Readonly<{ text: string; attachments: readonly DraftAttachment[] }>
 export type ScrollPosition = Readonly<{ entry: string; offset: number }> | null
@@ -34,6 +43,8 @@ function decode(text: string | null, generation: string): Saved {
 
 /** One owner for unsent content and view selection; neither is machine input. */
 export class WorkspacePresentation {
+  readonly #conversations = new Map<string, ConversationPresentation>()
+  readonly #prose = new Map<string, Readonly<{ width: number; height: number }>>()
   readonly #storage: TextStorage | undefined
   readonly #listeners = new Set<() => void>()
   #state: Snapshot
@@ -72,8 +83,25 @@ export class WorkspacePresentation {
   reset(generation: string): void {
     if (generation === this.#state.generation) return
     this.#revision++
+    this.#conversations.clear()
+    this.#prose.clear()
     this.#publish({ ...empty(generation), locked: false })
     if (this.#state.ready) void this.flush().catch(() => {})
+  }
+  conversation(key: string): ConversationPresentation {
+    const view = this.#conversations.get(key) ?? { expanded: new Set<string>() }
+    this.#conversations.delete(key)
+    this.#conversations.set(key, view)
+    if (this.#conversations.size > 32) this.#conversations.delete(this.#conversations.keys().next().value!)
+    return view
+  }
+  proseSize(key: string, value?: Readonly<{ width: number; height: number }>): Readonly<{ width: number; height: number }> | undefined {
+    if (value !== undefined) {
+      this.#prose.delete(key)
+      this.#prose.set(key, value)
+      if (this.#prose.size > 128) this.#prose.delete(this.#prose.keys().next().value!)
+    }
+    return this.#prose.get(key)
   }
   #change(value: Partial<Saved>): void {
     if (this.#closed || !this.#state.ready || this.#state.locked) return

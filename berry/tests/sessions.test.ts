@@ -195,6 +195,7 @@ test("the Stop road: a world alone keeps the chat's Stop and refuses a named ses
     assert.equal(await f.world.interrupt(sessid, { by: "person" }), true, "the machine ends the session cancelled")
     const listed = (await (await fetch(`${base}/sessions`)).json() as WireSession[]).find(session => session.sessid === sessid.toString())!
     assert.equal(listed.status, "terminal")
+    assert.equal(listed.caller, f.world.sessions()[0]!.sessid.toString(), "the public session keeps its caller after interruption")
     assert.equal(listed.cancelled, true, "the list says the session ended interrupted, not with a result")
     assert.equal(await f.world.interrupt(sessid, { by: "person" }), false, "a session that ended is not interrupted again")
   } finally { await server.close(); await f.world.shutdown() }

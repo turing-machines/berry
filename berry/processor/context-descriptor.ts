@@ -6,7 +6,7 @@ import { decodeText } from "./text.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
 import { continuationDefinition, continuationCalls, type Continuation } from "./continuation.ts"
-import { parseReference } from "./references.ts"
+import { parseReference, reference } from "./references.ts"
 
 export const TOOL_NAME_PATTERN = "^[A-Za-z0-9_-]{1,64}$"
 const TOOL_NAME = new RegExp(TOOL_NAME_PATTERN)
@@ -139,14 +139,10 @@ export const readContextDescriptor = (memory: Pick<Memory, "get">, address: Addr
   return descriptor
 }
 
-/** The name of a tool by the address the record holds for it: a descriptor's, or a definition's, since a connected
- * tool's address is its definition Block and the record keeps it after the connection is gone. A result that lands
- * after its connection ended is named from the record, never refused (WebArena 2026-09-16: a 52 s call outlived the
- * client's bound, the connection ended with it, and the result's transition faulted the machine on a name it held). */
-export const toolNameAt = (memory: Pick<Memory, "get">, address: Address): string => {
-  const name = contextDescriptorAt(memory, address)?.name ?? toolDefinitionAt(memory, address)?.name
-  if (name === undefined) throw new Error(`invalid context descriptor: ${address}`)
-  return name
+/** A historical call retains its identity even when its target is no longer executable.
+ * Labeling the record does not validate or grant a callable binding. */
+export const toolLabelAt = (memory: Pick<Memory, "get">, address: Address): string => {
+  return contextDescriptorAt(memory, address)?.name ?? toolDefinitionAt(memory, address)?.name ?? reference(address)
 }
 
 /** The definition a tool's address holds, when the Block is one: what the record keeps of a connected tool after its

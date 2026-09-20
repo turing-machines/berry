@@ -105,7 +105,7 @@ The admitted frontmatter fields are exactly:
 - `on_stop` declares a continuation after a complete model result. Without it,
   the result returns normally. A continuation is `if/matches/then/else`, `return`,
   or `resume: true`. `matches` is JSON Schema. A call is an expression:
-  `{$call: ./next.md, args: {at: head}}` evaluates to its result.
+  `{call: ./next.md, args: {at: head}}` evaluates to its result.
   Nested calls compose in dependency order. Unquoted values are expressions:
   `head` is the frozen stop address; `$head` reads the physical Block.
   `$head.edges`, `$head.address`, `$head.dataSize`, `$head.data()` and

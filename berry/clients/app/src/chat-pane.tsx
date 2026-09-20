@@ -16,6 +16,7 @@ import type { WireJson } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
 import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
 import { writeClipboard } from "./clipboard"
+import { ContentLayout } from "./content-layout"
 
 const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
@@ -45,14 +46,22 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const live = captions.sessid === session ? captions : undefined
   const scroll = useRef<ScrollView>(null)
   // The feed opens at its end, where a conversation is, and shows itself once it stands there: no scrolling to watch.
-  const following = useRef(true)
+  const following = useRef(machine.view?.anchor === undefined)
+  const restoring = useRef(machine.view?.anchor !== undefined)
+  const positions = useRef(new Map<string, number>())
   const lastOffset = useRef(0)
   // An older page joins the front of the feed: the content the person was reading keeps its place on the screen.
   const anchor = useRef<Readonly<{ height: number; y: number }>>(undefined)
   const viewport = useRef(0)
   const contentHeight = useRef(0)
-  const [atTail, setAtTail] = useState(true)
+  const [atTail, setAtTail] = useState(following.current)
   const [settled, setSettled] = useState(false)
+  const [measuring, setMeasuring] = useState(0)
+  const measure = useCallback(() => {
+    setMeasuring(count => count + 1)
+    let pending = true
+    return () => { if (pending) { pending = false; setMeasuring(count => count - 1) } }
+  }, [])
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
   // One message's menu at a time, by the place it was pressed at, and a word said once the copy is made.
   const [menu, setMenu] = useState<Readonly<{ text: string; at: MenuPoint }>>()
@@ -71,6 +80,10 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
   const messages = useMemo(() => currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), [machine.conversation?.messages, machine.sessions, machine.recordings])
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
+  useEffect(() => {
+    const current = new Set(entries.map(entry => `${entry.kind}:${entry.id}`))
+    for (const id of positions.current.keys()) if (!current.has(id)) positions.current.delete(id)
+  }, [entries])
   const working = workStatus(messages, machine.busy)
   const answers = new Map<string, WireJson[]>()
   for (const message of messages) {
@@ -78,21 +91,23 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     if (report?.event !== undefined) answers.set(report.screen, [...(answers.get(report.screen) ?? []), report.event])
   }
 
-  const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const settle = useRef<number | undefined>(undefined)
   const pin = useCallback(() => {
-    const toEnd = (): void => { if (following.current) scroll.current?.scrollToEnd({ animated: false }) }
-    toEnd()
-    // The viewport settles after the content: the composer takes its height, fonts land; the end is asked again once
-    // the frame is laid out, and the feed shows itself standing there.
-    clearTimeout(settle.current)
-    settle.current = setTimeout(() => {
-      toEnd()
-      if (machine.conversation !== undefined) setSettled(true)
-      // A window shorter than the screen leaves nothing to scroll: the older page is asked for until the screen is full.
-      if (contentHeight.current < viewport.current + TOP_REACH) reach.current(contentHeight.current, lastOffset.current)
-    }, 120)
-  }, [machine.conversation !== undefined])
-  useEffect(() => () => clearTimeout(settle.current), [])
+    if (settle.current !== undefined) cancelAnimationFrame(settle.current)
+    settle.current = requestAnimationFrame(() => {
+      if (viewport.current <= 0 || machine.conversation === undefined) return
+      const saved = machine.view?.anchor
+      const y = saved === undefined ? undefined : positions.current.get(saved.entry)
+      if (restoring.current && saved !== undefined && y !== undefined) scroll.current?.scrollTo({ y: y + saved.offset, animated: false })
+      else if (following.current) scroll.current?.scrollToEnd({ animated: false })
+      if (contentHeight.current < viewport.current + TOP_REACH && machine.olderAvailable && machine.error === undefined) {
+        reach.current(contentHeight.current, lastOffset.current)
+        return
+      }
+      if (measuring === 0) setSettled(true)
+    })
+  }, [machine.conversation !== undefined, machine.olderAvailable, machine.loadingOlder, machine.error, machine.view, measuring])
+  useEffect(() => () => { if (settle.current !== undefined) cancelAnimationFrame(settle.current) }, [])
 
   useEffect(pin, [messages.length, pin, composerHeight, live?.heard, live?.said])
   useEffect(() => { if (live !== undefined) callCaptions.recorded() }, [messages.length, live !== undefined])
@@ -100,7 +115,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const reachOlder = (height: number, y: number): void => {
     if (!machine.olderAvailable || machine.loadingOlder || anchor.current !== undefined) return
     anchor.current = { height, y }
-    void machine.older().finally(() => { setTimeout(() => { anchor.current = undefined }, 300) })
+    void machine.older().finally(() => { requestAnimationFrame(() => { anchor.current = undefined }) })
   }
   const reach = useRef(reachOlder)
   reach.current = reachOlder
@@ -115,6 +130,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   }
 
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+    if (!settled || restoring.current) return
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     viewport.current = layoutMeasurement.height
     const tail = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24
@@ -122,6 +138,12 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     lastOffset.current = contentOffset.y
     if (movedUp && !tail) following.current = false
     if (tail) following.current = true
+    if (machine.view) {
+      const placed = [...positions.current].sort((a, b) => a[1] - b[1])
+      const entry = placed.findLast(([, y]) => y <= contentOffset.y) ?? placed[0]
+      if (following.current) delete machine.view.anchor
+      else if (entry !== undefined) machine.view.anchor = { entry: entry[0], offset: contentOffset.y - entry[1] }
+    }
     setAtTail(following.current)
     if (contentOffset.y < TOP_REACH && !tail) reachOlder(contentSize.height, contentOffset.y)
   }
@@ -136,22 +158,27 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     onSession?.(held[0] ?? spelling)
   }
   return (
-    <View style={styles.pane}>
+    <ContentLayout.Provider value={measure}><View style={styles.pane}>
       <ScrollView
         ref={scroll}
-        style={{ opacity: settled ? 1 : 0 }}
+        style={{ opacity: settled || machine.conversation === undefined ? 1 : 0 }}
         contentContainerStyle={[styles.feed, { paddingTop: 26 + topInset, paddingBottom: composerHeight + TAIL_GAP }]}
         onContentSizeChange={onContentSizeChange}
         onLayout={event => { viewport.current = event.nativeEvent.layout.height; pin() }}
         onScroll={onScroll}
+        onScrollBeginDrag={() => { restoring.current = false }}
+        onTouchStart={() => { restoring.current = false }}
         scrollEventThrottle={32}
       >
         {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
-        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={pin}>
+        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => {
+          positions.current.set(`${entry.kind}:${entry.id}`, event.nativeEvent.layout.y)
+          if (restoring.current) pin()
+        }}>
           {entry.kind === "day"
             ? <DaySeparator label={entry.label} />
-            : entry.kind === "call" ? <ActivityCall line={entry} />
+            : entry.kind === "call" ? <ActivityCall line={entry} expanded={machine.view?.expanded} />
             : entry.kind === "note" ? <ActivityNote text={entry.text} />
             : <FeedRow id={entry.id} message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
         </View>)}
@@ -160,7 +187,11 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         {working !== undefined && (onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
         {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
-          <Text style={styles.troubleText}>{troubleWords(machine.error)}</Text>
+          <Text style={styles.troubleText}>{machine.error.kind === "refresh" ? "Couldn't update this conversation." : "That request didn't go through. Please try again."}</Text>
+          {machine.error.kind === "refresh" && <Pressable accessibilityRole="button" accessibilityLabel="Refresh conversation" onPress={() => void machine.refresh()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Refresh</Text></Pressable>}
+        </View>}
+        {machine.failure !== undefined && <View style={styles.trouble} accessibilityRole="alert">
+          <Text style={styles.troubleText}>{troubleWords(machine.failure)}</Text>
           {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}
         </View>}
       </ScrollView>
@@ -168,6 +199,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
       {!atTail && (
         <Pressable accessibilityLabel="Jump to latest" onPress={() => {
           following.current = true
+          restoring.current = false
+          if (machine.view) delete machine.view.anchor
           setAtTail(true)
           scroll.current?.scrollToEnd({ animated: true })
         }} style={[styles.jump, { bottom: composerHeight + 10 }]}>
@@ -177,7 +210,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
       {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
       {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }]} />}
       {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
-    </View>
+    </View></ContentLayout.Provider>
   )
 }
 

@@ -1,4 +1,7 @@
 import { ScrollView, Text, View } from "react-native"
+import { useEffect, useState } from "react"
+import type { WireContext } from "../../../server/wire.ts"
+import { errorMessage } from "../../../utils/errors.cjs"
 import { color, font, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 
@@ -10,14 +13,22 @@ const Field = ({ name, value }: Readonly<{ name: string; value: string }>) => (
 )
 
 export const StatePanel = ({ machine }: Readonly<{ machine: MachineHandle }>) => {
-  const context = machine.context
+  const [context, setContext] = useState<WireContext>()
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    let current = true
+    void machine.compile().then(value => { if (current) { setContext(value); setError(undefined) } }, fault => { if (current) { setContext(undefined); setError(errorMessage(fault)) } })
+    return () => { current = false }
+  }, [machine.compile, machine.head])
   return (
     <ScrollView contentContainerStyle={styles.body}>
       <Text style={styles.section}>MACHINE</Text>
       <Field name="head" value={machine.head || "—"} />
       <Field name="state" value={machine.busy ? "working" : machine.status} />
       <Field name="model" value={machine.currentModel ?? "—"} />
-      {machine.error !== undefined && <Field name="last failure" value={machine.error} />}
+      {machine.failure !== undefined && <Field name="execution failure" value={machine.failure} />}
+      {machine.error !== undefined && <Field name={`${machine.error.kind} error`} value={machine.error.message} />}
+      {error !== undefined && <Field name="context error" value={error} />}
       {context !== undefined && (
         <>
           <Text style={styles.section}>CONTEXT</Text>

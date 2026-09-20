@@ -16,6 +16,7 @@ export const currentMessages = (messages: WireConversation["messages"], sessions
  * pages, so the record stays the single source and the client keeps only a window onto it. */
 export type Feed = Readonly<{
   head: string
+  settled?: readonly string[]
   messages: WireConversation["messages"]
   addresses: readonly string[]
   /** The cursor for the page of older messages; absent once the origin is held. */
@@ -35,12 +36,13 @@ export const nextWindow = (held: Feed | undefined): Readonly<{ limit: number } |
  * remembered is not the one it reads. An older page goes in front and carries the next older cursor; a newer
  * page goes at the end, the message it was read since replaced by its rereading, the head moved to the page's. */
 export const joinFeed = (held: Feed | undefined, page: WireConversation, mode: "tail" | "older" | "newer"): Feed => {
-  const fresh: Feed = { head: page.head, messages: page.messages, addresses: page.addresses, ...(page.older === undefined ? {} : { older: page.older }) }
+  const settled = page.settled ?? []
+  const fresh: Feed = { head: page.head, settled, messages: page.messages, addresses: page.addresses, ...(page.older === undefined ? {} : { older: page.older }) }
   if (held === undefined || mode === "tail" || page.stale === true) return fresh
   const reread = new Set(page.messages.map(message => message.id))
   const kept = held.messages.filter(message => !reread.has(message.id))
   const addresses = [...new Set([...held.addresses, ...page.addresses])]
   return mode === "older"
-    ? { head: held.head, messages: [...page.messages, ...kept], addresses, ...(page.older === undefined ? {} : { older: page.older }) }
-    : { head: page.head, messages: [...kept, ...page.messages], addresses, ...(held.older === undefined ? {} : { older: held.older }) }
+    ? { head: held.head, settled: held.settled ?? [], messages: [...page.messages, ...kept], addresses, ...(page.older === undefined ? {} : { older: page.older }) }
+    : { head: page.head, settled, messages: [...kept, ...page.messages], addresses, ...(held.older === undefined ? {} : { older: held.older }) }
 }

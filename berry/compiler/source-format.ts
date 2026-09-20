@@ -60,7 +60,7 @@ const sourceContinuation = (document: Document, root: unknown, value: Json): Jso
     if (!isMap(node) || !isJsonObject(value)) return value
     if (Object.hasOwn(value, "$expr")) throw new Error("$expr is a compiled expression, not source syntax")
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key,
-      key === "$literal" || key === "$call" || control && key === "matches" ? item
+      key === "$literal" || key === "call" || control && key === "matches" ? item
         : lower(node.get(key, true), item, control && (key === "then" || key === "else"), depth + 1),
     ]))
   }

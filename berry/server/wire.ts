@@ -33,6 +33,8 @@ export type WireMessage = (
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
 ) & Readonly<{
+  /** Observation from which this model generation started; shared with its live draft. */
+  at?: string
   address?: string
   origin?: Readonly<{ via: string; from?: string }>
   wake?: false
@@ -75,6 +77,8 @@ export type WireBlock = Readonly<{
  * included and read again with the clocks that followed it. A message's `id` is its event on the line, the cursor. */
 export type WireConversation = Readonly<{
   head: string
+  /** Generation observations whose output, rejection or terminal return is recorded. */
+  settled?: readonly string[]
   /** `time` is the wall clock of the admission that carried the message, taken from the record's observations. */
   messages: readonly (WireMessage & Readonly<{ id: string; time?: string }>)[]
   addresses: readonly string[]
@@ -88,6 +92,8 @@ export type WireConversation = Readonly<{
 /** A passive recording as the feed shows it: its manifest's state at the head the page was read at. */
 export type WireRecording = Readonly<{
   id: string
+  /** The session that invoked this capture's routine. */
+  caller?: string
   /** The manifest address at that head: the snapshot a reader of the transcript holds. */
   head: string
   status: "open" | "closed"
@@ -98,6 +104,8 @@ export type WireRecording = Readonly<{
   began?: string; ended?: string }>
 
 export type WireSession = Readonly<{ sessid: string; head: string; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean
+  /** The session containing the invoking computation, including calls from a frame. */
+  caller?: string
   /** What the session is: the conversation itself (listed first, never among the sessions it launched), a voice call
    * (shown the way a messenger shows a call) or a task (Berry's work for the person). */
   kind: "chat" | "voice" | "task"
@@ -163,7 +171,7 @@ export type TracePage = Readonly<{
   events: readonly Readonly<{ address: string; event: WireTraceEvent }>[]
 }>
 
-export type WireGenerating = Readonly<{ kind: "generating"; session: string; root: boolean; done?: true; thinking?: number; text?: string
+export type WireGenerating = Readonly<{ kind: "generating"; session: string; at: string; root: boolean; done?: true; thinking?: number; text?: string
   calls?: readonly Readonly<{ tool: string; chars: number; head: string }>[] }>
 
 export type Notification =

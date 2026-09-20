@@ -15,7 +15,7 @@ import { appendValue, encodeValue, RETURN_VIA, type Tool, type ToolInvocation } 
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
-import { contextDescriptorAt, readContextDescriptor, toolNameAt } from "./processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor, toolLabelAt } from "./processor/context-descriptor.ts"
 import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
@@ -89,7 +89,7 @@ export type InvocationRoute = Readonly<{ how: string; continued?: Readonly<{ ses
 
 /** One session of the machine as the one view shows it: its identity and head, its routine, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
-export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
+export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; caller?: Address; launchedBy?: string; doing?: string
   /** What the person asked, in their own words, where the record binds them to the launch: the input the asking
    * generation answered. `request` stays what the asking line passed the session, its own elaboration of them. */
   asked?: string
@@ -474,9 +474,15 @@ export class Machine {
       if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
       let name = "session"
       try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable routine keeps the plain name. */ }
-      let launcher: Address | undefined, launchedBy: string | undefined
+      let launcher: Address | undefined, caller: Address | undefined, launchedBy: string | undefined
       if (origin.parent !== undefined) {
-        try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
+        try {
+          const registers = this.#processor.registers(origin.parent)
+          launcher = computationStart(registers)
+          caller = registers.sessid
+          const parent = read(caller)
+          if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name
+        } catch { launcher = undefined; caller = undefined }
       }
       const request = sessionRequest(this.#memory, origin.argument)
       const asked = sessionAsked(this.#memory, session.sessid, read)
@@ -491,7 +497,7 @@ export class Machine {
       const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
       const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
       views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
-        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
+        ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
         ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) })
       if (views.length >= 33) break
     }
@@ -589,7 +595,7 @@ export class Machine {
         // Both stand in the log, the person's words the launch binds and what the line made of them, so a task
         // judged or titled by a paraphrase is read from one line.
         const request = subjectAt(this.#memory, argument), asked = sessionAsked(this.#memory, sessid)
-        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), routine: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), ...(asked === undefined ? {} : { asked: traceHead(asked) }), how })
+        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), routine: toolLabelAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), ...(asked === undefined ? {} : { asked: traceHead(asked) }), how })
       }
       return receipt
     }, false))
@@ -1168,7 +1174,7 @@ export class Machine {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
           // A call is named in the trace as the one view names it: its tool and what it was about, on whose line.
-          const called = this.#observe === undefined ? undefined : { sessid: this.#processor.registers(invocation.request).sessid.toString(), name: toolNameAt(this.#memory, invocation.tool), ...((subject) => subject === undefined ? {} : { subject })(subjectAt(this.#memory, invocation.argument)) }
+          const called = this.#observe === undefined ? undefined : { sessid: this.#processor.registers(invocation.request).sessid.toString(), name: toolLabelAt(this.#memory, invocation.tool), ...((subject) => subject === undefined ? {} : { subject })(subjectAt(this.#memory, invocation.argument)) }
           if (this.#observe !== undefined) {
             const argument = face(this.#memory, invocation.argument)
             this.#observe({ kind: "machine.tool.begin", ...called!, request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
@@ -1334,7 +1340,7 @@ export class Machine {
               // its session by its request, never by a guess.
               ...(beside.length === 0 ? {} : { sessions: beside.map(session => ({ sessid: reference(session.sessid), name: session.name,
                 ...(session.request === undefined ? {} : { request: session.request }),
-                ...(session.launcher !== undefined && session.launcher.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
+                ...(session.caller !== undefined && session.caller.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
                 ...sessionStanding(session), ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
               currentGenerationIncluded: true,
               context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },

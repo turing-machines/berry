@@ -460,7 +460,8 @@ export const classifierFrame = (decision: Classifier, questions: ClassifierQuest
   generate: async (context, signal) => {
     let argument: Json = {}
     if (context.argument !== undefined) {
-      try { argument = parseJson(context.argument.text, { repair: false }) as Json } catch { argument = context.argument.text }
+      const text = shortened(shortSpellings(context.addresses), context.argument.text)
+      try { argument = parseJson(text, { repair: false }) as Json } catch { argument = text }
     }
     const words = context.system.trim()
     const classified = await decision.classify(words === "" ? argument : { context: words, input: argument }, questions, signal)

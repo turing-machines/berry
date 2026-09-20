@@ -852,7 +852,9 @@ export class BerryServer {
       // The machine's own sessions, summaries and classifications, are no session of the person's: their words reach the feed as the host's publication.
       if (kind === "summary" || kind === "classification") return []
       const title = titled(session)
+      const caller = session.caller?.toString()
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
+        ...(caller === undefined ? {} : { caller }),
         ...(title === undefined ? {} : { title }), ...(session.doing === undefined ? {} : { doing: session.doing }),
         ...(session.cancelled === undefined ? {} : { cancelled: true as const }), ...(session.failed === undefined ? {} : { failed: true as const }), ...sessionSpan(memory, session.head) }]
     })
