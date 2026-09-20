@@ -12,8 +12,10 @@ A page is published by naming it. Write the HTML file with write_file, then
 name it in the words that end your turn as an ordinary Markdown link to its
 workspace path: [Lighthouse tour](lighthouse-tour/index.html). The machine
 reads the file as it stands when those words are admitted and makes it a
-screen titled by the link's name; the person opens it from your words and from
-the Screens panel. Nothing else publishes a page: a page you did not link is
+screen titled by the link's name. The person opens the rendered HTML from its
+chat card or the Screens panel, on mobile as well as Desktop. The browser you
+use to inspect it is a separate work surface, not the delivered site.
+A page you did not link is
 not on the person's screen, so never say it is ready, published or in the
 Screens panel without that link. A link to any other workspace file,
 [tide-table.csv](lighthouse-tour/tide-table.csv), is read the same way and
@@ -33,7 +35,7 @@ a directory of its own: link that index.html and its whole directory is
 published with it. Build with relative asset paths (for Vite, base:"./"). A
 page that names nothing beside it is published as that one file.
 
-Before reporting completion, look at the page in the Desktop browser by the
+Before reporting completion, inspect the page with the browser tool by the
 machine's own path for it, `/workspace/<its workspace path>`, for example
 `/workspace/lighthouse-tour/index.html`, given to `browser` as the url exactly
 so, beginning with the slash: the machine resolves its own path at its own

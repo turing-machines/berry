@@ -56,6 +56,13 @@ export class Api {
 
   screenSite(address: string): string { return `${this.#base}/site/${encodeURIComponent(address)}/` }
 
+  async screenLink(address: string): Promise<string> {
+    const screen = await this.screen(address, AbortSignal.timeout(15_000))
+    if (screen.kind === "app") return screen.url
+    const value = await this.#request(`/screen/link?address=${encodeURIComponent(address)}`, undefined, AbortSignal.timeout(15_000)) as { url: string }
+    return new URL(value.url, this.#base).href
+  }
+
   screen(address: string, signal: AbortSignal): Promise<WireScreen> {
     return this.#request(`/screen?address=${encodeURIComponent(address)}`, undefined, signal) as Promise<WireScreen>
   }

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
-import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { SafeAreaInsetsContext } from "react-native-safe-area-context"
 import { ImageView as Image, imageSize } from "./image-view"
 import { clientEnvironment } from "./client-environment"
@@ -15,12 +15,15 @@ import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
 import { MediaPlayer } from "./media-player"
 import { VideoTile } from "./video-tile"
+import { ScreenContent } from "./screen-content"
+import { Api } from "./api.ts"
 import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
-  const url = new URL(entry.uri)
+  const directory = entry.screen !== undefined && entry.mediaType === "application/vnd.berry.directory"
+  const url = new URL(directory ? new Api(new URL(entry.uri).origin).screenData(entry.screen!) : entry.uri)
   const name = (entry.name ?? entry.address).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 180) || entry.address
-  url.searchParams.set("filename", /\.[a-z0-9]{1,10}$/i.test(name) ? name : `${name}.${extension(entry.mediaType)}`)
+  url.searchParams.set("filename", directory ? `${name}.tar` : /\.[a-z0-9]{1,10}$/i.test(name) ? name : `${name}.${extension(entry.mediaType)}`)
   return url.toString()
 }
 
@@ -33,7 +36,7 @@ const glyph = (mediaType: string): keyof typeof Ionicons.glyphMap => {
 }
 
 export const dataEntries = (parts: readonly WirePart[], source: (address: string) => string): readonly MediaEntry[] =>
-  parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address), ...(part.name === undefined ? {} : { name: part.name }), ...(part.path === undefined ? {} : { path: part.path }), ...(part.bytes === undefined ? {} : { bytes: part.bytes }) }] : [])
+  parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address), ...(part.name === undefined ? {} : { name: part.name }), ...(part.path === undefined ? {} : { path: part.path }), ...(part.bytes === undefined ? {} : { bytes: part.bytes }), ...(part.screen === undefined ? {} : { screen: part.screen }) }] : [])
 
 const VISUAL = /^(image|video)\//
 const MOSAIC_WIDTH = 360
@@ -84,10 +87,10 @@ const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: 
 
 const FileChip = ({ entry, onPress }: Readonly<{ entry: MediaEntry; onPress(): void }>) => (
   <Pressable accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={onPress} style={styles.chip}>
-    <View style={styles.chipGlyph}><Ionicons name={glyph(entry.mediaType)} size={20} color={color.accent} /></View>
+    <View style={styles.chipGlyph}><Ionicons name={entry.screen === undefined ? glyph(entry.mediaType) : "globe-outline"} size={20} color={color.accent} /></View>
     <View style={styles.chipText}>
       <Text numberOfLines={1} style={styles.chipName}>{entry.name ?? entry.mediaType}</Text>
-      <Text numberOfLines={1} style={styles.chipMeta}>{[entry.bytes === undefined ? undefined : size(entry.bytes), entry.name === undefined ? undefined : entry.mediaType].filter(Boolean).join(" · ")}</Text>
+      <Text numberOfLines={1} style={styles.chipMeta}>{entry.screen === undefined ? [entry.bytes === undefined ? undefined : size(entry.bytes), entry.name === undefined ? undefined : entry.mediaType].filter(Boolean).join(" · ") : "Open web page"}</Text>
     </View>
   </Pressable>
 )
@@ -173,6 +176,7 @@ const FittedImage = ({ uri }: Readonly<{ uri: string }>) => {
 
 export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEntry; tone?: "panel" | "overlay"; autoplay?: boolean }>) => {
   const mediaFamily = family(entry.mediaType)
+  if (entry.screen !== undefined) return <ScreenContent server={new URL(entry.uri).origin} address={entry.screen} />
   if (entry.mediaType.startsWith("image/")) return <FittedImage uri={entry.uri} />
   // A document stands in a bounded sheet, so the backdrop beside it takes the tap that closes the viewer.
   if (entry.mediaType === "application/pdf") return <View style={styles.document}><PdfMedia key={entry.uri} entry={entry} /></View>
@@ -238,12 +242,15 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
   )
 }
 
-export const AttachmentActions = ({ entry, ink = color.inkSecondary, size = 20 }: Readonly<{ entry: MediaEntry; ink?: string; size?: number }>) => <>
-  <Pressable accessibilityRole="button" accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+export const AttachmentActions = ({ entry, downloadable = true, ink = color.inkSecondary, size = 20 }: Readonly<{ entry: MediaEntry; downloadable?: boolean; ink?: string; size?: number }>) => <>
+  {downloadable && <Pressable accessibilityRole="button" accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
     <Ionicons name="download-outline" size={size} color={ink} />
-  </Pressable>
-  {clientEnvironment.share && <Pressable accessibilityRole="button" accessibilityLabel="Share file" onPress={() => void clientEnvironment.share!(downloadUri(entry)).catch(error => Alert.alert("Sharing failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+  </Pressable>}
+  {(entry.screen !== undefined || clientEnvironment.share) && <Pressable accessibilityRole="button" accessibilityLabel={entry.screen === undefined ? "Share file" : "Share page"} onPress={() => void (entry.screen === undefined ? clientEnvironment.share!(downloadUri(entry)) : new Api(new URL(entry.uri).origin).screenLink(entry.screen).then(uri => clientEnvironment.shareLink(uri))).catch(error => Alert.alert("Sharing failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
     <Ionicons name={Platform.OS === "android" ? "share-social-outline" : "share-outline"} size={size} color={ink} />
+  </Pressable>}
+  {entry.screen !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Open in browser" onPress={() => void new Api(new URL(entry.uri).origin).screenLink(entry.screen!).then(uri => Linking.openURL(uri)).catch(error => Alert.alert("Could not open page", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+    <Ionicons name="open-outline" size={size} color={ink} />
   </Pressable>}
 </>
 

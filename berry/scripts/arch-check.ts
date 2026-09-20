@@ -189,7 +189,7 @@ for (const file of files("indexer")) permit(file, specifier => specifier.startsW
   || (file === "indexer/main.ts" && specifier === "../composition/embeddings.ts"))
 
 for (const file of files("server")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws" || (["server/voice-call-socket.ts", "server/media-socket.ts", "server/recording-socket.ts"].includes(file) && specifier === "../model.ts"))
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier.startsWith("../world/") || specifier.startsWith("../utils/") || specifier.startsWith("node:") || specifier === "ws" || (file === "server/screen.ts" && specifier === "tar") || (["server/voice-call-socket.ts", "server/media-socket.ts", "server/recording-socket.ts"].includes(file) && specifier === "../model.ts"))
 }
 
 const absent = [

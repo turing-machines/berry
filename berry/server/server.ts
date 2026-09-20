@@ -572,6 +572,12 @@ export class BerryServer {
     }
     this.#logger?.trace("request", { route })
     const site = /^\/site\/([0-9a-f]{64})\/(.*)$/.exec(url.pathname)
+    if (route === "GET /screen/link") {
+      const screen = this.#screens.resolve(queryAddress(url.searchParams.get("address")))
+      if (screen.kind !== "page" && screen.kind !== "site" && screen.kind !== "app") throw new Error("screen has no website")
+      answer(response, 200, { url: screen.kind === "app" ? screen.url : `/site/${screen.address}/` }, { "cache-control": "no-store" })
+      return
+    }
     if (request.method === "GET" && site !== null) {
       const screen = this.#screens.resolve(Address.parse(site[1]!))
       const asset = this.#screens.asset(screen, site[2]!.split("/").map(decodeURIComponent))
@@ -708,9 +714,13 @@ export class BerryServer {
       const screen = this.#screens.resolve(queryAddress(url.searchParams.get("address")))
       if (route === "GET /screen") answer(response, 200, screen, { "cache-control": "no-store" })
       else {
-        const data = route === "GET /screen/frame" ? this.#screens.frame(screen) : this.#screens.data(screen)
+        const filename = url.searchParams.get("filename")
+        if (filename !== null && (filename.length < 1 || filename.length > 200 || /[\x00-\x1f\x7f/\\]/.test(filename))) { fault(response, 400, "invalid_filename"); return }
+        const archive = filename !== null && screen.kind === "site"
+        const data = archive ? this.#screens.archive(screen) : route === "GET /screen/frame" ? this.#screens.frame(screen) : this.#screens.data(screen)
         response.writeHead(200, headers({
-          "content-type": screen.kind === "app" ? "application/octet-stream" : screen.mediaType,
+          "content-type": archive ? "application/x-tar" : screen.kind === "app" ? "application/octet-stream" : screen.mediaType,
+          ...(filename === null ? {} : { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}` }),
           "content-length": String(data.length),
           "content-security-policy": `sandbox ${SCREEN_SANDBOX}`,
           "x-content-type-options": "nosniff",

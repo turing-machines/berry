@@ -24,7 +24,7 @@ port.on("message", (value: Readonly<{ kind: string; id?: number; message?: Json;
       else if (value.kind === "cut") road.cut()
       else if (value.kind === "close") {
         clearInterval(stats)
-        try { await road.close(value.drain) } finally { report(); port.postMessage({ kind: "done", id: value.id }) }
+        try { await road.close(value.drain) } finally { report(); port.postMessage({ kind: "done", id: value.id }); port.close() }
       }
     } catch (error) {
       if (value.id !== undefined) port.postMessage({ kind: "failed", id: value.id, message: message(error) })

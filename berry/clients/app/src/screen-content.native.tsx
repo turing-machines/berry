@@ -11,7 +11,7 @@ import { color, themedStyles } from "./theme"
  * Pixel 9) and neither the screen nor logs/phone.log said why, so which failure it was could not be read afterwards.
  * Every way an opening fails sets the sentence and says the fault to the log; a logged address never carries its
  * fragment, since the fragment is the one-use token and a redirect keeps it. */
-export function ScreenPane({ server, address }: { server: string; address: string }) {
+export function ScreenContent({ server, address }: { server: string; address: string }) {
   const [source, setSource] = useState<{ uri: string; headers: Record<string, string> }>()
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
@@ -64,7 +64,7 @@ export function ScreenPane({ server, address }: { server: string; address: strin
 }
 
 const styles = themedStyles(() => ({
-  pane: { flex: 1, backgroundColor: color.surface },
+  pane: { flex: 1, minHeight: 0, alignSelf: "stretch", backgroundColor: color.surface },
   loading: { position: "absolute", inset: 0, backgroundColor: color.surface, justifyContent: "center", alignItems: "center", gap: 16, padding: 24 },
   note: { color: color.ink }, action: { color: color.accent },
 }))

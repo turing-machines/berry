@@ -8,6 +8,7 @@ import { parseJson } from "../../../utils/parse-json.cjs"
 import { randomUUID } from "expo-crypto"
 import { File } from "expo-file-system"
 import { saveResponse } from "./save-download.native.ts"
+import { Share } from "react-native"
 
 const configuration = Constants.expoConfig?.extra
 export const appScheme = String(configuration?.appScheme ?? "berry-stage")
@@ -46,6 +47,7 @@ class NativeClientEnvironment {
 
   download = (uri: string): Promise<void> => this.#attachment(uri, false)
   share = (uri: string): Promise<void> => this.#attachment(uri, true)
+  shareLink = async (url: string): Promise<void> => { await Share.share({ message: url }) }
 
   async #attachment(uri: string, share: boolean): Promise<void> {
     const url = new URL(uri)

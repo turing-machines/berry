@@ -87,6 +87,26 @@ test("returned documents publish content once; a link to their descriptor cannot
   assert.deepEqual(shown.content[1], { kind: "data", address: descriptor.toString(), mediaType: "application/json", name: "descriptor.json" }, "explicit attachments preserve their exact bytes")
 })
 
+test("returned websites retain their screen target; plain HTML remains an attachment", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const file = memory.append(new TextEncoder().encode("<!doctype html><h1>Website</h1>"), [])
+  const directory = memory.append(new TextEncoder().encode(JSON.stringify({ entries: [{ name: "index.html", kind: "file", edge: 0 }] })), [file])
+  for (const [content, mediaType] of [[file, "text/html"], [directory, "application/vnd.berry.directory"]] as const) {
+    const screen = appendValue(memory, { title: "Website", content: `sha256:${content}`, mediaType })
+    const returned = appendContent(memory, [{ kind: "text", text: `[Website](screen:sha256:${screen})` }])
+    const delivery = appendEvent(memory, { kind: "input", predecessor: origin, source: "machine", origin: { via: "runtime:return" }, contentAddress: returned, content: decodeContent(memory.get(returned)!) })
+    const page = new Conversation({ head: delivery, read: address => memory.get(address) }).page()
+    assert.deepEqual(page.messages[0]!.content, [{ kind: "data", address: String(content), mediaType, name: "Website", bytes: memory.get(content)!.dataSize, screen: String(screen) }])
+    assert.ok(page.addresses.includes(String(screen)))
+    const replay = volatileMemory(), restored = importBundle(replay, exportBundle(memory, delivery))
+    assert.deepEqual(new Conversation({ head: restored, read: address => replay.get(address) }).page(), page)
+  }
+  const raw = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "data", address: file, mediaType: "text/html" }] })
+  assert.deepEqual(new Conversation({ head: raw, read: address => memory.get(address) }).page().messages[0]!.content, [{ kind: "data", address: String(file), mediaType: "text/html" }])
+})
+
 test("a session's span is the first and last admission clock its own record shows", () => {
   const memory = volatileMemory()
   const empty = appendValue(memory, {})

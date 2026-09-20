@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { View } from "react-native"
 import { AccountClient } from "./account-client.ts"
 import { Message, WorkspaceLoading } from "./account-ui.tsx"
-import { ScreenPane } from "./screen-pane"
+import { ScreenContent } from "./screen-content"
 
 /** The trusted web container receives a one-use token in the fragment, never in request logs or screen content. */
 export function EmbeddedScreen({ route }: { route: URL }) {
@@ -18,5 +18,5 @@ export function EmbeddedScreen({ route }: { route: URL }) {
     void authenticated.then(() => { if (alive) setReady(true) }).catch(() => { if (alive) setError("Screen access expired. Close this screen and open it again.") })
     return () => { alive = false }
   }, [route.href])
-  return error ? <View><Message text={error} /></View> : ready ? <ScreenPane server={route.origin} address={route.searchParams.get("address")!} /> : <WorkspaceLoading />
+  return error ? <View><Message text={error} /></View> : ready ? <ScreenContent server={route.origin} address={route.searchParams.get("address")!} /> : <WorkspaceLoading />
 }

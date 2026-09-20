@@ -1,3 +1,4 @@
+import { Header, Pax } from "tar"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
@@ -125,20 +126,14 @@ export class Screens {
   }
 
   asset(screen: WireScreen, path: readonly string[]): Readonly<{ data: Uint8Array; mediaType: string }> {
+    if (screen.kind === "page" && (path.filter(Boolean).length === 0 || path.join("/") === "index.html")) return { data: this.frame(screen), mediaType: "text/html" }
     if (screen.kind !== "site") throw new Error("screen is not a directory application")
     if (path.length > 64 || path.some(name => name === "." || name === ".." || /[\\/\0]/.test(name))) throw new Error("invalid application path")
     let block = this.#block(Address.parse(screen.content))
     let directory = true
     const entries = () => {
       if (!directory || block.data().length > 4 * 1024 * 1024) throw new Error("invalid application directory")
-      const value = decodeJson(block.data())
-      if (!isJsonObject(value) || !Array.isArray(value["entries"])) throw new Error("application content must be an imported directory")
-      return value["entries"].map(entry => {
-        if (!isJsonObject(entry) || typeof entry["name"] !== "string" || /[\\/\0]/.test(entry["name"]) || entry["name"] === "." || entry["name"] === ".." || !Number.isSafeInteger(entry["edge"]) || (entry["kind"] !== "file" && entry["kind"] !== "directory")) throw new Error("invalid application directory entry")
-        const address = block.edges[Number(entry["edge"])]
-        if (address === undefined) throw new Error("application directory edge is absent")
-        return { name: entry["name"], kind: entry["kind"], address }
-      })
+      return this.#entries(block)
     }
     let name = "index.html"
     for (const segment of path.filter(Boolean)) {
@@ -157,6 +152,44 @@ export class Screens {
     }
     const type = SITE_TYPES[name.split(".").at(-1)?.toLowerCase() ?? ""] ?? "application/octet-stream"
     return { data: type === "text/html" ? pageProjection(decodeUtf8(block.data())) : block.data(), mediaType: type }
+  }
+
+  /** A directory download contains the original graph files, never the internal manifest or frame prelude. */
+  archive(screen: WireScreen): Uint8Array {
+    if (screen.kind !== "site") throw new Error("screen is not a directory")
+    const chunks: Buffer[] = []
+    let bytes = 1024, files = 0
+    const add = (directory: Block, prefix: string, depth: number): void => {
+      if (depth > 64) throw new Error("directory nesting exceeds download limit")
+      for (const entry of this.#entries(directory)) {
+        const path = prefix + entry.name
+        const block = this.#block(entry.address)
+        if (++files > 4096) throw new Error("directory exceeds download entry limit")
+        const data = entry.kind === "file" ? block.data() : new Uint8Array()
+        const header = new Header({ path, size: data.length, type: entry.kind === "file" ? "File" : "Directory", mode: entry.kind === "file" ? 0o644 : 0o755, mtime: new Date(0) })
+        const pax = header.encode() ? new Pax({ path }).encode() : Buffer.alloc(0)
+        const padding = Buffer.alloc((512 - data.length % 512) % 512)
+        bytes += pax.length + 512 + data.length + padding.length
+        if (bytes > 64 * 1024 * 1024) throw new Error("directory exceeds 64 MiB download limit")
+        chunks.push(pax, header.block!, Buffer.from(data), padding)
+        if (entry.kind === "directory") add(block, path + "/", depth + 1)
+      }
+    }
+    add(this.#block(Address.parse(screen.content)), "", 0)
+    chunks.push(Buffer.alloc(1024))
+    return Buffer.concat(chunks)
+  }
+
+  #entries(block: Block): readonly Readonly<{ name: string; kind: "file" | "directory"; address: Address }>[] {
+    if (block.data().length > 4 * 1024 * 1024) throw new Error("invalid application directory")
+    const value = decodeJson(block.data())
+    if (!isJsonObject(value) || !Array.isArray(value["entries"])) throw new Error("application content must be an imported directory")
+    return value["entries"].map(entry => {
+      if (!isJsonObject(entry) || typeof entry["name"] !== "string" || /[:\\/\0]/.test(entry["name"]) || entry["name"] === "" || entry["name"] === "." || entry["name"] === ".." || !Number.isSafeInteger(entry["edge"]) || (entry["kind"] !== "file" && entry["kind"] !== "directory")) throw new Error("invalid application directory entry")
+      const address = block.edges[Number(entry["edge"])]
+      if (address === undefined) throw new Error("application directory edge is absent")
+      return { name: entry["name"], kind: entry["kind"], address }
+    })
   }
 
   #block(address: Address): Block {

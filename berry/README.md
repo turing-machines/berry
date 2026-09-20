@@ -1126,6 +1126,21 @@ and bounds on its answers) on the row the catalog binds to its role; name
 programs to narrow it, `--runs` for repetitions. A fixture is checked against
 its program before any model is asked.
 
+`npm run eval:product` runs nine acceptance scenarios through the production
+Composition, installed seed, real generation/classifier models and the HTTP
+doors used by Glass. Each has an isolated workspace and real tools. Scenarios
+cover a direct answer, a document, calculation, code repair, single-file HTML,
+a directory website, research, recent news and an honestly reported blocker.
+File contents and executable behavior are checked independently; website cases
+open the delivered page and exercise it in Chromium. Session settlement,
+completion checks, caller delivery and stable reopened feeds are also checked.
+The news oracle checks research and delivery, not the truth of every claim.
+This suite does not exercise cloud billing or substitute for the Glass UI tests.
+Pass case names after `--` to select them. `EVAL_RUNS`, `EVAL_MODEL`,
+`EVAL_DEADLINE_S` (default 240), `EVAL_BUDGET_USD` (default 1 per case) and
+`EVAL_DIR` control the run. Private traces, bundles, contexts and results remain
+under `.berry/product-evals/` by default. These runs spend real provider credit.
+
 `eval:compaction` checks a no-compaction control, fact retention, artifact
 retrieval, a correction arriving during summarization, three consecutive
 compactions, restoration of a pending frame, a parallel worker, and recovery

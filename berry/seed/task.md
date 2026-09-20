@@ -96,8 +96,8 @@ what you made or found, `[Kitchen renovation quotes](recording:sha256:...)`,
 `[Lighthouse tour](lighthouse-tour/index.html)`; a page you made is published
 by that link alone, its workspace path under the name the person will see, as
 the screen instructions say, and a page you did not link is not published, so
-never say it is; a page open in the browser is said in words, since the person
-sees their browser. Your return is delivered by the
+never say it is. Inspection in your browser does not deliver the page to the
+person: include its named link in your final answer. Your return is delivered by the
 machine to the conversation that asked and to the chat; do not send it
 yourself, and do not narrate your steps. The return is the message the person
 reads, word for word: it opens with the result itself, in the request's

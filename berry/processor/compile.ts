@@ -20,6 +20,7 @@ import { PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
+import { continuationAt } from "./continuation.ts"
 
 /** Native media bytes one piece carries whole: an input's picture or clip, a result's file. A phone clip of a few
  * seconds runs 5-15 MB (desktop 2026-09-15: a 6.8 MB clip fell past a 5 MiB bound although the model takes video, and
@@ -577,6 +578,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }
   // The folds since the base: a folded result stands as its head and its address, the record keeping every byte.
   const folds = new Map<string, number>()
+  let previousControl: Extract<Event, { kind: "control" }> | undefined
   for (const { event } of history.slice(base + 1)) if (event.kind === "fold") for (const entry of event.entries) folds.set(requestId(entry.request, entry.slot), entry.head)
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
@@ -730,6 +732,18 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (event.source === "machine") deliver({ role: "user", source: "machine", address: reference(event.value), content: contentParts(memory, decodeContent(block)) })
       else messages.push({ role: "assistant", address: reference(event.value), content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
     }
+    if (event.kind === "control" && event.path === null && descriptor.on_stop !== undefined) {
+      // The receipt says what a child returned; the recorded branch says whether
+      // that value met the caller's condition. Do not ask the model to guess it.
+      const path = previousControl?.at.equals(event.at) ? previousControl.path ?? [] : []
+      const branches = path.flatMap((selected, index) => {
+        if (selected !== "then" && selected !== "else") return []
+        const node = continuationAt(descriptor.on_stop!, path.slice(0, index))
+        return "if" in node ? [{ matched: selected === "then", schema: node.matches }] : []
+      })
+      deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `The declared on_stop continuation resumed this invocation. Your previous answer was NOT returned. Branch decisions: ${JSON.stringify(branches)}. Continue this invocation using the returned values and the declared conditions.` }] })
+    }
+    if (event.kind === "control") previousControl = event
     if (event.kind === "selection") {
       const frame = contextFrame(memory, event.head, read)
       const id = requestId(frame.request, frame.slot)

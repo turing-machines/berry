@@ -183,8 +183,9 @@ export class Conversation {
         }
       } else if (event.kind === "input" && event.source === "machine") {
         if (event.origin?.via === RETURN_VIA) {
-          const artifacts: WirePart[] = new Screens(this.#world).referenced(event.content).flatMap(screen => screen.kind === "app" ? [] : [{ kind: "data" as const, address: screen.content, mediaType: screen.mediaType, name: screen.title, bytes: this.#world.read(Address.parse(screen.content))!.dataSize }])
-          for (const part of artifacts) if (part.kind === "data") visible.add(part.address)
+          const artifacts: WirePart[] = new Screens(this.#world).referenced(event.content).flatMap(screen => screen.kind === "app" ? [] : [{ kind: "data" as const, address: screen.content, mediaType: screen.mediaType, name: screen.title, bytes: this.#world.read(Address.parse(screen.content))!.dataSize,
+            ...(screen.kind === "page" || screen.kind === "site" ? { screen: screen.address } : {}) }])
+          for (const part of artifacts) if (part.kind === "data") { visible.add(part.address); if (part.screen !== undefined) visible.add(part.screen) }
           if (artifacts.length > 0) add(address, { role: "assistant", content: artifacts, origin: event.origin })
           continue
         }

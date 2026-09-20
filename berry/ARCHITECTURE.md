@@ -1612,6 +1612,10 @@ browser's jitter-buffer concealment, stretching and round trip. Interrupted
 speech clears queued audio without resetting the clock. Normal completion may drain at
 most three seconds; transport failures and hangup stop playback immediately.
 Closing releases codec and network resources, including unfinished negotiation.
+The media worker closes its message port and drains native work before exiting;
+the parent joins that exit, not only the close acknowledgement. Only a worker
+that fails to exit within four seconds is forcibly terminated. Terminating just
+after a close receipt could interrupt certificate generation and abort Node.
 Both media endpoints use the same bounded connection-grace owner. A transient
 disconnect allows ten seconds for ICE to recover; repeated disconnect events do
 not renew that deadline. A connected event cancels it; terminal failure and
@@ -3496,6 +3500,13 @@ no execution authority, remote image loads or implicit graph traversal.
 Screen descriptors are excluded from inferred file candidates: their JSON
 describes a presentation, not the document's bytes. The existing screen protocol
 opens them, and routine returns project their declared content as named chips.
+Published HTML chips also retain the validated screen descriptor address. Opening
+one uses the common attachment viewer and its toolbar, including share, download
+and external browser actions. Chips only open the viewer. Screens resolves the
+same media entry and uses that viewer's content and controls; its file address still names
+the exact source bytes. A plain HTML attachment never gains execution authority
+from its MIME type alone. Browser casts are observations of the agent's browser,
+not the delivery mechanism for a published website.
 Explicit data attachments, including JSON documents, retain their exact bytes.
 Chat consumes returned results and writes a short answer; it does not inherit
 the producer's instructions to publish a deliverable again.
@@ -3594,7 +3605,16 @@ source. Executable source and projections carry a CSP sandbox without same-origi
 authority. Directory applications select the existing import_directory protocol
 with media type `application/vnd.berry.directory`; their confined relative asset
 paths read graph edges only. This read-only asset door admits opaque-origin module
-fetches; it grants no access to input, browser or machine control. Live application
+fetches; it grants no access to input, browser or machine control.
+Single-file pages use the same `/site/<descriptor>/` content door as directories.
+The authenticated `/screen/link` door asks hosting for a shareable URL: the cloud
+mints a read-only, expiring site capability under its configured public origin.
+The local machine returns a relative site URL. No account credential travels in
+a shared URL; the client never substitutes its own localhost for the host address.
+Directory downloads serialize their original graph files as a bounded tar archive
+using the existing tar codec (64 MiB, 4096 entries, depth 64). Downloads include
+neither the internal directory manifest nor the frame instrumentation.
+Live application
 frames use their own origin, distinct from the API and Glass. They may retain
 that origin to communicate with their own backend. Desktop browser guests are
 separately sandboxed and isolated, without a preload or Node integration.
@@ -3807,8 +3827,11 @@ failure cannot block ordinary addressed Memory reads or machine startup.
 
 ## 17. Evaluation boundary
 
-Task acceptance is application policy. Terminal work derives conditions from the
-original request and tests the current destination artifact through its required
+Task acceptance is application policy. When a declared continuation resumes generation, the compiled
+context states that the candidate was not returned and projects the recorded
+branch decisions with their schemas. A completed child call is distinct from a
+matched condition; the model need not infer that distinction from numeric scores.
+Terminal work derives conditions from the original request and tests the current destination artifact through its required
 public use. Altering inputs, defaults or the check changes what is established;
 a receipt address adds no evidence beyond its actual observation. Completion
 checks seek a counterexample to the least supported condition. A failed or

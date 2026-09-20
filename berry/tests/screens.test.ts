@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { createRequire } from "node:module"
 import WebSocket from "ws"
@@ -161,6 +162,9 @@ test("a screen is a graph value: source stays exact and its closure replays", ()
   assert.deepEqual(screens.data(screen), memory.get(html)!.data())
   assert.match(decodeUtf8(screens.frame(screen)), /^<!doctype html><style>::-webkit-scrollbar[^<]*<\/style><script>/)
   assert.match(decodeUtf8(screens.frame(screen)), /unhandledrejection/)
+  assert.deepEqual(screens.asset(screen, []), { mediaType: "text/html", data: screens.frame(screen) })
+  assert.deepEqual(screens.asset(screen, ["index.html"]), screens.asset(screen, []))
+  assert.throws(() => screens.asset(screen, ["..", "secret"]))
   const restored = volatileMemory()
   const root = importBundle(restored, exportBundle(memory, descriptor))
   assert.deepEqual(new Screens({ read: address => restored.get(address) }).resolve(root), screen)
@@ -179,6 +183,9 @@ test("directory applications serve only graph assets with explicit media types",
   assert.match(decodeUtf8(screens.asset(screen, ["index.html"]).data), /<button/)
   assert.throws(() => screens.asset(screen, ["..", "secret"]), /invalid application path/)
   assert.throws(() => screens.asset(screen, ["missing.js"]), /asset is absent/)
+  const archive = screens.archive(screen)
+  assert.equal(execFileSync("tar", ["-xOf", "-", "index.html"], { input: archive }).toString(), decodeUtf8(memory.get(html)!.data()), "downloads contain original source bytes")
+  assert.equal(execFileSync("tar", ["-tf", "-"], { input: archive }).toString().trim(), "index.html")
 })
 
 test("HTML publication refuses a command receipt without guessing its generated file", () => {

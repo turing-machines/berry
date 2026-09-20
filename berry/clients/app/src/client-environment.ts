@@ -12,4 +12,9 @@ export const clientEnvironment = {
     document.body.appendChild(link); link.click(); link.remove()
   },
   share: undefined as ((uri: string) => Promise<void>) | undefined,
+  shareLink: async (url: string): Promise<void> => {
+    if (navigator.share) { try { await navigator.share({ url }) } catch (error) { if (!(error instanceof Error && error.name === "AbortError")) throw error }; return }
+    await navigator.clipboard.writeText(url)
+    window.alert("Page link copied")
+  },
 }

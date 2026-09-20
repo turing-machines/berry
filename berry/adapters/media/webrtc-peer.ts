@@ -118,11 +118,15 @@ class WebRtcPeer implements MediaPeer {
     this.#reject(new Error("media peer is closed"))
     this.#closing = (async () => {
       if (!this.#exited) {
-        // The road drains at most three seconds; a thread that does not answer is ended.
-        const timeout = new Promise<void>(resolve => { const timer = setTimeout(resolve, 4000); timer.unref() })
-        await Promise.race([this.#ask({ kind: "close", drain }).catch(() => undefined), timeout])
+        // Join the worker's exit, not just its close receipt: native certificate
+        // generation can still be draining after the media sockets close.
+        const exited = new Promise<void>(resolve => this.#worker.once("exit", () => resolve()))
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const timeout = new Promise<void>(resolve => { timer = setTimeout(resolve, 4000); timer.unref() })
+        void this.#ask({ kind: "close", drain }).catch(() => undefined)
+        try { await Promise.race([exited, timeout]) } finally { clearTimeout(timer) }
       }
-      await this.#worker.terminate().catch(() => undefined)
+      if (!this.#exited) await this.#worker.terminate().catch(() => undefined)
     })()
     return this.#closing
   }

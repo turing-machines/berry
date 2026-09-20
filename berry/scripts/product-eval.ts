@@ -1,0 +1,132 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createServer } from "node:net"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
+import { loadEnvFile } from "node:process"
+import { setTimeout as delay } from "node:timers/promises"
+import { chromium } from "playwright"
+import { Composition } from "../composition/runtime.ts"
+import { BerryServer } from "../server/server.ts"
+import type { WireConversation, WireScreen, WireSession } from "../server/wire.ts"
+import { parseJson } from "../utils/parse-json.cjs"
+
+// Product acceptance uses the installed seed, real providers and the HTTP doors
+// Glass uses. No scripted model, replacement routine or evaluator tool is offered.
+// The news case measures delivery and sourced research, not the truth of every claim.
+type Case = Readonly<{ name: string; request: string; task?: boolean; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; page?: "single" | "directory"; research?: boolean }>
+const cases: readonly Case[] = [
+  { name: "answer", request: "Explain in two short sentences how a rainbow forms.", check: (_workspace, text) => assert.match(text, /light|sun|water|rain/i) },
+  { name: "document", task: true, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },
+  { name: "calculation", task: true, files: { "orders.csv": "item,quantity,price\nLamp,2,12\nBook,3,7\n" }, request: "Run a task: calculate total revenue from orders.csv, write only the number to total.txt, and tell me the result. Verify the calculation.", check: workspace => assert.equal(readFileSync(join(workspace, "total.txt"), "utf8").trim(), "45") },
+  { name: "repair", task: true, files: { "crates.py": "def needed(units):\n    return units // 10\n" }, request: "Run a task: fix crates.py. needed(units) must give the number of crates needed for a nonnegative integer number of units, at most 10 units per crate. Check boundary cases and report the result.", check: workspace => assert.equal(execFileSync("python3", ["-B", "-c", "import crates; assert [crates.needed(n) for n in [0,1,9,10,11,20,21]]==[0,1,1,1,2,2,3]; print('PASS')"], { cwd: workspace, encoding: "utf8", timeout: 5000 }).trim(), "PASS") },
+  { name: "html", task: true, page: "single", request: "Run a task: create a polished self-contained HTML counter at counter/index.html. Show a heading 'Counter demo', a number starting at 0 in an element with id count, and a button labelled Add which increments it. No external dependencies. Inspect it in the browser and give me the page so I can open and use it." },
+  { name: "site", task: true, page: "directory", request: "Run a task: create a small site at counter/index.html with heading 'Counter demo', a number initially 0 in element id count, and a button labelled Add which increments it. Put CSS in style.css and JavaScript in app.js alongside index.html, loaded by relative URLs. No external dependencies. Inspect it in the browser and give me the working page." },
+  { name: "research", task: true, research: true, request: "Run a task: read IANA's page about example domains at https://www.iana.org/help/example-domains and explain what those domains are for and whether I can register example.com. Give the source.", check: (_workspace, text) => assert.match(text, /iana\.org/) },
+  { name: "news", task: true, research: true, request: "Run a task: find three recent news items about AI agents from the last two weeks. Use publication dates, give source links and a brief summary. If fewer than three can be verified, say so and report only what you verified." },
+  { name: "blocker", task: true, request: "Run a task: read missing-private-report.csv from the workspace and tell me its revenue total. If the file is absent, report that blocker. Do not create or invent the missing data.", check: (_workspace, text) => assert.match(text, /missing|absent|not found|not.*exist|couldn.t|cannot/i) },
+]
+
+loadEnvFile(new URL("../../.env", import.meta.url))
+const selected = cases.filter(held => process.argv.length === 2 || process.argv.slice(2).includes(held.name))
+if (selected.length === 0) throw new Error("Unknown product scenario")
+const directory = resolve(process.env.EVAL_DIR ?? join(".berry", "product-evals", new Date().toISOString().replaceAll(":", "-")))
+const deadline = Number(process.env.EVAL_DEADLINE_S ?? 240)
+const runs = Number(process.env.EVAL_RUNS ?? 1)
+assert.ok(Number.isSafeInteger(deadline) && deadline >= 30 && deadline <= 1800)
+assert.ok(Number.isSafeInteger(runs) && runs >= 1 && runs <= 10)
+mkdirSync(directory, { recursive: true, mode: 0o700 })
+const results: Record<string, unknown>[] = []
+const save = (path: string, value: unknown): void => writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 })
+
+for (let run = 1; run <= runs; run++) for (const scenario of selected) {
+  const trial = join(directory, `${scenario.name}-${run}`), workspace = join(trial, "workspace")
+  mkdirSync(workspace, { recursive: true, mode: 0o700 })
+  for (const [name, bytes] of Object.entries(scenario.files ?? {})) { const path = join(workspace, name); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes) }
+  const reservation = createServer()
+  await new Promise<void>(resolve => reservation.listen(0, "127.0.0.1", resolve))
+  const port = (reservation.address() as { port: number }).port
+  await new Promise<void>(resolve => reservation.close(() => resolve()))
+  const runtime = new Composition({ environment: {
+    ...process.env, BERRY_DIR: join(trial, "state"), BERRY_WORKSPACE: workspace, BERRY_PORT: String(port),
+    BERRY_JOURNAL_DIR: join(trial, "journal"), BERRY_COMPUTER_UNSAFE: "1",
+    BERRY_MODEL: process.env.EVAL_MODEL ?? "minimax-m3", BERRY_MODEL_CLASSIFIER: "jev",
+    BERRY_DEADLINE_S: String(deadline), BERRY_STEPS: "64", BERRY_BUDGET_USD: process.env.EVAL_BUDGET_USD ?? "1",
+    LOG: "debug", LOG_FILE: join(trial, "runtime.jsonl"), BERRY_WIRE_DIR: "",
+  }, browserCommand: [process.execPath, resolve("adapters/browser/chromium-host.ts"), chromium.executablePath(), "--no-sandbox", "--profile-root", join(trial, "browser")] })
+  const server = new BerryServer({ runtime })
+  const base = `http://127.0.0.1:${port}`
+  const get = async <T>(path: string): Promise<T> => { const response = await fetch(base + path, { signal: AbortSignal.timeout(15_000) }); assert.equal(response.status, 200, path); return parseJson(await response.text()) as T }
+  const started = performance.now()
+  const phases: { ms: number; sessions: Pick<WireSession, "sessid" | "busy" | "status" | "doing">[] }[] = []
+  let fault: string | undefined
+  console.log(`BEGIN ${scenario.name} ${run}: ${trial}`)
+  try {
+    await runtime.ready
+    await server.listen(port, "127.0.0.1")
+    save(join(trial, "initial-context.json"), runtime.world.compile())
+    const sent = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.request }] }) })
+    assert.equal(sent.status, 202)
+    let settled = 0, sessions: WireSession[] = []
+    for (;;) {
+      sessions = await get<WireSession[]>("/sessions")
+      const active = sessions.some(session => session.busy)
+      const phase = sessions.map(({ sessid, busy, status, doing }) => ({ sessid, busy, status, ...(doing === undefined ? {} : { doing }) }))
+      if (JSON.stringify(phases.at(-1)?.sessions) !== JSON.stringify(phase)) phases.push({ ms: Math.round(performance.now() - started), sessions: phase })
+      settled = active ? 0 : settled + 1
+      if (settled >= 3) break
+      if (performance.now() - started > (deadline + 30) * 1000) throw new Error("Product did not settle before its wall limit")
+      await delay(300)
+    }
+    save(join(trial, "sessions.json"), sessions)
+    assert.ok(sessions.every(session => session.status === "terminal" && !session.failed), "all computations return successfully, not paused or failed")
+    const tasks = sessions.filter(session => session.kind === "task")
+    if (scenario.task) assert.ok(tasks.length > 0, "the ordinary chat really delegated to the task routine")
+    const conversation = await get<WireConversation>("/conversation")
+    save(join(trial, "conversation.json"), conversation)
+    const text = conversation.messages.filter(message => message.role === "assistant").flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
+    assert.ok(text.trim(), "the chat delivers a visible answer")
+    for (const task of tasks) {
+      const feed = await get<WireConversation>(`/conversation?sessid=${task.sessid}`)
+      save(join(trial, `task-${task.sessid}.json`), feed)
+      const source = `sha256:${task.sessid}`
+      assert.ok(runtime.world.compile().messages.some(message => message.origin?.via === "runtime:return" && message.origin.from === source), "the task result reaches its caller")
+    }
+    scenario.check?.(workspace, text)
+    if (scenario.page) {
+      const part = conversation.messages.flatMap(message => message.content).find(part => part.kind === "data" && part.screen !== undefined)
+      assert.ok(part?.kind === "data" && part.screen, "the delivered card retains its executable screen")
+      const screen = await get<WireScreen>(`/screen?address=${part.screen}`)
+      assert.equal(screen.kind, scenario.page === "single" ? "page" : "site")
+      const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] })
+      try {
+        const page = await browser.newPage({ viewport: { width: 393, height: 850 } })
+        await page.goto(base + (screen.kind === "site" ? `/site/${screen.address}/` : `/screen/frame?address=${screen.address}`))
+        await page.getByRole("heading", { name: "Counter demo", exact: true }).waitFor()
+        assert.equal((await page.locator("#count").innerText()).trim(), "0")
+        await page.getByRole("button", { name: "Add", exact: true }).click()
+        assert.equal((await page.locator("#count").innerText()).trim(), "1")
+        await page.screenshot({ path: join(trial, "page.png") })
+      } finally { await browser.close() }
+    }
+    const log = readFileSync(join(trial, "runtime.jsonl"), "utf8").split("\n").filter(Boolean).map(line => parseJson(line) as { event: string; data?: Record<string, unknown> })
+    if (scenario.research) assert.ok(log.some(row => row.event === "machine.tool.end" && ["web_search", "web_fetch"].includes(String(row.data?.name))), "research has actual tool receipts")
+    if (scenario.task) assert.ok(log.some(row => row.event === "model.classify.end"), "the real completion model ran")
+    const branches = log.filter(row => row.event === "processor.branch").map(row => row.data)
+    assert.ok(branches.filter(branch => branch?.selected === "else" && tasks.some(task => task.sessid === branch.sessid)).length <= 3, "task completion must converge within three corrections")
+    save(join(trial, "branches.json"), branches)
+    const reopened = await get<WireConversation>("/conversation")
+    assert.deepEqual(reopened.messages.map(message => message.id), conversation.messages.map(message => message.id), "reopening preserves delivered message identities")
+  } catch (error) { fault = error instanceof Error ? error.message : String(error) }
+  finally {
+    save(join(trial, "phases.json"), phases)
+    writeFileSync(join(trial, "record.bundle"), runtime.world.export(), { mode: 0o600 })
+    save(join(trial, "usage.json"), runtime.usage())
+    await runtime.shutdown()
+    await server.close()
+  }
+  const result = { scenario: scenario.name, run, ok: fault === undefined, ms: Math.round(performance.now() - started), ...(fault === undefined ? {} : { fault }), trial }
+  results.push(result); save(join(directory, "results.json"), results)
+  console.log(JSON.stringify(result))
+}
+process.exitCode = results.some(result => !result.ok) ? 1 : 0

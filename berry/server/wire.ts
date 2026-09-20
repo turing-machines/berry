@@ -13,7 +13,7 @@ export type WireTool = Readonly<{
 
 export type WirePart =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "data"; address: string; mediaType: string; text?: string; name?: string; path?: string; bytes?: number }>
+  | Readonly<{ kind: "data"; address: string; mediaType: string; text?: string; name?: string; path?: string; bytes?: number; screen?: string }>
 
 export type WireInputPart =
   | Readonly<{ kind: "text"; text: string }>
