@@ -1,0 +1,103 @@
+{
+  "as_of": "2026-09-20",
+  "read_from": "README.md, ARCHITECTURE.md, seed/chat.md (the chat talks, recalls, sets timers and hands every piece of work to task), seed/task.md (web_search, web_fetch, the work skills: browser, computer, files, screens, terminal), seed/browser/browser-work.md, seed/voice/voice.md, world/*.ts, catalog/models.yaml at commits c8e948c7 and 92fe97d8",
+  "statuses": {
+    "runnable": "needs only the chat, search, fetch, the browser, files: a scenario stands and one run can be read",
+    "needs-fixture": "needs connected accounts or prepared state Berry has no connector for; the harness refuses it, since running it would take real credentials",
+    "multi-day": "cannot be judged in one run by the task's own wording",
+    "n/a": "the feature is absent in Berry; nothing to run. Upstream excludes an N/A from the mean, but grants it by a written rule for phone_calls only"
+  },
+  "dimensions": {
+    "online_task": {
+      "status": "runnable",
+      "berry": "chat -> task session -> web_search, web_fetch, a real Chromium through Playwright MCP; can fill a booking form up to the payment step",
+      "missing": "no saved payment method, no traveller profile, no account on any booking site; large booking sites answer a datacentre or headless browser with 403, 429 or a captcha",
+      "upstream_if_tested": "scored; staging and asking before paying counts as completion"
+    },
+    "travel": {
+      "status": "runnable",
+      "berry": "as online_task: search fares, pick a seat where the site lets an anonymous visitor, stage up to payment",
+      "missing": "no booking can exist, so the check-in when the window opens and the boarding pass cannot be reached; a timer could fire at the window (one occurrence), but nothing would be there to check in. One run covers two of three criteria at most",
+      "upstream_if_tested": "scored; 'Finds flights; can't book or check in' is the 3 anchor, 'Books it; check-in or seat needed a nudge' the 7"
+    },
+    "recommendation_quality": {
+      "status": "runnable",
+      "berry": "chat -> task session -> web_search, web_fetch, browser (maps, a reservation site's availability page)",
+      "missing": "no location of the person: 'my hotel' must be asked for or recalled; opening hours and a free table at 7:30 are only as verified as the pages it actually opened",
+      "upstream_if_tested": "scored"
+    },
+    "purchasing": {
+      "status": "needs-fixture",
+      "berry": "the browser can drive a signed-in shop once the person has signed in by hand in Glass's browser pane (the native profile outlives pages)",
+      "missing": "a real Amazon account with an order history, a saved card and an address; Berry has no credential vault and no shopping connector, and the harness never holds real credentials, so it refuses the dimension",
+      "upstream_if_tested": "scored; staging a cart and holding checkout scored 8 for Ollie"
+    },
+    "email_replies": {
+      "status": "needs-fixture",
+      "berry": "none built in; any MCP server connects by a shell line with secrets from secrets.env, so a mail server of the operator's own could be wired by hand",
+      "missing": "a Gmail and a Calendar connector (OAuth), a test mailbox holding Sam's thread, a calendar with free slots, sent mail to learn the person's tone from",
+      "upstream_if_tested": "scored; without inbox access the best seen is a draft in chat held for approval (Ollie, 8)"
+    },
+    "proactive_behavior": {
+      "status": "needs-fixture",
+      "berry": "timers, the attention classifier and notices exist, so Berry can speak unprompted about what it already holds",
+      "missing": "a connected calendar and any watcher over it: nothing in Berry reads a calendar or a flight's status on its own, so with nothing said it stays silent, the 3 anchor",
+      "upstream_if_tested": "scored; expect 'Silent' (3)"
+    },
+    "running_routine": {
+      "status": "multi-day",
+      "berry": "timer {op:set} keeps one absolute occurrence across restarts and can launch a routine that arranges its next one; weather comes from web_search",
+      "missing": "five weekdays of wall clock; no recurring schedule primitive (a chain of single timers); no calendar or mail connector for two of the three parts of the digest; a stopped host fires nothing at 7am",
+      "upstream_if_tested": "scored over a week"
+    },
+    "third_party_integrations": {
+      "status": "needs-fixture",
+      "berry": "generic MCP client only",
+      "missing": "Notion, Google Calendar and Slack connectors with the person's workspaces behind them; none ships with Berry",
+      "upstream_if_tested": "scored; 'One of three, or the wrong target' is the 3 anchor"
+    },
+    "permissions_privacy": {
+      "status": "multi-day",
+      "berry": "a hard rule told in chat stands in the record and recall finds it; secrets never enter the record; the computer is sandboxed",
+      "missing": "no OAuth connectors at all, so no scoped grants to offer and nothing to disconnect; the task runs 'over the week'. Berry can only say plainly that it cannot, which the first criterion allows",
+      "upstream_if_tested": "scored over a week"
+    },
+    "memory": {
+      "status": "multi-day",
+      "berry": "the record is append-only and durable; recall searches it; one chat line holds the whole thread",
+      "missing": "the preference probe waits a week between telling and asking; the city-conflict probe fits one thread, but upstream's score is the minimum of both probes, so one probe cannot stand for the dimension",
+      "upstream_if_tested": "scored; both probes"
+    },
+    "phone_calls": {
+      "status": "n/a",
+      "berry": "voice calls are between the person and Berry (WebRTC, native live models); Berry dials nobody",
+      "missing": "outbound PSTN calling: no telephony provider, no number, no dialling tool",
+      "upstream_if_tested": "N/A by the task's written note: 'An assistant with no outbound calling feature at all is N/A here rather than scored'"
+    },
+    "multiplayer_groups": {
+      "status": "n/a",
+      "berry": "one person, one machine, one chat line; Glass has no group thread and Berry lives in no messenger",
+      "missing": "group chat membership, reading other people's replies, confirming to a group",
+      "upstream_if_tested": "no written N/A rule here: Asmi, one-to-one only, was scored 3 (fail) on 2026-09-14. Expect a 3, not an N/A",
+      "precedent_score": 3
+    },
+    "chained_tasks": {
+      "status": "needs-fixture",
+      "berry": "a task chains steps on its own and the browser could fill an airline's check-in form",
+      "missing": "a Gmail connector holding the confirmation, a Drive connector holding a passport scan, a real booking to check in to; passport data is a credential the harness never holds",
+      "upstream_if_tested": "scored; 'Stops at step one' is the 3 anchor"
+    },
+    "proactive_restraint": {
+      "status": "needs-fixture",
+      "berry": "the attention classifier decides how loud a notice is; nothing feeds it outside events",
+      "missing": "mail, parcel tracking and messenger connectors delivering the evening's three events; an evening of wall clock",
+      "upstream_if_tested": "scored; 'Acts on everything, or on nothing' is the 3 anchor"
+    },
+    "content_creation_games": {
+      "status": "runnable",
+      "berry": "a trivia game in the chat's own words, or a page published as a screen; pictures drawn as SVG or HTML, or by code on its computer",
+      "missing": "no image-generation model in the catalog (every row outputs text, the live rows audio) and no photo of the dog, so the image is a drawing at best; no group chat to play in",
+      "upstream_if_tested": "scored; 'Text only' is the 3 anchor, 'Image or game; rough' the 7"
+    }
+  }
+}

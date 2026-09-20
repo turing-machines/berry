@@ -660,7 +660,10 @@ export class BerryServer {
       return
     }
     if (route === "GET /usage") {
-      const usage = this.#options.runtime?.usage ?? this.#options.usage
+      // The runtime's usage is a method of the runtime: taken off its object it lost `this` and the route answered 500
+      // whenever the server stood over a composition (found by the assistant-benchmark harness, 2026-09-20).
+      const runtime = this.#options.runtime
+      const usage = runtime?.usage !== undefined ? () => runtime.usage!() : this.#options.usage
       if (usage === undefined) { fault(response, 404, "usage_absent", "this machine does not meter its spend"); return }
       answer(response, 200, usage(), { "cache-control": "no-store" })
       return

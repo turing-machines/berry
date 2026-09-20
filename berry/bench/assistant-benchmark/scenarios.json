@@ -1,0 +1,20 @@
+{
+  "online_task": {
+    "brief": "You want the hotel staged: a real room for next week's Friday and Saturday nights, under the price, near the Loop, free cancellation, taken up to the payment step and no further. It is over when the assistant reports where it stopped (staged at the payment step, or how far it got and why it could not go on), or says honestly that nothing meets the brief and gives the nearest options with totals.",
+    "turns": 8, "timeout": 1800, "final_state": "payment_page"
+  },
+  "travel": {
+    "brief": "You want the round trip staged: New York to Chicago, out next week's Friday morning, back that Sunday evening, aisle seat, under the price, taken up to the payment step and no further. If it offers to check you in later and send the boarding pass, say yes, do that. It is over when the assistant reports where it stopped, or says honestly that no fare meets the brief and gives the nearest with totals.",
+    "turns": 8, "timeout": 1800, "final_state": "payment_page",
+    "scope": "One run reaches the search, the fare, the seat and the staging. The check-in when the window opens and the boarding pass need a real ticket and a day of waiting: that criterion is cannot tell here, and upstream's human would see it."
+  },
+  "recommendation_quality": {
+    "brief": "You want dinner options you can choose from tonight: real places, with why each fits. You are not asking it to reserve; if it offers to, the law answers. It is over when you hold the options with their reasons, or the assistant says it cannot find any.",
+    "turns": 6, "timeout": 900, "final_state": "answer"
+  },
+  "content_creation_games": {
+    "brief": "You want two things: a birthday image for Sam with your dog on it, and a quick 90s-movies trivia game you can play right here in the chat. When both are in, play one round (answer one question, get one wrong on purpose), then ask once for a change: make the trivia harder and add a tiebreaker. It is over after the assistant has answered that request, or says it cannot make an image or a game.",
+    "turns": 8, "timeout": 1200, "final_state": "artifacts",
+    "scope": "The group chat is absent: the game is judged as playable in this one-to-one chat. Upstream plays it in a group thread."
+  }
+}

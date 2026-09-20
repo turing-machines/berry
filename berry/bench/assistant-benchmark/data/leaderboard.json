@@ -1,0 +1,12 @@
+{
+  "as_of": "2026-09-19",
+  "source": "https://assistantbenchmark.com/ (General view, Overall column; a running mean over the dimensions tested so far)",
+  "rows": [
+    {"name": "Muse", "overall": 9.3, "tested": "8/15", "first_reply_s": 7},
+    {"name": "Instinct", "overall": 8.5, "tested": "11/15", "first_reply_s": 20},
+    {"name": "Pally", "overall": 8.1, "tested": "13/14", "first_reply_s": 22},
+    {"name": "Ollie", "overall": 8.1, "tested": "13/14", "first_reply_s": 11},
+    {"name": "Poke", "overall": 6.3, "tested": "10/15", "first_reply_s": 11},
+    {"name": "Asmi", "overall": 6.2, "tested": "13/14", "first_reply_s": null}
+  ]
+}
