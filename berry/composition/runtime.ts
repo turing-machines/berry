@@ -252,7 +252,7 @@ class Runtime {
       connect: (driver: string, memory: Memory, invocation: ToolInvocation, signal?: AbortSignal) => this.mcp.connect(memory, requestId(invocation.request, invocation.slot), browserServer(driver), "browser", undefined, signal, { first: BROWSER_ATTACH }),
       disconnect: (connection: string) => this.mcp.disconnect(connection),
     }
-    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""), automation,
+    this.browsers = new Browsers({ ...displayOptions, door: browserDoor.href.replace(/\/$/, ""), relayed: this.environment.get("BERRY_BROWSER_DOOR") !== undefined, automation,
       ...(this.#browserHost === undefined ? {} : { open: (session) => this.#browserHost!.open(session) }) })
 
     const directory = resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry"))

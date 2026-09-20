@@ -417,6 +417,16 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
     assert.equal(short.status, 400, "HTTP cannot guess a prefix outside a compiled Context")
     assert.match(await short.text(), /all 64 lowercase hex digits/)
   }
+  // The machine's own browser reads the machine's pages under its drive capability, the road a relay lets through.
+  const owned = await fetch(`${base}/browser/${browser.driveToken}/own/screen/frame?address=${descriptor}`)
+  assert.equal(owned.status, 200)
+  assert.equal(await owned.text(), await (await fetch(`${base}/screen/frame?address=${descriptor}`)).text(), "the same page as its plain path")
+  assert.match(owned.headers.get("content-security-policy")!, /sandbox allow-scripts/)
+  assert.equal((await fetch(`${base}/browser/${browser.hostToken}/own/screen/frame?address=${descriptor}`)).status, 404, "the host's token drives nothing and reads nothing")
+  assert.equal((await fetch(`${base}/browser/no-such-browser/own/screen/frame?address=${descriptor}`)).status, 404, "a token of no live browser finds nothing")
+  for (const path of ["state", "conversation", "memory?address=" + descriptor, "screen?address=" + descriptor, "screens", "browser/x/own/screen/frame"])
+    assert.equal((await fetch(`${base}/browser/${browser.driveToken}/own/${path}`)).status, 404, `${path} is no page road`)
+  assert.equal((await fetch(`${base}/browser/${browser.driveToken}/own/screen/frame?address=${descriptor}`, { method: "POST" })).status, 404, "reading only")
   const prefixedBad = await fetch(`${base}/screen/frame?address=sha256:${bad}`)
   assert.equal(prefixedBad.status, 400, "reference spelling cannot bypass content validation")
   assert.match(await prefixedBad.text(), /HTML file address returned by read_file/)
@@ -445,6 +455,14 @@ test("a path of the machine's own opens at the machine's door: a page made with 
   const own = browsers.open("own", `/screen/frame?address=${address}`, "My page")
   assert.equal(own.url, `http://localhost:8787/screen/frame?address=${address}`, "the door that holds the machine resolves its own path: no line guesses a host or a port")
   assert.equal(browsers.open("web", "https://example.com/docs", "Docs").url, "https://example.com/docs", "an absolute URL stands as it is")
+  // A relay before the machine stands under a prefix and admits the machine's pages only under the capability of the
+  // browser that reads them: the path stands after the door whole, behind that browser's drive token.
+  const relayed = new Browsers({ ...time.options, door: "http://relay.internal:9/machine/0f0e", relayed: true, open: () => {} })
+  const page = relayed.open("own", "/workspace/shop/index.html", "Shop")
+  assert.equal(page.url, `http://relay.internal:9/machine/0f0e/browser/${page.driveToken}/own/workspace/shop/index.html`)
+  assert.equal(relayed.open("web", "https://example.com/docs", "Docs").url, "https://example.com/docs", "the web is no page of the machine's")
+  const prefixed = new Browsers({ ...time.options, door: "http://localhost:8787/berry", open: () => {} })
+  assert.equal(prefixed.open("own", `/screen/frame?address=${address}`, "My page").url, `http://localhost:8787/berry/screen/frame?address=${address}`, "a door under a prefix keeps it")
   assert.throws(() => browsers.open("other", "//evil.example/screen", "X"), /absolute HTTP\(S\) URL/, "a scheme-relative URL is no path of the machine's")
   assert.throws(() => browsers.open("file", "file:///etc/passwd", "X"), /absolute HTTP\(S\) URL/)
   assert.throws(() => browsers.open("bare", "screen/frame", "X"), /a path of this machine's own beginning with \//, "and the refusal says the road")

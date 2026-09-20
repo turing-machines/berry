@@ -12,6 +12,9 @@ export type BrowserOptions = Readonly<{
   clock(): number
   later(callback: () => void, ms: number): () => void
   door: string
+  /** The door is a relay that stands before this machine, a guest-facing one of a host: it admits a read of the
+   * machine's own pages only under a live browser's drive capability, so an own path opens under it. */
+  relayed?: boolean
   limit: number
   open?: (session: BrowserSession) => void
   /** Told of every change a list would show: a session opened or closed, a host or driver come or gone. */
@@ -45,14 +48,14 @@ export class BrowserSession {
   readonly #readiness = new Set<() => void>()
   readonly #requests = new Map<number, Readonly<{ id: Json; sessionId?: string }>>()
 
-  constructor(id: string, title: string, url: string, options: BrowserOptions) {
+  constructor(id: string, title: string, url: string | ((driveToken: string) => string), options: BrowserOptions) {
     this.id = id
     this.title = title
-    this.url = url
     this.#options = options
     this.hostToken = options.token()
     this.driveToken = options.token()
     if (this.hostToken === this.driveToken) throw new Error("browser capabilities must be distinct")
+    this.url = typeof url === "string" ? url : url(this.driveToken)
   }
 
   snapshot() {
@@ -232,12 +235,19 @@ export class Browsers implements Tool {
     // A path of the machine's own, a page it made (`/screen/frame?address=…`), opens at the machine's door: the one
     // that holds the door resolves it, so no line guesses a host or a port (desktop 2026-09-19: a task opened its
     // page as `/screen/frame?…`, was refused, guessed http://localhost, and spent minutes finding its own site).
-    const own = /^\/(?!\/)/.test(url) ? new URL(url, `${this.#options.door}/`).href : url
-    const normalized = externalHttpUrl(own)
+    // The path stands after the door whole, a door under a prefix keeping it (a relay's `/machine/<id>`, which
+    // resolving the path against the door dropped). A relay admits the machine's pages only under the capability of
+    // the browser that reads them, so there the path opens as `/browser/<drive token>/own/<path>`, which this
+    // machine's server reads as the path itself (OWN_PAGES); relative addresses of the page keep the prefix. Phone
+    // 2026-09-20T03:39Z: a hosted task opened its site as /workspace/…, the relay answered 404, and the task served
+    // the folder with a web server of its own, which outlived it.
+    const path = /^\/(?!\/)/.test(url)
+    const at = (token: string): string | undefined => externalHttpUrl(path ? `${this.#options.door}${this.#options.relayed === true ? `/browser/${token}/own` : ""}${url}` : url)
+    const normalized = at("token")
     if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be an absolute HTTP(S) URL without credentials, or a path of this machine's own beginning with / (a page made with store opens as /screen/frame?address=sha256:…)")
     if (title.trim() === "" || title.length > 200) throw new Error("browser title must contain 1 to 200 characters")
     if (this.#sessions.size >= this.#options.limit) throw new Error("browser session limit reached; close a browser first")
-    const session = new BrowserSession(id, title, normalized, { ...this.#options, changed: () => this.#changed() })
+    const session = new BrowserSession(id, title, token => at(token)!, { ...this.#options, changed: () => this.#changed() })
     for (const held of this.#sessions.values()) if ([held.hostToken, held.driveToken].some(token => token === session.hostToken || token === session.driveToken)) throw new Error("browser capability collision")
     this.#sessions.set(id, session)
     try { this.#options.open?.(session) }

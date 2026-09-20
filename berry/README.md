@@ -839,6 +839,10 @@ the process instructions in [seed/browser/browser-work.md](seed/browser/browser-
 Hosts with separate guest and Glass network paths can supply `BERRY_BROWSER_DOOR`
 as the HTTP(S) base URL for driver receipts. It must have no credentials, query
 or fragment. Session capability checks still apply at the destination.
+With that door set, a page of the machine's own (`/workspace/…`, `/site/…`,
+`/screen/frame?…`) opens as `<door>/browser/<drive token>/own/<path>`, which the
+server reads as a GET of that page for a live browser's token and nothing else:
+the one HTTP shape a relay before the machine needs to admit.
 The generic [stdio MCP client](seed/mcp/client.ts) and pinned
 `@playwright/mcp@0.0.79` server are supplied with the installation. Opening a
 browser connects the server on the page's driver and attaches it to the page

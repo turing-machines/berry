@@ -3430,6 +3430,13 @@ its receipt identifies a disposable browser session and CDP driver capability.
 Its base URL may be explicitly composed with `BERRY_BROWSER_DOOR` when the
 driver uses a different network path from Glass. That URL changes transport
 location only; it never changes the session's authority or exposes its host token.
+A path of the machine's own, a page it made, opens at that door, the path standing
+after the door whole. Where the door is such a composed one, a relay that stands
+before the machine, the page is read under the capability of the browser that
+reads it, `/browser/<drive token>/own/<path>`: the server takes a GET there whose
+token drives a live browser as the GET of the path itself, for the page roads
+alone (`site/`, `screen/frame`, `screen/data`, `workspace/`), and answers anything
+else 404, so a relay can let that one shape through and no more of the HTTP door.
 A session has one reserved host and one driver. It remaps command IDs at that
 boundary and retires pending replies when the driver changes; a late reply
 cannot satisfy a new driver's reuse of the same native ID.

@@ -182,6 +182,10 @@ const traceEvent = (event: Event): WireTraceEvent => {
   return { kind: event.kind, predecessor: event.predecessor.toString(), request: event.request.toString(), slot: event.slot, value: event.value.toString() }
 }
 
+/** The roads of the machine's own pages, the only ones its browser reads under a drive capability: a site's tree, a
+ * single-file screen and its data, and the workspace door that sends a reader to the screen of a path. */
+const OWN_PAGES = /^\/(?:site\/|workspace\/|screen\/(?:frame|data)$)/
+
 /** HTTP and WebSocket transport over the public World door. */
 export class BerryServer {
   readonly #accessPolicy: AccessPolicy | undefined
@@ -497,6 +501,16 @@ export class BerryServer {
     access.lifetime?.addEventListener("abort", revoke, { once: true })
     response.once("close", () => access.lifetime?.removeEventListener("abort", revoke))
     const url = new URL(request.url ?? "/", "http://berry")
+    // The machine's own browser reads the machine's own pages under its drive capability: a relay that stands before
+    // this door, a host's guest-facing one, lets a GET of `/browser/<drive token>/own/<path>` through and nothing
+    // else of HTTP, and here the token of a live browser makes the request the GET of that path, a page road and
+    // read-only (OWN_PAGES). What the page asks for by a relative address carries the same prefix; a token that names
+    // no live browser finds nothing.
+    const own = /^\/browser\/([^/]+)\/own(\/.*)$/.exec(url.pathname)
+    if (own !== null) {
+      if (request.method !== "GET" || this.#browsers?.find(own[1]!, "drive") === undefined || !OWN_PAGES.test(own[2]!)) { fault(response, 404, "not_found"); return }
+      url.pathname = own[2]!
+    }
     // The origin rule of this door, spelled once: a request that names an origin names one of ours, except a GET of
     // a site's bytes. A site is shown in a frame sandboxed without allow-same-origin, so its origin is opaque and a
     // fetch of its own says Origin: null; the content address in the path is the capability there, and an edge that
