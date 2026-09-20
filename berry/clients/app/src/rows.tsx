@@ -107,7 +107,7 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
         <View style={[styles.callGlyph, mine ? undefined : styles.callGlyphIn]}><Ionicons name={glyph} size={17} color={ink} /></View>
         <View style={styles.callWords}>
           <Text style={[styles.callTitle, { color: ink }]} numberOfLines={2}>{title}</Text>
-          <Text style={[styles.callDetail, { color: ink }]}>{detail}</Text>
+          <Text style={[styles.callDetail, { color: ink }]} numberOfLines={2}>{detail}</Text>
         </View>
       </Pressable>
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`${stampLabel} ${stamp}`}>{stamp}</Text>}
@@ -202,9 +202,11 @@ const styles = themedStyles(() => ({
   userText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.bubbleOutInk, fontSize: 15, lineHeight: 21 },
   assistantText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.bubbleInInk, fontSize: 15, lineHeight: 21 },
   callRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8, paddingLeft: 10, paddingRight: 18 },
-  callGlyph: { width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
+  callGlyph: { flexShrink: 0, width: 34, height: 34, borderRadius: 17, backgroundColor: "rgba(255,255,255,0.18)", alignItems: "center", justifyContent: "center" },
   callGlyphIn: { backgroundColor: "rgba(127,127,127,0.16)" },
-  callWords: { gap: 1 },
+  // The words give way to the chip's width and wrap inside it: a column that kept its text's own width pushed a long
+  // task title out past the chip's edge (phone 2026-09-20).
+  callWords: { gap: 1, flexShrink: 1, minWidth: 0 },
   callTitle: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "600" },
   callDetail: { color: color.bubbleOutInk, opacity: 0.8, fontSize: 12 },
   work: { alignSelf: "stretch", borderLeftWidth: 2, borderLeftColor: color.border, paddingLeft: 10, paddingVertical: 3, gap: 6 },
