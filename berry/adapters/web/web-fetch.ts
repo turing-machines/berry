@@ -50,9 +50,22 @@ const cause = (error: unknown): string => {
   return text.length <= 512 ? text : `${text.slice(0, 512)}…`
 }
 
+/** A page's text carries words and addresses a reader could open, never a payload spelled as an address: a `data:`,
+ * `blob:` or `javascript:` source is not printed, so an image keeps its alt text alone, or nothing when it has none,
+ * and a link keeps its words. The renderer prints two attributes only, an image's src and an anchor's href (srcset,
+ * <source>, inline styles and SVG never reach the text), and both pass here, inside the rendering, so every bound
+ * taken on the text is taken after and the reader gets words up to it, not base64. With no rule for img an image came
+ * out as `alt [src]`, the src whole: four news pages carried 70 data: URIs, 29 732 of their 100 800 characters, 51 %
+ * of one page, and a task's input grew from 13 663 to 41 607 tokens in one step and rode on through three more
+ * generations (phone 2026-09-20T00:22–00:25Z). The scheme is read as a browser reads it, blanks and controls dropped;
+ * a tracking pixel's long query stays, being an address. */
+const address = (path: string): string => /^(?:data|blob|javascript):/i.test(path.replace(/[\x00-\x20]+/g, "")) ? "" : path
+
 const htmlText = (bytes: Uint8Array): Uint8Array => encodeUtf8(convert(decodeUtf8(bytes, false), {
   wordwrap: false,
   selectors: [
+    { selector: "img", options: { pathRewrite: address } },
+    { selector: "a", options: { pathRewrite: address } },
     { selector: "script", format: "skip" },
     { selector: "style", format: "skip" },
     { selector: "noscript", format: "skip" },

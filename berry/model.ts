@@ -211,10 +211,13 @@ export interface Model {
 
 
 /** A retry budget ended without a model response. Raw transport evidence stays
- * in the cause; machine and client projections receive a stable explanation. */
+ * in the cause; machine and client projections receive a stable explanation, and
+ * beside it the retry loop's bounded reason (why a next attempt was due, the last
+ * failure's status and code, the bound that ended the attempts; never a message),
+ * so a task that fails on it says why (2026-09-20: a failure the log named "Error"). */
 export class ModelUnavailable extends Error {
-  constructor(cause: unknown) {
-    super("The AI service is temporarily unavailable. Please try again shortly.", { cause })
+  constructor(cause: unknown, reason?: string) {
+    super(`The AI service is temporarily unavailable${reason === undefined ? "" : ` (${reason})`}. Please try again shortly.`, { cause })
     this.name = "ModelUnavailable"
   }
 }

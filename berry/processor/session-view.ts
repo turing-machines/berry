@@ -1,8 +1,9 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "./context-descriptor.ts"
-import { decodeContent, isInvocation, readEvent, requestId, type Event, type EventReader } from "./record.ts"
+import { decodeContent, isInvocation, readEvent, requestId, wakesInput, type Event, type EventReader } from "./record.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { parseReference } from "./references.ts"
 
 /** How much of a session's request and of its newest words a view carries: enough to tell sessions apart and to
  * say what each is at, never a transcript. */
@@ -26,24 +27,102 @@ export const sessionRequest = (memory: Pick<Memory, "get">, argument: Address): 
   } catch { return undefined }
 }
 
+/** How far back from a launch the asking line is read for the call and the words it answered, how many inputs one
+ * asking is joined from, and how far a chain of continuations is followed. */
+const ASKED = { reach: 96, inputs: 4, chain: 4 } as const
+
+/** What the person asked, in their own words: the input the launching generation answered, read from the origin's
+ * own binding. An origin's `parent` is the asking line's head at the call's admission, where the call still stands
+ * pending: the newest output before it that holds this origin's call, its program and its argument with no receipt
+ * yet, is the generation that asked, and the waking input before that generation is what it answered, the person's
+ * typed message or the words a call heard, a hearing's passages joined to its end. Nothing is bound, and a title and
+ * a check keep the argument's `request`, when the machine woke that generation (a timer, a routine, an ending), when
+ * the input names a sender (a routed refinement, a page's report, a letter: someone else's words), when the host
+ * launched the session and no call stands pending, or when the generation asked for several sessions of the program
+ * at once, each then a part of the words that only its own `request` names. A continuation the machine opened keeps
+ * what the session it continues was asked. Phone tape 2026-09-20T00:22-00:25Z: the person typed seven words, the chat
+ * passed `task` a specification of 1 353 bytes it invented (one self-contained file, sections, texts), and both the
+ * chip's title and the completion's `request` read that paraphrase, so `covered` was judged against the model's own
+ * invention. */
+export const sessionAsked = (memory: Pick<Memory, "get">, sessid: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address), bound: number = REQUEST_GLIMPSE, chain: number = ASKED.chain): string | undefined => {
+  try {
+    const origin = read(sessid)
+    if (origin.kind !== "origin" || origin.parent === undefined) return undefined
+    const settled = new Set<string>()
+    let cursor: Address | undefined = origin.parent, steps = 0, asked: number | undefined
+    for (; cursor !== undefined && steps < ASKED.reach; steps++) {
+      const event: Event = read(cursor)
+      if (event.kind === "origin" || event.kind === "frame") break
+      if (event.kind === "result") settled.add(requestId(event.request, event.slot))
+      if (event.kind === "output") {
+        const at = cursor, calls = event.items.filter(isInvocation), same = calls.filter(call => call.tool.equals(origin.target))
+        if (calls.some((call, slot) => call.tool.equals(origin.target) && call.argument.equals(origin.argument) && !settled.has(requestId(at, slot)))) { asked = same.length; cursor = event.predecessor; break }
+      }
+      cursor = event.predecessor
+    }
+    if (asked === undefined) {
+      // No call stands pending: the host launched it, or the machine opened it to continue a session that ended, with
+      // that session's argument and parent, and it keeps what that session was asked.
+      const continues = chain > 0 ? argumentOf(memory, origin.argument) : undefined
+      return isJsonObject(continues) && typeof continues["continues"] === "string" ? sessionAsked(memory, parseReference(continues["continues"], "continued session"), read, bound, chain - 1) : undefined
+    }
+    if (asked !== 1) return undefined
+    // Newest first: a turn's own steps are walked past to the input that woke it; from there on only more of the
+    // person's words, a hearing's passages or a message sent in two, and the machine's silent notes are walked past.
+    const said: string[] = []
+    let answered = false
+    for (; cursor !== undefined && steps < ASKED.reach && said.length < ASKED.inputs; steps++) {
+      const event: Event = read(cursor)
+      if (event.kind === "origin" || event.kind === "frame") break
+      if (event.kind === "input") {
+        const theirs = event.source !== "machine" && event.origin?.from === undefined
+        if (!theirs && (wakesInput(event) || event.source !== "machine")) break
+        if (theirs && (answered || wakesInput(event))) { answered = true; const words = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ").trim(); if (words !== "") said.unshift(words) }
+      } else if (answered && (event.kind === "output" || event.kind === "result" || event.kind === "return")) break
+      cursor = event.predecessor
+    }
+    return said.length === 0 ? undefined : glimpse(said.join(" "), bound)
+  } catch { return undefined }
+}
+
+/** How long a session's title runs. */
+export const TITLE_CHARS = 80
+/** A session's title, one rule for the chip, an ending's link and the log: what the person asked, in their words,
+ * where the record binds them, else the request its argument carries. */
+export const titled = (session: Readonly<{ asked?: string | undefined; request?: string | undefined }>): string | undefined => (session.asked ?? session.request)?.trim().slice(0, TITLE_CHARS) || undefined
+
 /** The ending of a session the person, or a line on their word, interrupted: the machine's own value, so every reader
  * of the record tells a cancelled session from one that ended with a result. */
 export type Cancellation = Readonly<{ cancelled: true; by: string; reason?: string }>
 export const CANCELLED_BY_PERSON = "person"
+/** The ending of a session the machine itself closed on a fault, a model that failed, a step limit: its return is
+ * the machine's failure value and never a result, and `reason` is the head of that fault. */
+export type Failure = Readonly<{ failed: true; reason: string }>
+/** How a line ended, exactly one of three and one fact of the record: returned, cancelled or failed. */
+export type SessionEnd = Readonly<{ returned: true }> | Cancellation | Failure
 
-/** Whether a line ended cancelled, read from its return: the machine's cancellation value, or nothing. */
-export const sessionCancelled = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): Cancellation | undefined => {
+/** How a line ended, read from its return in this one place, or nothing while it stands open: the machine's
+ * cancellation value, the machine's failure value, or a return of the session's own. Every projection reads this one
+ * fact, the view, the wire, the chip, the feed, the notices, the routing and the ending's delivery (phone tape
+ * 2026-09-20T00:22-00:25Z: a task's generation failed after 165 s, its return was `{"error":"invalid_model_request"}`,
+ * and with no reader of that the chip read "Ended · 2:59" as a success does, the feed and the notices showed nothing
+ * and the chat that had promised a result was never woken). */
+export const sessionEnd = (memory: Pick<Memory, "get">, head: Address, read: EventReader | ((address: Address) => Event) = address => readEvent(memory, address)): SessionEnd | undefined => {
   try {
     let cursor: Address | undefined = head
     for (let steps = 0; cursor !== undefined && steps < 16; steps++) {
       const event: Event = read(cursor)
       if (event.kind === "origin" || event.kind === "frame") return undefined
       if (event.kind !== "return") { cursor = event.predecessor; continue }
-      const parts = decodeContent(memory.get(event.value)!)
-      if (parts.length !== 1 || parts[0]!.kind !== "data") return undefined
-      const value = decodeJson(memory.get(parts[0]!.address)!.data())
-      if (!isJsonObject(value) || value["cancelled"] !== true || typeof value["by"] !== "string") return undefined
-      return { cancelled: true, by: value["by"], ...(typeof value["reason"] === "string" ? { reason: value["reason"] } : {}) }
+      try {
+        const parts = decodeContent(memory.get(event.value)!)
+        const value = parts.length === 1 && parts[0]!.kind === "data" ? decodeJson(memory.get(parts[0]!.address)!.data()) : undefined
+        if (isJsonObject(value) && value["cancelled"] === true && typeof value["by"] === "string") return { cancelled: true, by: value["by"], ...(typeof value["reason"] === "string" ? { reason: value["reason"] } : {}) }
+        if (isJsonObject(value) && typeof value["error"] === "string") return { failed: true, reason: glimpse(value["error"], DOING_GLIMPSE) }
+        // A return that carries nothing, no words and no data, is no result either.
+        if (parts.every(part => part.kind === "text" && part.text.trim() === "")) return { failed: true, reason: "no_result" }
+      } catch { /* A return that is no content the machine wrote is the session's own. */ }
+      return { returned: true }
     }
     return undefined
   } catch { return undefined }

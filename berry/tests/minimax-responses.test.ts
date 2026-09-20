@@ -143,3 +143,22 @@ models:
     assert.equal((await factory.create("plain").generate(context)).items.length, 3)
   }
 })
+
+test("the dialect keeps every byte of the provider's text and invents none: a misfiled head is the provider's own bytes, joined as the provider left them", () => {
+  // Raw streams of 2026-09-20 (minimax/minimax-m3 via MiniMax on the router), reasoning tail and text as they came:
+  // the router files the reply's first token under reasoning and trims the space that followed it, so its bytes hold
+  // no boundary between "Let" and "me". The mend (2026-09-16, "Hel" + "lo!") puts the token back and cannot know
+  // which case it met; it never drops, alters or adds a byte of the text, and a space is no byte of the provider's.
+  for (const [thought, text, head] of [
+    ["Let me update it to be a proper moving checklist since that's what was requested.Let", "me create a more useful, complete checklist for you.", "Let"],
+    ["Let me make sure I do both.Here", "is the checklist I saved to your workspace.", "Here"],
+    ["I don't need any tool calls.Hel", "lo! How can I help?", "Hel"],
+    ["I'll just provide a direct answer.", "1. **Lake Ladoga** \u2013 Russia,  about 17,700 km\u00b2\n2. ", ""],
+    ["Done. Saved.", " I saved a budget table as `porto-budget.md`. ", ""],
+  ] as const) {
+    const made = generation([{ type: "reasoning", format: "unknown", content: [{ type: "reasoning_text", text: thought }] }, message(text)])
+    assert.deepEqual(made.items, [{ kind: "text", text: head + text }], thought.slice(-12))
+  }
+  // Several parts and deltas of whitespace alone: the join between parts is the provider's, no trim at either side.
+  assert.deepEqual(generation([message("Now", " I'll", " link", " to it.\n")]).items.map(item => item.kind === "text" ? item.text : ""), ["Now", " I'll", " link", " to it.\n"])
+})

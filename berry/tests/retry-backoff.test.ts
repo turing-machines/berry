@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { RetryBackoff } from "../adapters/models/responses/retry-backoff.ts"
+import { RetryBackoff } from "../adapters/models/retry.ts"
 
 test("transport backoff grows exponentially to a cap and jitter spreads clients", () => {
   const slow = new RetryBackoff(() => 1)

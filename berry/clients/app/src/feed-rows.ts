@@ -185,9 +185,12 @@ const ACTIVITY: readonly (readonly [RegExp, string])[] = [
   [/launch|spawn|send|stdin|stop/, "Running a task…"],
 ]
 
-/** How a session stands, in a word a person reads: what it is at while it is open, how it ended once it has. */
-export const sessionStanding = (session: Readonly<{ status: string; busy: boolean; doing?: string; cancelled?: true }>, ended = "Ended"): string =>
-  session.status !== "terminal" ? doingWords(session) : session.cancelled === true ? "Stopped" : ended
+/** How a session stands, in a word a person reads: what it is at while it is open, and once it has ended which of
+ * the three ways it ended, the machine's one fact on the wire, with how long it ran. Every list reads it here, the
+ * chip, the card, the session's pane. A failed task never reads as one that ended with a result (phone tape
+ * 2026-09-20T00:22-00:25Z: a task whose generation had failed stood as "Ended · 2:59", as a success does). */
+export const sessionStanding = (session: Readonly<{ status: string; busy: boolean; doing?: string; cancelled?: true; failed?: true }>, ran?: string): string =>
+  session.status !== "terminal" ? doingWords(session) : session.cancelled === true ? "Stopped" : `${session.failed === true ? "Failed" : "Ended"}${ran === undefined ? "" : ` · ${ran}`}`
 
 /** What a session is at, in the words a person expects: the machine says `calling web_search`, a person reads
  * "Searching the web…"; a session that waits says so. */

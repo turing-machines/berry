@@ -365,3 +365,27 @@ test("the stream's progress is measured for the folds: the wait for its first ev
   assert.equal(spoke["visibleChars"], 4, "the visible characters delivered")
   assert.ok(typeof spoke["maxGapMs"] === "number")
 })
+
+test("the assembled text is the concatenation of the provider's text deltas, byte for byte: whole from the final event, and at a wall's cut from the deltas themselves", async () => {
+  // Living-model eval 2026-09-20: 7 of 53 endings lost or glued their first word. Probed the same day, 22 raw streams
+  // beside the assembled text: the adapter dropped and joined nothing; the router files the reply's first token under
+  // reasoning and trims the space that followed it (reasoning "...requested.Let", text deltas "me create", " a", ...).
+  // This pins the adapter's half: a leading space, a space at a segment's join, a newline and the first delta after a
+  // reasoning block all arrive as they were sent.
+  const deltas = ["Here", " are", "  two", "\n", " lines ", "and", " a tail "]
+  const words = deltas.join("")
+  const message = { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] }
+  const head = created + reasoningAdded + delta(2) + frame({ type: "response.output_item.done", output_index: 0, sequence_number: 3, item: { id: "rs_1", type: "reasoning", status: "completed", summary: [], content: [{ type: "reasoning_text", text: "I should answer in two lines." }] } })
+    + frame({ type: "response.output_item.added", output_index: 1, sequence_number: 4, item: message })
+    + deltas.map((text, at) => frame({ type: "response.output_text.delta", output_index: 1, item_id: "msg_1", content_index: 0, sequence_number: 5 + at, delta: text })).join("")
+  const done = { ...message, status: "completed", content: [{ type: "output_text", text: words, annotations: [] }] }
+  const whole: typeof globalThis.fetch = async () => new Response(head + frame({ type: "response.completed", sequence_number: 20, response: { id: "resp_1", object: "response", status: "completed", output: [{ id: "rs_1", type: "reasoning", summary: [] }, done] } }), { headers: { "content-type": "text/event-stream" } })
+  assert.deepEqual((await new ResponsesModel(modelOptions(whole, 100_000)).generate(context)).items, [{ kind: "text", text: words }])
+  const encoder = new TextEncoder()
+  let sent = 0
+  const silent: typeof globalThis.fetch = async () => new Response(new ReadableStream<Uint8Array>({ pull(controller) { if (++sent === 1) { controller.enqueue(encoder.encode(head)); return undefined } return new Promise(() => undefined) } }), { headers: { "content-type": "text/event-stream" } })
+  const { reasoningWall: _wall, ...plain } = modelOptions(silent, 1)
+  const cut = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 50, generationWallMs: 150 })
+  assert.equal(cut.finishReason, "limit")
+  assert.deepEqual(cut.items, [{ kind: "text", text: words }], "a message in flight at the cut is its deltas, joined as they came")
+})

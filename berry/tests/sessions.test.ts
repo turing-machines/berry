@@ -183,6 +183,41 @@ test("the Stop road: a world alone keeps the chat's Stop and refuses a named ses
   } finally { await server.close(); await f.world.shutdown() }
 })
 
+test("the sessions list says which of the three ways a session ended, failed told from returned, and titles a session by the person's words, never by the line's elaboration of them", { timeout: 5000 }, async () => {
+  // Phone tape 2026-09-20T00:22-00:25Z: the wire carried only `cancelled`, so a task whose generation had failed
+  // read "Ended · 2:59" as a success does, under a title the chat had invented.
+  let launches = 0
+  const f = await fixture(async (name, context) => {
+    if (name === "worker") { if (/specification/.test(context.argument?.text ?? "")) throw new Error("invalid_model_request"); return ScriptedModel.say("Three quotes: A, B and C") }
+    const quotes = /latest quotes/.test(JSON.stringify(context.messages))
+    if (launches >= (quotes ? 2 : 1)) return ScriptedModel.say("Underway")
+    launches++
+    return ScriptedModel.call("worker", { request: quotes ? "Find the three latest quotes" : "An invented specification of one self-contained file with sections and texts" })
+  })
+  const server = new BerryServer({ world: f.world })
+  await server.listen(0, "127.0.0.1")
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const listed = async (): Promise<WireSession[]> => (await (await fetch(`${base}/sessions`)).json() as WireSession[]).filter(session => session.kind === "task")
+  try {
+    await f.world.input([{ kind: "text", text: "make a site like an old film" }])
+    await until(() => f.world.sessions().slice(1).every(session => session.status === "terminal") && !f.world.busy)
+    const [failed] = await listed()
+    assert.equal(failed!.status, "terminal")
+    assert.equal(failed!.failed, true, "the list says the session failed")
+    assert.equal(failed!.cancelled, undefined, "exactly one of the three")
+    assert.equal(failed!.title, "make a site like an old film", "titled by the person's words")
+    const chip = (await (await fetch(`${base}/conversation`)).json() as WireConversation).messages.find(message => message.session)!
+    assert.equal(chip.session!.failed, true, "the feed's chip carries the same fact")
+    await f.world.input([{ kind: "text", text: "and the three latest quotes" }])
+    await until(() => f.world.sessions().length === 3 && f.world.sessions().slice(1).every(session => session.status === "terminal") && !f.world.busy)
+    const returned = (await listed()).find(session => session.sessid !== failed!.sessid)!
+    assert.equal(returned.status, "terminal")
+    assert.equal(returned.failed, undefined, "a session that returned reads as before")
+    assert.equal(returned.cancelled, undefined)
+    assert.equal(returned.title, "and the three latest quotes")
+  } finally { await server.close(); await f.world.shutdown() }
+})
+
 test("a root model failure is not projected into an independent session feed", { timeout: 5000 }, async () => {
   let failed = false, turns = 0, rootTurns = 0
   const f = await fixture(async name => {

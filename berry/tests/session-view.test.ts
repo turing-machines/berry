@@ -10,7 +10,9 @@ import { reference } from "../processor/references.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { CALL_NAME } from "../processor/invocation.ts"
 import { readSource } from "../composition/source.ts"
-import { callSubject, HOLDS_GLIMPSE, HOLDS_ITEMS, sessionCalls, sessionHeard, sessionHolds, sessionMade } from "../processor/session-view.ts"
+import { callSubject, HOLDS_GLIMPSE, HOLDS_ITEMS, sessionAsked, sessionCalls, sessionEnd, sessionHeard, sessionHolds, sessionMade, titled } from "../processor/session-view.ts"
+import { appendContent, appendEvent, type Content, type InputOptions } from "../processor/record.ts"
+import type { Address } from "../memory/address.ts"
 
 test("what a session made stays in its view however many calls came after: the files its writes put in place, each by its path once, and the screens it stored, read from the receipts and apart from the rolling holds", () => {
   const memory = volatileMemory()
@@ -129,4 +131,70 @@ test("every tool a line is offered gets a subject from its own argument, bounded
   }
   assert.deepEqual(sessionCalls(memory, head).map(({ tool, subject }) => `${tool}: ${subject}`), ["timer: set 2026-09-21T09:00:00+03:00 input Review the ferry bookings", "browser_click: Book now button e12", "web_search: ferry timetable Lisbon"])
   assert.deepEqual(sessionHolds(memory, head), ["web_search: ferry timetable Lisbon"], "a verb and a button tell no request from another, so they take none of the five lines a routing reads")
+})
+
+test("how a line ended is one fact read from its return, exactly one of three: returned, cancelled or failed, and nothing while it stands open", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const asked = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "text", text: "go" }] })
+  const ended = (content: Content): Address => appendEvent(memory, { kind: "return", predecessor: asked, value: appendContent(memory, content) })
+  const value = (held: Json): Content => [{ kind: "data", address: appendValue(memory, held), mediaType: "application/json" }]
+  assert.equal(sessionEnd(memory, asked), undefined, "an open line has not ended")
+  assert.deepEqual(sessionEnd(memory, ended([{ kind: "text", text: "Three quotes: A, B and C" }])), { returned: true })
+  assert.deepEqual(sessionEnd(memory, ended(value({ status: "ended", reason: "hangup" }))), { returned: true }, "a call's own ending value is its return")
+  assert.deepEqual(sessionEnd(memory, ended(value({ cancelled: true, by: "person", reason: "no longer wanted" }))), { cancelled: true, by: "person", reason: "no longer wanted" })
+  // Phone tape 2026-09-20T00:22-00:25Z: the machine closed a task whose generation failed with this value, and no reader told it from a result.
+  assert.deepEqual(sessionEnd(memory, ended(value({ error: "invalid_model_request" }))), { failed: true, reason: "invalid_model_request" })
+  assert.deepEqual(sessionEnd(memory, ended(value({ error: "computation_step_limit" }))), { failed: true, reason: "computation_step_limit" })
+  assert.ok((sessionEnd(memory, ended(value({ error: "x".repeat(900) }))) as { reason: string }).reason.length <= 160, "the reason is the fault's head")
+  assert.deepEqual(sessionEnd(memory, ended([{ kind: "text", text: "  " }])), { failed: true, reason: "no_result" }, "a return that carries nothing is no result")
+})
+
+test("what the person asked is read from the origin's own binding, the input the asking generation answered; a generation the machine woke, a sender's words, several tasks at once and a host's launch bind nothing, and a continuation keeps what its session was asked", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const task = appendValue(memory, { name: "task" }), search = appendValue(memory, { name: "web_search" })
+  const line = (): Address => appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const input = (predecessor: Address, text: string, options: InputOptions = {}): Address => appendEvent(memory, { kind: "input", predecessor, content: [{ kind: "text", text }], ...options })
+  const output = (predecessor: Address, calls: readonly (readonly [Address, Address])[]): Address => appendEvent(memory, { kind: "output", predecessor, items: calls.map(([tool, argument]) => ({ kind: "invoke" as const, tool, argument })) })
+  const launchedAt = (parent: Address, argument: Address): Address => appendEvent(memory, { kind: "origin", target: task, argument, parent })
+  const elaborate = appendValue(memory, { request: "Create a self-contained HTML file with inline CSS and JS, a hero and three sections" })
+  // A typed message, answered in one generation.
+  const typed = output(appendEvent(memory, { kind: "observation", predecessor: input(line(), "make a site  in the style of an old film"), value: empty }), [[task, elaborate]])
+  const site = launchedAt(typed, elaborate)
+  assert.equal(sessionAsked(memory, site), "make a site in the style of an old film")
+  assert.equal(titled({ asked: sessionAsked(memory, site), request: "Create a self-contained HTML file" }), "make a site in the style of an old film", "the title is the person's words")
+  assert.equal(titled({ request: `  ${"x".repeat(200)}` }), "x".repeat(80), "with none bound, the request, cut to a title")
+  assert.equal(titled({}), undefined)
+  assert.ok(sessionAsked(memory, launchedAt(output(input(line(), "w ".repeat(900)), [[task, elaborate]]), elaborate))!.length <= 300, "bounded as the view's request is")
+  assert.equal(sessionAsked(memory, launchedAt(output(input(line(), "w ".repeat(900)), [[task, elaborate]]), elaborate), undefined, 1200)!.length, 1200, "and as far as its reader asks: the completion reads the words whole")
+  // A turn of several steps: the search and its receipt are walked past to the words that opened the turn.
+  const looked = output(input(line(), "find me a quiet hotel in Porto"), [[search, appendValue(memory, { query: "quiet hotels Porto" })]])
+  const found = appendEvent(memory, { kind: "result", predecessor: looked, request: looked, slot: 0, value: empty })
+  assert.equal(sessionAsked(memory, launchedAt(output(found, [[task, elaborate]]), elaborate)), "find me a quiet hotel in Porto")
+  // A call's hearing: the passages, which woke nobody, joined to the end that did, oldest first; a message sent in two the same way.
+  const passage = input(input(line(), "book a table", { origin: { via: "call" }, wake: false }), "for four", { origin: { via: "call" }, wake: false })
+  assert.equal(sessionAsked(memory, launchedAt(output(input(passage, "at eight tonight", { origin: { via: "call" } }), [[task, elaborate]]), elaborate)), "book a table for four at eight tonight")
+  // Words before an earlier answer belong to an earlier asking.
+  const answered = appendEvent(memory, { kind: "output", predecessor: input(line(), "make a site"), items: [{ kind: "text", text: "In what style?" }] })
+  assert.equal(sessionAsked(memory, launchedAt(output(input(answered, "like an old film"), [[task, elaborate]]), elaborate)), "like an old film")
+  // The machine woke the generation: a timer, a routine, an ending. An older message of the person is not what it answered.
+  const due = input(input(line(), "remind me of the digest every morning"), "The morning routine is due", { source: "machine", origin: { via: "timer", from: "morning" } })
+  assert.equal(sessionAsked(memory, launchedAt(output(due, [[task, elaborate]]), elaborate)), undefined)
+  // Words that name a sender are someone else's: a routed refinement, a page's report.
+  assert.equal(sessionAsked(memory, launchedAt(output(input(line(), "Screen-authored report", { origin: { via: "screen", from: "sha256:aa" } }), [[task, elaborate]]), elaborate)), undefined)
+  // Several tasks asked at once: each is a part of the words, named only by its own request.
+  const other = appendValue(memory, { request: "The flights to Porto" })
+  const both = output(input(line(), "the weather in Porto and the flights there"), [[task, elaborate], [task, other]])
+  assert.equal(sessionAsked(memory, launchedAt(both, elaborate)), undefined)
+  assert.equal(sessionAsked(memory, launchedAt(appendEvent(memory, { kind: "result", predecessor: both, request: both, slot: 0, value: empty }), other)), undefined)
+  // A host's launch stands on no pending call: the line's older call of the program, long settled, is not its asking.
+  const settled = appendEvent(memory, { kind: "result", predecessor: typed, request: typed, slot: 0, value: empty })
+  assert.equal(sessionAsked(memory, launchedAt(input(settled, "fired", { source: "machine", origin: { via: "host:timers" }, wake: false }), elaborate)), undefined)
+  // A continuation the machine opened: the argument of the session it continues with `continues`, and that session's parent.
+  const continuation = launchedAt(typed, appendValue(memory, { request: "Create a self-contained HTML file with inline CSS and JS, a hero and three sections", continues: reference(site) }))
+  assert.equal(sessionAsked(memory, continuation), "make a site in the style of an old film")
+  // A session no line launched has no asking.
+  assert.equal(sessionAsked(memory, appendEvent(memory, { kind: "origin", target: task, argument: elaborate })), undefined)
 })

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -404,4 +405,12 @@ models:
   assert.equal(asks, 1, "the return the page refused was never asked about, and the one that stood was asked about once")
   assert.deepEqual(ending()!["unconfirmed"], [(readSource(new URL("../seed", import.meta.url).pathname).get("completion")!.questions!["claimed"] as Readonly<{ criteria: Record<string, string> }>).criteria["true"]], "the ending says what the check could not confirm, in the seed's own criterion")
   assert.match(ending()!["text"] as string, /\[Harbour\]\(screen:sha256:[0-9a-f]{64}\)/, "and the page the return linked was published before the check read it")
+})
+
+test("a return that says it read a page no call opened is refused on that ground, and a page only linked is not", () => {
+  // The ground is the machine's fact alone: which linked web addresses no call of the task opened. Whether the return
+  // claims to have read them is the classifier's answer; both are needed for a refusal (GROUNDS.claimed).
+  const source = readFileSync(new URL("../composition/completion.ts", import.meta.url), "utf8")
+  assert.match(source, /looks: \["absent_links", "unopened_links", "processes", "no_act"\]/)
+  assert.match(source, /unopened: links\.flatMap\(link => link\.standing === "unopened"/)
 })

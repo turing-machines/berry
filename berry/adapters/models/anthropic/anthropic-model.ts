@@ -7,7 +7,7 @@ import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type Reason
 import { ANTHROPIC_ENDPOINT, AnthropicMedia, anthropicGeneration, anthropicMessages, anthropicTool, type AnthropicIdentity, type AssembledMessage } from "./anthropic-codec.ts"
 import { assertRequestBytes, GENERATION_WALL, STREAM_IDLE, type LostCall } from "../generation-cuts.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
-import { brokenTransport, retried, statusReason, type RetryFailure } from "../responses/retry-backoff.ts"
+import { brokenTransport, retried, statusReason, type RetryFailure } from "../retry.ts"
 
 export type AnthropicModelOptions = Readonly<{
   key: string

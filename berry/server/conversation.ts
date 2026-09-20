@@ -101,7 +101,9 @@ export class Conversation {
     }
     if (cursor !== undefined) beyond = true
     // A session's ending the host delivered: its publication on the chat line carries the session's words, Berry's
-    // own; a task's carry the link to the task's line, titled by the request in the person's words.
+    // own; a task's carry the link to the task's line, titled by the request in the person's words. A failed task's
+    // text is the machine's own words for the failure, so it stands here, and in the notices, as any ending does;
+    // a cancelled one carries no text and shows nothing.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
       if (event.kind !== "input" || event.source !== "machine" || (event.origin?.via !== "host:sessions" && event.origin?.via !== "host:timers") || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)

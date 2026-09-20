@@ -14,7 +14,9 @@ type Options = Readonly<{
 }>
 
 /** Allowlisted transport metadata: provider and transport errors may echo credentials or input, so a failure keeps
- * its name, the name and transport code of its cause, its status and its request identity; never a message. */
+ * its name, the name and transport code of its cause, its status, its request identity and a code of the identifier
+ * kind (a provider's `server_error`, a gateway's `invalid_provider_usage`; 2026-09-20: a generation lost after 165 s
+ * was logged as `name: "Error"` and nothing else); never a message. */
 const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
   if (!(error instanceof Error)) return { name: "UnknownError" }
   const transport = "status" in error ? error : error.cause instanceof Error ? error.cause : error
@@ -23,6 +25,7 @@ const modelError = (error: unknown): Readonly<Record<string, unknown>> => {
     ...(error.cause instanceof Error ? { causeName: error.cause.name } : {}),
     ...(error.cause instanceof Error && "code" in error.cause && typeof error.cause.code === "string" && /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/.test(error.cause.code) ? { causeCode: error.cause.code } : {}),
     ...("status" in transport && typeof transport.status === "number" ? { status: transport.status } : {}),
+    ...("code" in transport && typeof transport.code === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(transport.code) ? { code: transport.code } : {}),
     ...("requestID" in transport && typeof transport.requestID === "string" ? { requestId: transport.requestID } : {}),
   }
 }

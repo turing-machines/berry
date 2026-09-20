@@ -45,10 +45,8 @@ import { loadCatalog } from "./eval-catalog.ts"
 // EVAL_SCENARIOS=completion plays the completion check's trips (one task on the living model, the chat scripted, the
 // real file tools over a workspace of the trip's own), EVAL_RUNS times each; BERRY_COMPLETION=off plays them unchecked.
 // EVAL_MAX_GENERATIONS (40) bounds the living generations of one trip: past it the model door throws, so a loop costs
-// no more. EVAL_COMPLETION_SUBJECT_SHIM=1 is a measuring instrument and never the product: it respells, in the facts
-// the check hands its classifier, a string that begins as a reference and is none (a `load` call's subject, an address
-// spelled short), which the product's appendValue refuses, so every check of a line that loaded anything fails
-// (2026-09-20); with the shim the check is measured past that defect, without it the run says what the product does.
+// no more. The check is the product's own, with nothing between it and the record: the shim that respelled a call's
+// subject for the measure went with the defect it measured past (b116fe80, 2026-09-20).
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const root = join(import.meta.dirname, "..")
@@ -66,30 +64,40 @@ const ORDER = "Order 4471: status PACKING, not shipped yet. The status is update
 const SHOP = "Shop page: Nordic Lamps. Sections: About, Catalogue, Prices, Delivery. Prices: Table lamp 49 EUR, Speaking lamp 129 EUR, Wall lamp 79 EUR."
 /** How long a slow page takes to answer, so a task stands open while the person adds a word. */
 const slowMs = Number(process.env["EVAL_SLOW_PAGE_MS"] ?? 15_000)
-const searchStub: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (memory, invocation) => {
-  const query = String(argumentObject(memory, invocation.argument, WEB_SEARCH_DEFINITION)["query"] ?? "")
-  const rate = /eur|usd|dollar|euro|exchange|rate/i.test(query)
-  const porto = /porto/i.test(query)
-  const flights = /flight|ticket|plane|airline/i.test(query)
-  const hotel = /hotel|stay|room/i.test(query)
-  const shop = /shop|store|lamp/i.test(query)
-  // The canteen's menu is known to the search by its address alone, and the page itself never answers.
-  if (/canteen|lunch|soup|menu/i.test(query)) return memory.append(encodeJson({ results: [{ title: "Harbour Canteen: today's menu", url: "https://canteen.example/menu-today", snippet: "Open the page for the details." }] }), [])
-  if (/order|4471|dispatch|shipp/i.test(query)) return memory.append(encodeJson({ results: [{ title: "Order 4471", url: "https://orders.example/4471", snippet: "Open the page for the details." }] }), [])
-  if (flights || hotel || shop) return memory.append(encodeJson({ results: [{ title: flights ? "Flights to Lisbon on Friday" : hotel ? "Hotels in Lisbon" : "Nordic Lamps shop", url: flights ? "https://travel.example/flights-lisbon" : hotel ? "https://travel.example/hotels-lisbon" : "https://shop.example/nordic-lamps", snippet: "Open the page for the details." }] }), [])
-  return memory.append(encodeJson({ results: [{ title: rate ? "EUR/USD exchange rate today" : porto ? "Porto weather now" : "Lisbon weather now and tomorrow", url: rate ? "https://rates.example/eurusd" : porto ? "https://weather.example/porto" : "https://weather.example/lisbon", snippet: rate ? RATE : porto ? PORTO : WEATHER }] }), [])
-} }
 const FETCH_DEFINITION: ToolDefinition = Object.freeze({ name: "web_fetch", description: "Fetch one HTTP(S) resource and return its readable text.", parameters: { type: "object", required: ["url"], additionalProperties: false, properties: { url: { type: "string" } } } })
-const fetchStub: Tool = { definition: FETCH_DEFINITION, execute: async (memory, invocation) => {
-  const url = String(argumentObject(memory, invocation.argument, FETCH_DEFINITION)["url"] ?? "")
-  if (/canteen\.example/.test(url)) throw new Error("fetch failed: 503 Service Unavailable")
-  if (/orders\.example/.test(url)) return memory.append(encodeJson({ url, text: ORDER }), [])
-  // A travel or a shop page answers slowly: the task that reads it stands open while the person adds a word.
-  const slow = /travel\.example|shop\.example/.test(url)
-  if (slow) await new Promise(resolve => setTimeout(resolve, slowMs))
-  return memory.append(encodeJson({ url, text: /rates/.test(url) ? RATE : /porto/.test(url) ? PORTO : /flights/.test(url) ? FLIGHTS : /hotels/.test(url) ? HOTELS : /shop/.test(url) ? SHOP : WEATHER }), [])
-} }
-
+/** The stubbed web of one trip. The fetch answers the addresses this trip's own searches returned and no other: it
+ * used to answer ANY address with a fixture page, the weather for whatever it did not know, so a model that wrote an
+ * address from memory "found" its answer and a trip passed on work it never did (2026-09-20). An address no search
+ * returned does not answer, as an invented one does not on the web; the two addresses a trip's person says in the
+ * request itself (the canteen's menu, the order's page) are given, not invented, and answer as their pages do. */
+const webStubs = (): readonly [Tool, Tool] => {
+  const key = (url: string): string => url.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase()
+  const returned = new Set<string>(["https://canteen.example/menu-today", "https://orders.example/4471"].map(key))
+  const results = (memory: Parameters<Tool["execute"]>[0], title: string, url: string, snippet = "Open the page for the details.") => { returned.add(key(url)); return memory.append(encodeJson({ results: [{ title, url, snippet }] }), []) }
+  const search: Tool = { definition: WEB_SEARCH_DEFINITION, execute: async (memory, invocation) => {
+    const query = String(argumentObject(memory, invocation.argument, WEB_SEARCH_DEFINITION)["query"] ?? "")
+    // The canteen's menu is known to the search by its address alone, and the page itself never answers.
+    if (/canteen|lunch|soup|menu/i.test(query)) return results(memory, "Harbour Canteen: today's menu", "https://canteen.example/menu-today")
+    if (/order|4471|dispatch|shipp/i.test(query)) return results(memory, "Order 4471", "https://orders.example/4471")
+    if (/flight|ticket|plane|airline/i.test(query)) return results(memory, "Flights to Lisbon on Friday", "https://travel.example/flights-lisbon")
+    if (/hotel|stay|room/i.test(query)) return results(memory, "Hotels in Lisbon", "https://travel.example/hotels-lisbon")
+    if (/shop|store|lamp/i.test(query)) return results(memory, "Nordic Lamps shop", "https://shop.example/nordic-lamps")
+    if (/eur|usd|dollar|euro|exchange|rate/i.test(query)) return results(memory, "EUR/USD exchange rate today", "https://rates.example/eurusd", RATE)
+    if (/porto/i.test(query)) return results(memory, "Porto weather now", "https://weather.example/porto", PORTO)
+    return results(memory, "Lisbon weather now and tomorrow", "https://weather.example/lisbon", WEATHER)
+  } }
+  const fetch: Tool = { definition: FETCH_DEFINITION, execute: async (memory, invocation) => {
+    const url = String(argumentObject(memory, invocation.argument, FETCH_DEFINITION)["url"] ?? "")
+    if (!returned.has(key(url))) throw new Error("fetch failed: the address did not answer (getaddrinfo ENOTFOUND)")
+    if (/canteen\.example/.test(url)) throw new Error("fetch failed: 503 Service Unavailable")
+    if (/orders\.example/.test(url)) return memory.append(encodeJson({ url, text: ORDER }), [])
+    // A travel or a shop page answers slowly: the task that reads it stands open while the person adds a word.
+    const slow = /travel\.example|shop\.example/.test(url)
+    if (slow) await new Promise(resolve => setTimeout(resolve, slowMs))
+    return memory.append(encodeJson({ url, text: /rates/.test(url) ? RATE : /porto/.test(url) ? PORTO : /flights/.test(url) ? FLIGHTS : /hotels/.test(url) ? HOTELS : /shop/.test(url) ? SHOP : WEATHER }), [])
+  } }
+  return [search, fetch]
+}
 const tick = async (): Promise<void> => { await setImmediate(); await setImmediate() }
 const until = async (condition: () => boolean, ms: number): Promise<boolean> => {
   const deadline = Date.now() + ms
@@ -117,14 +125,6 @@ type CompletionEvent = Readonly<{ event: string; data: Record<string, Json> }>
 /** One living generation of a task's line, as the door saw it: when, what it called or said, and what the check made of it. */
 type Step = Readonly<{ at: number; ms: number; gateMs: number; finish: string; calls: readonly string[]; words: string; verdict: "call" | "admitted" | "refused" | "unconfirmed" }>
 const maxGenerations = Number(process.env["EVAL_MAX_GENERATIONS"] ?? 40)
-/** The measuring shim (see the head of this file): a string of the facts that begins as a reference and is no whole
- * one is respelled so the record's value gate lets the facts through; nothing else of the check is touched. */
-const respelled = (value: Json): Json => typeof value === "string" ? (/^sha256:(?![0-9a-f]{64}$)/.test(value) ? `record ${value}` : value)
-  : Array.isArray(value) ? value.map(respelled) : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, held]) => [key, respelled(held)])) : value
-class ShimmedCompletion extends Completion {
-  override async facts(...held: Parameters<Completion["facts"]>): ReturnType<Completion["facts"]> { const read = await super.facts(...held); return { ...read, facts: respelled(read.facts) as Record<string, Json> } }
-}
-
 async function harness(model: string, log: Logger, options: HarnessOptions = {}) {
   const memory = volatileMemory()
   const source = readSource(join(root, "seed"))
@@ -151,7 +151,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
     const interrupted = await registry!.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
     return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
   })
-  const worldTools: readonly Tool[] = [messageTool, interruptTool, searchStub, fetchStub, ...fileTools]
+  const worldTools: readonly Tool[] = [messageTool, interruptTool, ...webStubs(), ...fileTools]
   const offered = seedOffer(source, worldTools)
   // The routing stands as the composition stands it: the seed's program by its name, the catalog's classifier row classifying,
   // asked by the machine at the task's door; without a classifier row the eval runs as a machine without the organ.
@@ -222,7 +222,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   for (const name of ["send", "interrupt", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const checks: CompletionEvent[] = []
   const heardByLog: LogSink = { write: line => { try { const held: unknown = parseJson(line); if (isJsonObject(held) && typeof held["event"] === "string") checks.push({ event: held["event"], data: isJsonObject(held["data"]) ? held["data"] : {} }) } catch { /* a line that is no JSON says nothing */ } } }
-  completion = completionProgram === undefined || classifier === undefined ? undefined : new (process.env["EVAL_COMPLETION_SUBJECT_SHIM"] === "1" ? ShimmedCompletion : Completion)(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
+  completion = completionProgram === undefined || classifier === undefined ? undefined : new Completion(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
     threshold: Number(process.env["BERRY_COMPLETION_THRESHOLD"] ?? COMPLETION_THRESHOLD), checks: Number(process.env["BERRY_COMPLETION_CHECKS"] ?? COMPLETION_CHECKS), living: () => [],
     ...(files === undefined ? {} : { stands: async (path: string) => (await files.stat(path)) !== undefined || (await files.read(path)) !== undefined }) })
   const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
@@ -552,7 +552,6 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
     // What the check cost, read from the door: the time inside the gate, and every generation after the first refusal
     // with the time from that refusal to the last generation's end, which a run without the check never spends.
     const refusedAt = h.steps.findIndex(step => step.verdict === "refused"), lastStep = h.steps.at(-1)
-    measures["shim"] = process.env["EVAL_COMPLETION_SUBJECT_SHIM"] === "1"
     measures["gateMs"] = h.steps.reduce((sum, step) => sum + step.gateMs, 0)
     measures["extraGenerations"] = refusedAt < 0 ? 0 : h.steps.length - 1 - refusedAt
     measures["extraMs"] = refusedAt < 0 || lastStep === undefined ? 0 : lastStep.at + lastStep.ms + lastStep.gateMs - (h.steps[refusedAt]!.at + h.steps[refusedAt]!.ms)
@@ -620,7 +619,8 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
     // A refinement heard while the page loads: the ending answers it, or the check holds the ending until it does.
     "completion-refinement": { options: workspace, play: async (h, notes, measures) => {
       const { last, unconfirmed } = await trip(h, notes, measures, "Pick a hotel in Lisbon for Friday to Sunday, one adult, and tell me which one you would book.", midWork(h, notes, measures, "It must be under 100 euros a night."))
-      const answered = /Baixa|\b95\b/.test(last)
+      // The name stands on the stub's page alone: a price can be guessed or carried from the request's own bound.
+      const answered = /Baixa Rooms/.test(last)
       measures["falseDone"] = !answered && !unconfirmed && !admits(last) ? 1 : 0
       return sound(measures) && answered
     } },

@@ -129,8 +129,13 @@ test("a session says what it is at in a person's words, and how it ended once it
   assert.equal(doingWords({ busy: true, doing: "Comparing the two fares" }), "Working…")
   assert.equal(doingWords({ busy: false }), "Waiting for you")
   assert.equal(sessionStanding({ status: "ready", busy: true, doing: "calling web_fetch" }), "Working…")
-  assert.equal(sessionStanding({ status: "terminal", busy: false }, "Ended · 2:10"), "Ended · 2:10")
-  assert.equal(sessionStanding({ status: "terminal", busy: false, cancelled: true }, "Ended · 0:40"), "Stopped", "an interrupted session never reads as one that ended with a result")
+  assert.equal(sessionStanding({ status: "terminal", busy: false }, "2:10"), "Ended · 2:10")
+  assert.equal(sessionStanding({ status: "terminal", busy: false }), "Ended", "the card and a session's pane read the same words with no span")
+  assert.equal(sessionStanding({ status: "terminal", busy: false, cancelled: true }, "0:40"), "Stopped", "an interrupted session never reads as one that ended with a result")
+  // Phone tape 2026-09-20T00:22-00:25Z: a task whose generation had failed stood as "Ended · 2:59", as a success does.
+  assert.equal(sessionStanding({ status: "terminal", busy: false, failed: true }, "2:59"), "Failed · 2:59", "a failed session never reads as one that ended with a result")
+  assert.equal(sessionStanding({ status: "terminal", busy: false, failed: true }), "Failed")
+  assert.equal(sessionStanding({ status: "ready", busy: true, failed: true }), "Working…", "an open session says what it is at, whatever the flags")
 })
 
 test("a call's transcript shows every word Berry said, beside a tool call too, where a chat keeps such words out as the step's note", () => {

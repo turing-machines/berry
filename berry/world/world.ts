@@ -210,7 +210,7 @@ export class World {
    * admission boundary, without introducing a second state owner. */
   async publish(via: string, derive: (head: Address) => HostPublication | undefined, invocation?: ToolInvocation, signal?: AbortSignal): Promise<PublishedValue | undefined> {
     this.#admit()
-    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.effect === "launch" || (result.effect === "input" && result.toRoot === false) ? "sessions" : true)
+    return this.#accepted(() => this.#machine.publish(via, derive, invocation, signal), result => result?.active !== true ? false : result.toRoot !== true && (result.effect === "launch" || result.effect === "input") ? "sessions" : true)
   }
 
   finish(identity: Address, value: Address, options: Readonly<{ resume?: boolean }> = {}): Promise<boolean> {

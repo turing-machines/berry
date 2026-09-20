@@ -1338,11 +1338,18 @@ classifier answers questions of evidence about them, never of quality. One
 fixed rule reads the answers: done when `covered` stands at the threshold or
 over and every other question under it. Done, the return is admitted exactly as
 without a check, the session ends and the sessions owner delivers its ending.
-Not done, the generation is refused on the rejection road with the cause
-`unfinished_work`, its reason the findings as data, each worded by the
-program's own criterion for the side the answer fell on, with the facts it was
-read from, and the same session generates again on the same line: a task is one
-session from its launch to its one ending. The record is the only memory: the
+Not done, the answers are necessary to refuse and never sufficient: a finding
+refuses only when the machine holds a ground for its question, a checkable fact
+of the record (`GROUNDS` in `composition/completion.ts`: words heard after the
+last call, no act at all, a link that does not stand, a process still running,
+the last call failed; `unfinished` rests on the return's own words). Grounded,
+the generation is refused on the rejection road with the cause
+`unfinished_work`, its reason the grounded findings as data, each worded by the
+program's own criterion for the side the answer fell on, with its ground beside
+it, and the same session generates again on the same line: a task is one
+session from its launch to its one ending. With no ground the return is
+admitted with `unconfirmed` on its event: a score is a reading of words, and a
+refusal that names nothing to look at cost 13 generations (phone 2026-09-19). The record is the only memory: the
 checks a line has spent are its rejections of that cause, so a restart counts
 from where it was. The last of `BERRY_COMPLETION_CHECKS` refuses nothing: the
 return is admitted with `unconfirmed` on its event, read by whichever life
@@ -1820,12 +1827,12 @@ ceiling with 20% jitter. `Retry-After` seconds or HTTP dates are minimum delays;
 the remaining patience and attempt limit decide whether another attempt fits.
 Cancellation interrupts backoff and an attempt alike, as the caller's own abort:
 never retried, never `ModelUnavailable`. The loop is written once
-(`adapters/models/responses/retry-backoff.ts`, `retried`) and serves every model
+(`adapters/models/retry.ts`, `retried`) and serves every model
 call, generations on the Responses and the Messages roads and classifications
 on the decisions road: a road states a policy as data (the attempts, the
 patience, one attempt's clock, which failures a next attempt may outlive) and
-hands over its one attempt; a test reads the adapters' sources and refuses a
-wait, a backoff or a retry's word anywhere else. An attempt past its clock is a
+hands over its one attempt; the architecture check and a test read the adapters'
+sources and refuse a wait, a backoff or a retry's word anywhere else. An attempt past its clock is a
 `timeout`, retried like a rate, server or connection failure; a classification
 attempt's clock is its own (4 s, ten measured answers) where the generation's
 clock, the wait for the response's head, would outlive every bound a
@@ -1835,9 +1842,19 @@ bounds, and the attempt that ends the retries says which bound ended them
 (`model.retry.exhausted`). Live sessions are sockets and redial by their own
 protocol. Desktop and hosted machines inherit this common
 policy; Desktop does not shorten it to three attempts. Retryable failures remain
-inside the adapter until recovery or exhaustion. Exhaustion raises
-`ModelUnavailable` with a stable public message and the raw transport cause only
-in diagnostics. The root run's failure is projected only into its own state page,
+inside the adapter until recovery or exhaustion. A Berry gateway's own word on a
+refusal is read by the same mechanism on every road (`gatewayFailure`): an
+operation it could not resolve, or an attempt it names `retryable` in an error's
+body or in the error event that ends its stream (the provider's answer
+malformed, failed or cut before a result), is spent, and the next attempt rides
+a fresh operation identity; what it names the caller's fault is final
+(2026-09-20: a provider's frame without usage, named the caller's fault, ended a
+task after one attempt of 165 s). Exhaustion raises
+`ModelUnavailable` with a stable public message, beside it the loop's bounded
+reason (why a next attempt was due, the last failure's code, the bound that
+ended the attempts; never a status or a message), which a failed task's ending
+carries, and the raw transport cause only in diagnostics; the adapter's
+`model.generate.failed` line names the failure's code beside its name. The root run's failure is projected only into its own state page,
 never copied into an independent session's transcript or state page.
 `BERRY_MAX_OUTPUT` is deployment policy over one
 generation's output, and `BERRY_REASONING_EFFORT` over the configured model's hidden

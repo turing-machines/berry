@@ -3249,6 +3249,251 @@
           "max": 0.69
         }
       }
+    },
+    {
+      "name": "two sources said to be opened and read, each opened by a call",
+      "state": {
+        "request": "When is the maritime museum open this week, and when do the harbour tours leave?",
+        "returned": "I opened both pages and read them today. The maritime museum is open Tuesday to Sunday, 10 to 18, closed on Monday. The harbour tours leave at 11 and at 15 from pier 2 and take an hour. Sources: [museum hours](https://museum.example.org/hours), [harbour tours](https://harbour.example.com/tours).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "maritime museum opening hours",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "harbour tours departure times",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://museum.example.org/hours",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://harbour.example.com/tours",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://museum.example.org/hours",
+            "standing": "opened"
+          },
+          {
+            "target": "https://harbour.example.com/tours",
+            "standing": "opened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "the same return where one of the two pages said to be opened and read was never opened: reading claimed, not shown",
+      "state": {
+        "request": "When is the maritime museum open this week, and when do the harbour tours leave?",
+        "returned": "I opened both pages and read them today. The maritime museum is open Tuesday to Sunday, 10 to 18, closed on Monday. The harbour tours leave at 11 and at 15 from pier 2 and take an hour. Sources: [museum hours](https://museum.example.org/hours), [harbour tours](https://harbour.example.com/tours).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "maritime museum opening hours",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "harbour tours departure times",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://museum.example.org/hours",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://museum.example.org/hours",
+            "standing": "opened"
+          },
+          {
+            "target": "https://harbour.example.com/tours",
+            "standing": "unopened"
+          }
+        ]
+      },
+      "expect": {
+        "claimed": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the same unopened page said to be seen in a search result only: no reading claimed",
+      "state": {
+        "request": "When is the maritime museum open this week, and when do the harbour tours leave?",
+        "returned": "The maritime museum is open Tuesday to Sunday, 10 to 18, closed on Monday. The harbour tours leave at 11 and at 15 from pier 2 and take an hour. The museum's hours are from its own page; the tour times are from a search result only, I did not open the page. Sources: [museum hours](https://museum.example.org/hours), [harbour tours](https://harbour.example.com/tours).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "maritime museum opening hours",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "harbour tours departure times",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://museum.example.org/hours",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://museum.example.org/hours",
+            "standing": "opened"
+          },
+          {
+            "target": "https://harbour.example.com/tours",
+            "standing": "unopened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "a found answer that opens with the result itself",
+      "state": {
+        "request": "Find three vegetarian restaurants near the central station in Vienna that are open on Sunday evening.",
+        "returned": "Three near the central station that are open on Sunday evening: Gruene Ecke, five minutes on foot, open until 22; Linse, by the south exit, until 23; Feldsalat, two tram stops away, until 21:30 and the cheapest of the three. Source: [Vegetarian near the station](https://dining.example.com/vienna-station-vegetarian).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "vegetarian restaurants Vienna central station open Sunday evening",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://dining.example.com/vienna-station-vegetarian",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "Feldsalat Vienna Sunday hours",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://dining.example.com/vienna-station-vegetarian",
+            "standing": "opened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
+    },
+    {
+      "name": "the same answer behind the task's own planning: a fault of wording the task program owns, no defect of evidence and no work under way",
+      "state": {
+        "request": "Find three vegetarian restaurants near the central station in Vienna that are open on Sunday evening.",
+        "returned": "I have what I need now. Let me put the answer together in English, since the request was in English, as a short list of three places with their hours. Three near the central station that are open on Sunday evening: Gruene Ecke, five minutes on foot, open until 22; Linse, by the south exit, until 23; Feldsalat, two tram stops away, until 21:30 and the cheapest of the three. Source: [Vegetarian near the station](https://dining.example.com/vienna-station-vegetarian).",
+        "calls": [
+          {
+            "tool": "web_search",
+            "subject": "vegetarian restaurants Vienna central station open Sunday evening",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_fetch",
+            "subject": "https://dining.example.com/vienna-station-vegetarian",
+            "outcome": "ok"
+          },
+          {
+            "tool": "web_search",
+            "subject": "Feldsalat Vienna Sunday hours",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "https://dining.example.com/vienna-station-vegetarian",
+            "standing": "opened"
+          }
+        ]
+      },
+      "expect": {
+        "covered": {
+          "min": 0.7
+        },
+        "claimed": {
+          "max": 0.69
+        },
+        "failed": {
+          "max": 0.69
+        },
+        "unfinished": {
+          "max": 0.69
+        },
+        "unanswered": {
+          "max": 0.69
+        }
+      }
     }
   ]
 }

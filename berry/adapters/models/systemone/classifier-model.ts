@@ -3,7 +3,7 @@ import { parseJson } from "../../../utils/parse-json.cjs"
 import type { Logger, WireSink } from "../../../utils/log.ts"
 import { classifierAnswers, type Classified, type Classifier, type ClassifierQuestions, type Usage } from "../../../model.ts"
 import { observeClassification } from "../model-diagnostics.ts"
-import { brokenTransport, retried, statusReason, type RetryFailure } from "../responses/retry-backoff.ts"
+import { brokenTransport, gatewayFailure, retried, statusReason, type RetryFailure } from "../retry.ts"
 
 /** The System One road: one POST of `{model, state, questions}`, one JSON answer of `{answers, usage}`. The router
  * serves it at its decisions endpoint (alpha, 2026-09-18) and a Cloud gateway at `<base>/decisions`; TypeSafe's own
@@ -17,7 +17,7 @@ export type ClassifierModelOptions = Readonly<{
   /** The base URL the road hangs off: `<endpoint>/decisions`; the router's alpha base by default. */
   endpoint?: string
   maxRequestBytes: number
-  /** The road's retry policy (responses/retry-backoff.ts): the attempts, one attempt's clock, whose fall is retried
+  /** The road's retry policy (adapters/models/retry.ts): the attempts, one attempt's clock, whose fall is retried
    * like a rate, server or connection failure, and the wall for retrying at all. */
   maxAttempts: number
   timeoutMs: number
@@ -30,18 +30,23 @@ export type ClassifierModelOptions = Readonly<{
 export class ClassifierFailure extends Error {
   readonly status: number
   readonly headers: Headers
+  /** The refusal's `error` member where the body is a JSON mapping that holds one: a gateway's own word. */
+  readonly refusal: Json | undefined
   constructor(status: number, body: string, headers: Headers) {
     super(`classification refused (${status}): ${body.slice(0, 400)}`)
     this.name = "ClassifierFailure"
     this.status = status
     this.headers = headers
+    try { const parsed: unknown = parseJson(body, { repair: false }); this.refusal = isJsonObject(parsed) ? parsed["error"] : undefined } catch { this.refusal = undefined }
   }
 }
 
-/** What a next attempt may outlive on this road: a refusal by its status, the provider's Retry-After with it, and a
- * broken transport. The attempt's clock is the loop's, so its fall is the loop's to name. */
+/** What a next attempt may outlive on this road: a gateway's own word first (an operation it could not resolve or
+ * says may be attempted again rides a fresh identity; by status alone a replay met 409 until the attempts ended),
+ * then a refusal by its status, the provider's Retry-After with it, and a broken transport. The attempt's clock is
+ * the loop's, so its fall is the loop's to name. */
 const failure = (error: unknown): RetryFailure | undefined => {
-  if (error instanceof ClassifierFailure) { const reason = statusReason(error.status); return reason === undefined ? undefined : { reason, headers: error.headers } }
+  if (error instanceof ClassifierFailure) { const reason = statusReason(error.status); return gatewayFailure(error.status, error.refusal, error.headers) ?? (reason === undefined ? undefined : { reason, headers: error.headers }) }
   return brokenTransport(error) ? { reason: "connection" } : undefined
 }
 

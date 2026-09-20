@@ -9,7 +9,7 @@ import { ClassifierModel } from "../adapters/models/systemone/classifier-model.t
 import { ModelUnavailable, classifierQuestions, type Context } from "../model.ts"
 import { LogConfig, Logger } from "../utils/log.ts"
 import { parseJson } from "../utils/parse-json.cjs"
-import { RetryBackoff, brokenTransport, retried, statusReason, type RetryClock, type RetryFailure, type RetryPolicy } from "../adapters/models/responses/retry-backoff.ts"
+import { RetryBackoff, brokenTransport, gatewayFailure, retried, statusReason, type RetryClock, type RetryFailure, type RetryPolicy } from "../adapters/models/retry.ts"
 
 /** A clock the test moves: a sleep ends when time is taken to its deadline, never by itself. */
 class ScriptedClock implements RetryClock {
@@ -215,10 +215,70 @@ test("the three roads say a retry in the same words: one overloaded answer, one 
   for (const line of retries) assert.deepEqual(Object.keys(line.data).sort(), ["attempt", "elapsedMs", "maxAttempts", "patienceMs", "reason", "waitMs"])
 })
 
+test("a gateway's own word on a refusal is read by the one mechanism: a spent operation rides a fresh identity, what it calls final is the road's to read", () => {
+  const headers = new Headers({ "retry-after": "2" })
+  assert.deepEqual(gatewayFailure(409, { code: "operation_unresolved", retryable: false }), { reason: "rate", headers: undefined, freshKey: true })
+  assert.deepEqual(gatewayFailure(undefined, { code: "invalid_provider_usage", retryable: true }), { reason: "server", headers: undefined, freshKey: true }, "the error frame that ends a stream carries no status")
+  assert.deepEqual(gatewayFailure(502, { code: "provider_outcome_unknown", retryable: true }), { reason: "server", headers: undefined, freshKey: true })
+  assert.deepEqual(gatewayFailure(429, { code: "inference_concurrency_exceeded", retryable: true }, headers), { reason: "rate", headers, freshKey: true })
+  for (const [status, error] of [[422, { code: "invalid_model_request", retryable: false }], [502, { message: "bad gateway" }], [502, "bad gateway"], [undefined, undefined], [409, { code: "operation_conflict", retryable: false }]] as const)
+    assert.equal(gatewayFailure(status, error), undefined, JSON.stringify(error))
+})
+
+test("a provider's fault the gateway names retryable is generated again under a fresh identity, on the stream's error frame and on a refusal's body; the caller's fault is final and the log says its code", { timeout: 20_000 }, async () => {
+  // Phone 2026-09-20T00:22Z: the Cloud ended a 165 s stream with `invalid_model_request`, `retryable: false`, for a
+  // provider's terminal frame without usage; one attempt, `name: "Error"` in the log, and the task died.
+  const lines: string[] = []
+  const log = new Logger("model", new LogConfig("warn"), { write: line => { lines.push(line) } })
+  const context: Context = { request: "r", system: "s", messages: [{ role: "user", content: [{ kind: "text", text: "go" }] }], tools: [], addresses: [] }
+  const message = { id: "m", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok", annotations: [] }] }
+  const sse = (...frames: string[]): Response => new Response(frames.join(""), { headers: { "content-type": "text/event-stream" } })
+  const data = (event: unknown): string => `data: ${JSON.stringify(event)}\n\n`
+  const created = data({ type: "response.created", response: { id: "gen-1", status: "in_progress" } })
+  const fault = (code: string, retryable: boolean): string => `event: error\ndata: ${JSON.stringify({ error: { code, type: "inference_error", message: `${code}: a reason worth reading`, retryable } })}\n\n`
+  const good = (): Response => sse(created, data({ type: "response.completed", response: { id: "gen-2", status: "completed", output: [message] } }))
+  const road = (script: (attempt: number) => Response, maxAttempts = 3) => {
+    const keys: string[] = []
+    const model = new ResponsesModel({ provider: "openrouter", model: "fixture", key: "fixture", endpoint: "https://gateway.invalid/v1", maxOutput: 8, maxRequestBytes: 100_000, maxAttempts, timeoutMs: 5000, patienceMs: 10_000, streamIdleMs: 2000, log,
+      fetch: async (_url, init) => { keys.push(String(new Headers(init?.headers as never).get("idempotency-key"))); return script(keys.length) } })
+    return { keys, model }
+  }
+  const streamed = road(attempt => attempt === 1 ? sse(created, data({ type: "response.output_text.delta", output_index: 0, content_index: 0, delta: "lost words" }), fault("invalid_provider_usage", true)) : good())
+  assert.deepEqual((await streamed.model.generate(context)).items, [{ kind: "text", text: "ok" }])
+  assert.equal(streamed.keys.length, 2)
+  assert.notEqual(streamed.keys[0], streamed.keys[1], "the gateway dispatched the first identity once: the next attempt is a new operation")
+  const refused = road(attempt => attempt === 1 ? Response.json({ error: { code: "provider_outcome_unknown", type: "inference_error", message: "provider_outcome_unknown", retryable: true } }, { status: 502 }) : good())
+  assert.deepEqual((await refused.model.generate(context)).items, [{ kind: "text", text: "ok" }])
+  assert.notEqual(refused.keys[0], refused.keys[1])
+  const retries = lines.map(line => parseJson(line) as { event: string; data: Record<string, unknown> }).filter(line => line.event === "model.retry")
+  assert.deepEqual(retries.map(line => [line.data["reason"], line.data["freshKey"]]), [["server", true], ["server", true]], "one retry line each, in the one loop's words")
+
+  lines.length = 0
+  const final = road(() => sse(created, fault("invalid_model_request", false)))
+  await assert.rejects(final.model.generate(context), error => !(error instanceof ModelUnavailable) && /^invalid_model_request: a reason worth reading$/.test((error as Error).message))
+  assert.equal(final.keys.length, 1, "the caller's own bad request is never sent again")
+  const failed = lines.map(line => parseJson(line) as { event: string; data: Record<string, unknown> }).find(line => line.event === "model.generate.failed")
+  assert.equal(failed?.data["code"], "invalid_model_request", "the failure's line names the code, not \"Error\" alone")
+
+  const dead = road(() => sse(created, fault("invalid_provider_usage", true)), 2)
+  await assert.rejects(dead.model.generate(context), error => error instanceof ModelUnavailable && /\(server, invalid_provider_usage, 2 attempts\)/.test(error.message) && !/reason worth reading/.test(error.message),
+    "a generation that dies after every retry says why in bounded words, for the failed task's ending")
+  assert.equal(dead.keys.length, 2)
+
+  const keys: string[] = []
+  const classifier = new ClassifierModel({ provider: "openrouter", model: "typesafe/jev", key: "fixture", maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 5000, patienceMs: 10_000, log, fetch: async (_url, init) => {
+    keys.push(String(new Headers(init?.headers as never).get("idempotency-key")))
+    return keys.length === 1 ? Response.json({ error: { code: "invalid_provider_usage", type: "inference_error", message: "invalid_provider_usage", retryable: true } }, { status: 502 }) : Response.json({ answers: { urgent: { type: "noul", noul: 0.9 } } })
+  } })
+  await classifier.classify("state", classifierQuestions({ urgent: { type: "noul", instructions: "The customer needs a reply within the hour." } }))
+  assert.equal(keys.length, 2)
+  assert.notEqual(keys[0], keys[1], "the decisions road reads the gateway's word the same way")
+})
+
 test("no model adapter holds a retry loop of its own: the wait, the backoff and the retry's word live in one module", () => {
   const root = fileURLToPath(new URL("..", import.meta.url))
   const models = join(root, "adapters/models")
-  const owner = "adapters/models/responses/retry-backoff.ts"
+  const owner = "adapters/models/retry.ts"
   const files = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? files(join(directory, entry.name)) : entry.name.endsWith(".ts") ? [join(directory, entry.name)] : [])
   // What a retry loop is made of. A live session's redial is a socket's own protocol and carries none of these.
   const markers: ReadonlyArray<readonly [RegExp, string]> = [

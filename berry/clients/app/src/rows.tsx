@@ -118,17 +118,21 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, addres
 }
 
 const clock = (ms: number): string => `${Math.floor(ms / 60_000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`
+/** How long a session ran, when both of its clocks are known. */
+const ran = (span: Readonly<{ began?: string; ended?: string }>): string | undefined =>
+  span.began !== undefined && span.ended !== undefined ? clock(Math.max(0, Date.parse(span.ended) - Date.parse(span.began))) : undefined
 /** How an ended media session reads: its length when both clocks are known. */
-const ended = (span: Readonly<{ began?: string; ended?: string }>): string =>
-  span.began !== undefined && span.ended !== undefined ? `Ended · ${clock(Math.max(0, Date.parse(span.ended) - Date.parse(span.began)))}` : "Ended"
+const ended = (span: Readonly<{ began?: string; ended?: string }>): string => { const length = ran(span); return length === undefined ? "Ended" : `Ended · ${length}` }
 
 /** A media session's entry in the feed, a call's or a recording's: the person began it, so it stands on their
  * side, and it opens the transcript. */
 /** A session as a messenger's entry: a call or a recording the person placed stands on their side, a task Berry
  * runs for them on Berry's side, the same chip either way. */
-const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, side = "user" }: Readonly<{
-  live: boolean; glyph: "call" | "call-outline" | "recording" | "recording-outline" | "briefcase" | "briefcase-outline"; title: string; detail: string; label: string; stamp: string; stampLabel: string; onPress(): void
+const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, side = "user", failed = false }: Readonly<{
+  live: boolean; glyph: "call" | "call-outline" | "recording" | "recording-outline" | "briefcase" | "briefcase-outline" | "alert-circle-outline"; title: string; detail: string; label: string; stamp: string; stampLabel: string; onPress(): void
   side?: "user" | "assistant"
+  /** The session failed: its standing reads in the danger ink, quietly, the chip itself as any other. */
+  failed?: boolean
 }>) => {
   const mine = side === "user"
   const ink = mine ? color.bubbleOutInk : color.bubbleInInk
@@ -138,7 +142,7 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
         <View style={[styles.callGlyph, mine ? undefined : styles.callGlyphIn]}><Ionicons name={glyph} size={17} color={ink} /></View>
         <View style={styles.callWords}>
           <Text style={[styles.callTitle, { color: ink }]} numberOfLines={2}>{title}</Text>
-          <Text style={[styles.callDetail, { color: ink }]} numberOfLines={2}>{detail}</Text>
+          <Text style={[styles.callDetail, { color: failed ? color.danger : ink }, failed && styles.callFailed]} numberOfLines={2}>{detail}</Text>
         </View>
       </Pressable>
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`${stampLabel} ${stamp}`}>{stamp}</Text>}
@@ -209,8 +213,9 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
     // A task is Berry's work for the person: its chip stands on Berry's side, titled by the request, and opens its line.
     const session = message.session
     const live = session.status !== "terminal"
-    return <SessionChip side="assistant" live={live} glyph={live ? "briefcase" : "briefcase-outline"} title={session.title ?? session.name}
-      detail={sessionStanding(session, ended(session))} label={`Open ${session.title ?? session.name} session`}
+    const failed = !live && session.failed === true
+    return <SessionChip side="assistant" live={live} failed={failed} glyph={live ? "briefcase" : failed ? "alert-circle-outline" : "briefcase-outline"} title={session.title ?? session.name}
+      detail={sessionStanding(session, ran(session))} label={`Open ${session.title ?? session.name} session${failed ? ", failed" : ""}`}
       stamp={stamp} stampLabel="Started at" onPress={() => onSession?.(session.sessid)} />
   }
   if ("source" in message && message.source === "machine") return null
@@ -247,6 +252,7 @@ const styles = themedStyles(() => ({
   callWords: { gap: 1, flexShrink: 1, minWidth: 0 },
   callTitle: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "600" },
   callDetail: { color: color.bubbleOutInk, opacity: 0.8, fontSize: 12 },
+  callFailed: { opacity: 1 },
   work: { alignSelf: "stretch", borderLeftWidth: 2, borderLeftColor: color.border, paddingLeft: 10, paddingVertical: 3, gap: 6 },
   workHead: { flexDirection: "row", alignItems: "center", gap: 6 },
   workLabel: { flex: 1, color: color.inkMuted, fontFamily: font.mono, fontSize: 11 },

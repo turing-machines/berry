@@ -30,7 +30,8 @@ export class RecordedValues {
       if (event.kind === "frame") throw new Error("host values require a root execution line")
       if (event.kind === "input" && event.source === "machine" && event.origin?.via === this.#via) {
         const part = event.content[0]
-        if (event.wake !== false || event.content.length !== 1 || part?.kind !== "data") throw new Error("invalid host publication")
+        // A publication is one machine value; most wake nothing, and one that must be told wakes the line (a failed task's ending, 2026-09-20).
+        if (event.content.length !== 1 || part?.kind !== "data") throw new Error("invalid host publication")
         const value = jsonObject(decodeJson(this.#memory.get(part.address)!.data()), "host publication")
         if (typeof value.id !== "string" || !value.id) throw new Error("host publication has no identity")
         pending.push({ address: part.address, value })

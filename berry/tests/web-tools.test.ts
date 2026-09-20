@@ -131,6 +131,52 @@ test("web_fetch bounds bodies and records unreachable doors as data", async () =
   assert.doesNotMatch(String(absent["bodyHead"]), /<h1>|menu|p\{\}/, "readable text, not markup")
 })
 
+// Phone 2026-09-20T00:22–00:25Z: four news pages carried 70 data: URIs, 29 732 of their 100 800 characters, and a task's
+// input tripled in one step. A page's text holds words and addresses a reader could open, never a payload as an address.
+test("web_fetch prints an image as its alt text and its address, and never a payload spelled as an address", async () => {
+  const payload = `iVBORw0KGgo${"A".repeat(4_000)}`
+  const data = `data:image/png;base64,${payload}`
+  const page = `<html><body><main><h1>Harbor notes</h1>
+    <p><img alt="Lighthouse at dusk" src="${data}"> first words</p>
+    <p><img src="${data}"> second words</p>
+    <p><img alt="Pier" src="https://example.test/pier.jpg?utm_source=feed&amp;pixel=${"7".repeat(300)}"> third words</p>
+    <p><img alt="Spaced" src=" DATA:image/gif;base64,${payload}"> <img alt="Handle" src="blob:https://example.test/0b1c"> fourth words</p>
+    <p><img alt="Ferry" src="https://example.test/ferry.jpg" srcset="${data} 1x, https://example.test/ferry-2x.jpg 2x"> fifth words</p>
+    <picture><source srcset="${data}" type="image/png"><img alt="Gull" src="https://example.test/gull.jpg"></picture>
+    <div style="background:url(${data})">sixth words</div>
+    <p><a href="data:text/csv;base64,${payload}">the timetable</a>, <a href="javascript:void(open('${payload}'))">the menu</a>, <a href="${data}"></a><a href="https://example.test/tides">the tides</a>, <a href="mailto:office@example.test">the office</a></p>
+    <svg width="10" height="10"><image href="${data}"/></svg><image href="${data}"></image>
+    <table><tr><th>Boat</th><th>Berth</th></tr><tr><td><img alt="Skiff" src="${data}"></td><td>4</td></tr></table>
+    <pre>tide   table</pre><p>last words</p>
+  </main></body></html>`
+  const memory = volatileMemory()
+  const tool = new WebFetch({ files: new MemoryFiles(), fetch: async () => new Response(bytes(page), { status: 200, headers: { "content-type": "text/html" } }), timeoutMs: 1_000, maxBytes: 1_000_000 })
+  const block = memory.get(await tool.execute(memory, invocation(memory, tool, argumentsFor(memory, { url: "https://example.test/harbor" }))))!
+  const rendered = text(block.data())
+  for (const line of rendered.split("\n")) assert.ok(!line.includes(";base64,") && !/(?:data|blob|javascript):/i.test(line), `a payload reached the text: ${line.slice(0, 80)}`)
+  assert.ok(page.length > 40_000 && rendered.length < 1_000, `the text is the page's words: ${rendered.length} characters of ${page.length}`)
+  assert.match(rendered, /Lighthouse at dusk first words/, "an image of a payload keeps its alt text alone")
+  assert.match(rendered, /^second words$/m, "and nothing when it has none")
+  assert.match(rendered, /Pier \[https:\/\/example\.test\/pier\.jpg\?utm_source=feed&pixel=7{300}\] third words/, "an address stays whole, a tracking pixel's query too")
+  assert.match(rendered, /Spaced Handle fourth words/, "the scheme is read as a browser reads it")
+  assert.match(rendered, /Ferry \[https:\/\/example\.test\/ferry\.jpg\] fifth words/)
+  assert.match(rendered, /Gull \[https:\/\/example\.test\/gull\.jpg\]\n/)
+  assert.match(rendered, /^sixth words$/m)
+  assert.match(rendered, /the timetable, the menu, the tides \[https:\/\/example\.test\/tides\], the office \[office@example\.test\]/, "a link of a payload keeps its words")
+  assert.match(rendered, /Skiff/)
+  assert.match(rendered, /tide {3}table[\s\S]*last words/, "code keeps its spacing, and the words after the payloads are reached")
+  assert.match(text(memory.get(block.edges[0]!)!.data()), /;base64,/, "the exact bytes stand behind the edge")
+
+  // The head of a refused page is bounded after the rendering, and a payload the byte bound cuts through is no text.
+  const refusedPage = (body: string): WebFetch => new WebFetch({ files: new MemoryFiles(), fetch: async () => new Response(bytes(body), { status: 404, headers: { "content-type": "text/html" } }), timeoutMs: 1_000, maxBytes: 1_000_000 })
+  const headOf = async (body: string): Promise<string> => {
+    const refused = refusedPage(body)
+    return String((decodeJson(memory.get(await refused.execute(memory, invocation(memory, refused, argumentsFor(memory, { url: "https://example.test/gone" }))))!.data()) as Record<string, Json>)["bodyHead"])
+  }
+  assert.equal(await headOf(`<html><body><p><img alt="Logo" src="data:image/png;base64,${"A".repeat(1_500)}"> No page by that name.</p></body></html>`), "Logo No page by that name.")
+  assert.equal(await headOf(`<html><body><p>No page by that name.</p><img alt="Logo" src="${data}"><p>never read</p></body></html>`), "No page by that name.")
+})
+
 test("web_search without a key reads the keyless engine's page: titles, unwrapped addresses and snippets, in order", async () => {
   const page = `<html><body><div id="links">
     <div class="result results_links results_links_deep web-result">

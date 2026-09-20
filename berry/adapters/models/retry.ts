@@ -1,5 +1,6 @@
-import { ModelUnavailable } from "../../../model.ts"
-import type { Logger } from "../../../utils/log.ts"
+import { ModelUnavailable } from "../../model.ts"
+import { isJsonObject } from "../../utils/json.ts"
+import type { Logger } from "../../utils/log.ts"
 
 /** THE retry mechanism of every model call (the owner's law, 2026-09-20: "retries must be SSOT for any model call",
  * provoked by a completion check admitted unchecked when its classifier did not answer within the bound). A road
@@ -8,9 +9,9 @@ import type { Logger } from "../../../utils/log.ts"
  * times (Responses, Messages, decisions), the same but for each SDK's error names, and every one of them read an
  * attempt's timeout as a broken connection.
  *
- * The file stands at this path because the import law (scripts/arch-check.ts) admits this path, and no other shared
- * one, to the three roads, and that file was another hand's on the day; its home is adapters/models/retry.ts. For the
- * same law it imports no node module: the wait is the global timer, the identity the global crypto.
+ * The import law (scripts/arch-check.ts) admits this file to the three roads and reads every other model adapter for
+ * the makings of a loop, as the test does. It imports no node module: the wait is the global timer, the identity the
+ * global crypto, so no road needs node:timers/promises or node:crypto for a retry, and the law admits them to none.
  *
  * Live sessions (gemini/live-session.ts, remote/live-session.ts) are not calls: a duplex socket that lost its wire
  * redials by its own protocol, within a recovery window and from the machine's record, and a realtime session
@@ -89,6 +90,25 @@ const REAL: RetryClock = {
 export const statusReason = (status: number): "rate" | "server" | undefined =>
   status === 408 || status === 409 || status === 429 ? "rate" : status >= 500 ? "server" : undefined
 
+/** A Berry gateway's own word on a refusal (the Cloud's inference edge, and the error frame that ends its stream in
+ * the terminal frame's place): `{ code, retryable }`. The gateway dispatches an operation to its provider once, so
+ * an identity it could not resolve, or whose attempt it says a next one may outlive (the provider's answer malformed,
+ * failed or cut before a result: nothing was delivered), is spent, and the next attempt rides a fresh one; the spent
+ * operation stays the gateway's to price. Phone 2026-09-20T00:22Z: the gateway named a provider's terminal frame
+ * without usage the caller's fault and final, and a task died on one attempt after 165 s. Any other refusal is read
+ * by the road's own rules. */
+export const gatewayFailure = (status: number | undefined, error: unknown, headers?: Headers): RetryFailure | undefined => {
+  if (!isJsonObject(error)) return undefined
+  if (status === 409 && error["code"] === "operation_unresolved") return { reason: "rate", headers, freshKey: true }
+  return error["retryable"] === true ? { reason: (status === undefined ? undefined : statusReason(status)) ?? "server", headers, freshKey: true } : undefined
+}
+
+/** What a failure says of itself in a bounded word a person may read, never its message, which may echo input or a
+ * credential, and never a status, which the stable explanation leaves to the cause: a code of the identifier kind, a
+ * provider's (`server_error`) or a gateway's (`invalid_provider_usage`). */
+const failureCode = (error: unknown): string =>
+  error instanceof Error && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(error.code) ? `, ${error.code}` : ""
+
 /** A broken transport, however undici surfaces it: the raw fetch failure, or its cause's code. An SDK's own wrapper
  * is its road's to name. */
 export const brokenTransport = (error: unknown): boolean => {
@@ -130,7 +150,8 @@ export const retried = async <T>(attempt: (n: number, signal: AbortSignal, key: 
     const bound = n >= policy.maxAttempts ? "attempts" : elapsedMs + waitMs > patienceMs ? "patience" : undefined
     if (bound !== undefined) {
       policy.log.warn("model.retry.exhausted", { ...observation, bound })
-      throw new ModelUnavailable(error)
+      // The reason rides the failure to whoever reads it, a failed task's ending among them: why, and which bound.
+      throw new ModelUnavailable(error, `${failure.reason}${failureCode(error)}, ${bound === "attempts" ? `${n} attempts` : `${Math.round(elapsedMs / 1000)} s of patience`}`)
     }
     if (failure.freshKey === true) key = crypto.randomUUID()
     policy.log.warn("model.retry", observation)

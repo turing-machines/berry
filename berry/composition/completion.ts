@@ -4,14 +4,14 @@ import { bareContent, type Context, type Generation } from "../model.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
 import { canonicalized } from "../processor/references.ts"
 import { line } from "../processor/registers.ts"
-import { sessionCalls, sessionHeard, sessionMade, type SessionCall } from "../processor/session-view.ts"
+import { sessionAsked, sessionCalls, sessionHeard, sessionMade, type SessionCall } from "../processor/session-view.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
 import { REFERENCE_PREFIX } from "../utils/reference-text.ts"
 import { linkTargets } from "../world/pages.ts"
 import { ClassificationSession } from "./sessions/classification-session.ts"
-import { argumentOf, type SessionWorld } from "./sessions/session.ts"
+import { argumentOf, titleOf, type SessionWorld } from "./sessions/session.ts"
 
 /** The refusal's code beside its words, as a cut's: the record keeps why a return was not admitted, and the checks a
  * line has spent are its rejections of this cause. */
@@ -50,6 +50,10 @@ type Held = Readonly<{
   since: readonly string[]
   /** The links of the return whose target does not stand. */
   absent: readonly string[]
+  /** The web addresses the return links that no call of the task opened: the ground for a return that says it read a
+   * page it never opened (phone 2026-09-20: nine sources cited, five never opened). Whether the return CLAIMS to have
+   * read them is the classifier's to say (`claimed`); that they were not opened is the machine's. */
+  unopened: readonly string[]
   /** The commands of the processes the task started that still run. */
   processes: readonly string[]
 }>
@@ -78,7 +82,7 @@ const some = (ground: Record<string, Json>): Record<string, Json> | undefined =>
  * of words; a refusal costs the person a wait, so it rests on something the task can go and see. */
 const GROUNDS: Readonly<Record<string, Readonly<{ looks: readonly string[]; ground: (held: Held) => Readonly<Record<string, Json>> | undefined }>>> = {
   covered: { looks: ["heard_after_last_call", "no_act"], ground: held => some({ ...unacted(held), ...idle(held) }) },
-  claimed: { looks: ["absent_links", "processes", "no_act"], ground: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }) },
+  claimed: { looks: ["absent_links", "unopened_links", "processes", "no_act"], ground: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.unopened.length === 0 ? {} : { unopened_links: [...held.unopened] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }) },
   failed: { looks: ["last_call_failed"], ground: ({ last }) => last?.outcome !== "failed" ? undefined : { last_call: { tool: last.tool, ...(last.subject === undefined ? {} : { subject: last.subject }), ...(last.error === undefined ? {} : { error: last.error }) } } },
   unanswered: { looks: ["heard_after_last_call"], ground: held => some(unacted(held)) },
   unfinished: { looks: ["always"], ground: held => held.processes.length === 0 ? {} : { processes: [...held.processes] } },
@@ -195,8 +199,7 @@ export class Completion {
     const head = this.#world().sessions().find(held => held.sessid.equals(sessid))?.head
     if (words === "") return skipped("no_words")
     if (head === undefined) return skipped("no_line")
-    const request = argumentOf(this.#memory, sessid)["request"]
-    const tag = { session: sessid.toString(), kind: "task", title: typeof request === "string" ? request.trim().slice(0, 80) : "", ...(context.request === undefined ? {} : { request: context.request }) }
+    const tag = { session: sessid.toString(), kind: "task", title: titleOf(this.#memory, sessid) ?? "", ...(context.request === undefined ? {} : { request: context.request }) }
     const began = performance.now()
     let check: number | undefined
     try {
@@ -252,7 +255,13 @@ export class Completion {
     const chain: Address[] = []
     for (let at: Address | undefined = sessid; at !== undefined && chain.length < BOUNDS.chain; at = this.#continues(at)) chain.push(at)
     const lines = chain.flatMap(link => { const head = heads.get(link.toString()); return head === undefined ? [] : [head] })
-    const request = argumentOf(this.#memory, sessid)["request"]
+    // A task is judged by what the PERSON asked: `request` is their own words where the launch binds them, and what
+    // the asking line made of them, the task's argument, rides beside as `elaboration`, read for what the words refer
+    // to and never as the ask (phone tape 2026-09-20T00:22-00:25Z: seven typed words reached the check as the chat's
+    // invented specification of 1 353 bytes, and `covered` was judged against it). With no words bound, a routine, a
+    // timer, several tasks asked at once, the argument's request is the ask, as it was.
+    const passed = argumentOf(this.#memory, sessid)["request"], elaborated = typeof passed === "string" ? passed : ""
+    const asked = sessionAsked(this.#memory, sessid, undefined, BOUNDS.request), request = asked ?? elaborated
     // Newest first, as the view reads them; every one within reach, so what a bound leaves out is counted.
     const heard = lines.flatMap(head => sessionHeard(this.#memory, head, undefined, { items: BOUNDS.reach, glimpse: BOUNDS.request, reach: BOUNDS.reach }))
     const since = lines.length === 0 ? [] : [...sessionHeard(this.#memory, lines[0]!, undefined, { items: BOUNDS.heard, glimpse: BOUNDS.request, reach: BOUNDS.reach, sinceCall: true })].reverse()
@@ -263,10 +272,10 @@ export class Completion {
     const processes = (this.#living?.() ?? []).filter(living => started.has(living.process)).map(living => cut(living.command ?? living.process, BOUNDS.error))
     const links: Readonly<{ target: string; standing?: string }>[] = []
     for (const target of linkTargets(words)) { const standing = links.length >= BOUNDS.links ? undefined : await this.#standing(target, calls); links.push({ target: cut(target, BOUNDS.target), ...(standing === undefined ? {} : { standing }) }) }
-    const facts = { ...shown("request", typeof request === "string" ? request : "", BOUNDS.request), ...kept("heard", heard, BOUNDS.heard, oldestFirst), ...shown("returned", words, BOUNDS.returned), ...kept("made", made, BOUNDS.made),
+    const facts = { ...shown("request", request, BOUNDS.request), ...(asked === undefined || elaborated.replace(/\s+/g, " ").trim() === asked ? {} : shown("elaboration", elaborated, BOUNDS.request)), ...kept("heard", heard, BOUNDS.heard, oldestFirst), ...shown("returned", words, BOUNDS.returned), ...kept("made", made, BOUNDS.made),
       ...kept("calls", calls.map(({ tool, subject, outcome, error }) => ({ tool, ...(subject === undefined ? {} : { subject }), outcome, ...(error === undefined ? {} : { error }) })), BOUNDS.calls, oldestFirst),
       ...(calls.length === 0 ? {} : { last_failed: calls[0]!.outcome === "failed" }), ...kept("processes", processes, BOUNDS.processes), ...kept("links", links, BOUNDS.links) }
-    return { facts, held: { last: calls[0], acts: published + made.length + calls.filter(call => call.outcome === "ok").length, since, absent: links.flatMap(link => link.standing === "absent" ? [link.target] : []), processes: processes.slice(0, BOUNDS.processes) } }
+    return { facts, held: { last: calls[0], acts: published + made.length + calls.filter(call => call.outcome === "ok").length, since, absent: links.flatMap(link => link.standing === "absent" ? [link.target] : []), unopened: links.flatMap(link => link.standing === "unopened" ? [link.target] : []), processes: processes.slice(0, BOUNDS.processes) } }
   }
 
   /** How a link's target stands: a record of this machine or a workspace file as `stands` or `absent`, a web address

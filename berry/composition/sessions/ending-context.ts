@@ -13,8 +13,9 @@ export type EndingContext = Readonly<{
   chat: Address
   /** Whether a publication by this id already stands on the chat line: the record's memory, so nothing is delivered twice. */
   published(id: string): boolean
-  /** Publish a machine value on the chat line under the sessions' via, with an optional input effect on another line; false when it already stood. */
-  publish(id: string, value: Address, effect?: Readonly<{ to: Address; content: InputContent; options: InputOptions }>): Promise<boolean>
+  /** Publish a machine value on the chat line under the sessions' via, with an optional input effect on another line; false when it already stood.
+   * `wake` makes the publication itself wake the chat: an ending the chat must tell the person of, where every other is evidence that wakes nothing. */
+  publish(id: string, value: Address, effect?: Readonly<{ to: Address; content: InputContent; options: InputOptions }>, wake?: true): Promise<boolean>
   /** Whether a computation stands open now. */
   open(identity: Address): boolean
   /** The kind of the session a computation is, by its program. */

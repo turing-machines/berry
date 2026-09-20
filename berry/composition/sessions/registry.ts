@@ -13,7 +13,7 @@ import type { SessionEnding } from "../media-sessions.ts"
 import { ChatSession } from "./chat-session.ts"
 import type { EndingContext } from "./ending-context.ts"
 import { ClassificationSession } from "./classification-session.ts"
-import { InterruptRefused, argumentOf, programOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
+import { InterruptRefused, programOf, titleOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
 import { SummarySession } from "./summary-session.ts"
 import { TaskSession } from "./task-session.ts"
 import { SESSIONS_VIA } from "./via.ts"
@@ -86,8 +86,7 @@ export class SessionRegistry implements EndingContext {
   tag(sessid: Address): Readonly<{ session: string; kind?: SessionKind; title?: string }> {
     const program = programOf(this.#memory, sessid)
     if (program === undefined) return { session: sessid.toString() }
-    const request = argumentOf(this.#memory, sessid)["request"]
-    return { session: sessid.toString(), kind: this.kindOfProgram(program.target), title: typeof request === "string" && request.trim() !== "" ? request.trim().slice(0, 80) : program.name }
+    return { session: sessid.toString(), kind: this.kindOfProgram(program.target), title: titleOf(this.#memory, sessid) ?? program.name }
   }
 
   /** Whether a program's sessions are the machine's own, never listed to a model or a person. */
@@ -143,8 +142,8 @@ export class SessionRegistry implements EndingContext {
     return this.#records.at(this.#world().head).has(id)
   }
 
-  async publish(id: string, value: Address, effect?: Readonly<{ to: Address; content: InputContent; options: InputOptions }>): Promise<boolean> {
-    const published = await this.#world().publish(SESSIONS_VIA, head => this.#records.at(head).has(id) ? undefined : { value, ...(effect === undefined ? {} : { effect: { kind: "input" as const, ...effect } }) })
+  async publish(id: string, value: Address, effect?: Readonly<{ to: Address; content: InputContent; options: InputOptions }>, wake?: true): Promise<boolean> {
+    const published = await this.#world().publish(SESSIONS_VIA, head => this.#records.at(head).has(id) ? undefined : { value, ...(effect === undefined ? {} : { effect: { kind: "input" as const, ...effect } }), ...(wake === true ? { wake } : {}) })
     return published !== undefined
   }
 

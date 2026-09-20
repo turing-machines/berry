@@ -16,7 +16,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, programClass, readContextDescriptor, toolNameAt } from "./processor/context-descriptor.ts"
-import { callSubject, sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation } from "./processor/session-view.ts"
+import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -29,7 +29,9 @@ export interface HeadStorage {
 export type HostEffect =
   | Readonly<{ kind: "launch" | "invoke"; target: Address; argument: Address }>
   | Readonly<{ kind: "input"; to: Address; content: InputContent; options?: InputOptions }>
-export type HostPublication = Readonly<{ value: Address; effect?: HostEffect }>
+/** `wake`: the publication itself wakes the root line, where every other stands as evidence that wakes nothing: an
+ * ending the person must be told of by the line that promised it, one event that the feed shows and the chat answers. */
+export type HostPublication = Readonly<{ value: Address; effect?: HostEffect; wake?: true }>
 export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"]; toRoot?: boolean }>
 
 /** An instant as a clock `offset` minutes east of UTC reads it, ISO 8601 with that offset. */
@@ -50,7 +52,7 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.fold"; head: string; by: string; entries: number; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string; how: RouteHow }>
-  | Readonly<{ kind: "machine.launch"; line: string; session: string; program: string; request?: string; how: RouteHow }>
+  | Readonly<{ kind: "machine.launch"; line: string; session: string; program: string; request?: string; asked?: string; how: RouteHow }>
   | Readonly<{ kind: "machine.send"; from: string; to: string; caller: boolean; delivered: boolean; continues?: string; reason?: string; value: string }>
   | Readonly<{ kind: "machine.publication"; via: string; value: string; facts: Facts; words?: string; invoked: boolean; effect?: "launch" | "invoke" | "input"; to?: string; wake?: boolean }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
@@ -89,18 +91,25 @@ export type RoutingAsk = Readonly<{ line: Address; program: string; request: str
 /** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
 export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
+  /** What the person asked, in their own words, where the record binds them to the launch: the input the asking
+   * generation answered. `request` stays what the asking line passed the session, its own elaboration of them. */
+  asked?: string
   /** What the session's calls were about, newest first, each `tool: subject`: its searches, pages, files, asks. */
   holds?: readonly string[]
   /** What it made, newest first: the files it wrote, each by its path, and the screens it stored. */
   made?: readonly string[]
   /** The words it heard after its launch, newest first: refinements and answers. */
   heard?: readonly string[]
-  /** The session ended interrupted, by the person or by a line on their word, never with a result. */
-  cancelled?: Cancellation }>
+  /** How an ended session ended is one fact of the record, read by `sessionEnd` alone: with neither of these, it
+   * returned. Interrupted, by the person or by a line on their word, never with a result. */
+  cancelled?: Cancellation
+  /** Closed by the machine on a fault, never with a result. */
+  failed?: Failure }>
 
 /** A session's standing as a line reads it, in its observation and in the receipt of a request routed into the
  * session alike: whether it works, what it is at, what it made and what it holds. */
-const sessionStanding = (session: SessionView): Readonly<Record<string, Json>> => ({ state: session.busy ? "working" : session.status === "terminal" ? "ended" : session.status === "waiting" ? "waiting for input" : "idle",
+const sessionStanding = (session: SessionView): Readonly<Record<string, Json>> => ({ state: session.busy ? "working" : session.status === "terminal" ? session.failed !== undefined ? "failed" : session.cancelled !== undefined ? "cancelled" : "ended" : session.status === "waiting" ? "waiting for input" : "idle",
+  ...(session.failed === undefined ? {} : { reason: session.failed.reason }),
   ...(session.doing === undefined ? {} : { doing: session.doing }), ...(session.made === undefined ? {} : { made: [...session.made] }), ...(session.holds === undefined ? {} : { holds: [...session.holds] }) })
 
 export type MachineOptions = Readonly<{
@@ -482,18 +491,20 @@ export class Machine {
         try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
       }
       const request = sessionRequest(this.#memory, origin.argument)
+      const asked = sessionAsked(this.#memory, session.sessid, read)
       // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
       // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
       // follow-up about the same thing at another source fell just under the threshold and began the search again).
       const doing = sessionDoing(this.#memory, session.head, read)
-      const cancelled = status === "terminal" ? sessionCancelled(this.#memory, session.head, read) : undefined
+      const end = status === "terminal" ? sessionEnd(this.#memory, session.head, read) : undefined
       // The root's own line is the conversation: what it holds and heard is its window, never a view's.
       const conversation = session.sessid.equals(root.registers.sessid)
       const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
       const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
       const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
-      views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }),
-        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }), ...(cancelled === undefined ? {} : { cancelled }) })
+      views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
+        ...(launcher === undefined ? {} : { launcher }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
+        ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) })
       if (views.length >= 33) break
     }
     return views
@@ -574,8 +585,10 @@ export class Machine {
       root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
       await this.#commit(root, "result")
       if (this.#observe !== undefined) {
-        const request = subjectAt(this.#memory, argument)
-        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), program: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), how })
+        // Both stand in the log, the person's words the launch binds and what the line made of them, so a task
+        // judged or titled by a paraphrase is read from one line.
+        const request = subjectAt(this.#memory, argument), asked = sessionAsked(this.#memory, sessid)
+        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), program: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), ...(asked === undefined ? {} : { asked: traceHead(asked) }), how })
       }
       return receipt
     }, false))
@@ -610,7 +623,8 @@ export class Machine {
       // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
     }
     if (this.#routing === undefined) return { how: "no_routing" }
-    // A task the person interrupted is no place for a request to go on: they turned it down.
+    // A task the person interrupted is no place for a request to go on: they turned it down. A task that failed
+    // stays one: "run it again" goes on from what it made and read, as with a task that returned.
     const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
     if (candidates.length === 0) return { how: "no_candidates" }
     try {
@@ -718,7 +732,7 @@ export class Machine {
       const effect = proposed.effect
       if (effect?.kind === "invoke" && (this.#driving || this.#processor.status(this.head) === "waiting")) throw Object.assign(new Error("machine is not ready for an outside invocation"), { code: "effect_busy" })
       if (effect?.kind === "launch") this.#admitSession()
-      let head = this.#processor.input(this.head, [{ kind: "data", address: proposed.value, mediaType: "application/json" }], { source: "machine", origin: { via }, wake: false })
+      let head = this.#processor.input(this.head, [{ kind: "data", address: proposed.value, mediaType: "application/json" }], { source: "machine", origin: { via }, ...(proposed.wake === true ? {} : { wake: false }) })
       let recipient: string | undefined
       let session: string | undefined
       if (effect?.kind === "launch") {
@@ -742,12 +756,14 @@ export class Machine {
       if (this.#observe !== undefined) {
         const words = wordsAt(this.#memory, proposed.value)
         this.#observe({ kind: "machine.publication", via, value: proposed.value.toString(), facts: face(this.#memory, proposed.value).facts, ...(words === undefined ? {} : { words }), invoked: invocation !== undefined,
-          ...(effect === undefined ? {} : { effect: effect.kind }), ...(effect?.kind === "input" ? { to: effect.to.toString(), wake: effect.options?.wake !== false } : {}) })
+          ...(effect === undefined ? {} : { effect: effect.kind }), ...(effect?.kind === "input" ? { to: effect.to.toString(), wake: effect.options?.wake !== false } : {}), ...(proposed.wake === true ? { wake: true } : {}) })
       }
       if (session !== undefined) this.#awaken(session)
       if (recipient !== undefined) this.#inputWakes.get(recipient)?.()
-      return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false),
-        ...(effect === undefined ? {} : { effect: effect.kind }), ...(effect?.kind === "input" ? { toRoot: effect.to.equals(this.registers.sessid) } : {}) }
+      const root = this.registers.sessid
+      if (proposed.wake === true) { this.#awaken(root.toString()); this.#inputWakes.get(root.toString())?.() }
+      return { value: proposed.value, active: proposed.wake === true || (effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false)),
+        ...(effect === undefined ? {} : { effect: effect.kind }), ...(proposed.wake === true ? { toRoot: true } : effect?.kind === "input" ? { toRoot: effect.to.equals(root) } : {}) }
     }, invocation === undefined)
   }
 
@@ -820,7 +836,7 @@ export class Machine {
       let continued: Address | undefined
       // A session the person interrupted is not gone on with by a message: they turned it down, and the work they
       // want now is asked for anew.
-      const turnedDown = target !== undefined && target.state.status === "terminal" && sessionCancelled(this.#memory, target.state.registers.head) !== undefined
+      const turnedDown = target !== undefined && target.state.status === "terminal" && "cancelled" in (sessionEnd(this.#memory, target.state.registers.head) ?? {})
       if (target !== undefined && target.state.status === "terminal" && !turnedDown && !destination.equals(this.registers.sessid)) {
         const next = this.#continued(head, destination)
         if (next !== undefined) { continued = destination; head = next.head; destination = next.sessid; target = this.#tree.locate(head, destination) }

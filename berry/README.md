@@ -764,13 +764,20 @@ lines and binary Blocks. Do not mix line and byte bounds. Partial views supply
 the next range and retain the whole Block's address.
 One retry mechanism serves every model call, a generation on the Responses or
 the Messages road and a classification alike
-(`adapters/models/responses/retry-backoff.ts`): each road states a policy and
+(`adapters/models/retry.ts`): each road states a policy and
 holds no loop of its own. It covers route, rate, server and connection failures
 and an attempt's timeout with capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds
 the count and `BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK
 retries nothing on its own. A classification attempt has its own clock, 4 s,
 where a generation's wait for the response's head has `BERRY_MODEL_TIMEOUT_MS`.
-A live session redials by its own protocol. Catalog rows declare `modalities: {input: [text, image, video], output: [text]}`.
+A live session redials by its own protocol. Behind a Berry gateway (the Cloud's
+inference road) the same loop reads the gateway's own word: a refusal it names
+`retryable`, in an error's body or in the error event that ends a stream (the
+provider's answer malformed, failed or cut before a result), is generated again
+as a new operation, and what it names the caller's fault is final. Retries that
+end without an answer say why in bounded words, `The AI service is temporarily
+unavailable (server, invalid_provider_usage, 2 attempts)`, which a failed task's
+ending carries. Catalog rows declare `modalities: {input: [text, image, video], output: [text]}`.
 The effective lists intersect model, protocol and hosting capabilities. Native
 PDF uses the `file` input modality. Omitted modality configuration defaults to
 text input/output, including for custom endpoints. Supported models receive exact
@@ -1066,14 +1073,18 @@ published): the machine reads the task's line, and the lines it continues, into 
 words heard, the return, what was made, the last calls with their outcomes, the processes left running and how each
 link's target stands, and the program's questions are of evidence alone, `covered`, `claimed`, `failed`,
 `unfinished`, `unanswered`. Done is `covered` at `BERRY_COMPLETION_THRESHOLD`, 0.7, or over and every other question
-under it: the return is admitted, the session ends and its ending is delivered as ever. Otherwise the return is
-refused as a generation is, a rejection of cause `unfinished_work` whose reason is the findings, in the words of the
-program's own criteria with the facts they were read from, and the same session generates again on the same line:
-one task, one session. The checks a line has spent are its rejections of that cause, so a restart counts from where
+under it: the return is admitted, the session ends and its ending is delivered as ever. Otherwise the answers alone
+refuse nothing: a finding refuses the return only when the machine holds a ground for its question, a fact the task
+can go and see (words heard after the last call, no act on the record, a link that does not stand, a process still
+running, the last call failed, and for `unfinished` the return's own words), and then as a generation is refused, a
+rejection of cause `unfinished_work` whose reason is the grounded findings, in the words of the program's own
+criteria with the ground beside each, and the same session generates again on the same line: one task, one session.
+A finding with no ground admits the return with `unconfirmed` beside it (phone 2026-09-19: a return refused on a
+score of 0.62 alone, nothing named to fix, cost 13 generations). The checks a line has spent are its rejections of that cause, so a restart counts from where
 it was; the last of `BERRY_COMPLETION_CHECKS`, 2, refuses nothing and admits the return with `unconfirmed` beside
 it in the record, which the ending carries and the chat and the voice are told to say plainly. A return under a
 result schema is a value and passes unread, and a frame's last generation is never refused. A classification that
-fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 5 s, since it stands inside a step, admits as ever, and
+fails or runs past `BERRY_COMPLETION_CLASSIFY_MS`, 20 s, its retries within it, admits as ever, and
 `BERRY_COMPLETION=off` leaves the check out of a run. The log says `completion.check` with the facts as the
 classifier read them, then `completion.pass`, `completion.refuse` or `completion.unconfirmed` with the answers and
 the time taken. Every call is read against its tool's schema at one door, the Processor's admission of a generation, whatever the

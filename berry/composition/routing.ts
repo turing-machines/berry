@@ -86,7 +86,8 @@ export class Routing {
     try {
       const make = (sessid: Address): RoutingClassification => new RoutingClassification(this.#memory, this.#world, sessid, "routing")
       const tasks = ask.candidates.slice(0, ROUTE_SLOTS.length).map((candidate, index) => ({ slot: ROUTE_SLOTS[index]!, ...(candidate.request === undefined ? {} : { request: candidate.request }),
-        status: candidate.status === "terminal" ? "ended" : candidate.busy ? "working" : "waiting", ...(candidate.doing === undefined ? {} : { doing: candidate.doing }),
+        // How a task ended is the view's one fact: a failed one is gone on with as an ended one is, and says it failed.
+        status: candidate.status === "terminal" ? candidate.failed === undefined ? "ended" : "failed" : candidate.busy ? "working" : "waiting", ...(candidate.doing === undefined ? {} : { doing: candidate.doing }),
         // What the task holds, what it made and what it heard since: a request that goes on with a page, a file or a
         // search is told from one about another by these, and a task's subject moves with the refinements it took.
         ...(candidate.holds === undefined ? {} : { holds: [...candidate.holds] }), ...(candidate.made === undefined ? {} : { made: [...candidate.made] }), ...(candidate.heard === undefined ? {} : { heard: [...candidate.heard] }) }))

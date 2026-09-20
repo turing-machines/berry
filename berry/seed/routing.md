@@ -26,7 +26,7 @@ parameters:
             description: What the task was asked, in the person's words.
           status:
             type: string
-            description: working, waiting or ended.
+            description: working, waiting, ended or failed; a failed task was closed by a fault before its result, and a request to run it again or to go on with what it made goes on with it as with an ended one.
           doing:
             type: string
             description: What the task is at now, its newest words or the tools its newest step called; for an ended task, how it ended.

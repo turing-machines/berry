@@ -12,6 +12,8 @@ import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import type { Context } from "../model.ts"
+import { Notices } from "../server/notices.ts"
+import { Conversation } from "../server/conversation.ts"
 
 /** The machine values a line holds, decoded: a receipt, a delivered ending, a cancellation. */
 const machineValues = (context: Context): Json[] => context.messages.flatMap(message => message.content.flatMap(part => {
@@ -84,7 +86,7 @@ test("a task launched from a call ends on the call's line, waking it, and in the
   assert.equal(delivery.content[0]!.kind, "data", "the call hears the machine value itself, as the main line does, never words as text")
   assert.ok(heard.context.addresses.includes(delivery.origin!.from!.replace(/^sha256:/, "")), "the task's session the value links stands visible to the call: it can name it, send to it, load what it made")
   await until(() => f.delivered().length === 1)
-  assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear\n\n\[What is the weather in Lisbon\]\(session:sha256:/, "and the chat has the line with the link")
+  assert.match(text(f.delivered()[0]!), /Lisbon: 24 degrees, clear\n\n\[What is the weather in Lisbon\?\]\(session:sha256:/, "and the chat has the line with the link, titled by the words the call heard, never by the call's spelling of them")
   await f.hangUp(call)
   await f.settled()
   assert.equal(f.turns.filter(turn => turn.name === "chat").length, 0, "the chat never generated: the call asked, not the person in the chat")
@@ -546,4 +548,136 @@ test("on a call the routing classification has a bound of its own: a classifier 
   assert.ok(performance.now() - began < 1200, `the receipt came within the call's bound, not the classifier's time: ${Math.round(performance.now() - began)} ms`)
   assert.equal(f.trace.filter(event => event.kind === "machine.routing").length, 0, "nothing was routed: the request is a task of its own")
   await f.hangUp(call)
+})
+
+test("a task that fails ends failed, one fact every reader reads: the view, the feed in the machine's own words, a notice, the chat woken to tell the person, and the routing, which goes on with it as with an ended one", { timeout: 15_000 }, async t => {
+  // Phone tape 2026-09-20T00:22-00:25Z: a task's generation failed after 165 s, its return was the machine's
+  // `{"error":"invalid_model_request"}`, and nothing anywhere said so.
+  let f!: Awaited<ReturnType<typeof scenario>>
+  let attempts = 0
+  const asks: { status?: string }[][] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      if (/Run it again/.test(heard) && !/asked-again/.test(heard)) return ScriptedModel.call("task", { request: "Build the landing page again. asked-again" })
+      if (holds(turn.context, "failed")) return ScriptedModel.say("The page did not get built, nothing was made. Shall I run it again?")
+      return launched(turn.context).length ? ScriptedModel.say("Underway") : f.launch("Build a landing page")
+    }
+    if (turn.name === "routing") {
+      const ask = parseJson(turn.context.argument?.text ?? "{}") as { tasks?: { slot: string; status?: string }[] } | null
+      asks.push(ask?.tasks ?? [])
+      return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.93, new: 0.07 }, confidence: 0.93 } }))
+    }
+    if (++attempts === 1) throw new Error("invalid_model_request")
+    return ScriptedModel.say("The landing page is built")
+  }, { routing: { timeoutMs: 3000 } })
+  t.after(() => f.close())
+  await f.say("Build a landing page")
+  await until(() => f.delivered().length === 1)
+  // The one view: failed with the head of the fault, never cancelled, and the model's reading of it says so.
+  const failed = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
+  assert.deepEqual(failed.failed, { failed: true, reason: "invalid_model_request" })
+  assert.equal(failed.cancelled, undefined, "exactly one of the three")
+  // The feed: Berry's own message in the machine's words, the fault's head in plain words and never the error value, with the link.
+  assert.match(text(f.delivered()[0]!), /^The task failed before it finished: invalid model request\. Nothing was made\.\n\n\[Build a landing page\]\(session:sha256:[0-9a-f]{64}\)$/)
+  assert.doesNotMatch(text(f.delivered()[0]!), /[{}"]|_/, "no raw error object")
+  // The notices: a failed task raises a notice like a reply.
+  const asked = new Conversation(f.world).page(f.world.head).messages.find(message => message.role === "user" && !("source" in message))!
+  const page = await new Notices(f.world).page(f.world.head, (await import("../memory/address.ts")).Address.parse(asked.id), false)
+  assert.ok(page.notices.some(notice => /^The task failed before it finished: invalid model request\. Nothing was made\./.test(notice.body)), `a notice says it failed: ${JSON.stringify(page.notices)}`)
+  // The requester's wake: the chat, which asked, generates for the failure and reads it as data with the reason.
+  await until(() => f.turns.some(turn => turn.name === "chat" && holds(turn.context, "failed")))
+  await f.settled()
+  const woken = f.turns.filter(turn => turn.name === "chat" && holds(turn.context, "failed"))
+  assert.equal(woken.length, 1, "woken once for the failure")
+  const value = machineValues(woken[0]!.context).find(value => isJsonObject(value) && value["failed"] === true) as Record<string, Json>
+  assert.equal(value["reason"], "invalid_model_request")
+  assert.equal(typeof value["link"], "string")
+  await f.sessions.deliver()
+  assert.equal(f.delivered().length, 1, "delivered once")
+  // The routing: a failed task is a candidate as an ended one is, says it failed, and the request goes on in its continuation.
+  await f.say("Run it again")
+  await until(() => f.delivered().length === 2, 6000)
+  assert.deepEqual(asks.map(tasks => tasks.map(task => task.status)), [["failed"]], "the failed task stood in the routing's ask, as failed")
+  const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
+  assert.equal(tasks.length, 2)
+  const origin = readEvent(f.memory, tasks[1]!.sessid)
+  assert.ok(origin.kind === "origin")
+  assert.equal((parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }).continues, ref(failed.sessid), "the continuation names the task that failed")
+  assert.equal(tasks[1]!.failed, undefined, "the second run returned")
+  // The receipt of the request that went on with it says how that session stood, as the one view reads it.
+  const joined = f.turns.filter(turn => turn.name === "chat").flatMap(turn => machineValues(turn.context)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && value["result"]["value"]["continued"] === true ? [value["result"]["value"]] : []).at(-1)!
+  assert.deepEqual({ state: joined["state"], reason: joined["reason"] }, { state: "failed", reason: "invalid_model_request" })
+  assert.match(text(f.delivered()[1]!), /^The landing page is built/)
+})
+
+test("a call's task that fails wakes the call, which asked, with the machine's words and the reason, and never the chat", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>
+  f = await scenario(turn => {
+    if (turn.name === "chat") return ScriptedModel.say("Chat answer")
+    if (turn.name === "voice") {
+      const results = heardResults(turn.context)
+      if (results.length) return spoken(`I heard: ${results.join(" ")}`)
+      if (launched(turn.context).length) return spoken("Underway")
+      return /weather/.test(words(turn.context)) ? f.launch("What is the weather in Lisbon") : parked
+    }
+    // The task stores a screen, and its next generation fails.
+    if (!/Lisbon board/.test(words(turn.context))) return ScriptedModel.call("store", { value: { title: "Lisbon board", url: "https://example.com/lisbon" } })
+    throw new Error("computation_step_limit")
+  })
+  t.after(() => f.close())
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "What is the weather in Lisbon?" }])
+  await until(() => f.turns.some(turn => turn.name === "voice" && heardResults(turn.context).length > 0))
+  const heard = f.turns.find(turn => turn.name === "voice" && heardResults(turn.context).length > 0)!
+  assert.deepEqual(heardResults(heard.context), ["The task failed before it finished: computation step limit. It had made: screen: Lisbon board."], "the call hears the machine's own words, with what stands of the work")
+  assert.ok(holds(heard.context, "failed"), "and the fact, as data")
+  assert.deepEqual((machineValues(heard.context).find(value => isJsonObject(value) && value["failed"] === true) as Record<string, Json>)["made"], ["screen: Lisbon board"])
+  await until(() => f.delivered().length === 1)
+  await f.hangUp(call)
+  await f.settled()
+  assert.equal(f.turns.filter(turn => turn.name === "chat").length, 0, "the chat never generated: the call asked and told the person")
+})
+
+test("a task is titled and judged by the person's words, and its argument keeps what the asking line made of them; with no person's words to bind, the argument's request stands as it did", { timeout: 15_000 }, async t => {
+  // Phone tape 2026-09-20T00:22-00:25Z: seven typed words, a 1 353-byte specification the chat invented, and both the
+  // chip's title and the completion's `request` read the specification.
+  const elaboration = "Create a self-contained HTML file with inline CSS and JS: a hero, three sections with invented texts, a footer"
+  let f!: Awaited<ReturnType<typeof scenario>>
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      const heard = words(turn.context)
+      if (/two things/.test(heard) && !/asked-two/.test(heard)) return ScriptedModel.bundle({ tool: "task", args: { request: "The weather in Porto. asked-two" } }, { tool: "task", args: { request: "The flights to Porto. asked-two" } })
+      if (/routine is due/.test(heard) && !/asked-routine/.test(heard)) return ScriptedModel.call("task", { request: "Run the morning digest. asked-routine" })
+      return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: elaboration })
+    }
+    if (turn.name === "completion") return ScriptedModel.say(JSON.stringify({ covered: { noul: 0.95 }, claimed: { noul: 0.05 }, unfinished: { noul: 0.05 } }))
+    return /self-contained HTML/.test(turn.context.argument?.text ?? "") ? ScriptedModel.say("The site stands") : ScriptedModel.say("Done")
+  }, { completion: {} })
+  t.after(() => f.close())
+  await f.say("make a site  in the style of an old film")
+  await until(() => f.delivered().length === 1)
+  const site = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
+  assert.equal(site.asked, "make a site in the style of an old film", "the view binds the input the asking generation answered")
+  assert.equal(site.request, elaboration, "and keeps what the line passed the task beside it")
+  assert.match(text(f.delivered()[0]!), /\n\n\[make a site in the style of an old film\]\(session:sha256:/, "the ending's link is titled by the person's words")
+  assert.match(f.turns.find(turn => turn.name === "task")!.context.argument?.text ?? "", /self-contained HTML/, "the task still receives the elaboration as its argument")
+  // The completion's facts: `request` is what the PERSON asked, the elaboration labelled beside it.
+  const { facts } = await f.completion!.facts(site.sessid, "The site stands")
+  assert.equal(facts["request"], "make a site in the style of an old film")
+  assert.equal(facts["elaboration"], elaboration)
+  // Several tasks asked at once are each a part of the words: only its own request names a part.
+  await f.say("two things, please")
+  await until(() => f.delivered().length === 3, 6000)
+  const parts = f.world.sessionsView({ ended: true }).filter(session => /asked-two/.test(session.request ?? ""))
+  assert.deepEqual(parts.map(session => session.asked), [undefined, undefined])
+  assert.deepEqual(f.delivered().slice(1).map(message => /\[([^\]]*)\]\(session:/.exec(text(message))?.[1]).sort(), ["The flights to Porto. asked-two", "The weather in Porto. asked-two"])
+  // A generation the machine woke, a routine, a timer, answers no person's words: today's behaviour.
+  await f.world.accept([{ kind: "text", text: "The morning routine is due" }], { source: "machine", origin: { via: "timer", from: "morning" } })
+  void f.world.resume().catch(() => undefined)
+  await until(() => f.delivered().length === 4, 6000)
+  const routine = f.world.sessionsView({ ended: true }).find(session => /asked-routine/.test(session.request ?? ""))!
+  assert.equal(routine.asked, undefined)
+  assert.equal((await f.completion!.facts(routine.sessid, "Done")).facts["request"], "Run the morning digest. asked-routine")
+  assert.equal((await f.completion!.facts(routine.sessid, "Done")).facts["elaboration"], undefined)
 })

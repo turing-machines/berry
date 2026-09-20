@@ -71,7 +71,7 @@ test("a session is explained from the log alone: the door says which checks ran 
   const verdict = of("completion.unconfirmed")[0]!
   assert.deepEqual([verdict.data.session, verdict.data.rule, verdict.data.questions, verdict.data.grounded], [task, "finding_without_ground", ["claimed"], []])
   const claimed = verdict.data.grounds.find((ground: Record<string, unknown>) => ground.question === "claimed")
-  assert.deepEqual(claimed, { question: "claimed", answer: 0.93, side: "finding", looked: ["absent_links", "processes", "no_act"], held: false }, "over its side, and the machine held none of the facts the rule looks for")
+  assert.deepEqual(claimed, { question: "claimed", answer: 0.93, side: "finding", looked: ["absent_links", "unopened_links", "processes", "no_act"], held: false }, "over its side, and the machine held none of the facts the rule looks for")
   assert.deepEqual(verdict.data.grounds.find((ground: Record<string, unknown>) => ground.question === "covered"), { question: "covered", answer: 0.9, side: "ok", looked: ["heard_after_last_call", "no_act"], held: false })
   assert.deepEqual([verdict.data.holds.acts, verdict.data.holds.absent_links], [1, 0], "the page the door published is the return's one act")
   assert.deepEqual([published!.data.completion.ran, published!.data.completion.verdict, published!.data.completion.rule, published!.data.admitted, published!.data.unconfirmed], [true, "unconfirmed", "finding_without_ground", true, 1])

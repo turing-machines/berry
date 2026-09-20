@@ -76,7 +76,7 @@ test("retry respects the provider minimum and cancellation interrupts its wait",
   assert.equal(attempts, 2)
 })
 
-test("generation transport retries preserve an operation ID and explicit non-retryable errors stop", async () => {
+test("a refusal the gateway names retryable is generated again as a new operation, and explicit non-retryable errors stop", async () => {
   const context: Context = { request: "identity", system: "instructions", messages: [], tools: [], addresses: [] }
   for (const streaming of [false, true]) {
     const keys: string[] = []
@@ -93,7 +93,10 @@ test("generation transport retries preserve an operation ID and explicit non-ret
     assert.equal((await model.generate(context)).finishReason, "stop")
     assert.equal(keys.length, 2)
     assert.match(keys[0]!, /^[a-f0-9-]{36}$/)
-    assert.equal(keys[0], keys[1])
+    // The gateway's own `retryable: true` is its word that this operation has nothing more to give (never begun, or
+    // dispatched once and failed by its provider): the next attempt is a new operation (retry.ts, gatewayFailure). A
+    // transport failure with no such word keeps its identity, as the first test of this file holds.
+    assert.notEqual(keys[0], keys[1])
     refuse = true
     await assert.rejects(model.generate(context), /refused/)
     assert.equal(keys.length, 3, "non-retryable 503 cannot enter a retry loop")

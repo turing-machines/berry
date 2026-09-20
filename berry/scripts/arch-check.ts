@@ -136,6 +136,19 @@ for (const file of files("compiler")) {
 permit("machine.ts", (specifier) => specifier.startsWith("./memory/") || specifier.startsWith("./processor/") || specifier === "./model.ts" || pureUtility(specifier))
 
 const models = "adapters/models/"
+// The retry law (the owner's, 2026-09-20: retries are ONE mechanism for every model call): the loop, its wait, its
+// backoff and its word live in adapters/models/retry.ts, admitted to the three roads' model files alone, and no other
+// model adapter holds the makings of a loop; the wait is the loop's, so node:timers/promises is admitted to none. A
+// live session's redial is its socket's own protocol and carries none of these. tests/model-retry.test.ts reads the
+// same markers and counts the roads.
+const retry = `${models}retry.ts`
+const retryMarkers: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bRetryBackoff\b/, "holds a backoff of its own"],
+  [/\.delay\s*\(/, "computes a retry's wait"],
+  [/["'`]model\.retry/, "says a retry in its own words"],
+  [/node:timers\/promises/, "waits between attempts by itself"],
+]
+for (const file of files("adapters/models")) if (file !== retry) for (const [marker, fault] of retryMarkers) if (marker.test(source(file))) violations.push(`${file} ${fault}: the one retry loop is ${retry}`)
 const modelAdapters = files("adapters/models").filter(file => file !== `${models}model-catalog.ts`)
 adapter(`${models}model-catalog.ts`, target => ["model.ts", "node:fs", "yaml"].includes(target))
 for (const file of modelAdapters) {
@@ -152,14 +165,14 @@ for (const file of modelAdapters) {
       || (file.endsWith("live-session.ts") && target === "node:crypto")
       || ([`${models}gemini/live-worker.ts`, `${models}gemini/live-connection.ts`].includes(file) && target === "node:worker_threads")
     if (file.startsWith(`${models}anthropic/`)) return target.startsWith(`${models}anthropic/`) || target === "@anthropic-ai/sdk" || target.startsWith("@anthropic-ai/sdk/")
-      || [`${models}generation-cuts.ts`, `${models}model-diagnostics.ts`, `${models}responses/retry-backoff.ts`, "node:timers/promises"].includes(target)
+      || [`${models}generation-cuts.ts`, `${models}model-diagnostics.ts`].includes(target) || (file.endsWith("anthropic-model.ts") && target === retry)
     if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
       || target === `${models}model-diagnostics.ts` || target === `${models}generation-cuts.ts` || target === "openai" || target.startsWith("openai/")
-      || (file.endsWith("responses-model.ts") && ["node:timers/promises", "node:crypto"].includes(target))
+      || (file.endsWith("responses-model.ts") && target === retry)
     if (file === `${models}minimax/minimax-responses.ts` || file === `${models}xiaomi/mimo-responses.ts`) return target === `${models}responses/responses-dialect.ts`
-    // The decisions road: one HTTP exchange under the same transport observation and backoff as the Responses road.
+    // The decisions road: one HTTP exchange under the same transport observation and retry loop as the Responses road.
     if (file.startsWith(`${models}systemone/`)) return target.startsWith(`${models}systemone/`)
-      || [`${models}model-diagnostics.ts`, `${models}responses/retry-backoff.ts`, "node:timers/promises", "node:crypto"].includes(target)
+      || target === `${models}model-diagnostics.ts` || (file.endsWith("classifier-model.ts") && target === retry)
     return file === `${models}model-diagnostics.ts` && target.startsWith("openai/")
   })
 }

@@ -8,7 +8,7 @@ import { observeGeneration, type GenerationExchange } from "../model-diagnostics
 import { ResponsesMedia } from "./responses-media.ts"
 import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
-import { brokenTransport, retried, statusReason, type RetryFailure } from "./retry-backoff.ts"
+import { brokenTransport, gatewayFailure, retried, statusReason, type RetryFailure } from "../retry.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * names REASONING_WALL_REASON from the model contract; the processor counts it as a spiral. */
@@ -104,12 +104,15 @@ const responsesExchange = (completion: Response): GenerationExchange => ({
 /** What a next attempt may outlive on this road: the router found no endpoint, the host is rate limited or failing,
  * the response's head did not come within the SDK's clock or the connection broke. The SDK's own retries are off: the
  * shared loop is the one retry mechanism. A replay the gateway cannot resolve (its first attempt's outcome unknown,
- * left to recovery) is waited out like a rate limit and continues under a fresh operation identity. A stream is
+ * left to recovery) is waited out like a rate limit and continues under a fresh operation identity, as does an
+ * attempt the gateway says a next one may outlive, in an error's body or in the error frame that ends its stream
+ * (`gatewayFailure`); what the gateway calls final is final. A stream is
  * assembled here and handed downstream only whole, so one that broke before its final event has delivered nothing
  * and is generated again; a wall's fall is a result, never a failure, and does not come here. */
 const failure = (error: unknown, provider: ResponsesIdentity["provider"]): RetryFailure | undefined => {
   const headers = error instanceof OpenAI.APIError ? error.headers : undefined
-  if (error instanceof OpenAI.APIError && error.status === 409 && isJsonObject(error.error) && error.error["code"] === "operation_unresolved") return { reason: "rate", headers, freshKey: true }
+  const gateway = error instanceof OpenAI.APIError ? gatewayFailure(error.status, error.error, headers) : undefined
+  if (gateway !== undefined) return gateway
   if (error instanceof OpenAI.APIError && isJsonObject(error.error) && error.error["retryable"] === false) return undefined
   if (error instanceof OpenAI.APIConnectionTimeoutError) return { reason: "timeout" }
   if (broken(error)) return { reason: "connection" }
