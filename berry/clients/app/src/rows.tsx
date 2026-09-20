@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, isValidElement, useState, type MouseEvent, type ReactNode } from "react"
+import { createElement, useState, type MouseEvent, type ReactNode } from "react"
 import { Platform, Pressable, Text, View, type AccessibilityActionEvent, type TextStyle, type ViewProps } from "react-native"
 import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
 import { dataEntries, Gallery } from "./attachments.tsx"
@@ -9,7 +9,8 @@ import { color, font, themedStyles } from "./theme"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
-import { copyText, displayParts, resolveFile } from "./message-parts.ts"
+import { copyText, displayParts, replyWords, resolveFile } from "./message-parts.ts"
+import { replySections } from "./reply-sections.ts"
 import type { MenuPoint } from "./message-menu.tsx"
 import { sessionStanding, timeLabel } from "./feed-rows.ts"
 import { ProseView } from "./prose-view"
@@ -36,7 +37,8 @@ const copyAction = (onHold: Hold | undefined) => Platform.OS === "web" || onHold
  * is a mouse, and only while no words of it are selected, since then the click belongs to the selection and the
  * browser's own menu. The mouse's long press is left alone, it is how a selection begins. Words drawn by a web view
  * (`prose`) are read by a screen reader from the page itself, link by link, so that bubble is not made one element
- * over them and the copy is offered on the message's stamp instead. */
+ * over them and the copy is offered on the message's stamp instead: the whole message's, whatever bubbles its
+ * sections are shown as, a section's bubble being no element a screen reader could be offered an action on. */
 const Bubble = ({ mine, prose = false, onHold, children }: Readonly<{ mine: boolean; prose?: boolean; onHold: Hold | undefined; children: ReactNode }>) => {
   const style = mine ? styles.bubbleOut : styles.bubbleIn
   if (onHold === undefined) return <View style={style}>{children}</View>
@@ -70,9 +72,15 @@ const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string
   )
 }
 
-const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, address, answers, onReport, linkPreview, onHold }: Readonly<{
+const Content = ({ id, parts, files = [], assistant, sectioned = false, source, onMedia, onOpen, address, answers, onReport, linkPreview, onHold, onSection }: Readonly<{
   linkPreview: PreviewLoader
   onHold: Hold | undefined
+  /** A long press on one section of a reply shown as several bubbles, with that section's words. */
+  onSection?: ((text: string, at?: MenuPoint) => void) | undefined
+  /** The message's id, which with a section's index names a bubble. */
+  id: string
+  /** A reply's text is shown a bubble a section (reply-sections.ts); a transcript's line is what was said and stays whole. */
+  sectioned?: boolean
   parts: readonly WirePart[]
   files?: readonly WirePart[]
   assistant: boolean
@@ -93,27 +101,45 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, addres
     const index = published.findIndex(entry => entry.address === address)
     if (index >= 0) onMedia(published, index)
   }
-  const words = parts.flatMap((part, index) => {
-    if (part.kind !== "text") return []
-    return (assistant ? readCards(part.text) : [{ kind: "words" as const, text: part.text }]).map((segment, at) => {
-      if (segment.kind === "card" && address !== undefined) return <CardFaceView key={`${index}:${at}`} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />
-      if (segment.kind !== "words") return null
-      const html = assistant ? renderMarkdown(segment.text, media) : undefined
-      return <TextPart key={`${index}:${at}`} part={{ kind: "text", text: segment.text }} assistant={assistant} {...(html === undefined ? {} : { html })} onOpen={onOpen} onAttachment={openAttachment} onHold={onHold} />
-    })
-  })
+  // Words share one bubble, the way a messenger frames a message; cards stand on their own between bubbles. A reply
+  // written in sections, the text between its top-level breaks, is shown the way a messenger shows several messages
+  // (2026-09-20): a bubble a section, the break not drawn, each bubble answering a long press with its own words. The
+  // sections are told on the whole text, where the parser sees every block in its place, and the cards are read inside
+  // a section after that: a card's fence is one block and no break falls inside one, so no card is ever cut. A bubble
+  // is keyed by the message, the section and the segment it begins with, a name that stays while the text stays. One
+  // `media` serves every section, so a file resolves, and is published, once for the message wherever its link stands.
+  const sectionHold = (text: string): Hold | undefined => {
+    if (onHold === undefined || onSection === undefined) return undefined
+    const words = replyWords(text)
+    return words === undefined ? undefined : at => onSection(words, at)
+  }
+  const body: ReactNode[] = []
+  let run: ReactNode[] = [], runKey = "", runHold = onHold, section = 0
+  const settle = (): void => { if (run.length) { body.push(<Bubble key={runKey} mine={!assistant} prose={assistant} onHold={runHold}>{run}</Bubble>); run = [] } }
+  for (const part of parts) {
+    if (part.kind !== "text") continue
+    const sections = assistant && sectioned ? replySections(part.text) : [part.text]
+    for (const text of sections) {
+      const hold = sections.length === 1 ? onHold : sectionHold(text)
+      if (sections.length > 1) settle()
+      for (const [at, segment] of (assistant ? readCards(text) : [{ kind: "words" as const, text }]).entries()) {
+        const key = `${id}:${section}:${at}`
+        if (segment.kind === "card") {
+          if (address !== undefined) { settle(); body.push(<CardFaceView key={key} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />) }
+          continue
+        }
+        const html = assistant ? renderMarkdown(segment.text, media) : undefined
+        if (run.length === 0) { runKey = key; runHold = hold }
+        run.push(<TextPart key={key} part={{ kind: "text", text: segment.text }} assistant={assistant} {...(html === undefined ? {} : { html })} onOpen={onOpen} onAttachment={openAttachment} onHold={hold} />)
+      }
+      if (sections.length > 1) settle()
+      section++
+    }
+  }
+  settle()
   const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
     .map(entry => entry.name !== undefined || !media.names.has(entry.address) ? entry : { ...entry, name: media.names.get(entry.address)! })
   const shown = published.filter(entry => !media.inline.has(entry.address))
-  // Words share one bubble, the way a messenger frames a message; cards stand on their own between bubbles.
-  const body: ReactNode[] = []
-  let run: ReactNode[] = []
-  const settle = (): void => { if (run.length) { body.push(<Bubble key={`bubble:${body.length}`} mine={!assistant} prose={assistant} onHold={onHold}>{run}</Bubble>); run = [] } }
-  for (const element of words) {
-    if (element === null) continue
-    if (isValidElement(element) && element.type === CardFaceView) { settle(); body.push(element) } else run.push(element)
-  }
-  settle()
   return <>{body}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }
 
@@ -150,12 +176,15 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
   )
 }
 
-export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold }: Readonly<{
+export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold }: Readonly<{
   linkPreview: PreviewLoader
+  /** The message's id in the feed. */
+  id: string
   message: WireMessage
   /** A call's transcript, where words beside a call were said aloud and stand, so they are copied too. */
   spoken?: boolean
-  /** A long press on the message's words, with the words a copy would take; a screen reader's copy comes without a place. */
+  /** A long press on the message's words, with the words a copy would take, one section's where the reply is shown
+   * as several bubbles; a screen reader's copy comes without a place. */
   onHold?(text: string, at?: MenuPoint): void
   /** The admission wall time, shown under the bubble the way a messenger stamps a message. */
   time?: string
@@ -223,14 +252,14 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
   if (message.role === "user") return (
     <View style={styles.userStack}>
-      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
+      <Content id={id} parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Sent at ${stamp}`}>{stamp}</Text>}
     </View>
   )
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
-      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
+      <Content id={id} parts={displayParts(message)} files={message.files} assistant sectioned={!spoken} source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} onSection={onHold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`} {...copyAction(hold)}>{stamp}</Text>}
     </View>
   )

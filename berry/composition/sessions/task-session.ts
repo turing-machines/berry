@@ -5,13 +5,17 @@ import { SESSIONS_VIA } from "./via.ts"
 import { BaseSession, InterruptRefused, titleOf, type InterruptCause } from "./session.ts"
 import type { EndingContext } from "./ending-context.ts"
 
-/** The machine's own words for a task that failed, the person's to read on the feed and on a notice and a call's to
- * hear: that it failed, the head of the fault in plain words and never the error value, and what stands of its work.
+/** The machine's own words for a task that failed: that it failed, the head of the fault in plain words and never
+ * the error value, and what stands of its work. They are what the line that tells the failure reads, the asking line
+ * or the chat woken for it, and what a call hears; where no line is woken they stand on the feed and in a notice.
  * Phone tape 2026-09-20T00:22-00:25Z: a task's generation failed after 165 s, its ending was published as
  * `{"failed":true}` with no words, and the feed, the notices and the chat that had promised "the result will come in
- * a separate message" all stayed silent. */
+ * a separate message" all stayed silent. The head is the fault's first sentence, whole: a cut at 120 characters ended
+ * the words in "Please try again shor." (2026-09-20T01:45Z), and advice to try again is the telling line's to give. */
 const failureWords = (reason: string, made: readonly string[]): string => {
-  const why = reason.split("\n")[0]!.replace(/[{[].*$/, "").replace(/_/g, " ").replace(/[\s:;,.]+$/, "").trim().slice(0, 120)
+  const line = reason.split("\n")[0]!.replace(/[{[].*$/, "").replace(/_/g, " ").trim()
+  const sentence = line.split(/(?<=[.!?])\s+/)[0]!.replace(/[\s:;,.]+$/, "")
+  const why = sentence.length <= 200 ? sentence : `${sentence.slice(0, 200).replace(/\s+\S*$/, "")}…`
   return `The task failed before it finished${why === "" ? "" : `: ${why}`}. ${made.length === 0 ? "Nothing was made." : `It had made: ${made.join(", ")}.`}`
 }
 
@@ -61,8 +65,9 @@ export class TaskSession extends BaseSession {
     // saw the task's chip end and an identical one appear). What the last check could not confirm stands beside the
     // return in the record, so this life or the next says it.
     const { words, unconfirmed } = this.ending() ?? {}
-    // A failed ending carries the machine's own words as its text, so the feed shows it and a notice is raised as
-    // for any ending, with the fault's head and what stands of the work beside them as data.
+    // A failed ending carries the machine's own words as its text, with the fault's head and what stands of the work
+    // beside them as data: the line that tells the failure reads them, and the feed shows them only where the
+    // publication wakes nobody (server/conversation.ts, `delivered`).
     const made = failed === undefined || head === undefined ? [] : sessionMade(this.memory, head)
     const said = failed === undefined ? words : failureWords(failed.reason, made)
     const heard = requester !== undefined && !requester.equals(context.chat) && context.open(requester)

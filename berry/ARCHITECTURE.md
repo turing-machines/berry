@@ -866,6 +866,16 @@ existing transitions, not a transaction log, delayed invocation kind or second
 execution queue. External effects after invocation still require their own
 idempotency contracts; atomic admission is not exactly-once external execution.
 
+What a person sees of the machine's own inputs is decided in one place, the conversation's projection
+(`server/conversation.ts`, `delivered` and the chips), which the feed, the notices and the push all read; a client
+draws what that page holds and decides nothing. The law: a host's publication of words that wakes no line is Berry's
+message to the person, and every other machine input is the model's and never crosses the wire as words. So a task's
+or a summary's ending with its text stands, and a fired `say` reminder; a session's launch and a recording's opening
+stand as chips, a recording's heard lines only inside its transcript; and an ending that wakes the line (a failed
+task, told by the line it wakes, in the person's language), a cancelled ending, a fired `input`, a pending timer, a
+refusal's reason, a reminder to continue and every tool result stay in the record. `tests/conversation.test.ts` lists
+each kind with its fate.
+
 A timer records one absolute UTC due time and a say, input, launch or invoke action:
 say is a reminder's stored words, which the fired record itself publishes on the root
 line as Berry's own, with no effect and no generation; input wakes a computation.

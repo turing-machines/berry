@@ -11,11 +11,14 @@ export type MarkdownMedia = Readonly<{
   screens?: boolean
 }>
 
-const linkParser = new MarkdownIt({ linkify: true })
+/** The parser that reads a text and draws nothing: which links are prose, where a reply's top-level breaks fall
+ * (reply-sections.ts). Its block rules are the drawing instance's own, `buildMarkdown` adding none, so a break it reads
+ * is a break the page draws. */
+export const markdownReader = new MarkdownIt({ linkify: true })
 /** Only actual prose links qualify; code blocks, inline code and image URLs do not. */
 export function previewLinks(text: string): readonly string[] {
   const links = new Set<string>()
-  for (const token of linkParser.parse(text, {})) for (const [index, child] of (token.children ?? []).entries()) {
+  for (const token of markdownReader.parse(text, {})) for (const [index, child] of (token.children ?? []).entries()) {
     if (child.type !== "link_open") continue
     // Linkify can split userinfo into a host-shaped link followed by ':password@host'.
     if (child.markup === "linkify" && /^[^\s]*@/.test(token.children?.[index + 3]?.content ?? "")) continue

@@ -169,3 +169,32 @@ test("the conversation pages over its line by the one window law: a tail, older 
   assert.deepEqual(new Conversation({ head: replied, read }).page(replied, [], { since: asked }).messages.map(message => [message.role, message.time]),
     [["user", "2026-09-16T12:00:00.000Z"], ["assistant", "2026-09-16T12:00:00.000Z"]], "the since message is read again with the clock that followed it")
 })
+
+test("what the person sees of the machine's own inputs is one law: a host's words that wake no line, and nothing else", () => {
+  // Phone tape 2026-09-20T01:45Z: a failed task's ending, the waking input of the chat, stood in the feed in the
+  // machine's English above the chat's own account of it. Every kind of machine input is listed here with its fate.
+  const memory = volatileMemory()
+  const target = appendValue(memory, {})
+  let head = appendEvent(memory, { kind: "origin", target, argument: target })
+  const machine = (via: string | undefined, value: unknown, wake?: false): void => {
+    const address = appendValue(memory, value as Parameters<typeof appendValue>[1])
+    head = appendEvent(memory, { kind: "input", predecessor: head, source: "machine", ...(via === undefined ? {} : { origin: { via } }), ...(wake === undefined ? {} : { wake }),
+      content: [{ kind: "data", address, mediaType: "application/json" }] })
+  }
+  const asked = [{ kind: "text" as const, text: "Build the page" }]
+  head = appendEvent(memory, { kind: "input", predecessor: head, content: asked, contentAddress: appendContent(memory, asked) })
+  machine("host:sessions", { kind: "task", text: "The page is built.", at: "2026-09-20T10:00:00.000Z" }, false)
+  machine("host:sessions", { kind: "task", failed: true, text: "The task failed before it finished: WAKING WORDS." })
+  machine("host:sessions", { kind: "task" }, false)
+  machine("host:timers", { status: "fired", firedAt: "2026-09-20T10:01:00.000Z", action: { kind: "say", words: "Time to water the ferns." } }, false)
+  machine("host:timers", { status: "fired", action: { kind: "input", words: "FIRED INPUT" } })
+  machine("host:timers", { status: "pending", action: { kind: "say", words: "PENDING WORDS" } }, false)
+  machine("host:task", { text: "ANOTHER HOST" }, false)
+  machine(undefined, { text: "NO ORIGIN" }, false)
+  const note = [{ kind: "text" as const, text: "MACHINE TEXT" }]
+  head = appendEvent(memory, { kind: "input", predecessor: head, source: "machine", content: note, contentAddress: appendContent(memory, note) })
+  const page = new Conversation({ head, read: address => memory.get(address) }).page()
+  assert.deepEqual(page.messages.map(message => [message.role, message.content.map(part => part.kind === "text" ? part.text : part.kind).join("")]),
+    [["user", "Build the page"], ["assistant", "The page is built."], ["assistant", "Time to water the ferns."]])
+  assert.ok(!page.messages.some(message => "source" in message && message.source === "machine"), "no machine input crosses the wire as words")
+})

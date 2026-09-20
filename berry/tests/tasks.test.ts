@@ -550,7 +550,7 @@ test("on a call the routing classification has a bound of its own: a classifier 
   await f.hangUp(call)
 })
 
-test("a task that fails ends failed, one fact every reader reads: the view, the feed in the machine's own words, a notice, the chat woken to tell the person, and the routing, which goes on with it as with an ended one", { timeout: 15_000 }, async t => {
+test("a task that fails ends failed, one fact every reader reads: the view, the chat woken to tell the person in its own words while the waking publication stays out of the feed and the notices, and the routing, which goes on with it as with an ended one", { timeout: 15_000 }, async t => {
   // Phone tape 2026-09-20T00:22-00:25Z: a task's generation failed after 165 s, its return was the machine's
   // `{"error":"invalid_model_request"}`, and nothing anywhere said so.
   let f!: Awaited<ReturnType<typeof scenario>>
@@ -573,18 +573,20 @@ test("a task that fails ends failed, one fact every reader reads: the view, the 
   }, { routing: { timeoutMs: 3000 } })
   t.after(() => f.close())
   await f.say("Build a landing page")
-  await until(() => f.delivered().length === 1)
+  // The failure's publication wakes the chat and is not a message of the feed, so the view is what says it ended.
+  await until(() => f.world.sessionsView({ ended: true }).some(session => session.name === "task" && session.failed !== undefined))
   // The one view: failed with the head of the fault, never cancelled, and the model's reading of it says so.
   const failed = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
   assert.deepEqual(failed.failed, { failed: true, reason: "invalid_model_request" })
   assert.equal(failed.cancelled, undefined, "exactly one of the three")
-  // The feed: Berry's own message in the machine's words, the fault's head in plain words and never the error value, with the link.
-  assert.match(text(f.delivered()[0]!), /^The task failed before it finished: invalid model request\. Nothing was made\.\n\n\[Build a landing page\]\(session:sha256:[0-9a-f]{64}\)$/)
-  assert.doesNotMatch(text(f.delivered()[0]!), /[{}"]|_/, "no raw error object")
-  // The notices: a failed task raises a notice like a reply.
-  const asked = new Conversation(f.world).page(f.world.head).messages.find(message => message.role === "user" && !("source" in message))!
+  // The feed and the notices: the failure's publication WAKES the chat, so it is the model's input and not the person's
+  // message; the chat's own words about it are what the person reads and what raises the notice. The machine's words
+  // stay in the value the chat reads, plain and never the error object.
+  const shown = new Conversation(f.world).page(f.world.head).messages
+  assert.ok(!shown.some(message => message.role === "assistant" && /The task failed before it finished/.test(text(message))), "a publication that wakes the line is not shown")
+  const asked = shown.find(message => message.role === "user" && !("source" in message))!
   const page = await new Notices(f.world).page(f.world.head, (await import("../memory/address.ts")).Address.parse(asked.id), false)
-  assert.ok(page.notices.some(notice => /^The task failed before it finished: invalid model request\. Nothing was made\./.test(notice.body)), `a notice says it failed: ${JSON.stringify(page.notices)}`)
+  assert.ok(!page.notices.some(notice => /The task failed before it finished/.test(notice.body)), `no notice of the machine's own words: ${JSON.stringify(page.notices)}`)
   // The requester's wake: the chat, which asked, generates for the failure and reads it as data with the reason.
   await until(() => f.turns.some(turn => turn.name === "chat" && holds(turn.context, "failed")))
   await f.settled()
@@ -594,10 +596,13 @@ test("a task that fails ends failed, one fact every reader reads: the view, the 
   assert.equal(value["reason"], "invalid_model_request")
   assert.equal(typeof value["link"], "string")
   await f.sessions.deliver()
-  assert.equal(f.delivered().length, 1, "delivered once")
+  await f.settled()
+  assert.equal(f.turns.filter(turn => turn.name === "chat" && holds(turn.context, "failed")).length, 1, "delivered once: a second delivery wakes nobody")
+  assert.equal(f.delivered().length, 0, "and the waking publication is no message of the feed")
   // The routing: a failed task is a candidate as an ended one is, says it failed, and the request goes on in its continuation.
   await f.say("Run it again")
-  await until(() => f.delivered().length === 2, 6000)
+  // The second run returns: its ending wakes nobody, so it is the host's message to the person and stands in the feed.
+  await until(() => f.delivered().length === 1, 6000)
   assert.deepEqual(asks.map(tasks => tasks.map(task => task.status)), [["failed"]], "the failed task stood in the routing's ask, as failed")
   const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
   assert.equal(tasks.length, 2)
@@ -608,7 +613,7 @@ test("a task that fails ends failed, one fact every reader reads: the view, the 
   // The receipt of the request that went on with it says how that session stood, as the one view reads it.
   const joined = f.turns.filter(turn => turn.name === "chat").flatMap(turn => machineValues(turn.context)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && value["result"]["value"]["continued"] === true ? [value["result"]["value"]] : []).at(-1)!
   assert.deepEqual({ state: joined["state"], reason: joined["reason"] }, { state: "failed", reason: "invalid_model_request" })
-  assert.match(text(f.delivered()[1]!), /^The landing page is built/)
+  assert.match(text(f.delivered()[0]!), /^The landing page is built/)
 })
 
 test("a call's task that fails wakes the call, which asked, with the machine's words and the reason, and never the chat", { timeout: 15_000 }, async t => {

@@ -1,6 +1,6 @@
 import type { World } from "../world/world.ts"
 import { Address } from "../memory/address.ts"
-import { decodeContent, readEvent, requestId, type Content, type Event } from "../processor/record.ts"
+import { decodeContent, readEvent, requestId, wakesInput, type Content, type Event } from "../processor/record.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
 import { parseReference } from "../processor/references.ts"
@@ -101,11 +101,14 @@ export class Conversation {
     }
     if (cursor !== undefined) beyond = true
     // A session's ending the host delivered: its publication on the chat line carries the session's words, Berry's
-    // own; a task's carry the link to the task's line, titled by the request in the person's words. A failed task's
-    // text is the machine's own words for the failure, so it stands here, and in the notices, as any ending does;
-    // a cancelled one carries no text and shows nothing.
+    // own; a task's carry the link to the task's line, titled by the request in the person's words; a cancelled one
+    // carries no text and shows nothing. A publication that WAKES the line is the model's input and never the person's
+    // message: the line it wakes speaks for it, in the person's language, and the machine's own words for a failure,
+    // English and full of its internals, stood in the feed right above the chat's own account of the same failure and
+    // rose as a notice of their own (phone 2026-09-20T01:45Z: "…382 s of patience). Please try again shor."). What
+    // wakes nobody is the host's message to the person and stands here and in the notices.
     const delivered = (event: Event): Readonly<{ text: string; at?: string }> | undefined => {
-      if (event.kind !== "input" || event.source !== "machine" || (event.origin?.via !== "host:sessions" && event.origin?.via !== "host:timers") || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
+      if (event.kind !== "input" || event.source !== "machine" || wakesInput(event) || (event.origin?.via !== "host:sessions" && event.origin?.via !== "host:timers") || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
       const block = this.#world.read(event.content[0]!.address)
       if (block === undefined) return undefined
       try {
