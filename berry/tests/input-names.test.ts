@@ -11,12 +11,45 @@ import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 import { inputContent } from "../server/input.ts"
 import { ResponsesMedia } from "../adapters/models/responses/responses-media.ts"
-import { fileName } from "../utils/file-name.ts"
+import { attachmentName, fileName } from "../utils/file-name.ts"
+import { mediaParts } from "../server/media.ts"
+import { messageAttachments } from "../clients/app/src/message-parts.ts"
+import { Processor } from "../processor/processor.ts"
 import type { WireConversation } from "../server/wire.ts"
 
 test("a file's name is one plain segment; a path, a blank or a control character is not a name", () => {
   for (const name of ["report.pdf", "Holiday photo (1).jpg", "notes"]) assert.equal(fileName(name), name)
   for (const name of ["", " padded ", "..", "a/b", "a\\b", "x".repeat(256), "tab\tbed", 42]) assert.throws(() => fileName(name), name === 42 ? undefined : String(name))
+})
+
+test("attachment names survive model output and projections; named JSON files keep their exact bytes", () => {
+  const memory = volatileMemory()
+  const instructions = memory.append(Buffer.from("Make a document."), [])
+  const target = memory.append(contextDescriptorData({ name: "root", description: "root", parameters: { type: "object" } }, 0), [instructions])
+  const processor = new Processor(memory, { resultBytes: 8192 })
+  const origin = processor.origin(target, appendValue(memory, {}))
+  const data = Buffer.from('{\n  "total": 42\n}\n')
+  const head = processor.step(processor.state(origin), { finishReason: "stop", items: [{ kind: "data", data, mediaType: "application/json", name: "figures.json" }] })
+  const context = processor.compile(head)
+  const part = context.messages.flatMap(message => message.content).find(part => part.kind === "data")
+  assert.ok(part?.kind === "data")
+  assert.equal(part.name, "figures.json")
+  assert.deepEqual(Buffer.from(part.data), data)
+  const value = appendContent(memory, [{ kind: "data", address: memory.append(data, []), mediaType: "application/json", name: "figures.json" }])
+  assert.equal(mediaParts(memory.get(value)!)[0]?.name, "figures.json", "secondary display projections cannot discard the name")
+})
+
+test("Documents and message tiles select the same named attachments, not unnamed file candidates or tool receipts", () => {
+  const address = "a".repeat(64), unused = "b".repeat(64)
+  const file = { kind: "data" as const, address, mediaType: "application/pdf" }
+  const content = [{ kind: "text" as const, text: `[Market report.pdf](sha256:${address})\n\n\`[not shared](sha256:${unused})\`` }]
+  assert.deepEqual(messageAttachments({ role: "assistant", content, files: [file, { ...file, address: unused }] }), [{ ...file, name: "Market report.pdf" }])
+  assert.deepEqual(messageAttachments({ role: "tool", content: [file] }), [])
+  assert.equal(messageAttachments({ role: "assistant", content: [...content, { ...file, name: "original.pdf" }], files: [file] })[0]?.name, "original.pdf")
+  assert.equal(attachmentName({ mediaType: "application/pdf" }), "Document.pdf")
+  assert.equal(attachmentName({ mediaType: "image/png" }), "Image.png")
+  assert.equal(attachmentName({ mediaType: "application/pdf", path: "/workspace/Revenue.pdf" }), "Revenue.pdf")
+  assert.equal(attachmentName({ mediaType: "application/pdf", name: "Published report.pdf", path: "/workspace/Revenue.pdf" }), "Published report.pdf")
 })
 
 test("the record keeps the name a person gave a file, canonically, and older content without one still reads", () => {

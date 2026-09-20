@@ -13,6 +13,7 @@ import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { BerryServer } from "../server/server.ts"
+import { appendContent } from "../processor/record.ts"
 
 type PlayingMedia = { paused: boolean; controls: boolean; readyState: number; currentTime: number; seeking: boolean; error: unknown; play(): Promise<void>; pause(): void }
 
@@ -41,7 +42,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
   const memory = volatileMemory()
   const report = appendValue(memory, "# Research findings\n\nA readable stored document.\n\n- Evidence one\n- Evidence two")
   const instructions = memory.append(new TextEncoder().encode(`Inspect the file. Stored report: sha256:${report}`), [report])
-  const target = memory.append(contextDescriptorData({ name: "test", description: "test", parameters: { type: "object" } }, 0), [instructions])
+  const target = memory.append(contextDescriptorData({ name: "test", description: "test", session: true, parameters: { type: "object" } }, 0), [instructions])
   const argument = memory.append(new TextEncoder().encode("{}"), [])
   let fail!: (reason: Error) => void
   let generations = 0
@@ -109,6 +110,7 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await (await mediaPicker).setFiles([
     { name: "voice.wav", mimeType: "audio/wav", buffer: recording() },
     { name: "clip.webm", mimeType: "video/webm", buffer: Buffer.from(readFileSync(new URL("./fixtures/playback.webm.base64", import.meta.url), "utf8").trim(), "base64") },
+    { name: "picture.png", mimeType: "image/png", buffer: Buffer.from(thumbnail.split(",")[1]!, "base64") },
   ])
   await page.getByLabel("Remove voice.wav", { exact: true }).waitFor()
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("See https://example.org/shared")
@@ -141,7 +143,14 @@ test("Glass previews documents and plays uploaded media without restoring accept
     await player.evaluate(element => { const media = element as unknown as PlayingMedia; media.pause(); media.currentTime = 1 })
     await page.waitForFunction(element => { const media = element as unknown as PlayingMedia; return !media.seeking && media.currentTime >= 1 }, await player.elementHandle())
     assert.equal(await player.evaluate(element => (element as unknown as PlayingMedia).error), null)
-    if (selector !== "audio") { await page.getByLabel("Close viewer", { exact: true }).last().click(); await page.locator("video[controls]").waitFor({ state: "detached" }) }
+    if (selector !== "audio") {
+      await page.getByText("1 / 2", { exact: true }).waitFor()
+      await page.getByLabel("Next attachment", { exact: true }).click()
+      await page.getByText("picture.png", { exact: true }).waitFor()
+      await page.getByText("2 / 2", { exact: true }).waitFor()
+      await page.getByLabel("Close viewer", { exact: true }).last().click()
+      await page.locator("video[controls]").waitFor({ state: "detached" })
+    }
   }
   assert.equal(await page.getByLabel("Remove voice.wav", { exact: true }).count(), 0)
   await page.getByRole("link", { name: "Open Shared link title", exact: true }).nth(1).waitFor()
@@ -166,4 +175,21 @@ test("Glass previews documents and plays uploaded media without restoring accept
   await reopened.getByRole("heading", { name: "Research findings", exact: true }).waitFor()
   await reopened.getByText("A readable stored document.", { exact: true }).waitFor()
   assert.equal(await reopened.getByText("File bytes (hex):", { exact: false }).count(), 0)
+  await reopened.getByLabel("Close viewer", { exact: true }).click()
+  const child = await machine.launch(target, argument, world.head)
+  const delivered = memory.append(document(), [])
+  assert.equal(await world.finish(child, appendContent(memory, [{ kind: "text", text: `The report is ready. [Returned report.pdf](sha256:${delivered})` }])), true)
+  await reopened.getByRole("button", { name: "Open Returned report.pdf", exact: true }).click()
+  const returnedPdf = reopened.frameLocator('iframe[title="Returned report.pdf"]')
+  await returnedPdf.locator("#page").filter({ hasText: "1 / 2" }).waitFor()
+  assert.equal(await returnedPdf.locator("canvas").first().isVisible(), true)
+  assert.equal(await reopened.getByLabel("Next attachment", { exact: true }).count(), 0)
+  assert.equal(await reopened.getByLabel("Previous attachment", { exact: true }).count(), 0)
+  await reopened.keyboard.press("ArrowLeft")
+  await returnedPdf.locator("#page").filter({ hasText: "1 / 2" }).waitFor()
+  const download = reopened.waitForEvent("download")
+  await reopened.getByRole("button", { name: "Download file", exact: true }).click()
+  const saved = await download
+  assert.equal(saved.suggestedFilename(), "Returned report.pdf")
+  assert.deepEqual(readFileSync((await saved.path())!), document())
 })

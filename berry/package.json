@@ -82,6 +82,7 @@
     "html-to-text": "^10.0.1",
     "htmlparser2": "10.1.0",
     "jsonrepair": "3.15.0",
+    "markdown-it": "^15.0.1",
     "node-pty": "1.1.0",
     "openai": "^7.10.0",
     "opusscript": "0.1.1",
@@ -92,6 +93,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@types/html-to-text": "^9.0.4",
     "@types/node": "24.13.3",
     "@types/ws": "8.18.1",

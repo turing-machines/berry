@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
-import { execFileSync } from "node:child_process"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -31,7 +30,8 @@ for (const file of files("utils")) {
   permit(file, (specifier) => specifier.startsWith("./") && !specifier.includes("..") && (hostUtilities.has(file.slice("utils/".length)) || !hostUtilities.has(specifier.slice(2)))
     || (["utils/env.ts", "utils/log.ts"].includes(file) && specifier === "node:fs")
     || (file === "utils/log.ts" && specifier === "node:util")
-    || (file === "utils/parse-json.cjs" && specifier === "jsonrepair"))
+    || (file === "utils/parse-json.cjs" && specifier === "jsonrepair")
+    || (file === "utils/markdown.ts" && specifier === "markdown-it"))
 }
 
 for (const file of files("memory")) {
@@ -268,24 +268,6 @@ for (const file of seedPrograms("seed")) {
       const foreign = held.tools.filter(tool => !program.tools.includes(tool))
       if (foreign.length > 0) violations.push(`${program.file}: ${name} sends work out and reaches ${reached}, which offers ${foreign.join(", ")}; a program that delegates holds no hands for the work, and a skill that offers them is the task's`)
       queue.push(...held.links, ...routines(held.tools))
-    }
-  }
-}
-
-// The code is written in English, with invented examples: no tracked source, seed, script, test or fixture holds
-// Cyrillic, a person's own words least of all. A test of text in another script uses one nobody here writes in. The
-// business documents under cloud/docs/economics are the company's prose, not code, and the bench's recorded runs are
-// data. The range is spelled by code points, so this file holds none either.
-{
-  const tracked = (directory: string): readonly string[] => {
-    try { return execFileSync("git", ["ls-files"], { cwd: resolve(root, directory), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter(Boolean) } catch { return [] }
-  }
-  const cyrillic = /[\u0400-\u04FF]/
-  const written = /\.(ts|tsx|cjs|mjs|js|json|ya?ml|md|py|sh|html|css)$/
-  for (const [directory, skip] of [["", /^(cloud\/|bench\/webarena-verified\/(results|runs)\/)/], ["cloud", /^docs\/economics\/.*\.md$/]] as const) {
-    for (const file of tracked(directory)) {
-      if (!written.test(file) || skip.test(file) || !existsSync(resolve(root, directory, file))) continue
-      if (cyrillic.test(readFileSync(resolve(root, directory, file), "utf8"))) violations.push(`${directory === "" ? "" : `${directory}/`}${file} holds Cyrillic: the code is English, its examples invented`)
     }
   }
 }

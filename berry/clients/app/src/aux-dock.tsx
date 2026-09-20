@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
+import { attachmentName } from "../../../utils/file-name.ts"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { BackHandler, Platform, Pressable, Text, View } from "react-native"
 import type { Slot } from "./browser-layer.tsx"
@@ -45,7 +46,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
   onContent(content: DockContent): void
   onMedia(entries: readonly MediaEntry[], index: number): void
 }>) => {
-  const label = content.kind === "state" ? "Machine details" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Session" : content.kind === "recording" ? "Recording" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index]?.name ?? content.entries[content.index]?.mediaType ?? "Data"
+  const label = content.kind === "state" ? "Machine details" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Session" : content.kind === "recording" ? "Recording" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index] ? attachmentName(content.entries[content.index]!) : "File"
   // A phone's page opened from the Berry card goes back to the card, and anything else goes back to the chat, by the
   // bar's arrow and by the system's back alike; the dock is mounted while it is open, so the memory ends with it.
   const [viaCard, setViaCard] = useState(false)

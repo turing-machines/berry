@@ -2,13 +2,22 @@
 model:
   class: generation
 name: document-work
-description: Read attached PDFs and other documents when native content is unavailable, or extract selected pages, tables and text on the attached computer.
+description: Create and verify documents, or extract selected pages, tables and text when native document input is unavailable.
 tools:
   - exec
   - write_file
   - read_file
 ---
 # document work
+
+When creating a PDF, check the renderer and its dependencies with a small sample
+before writing the full report. An installed Python package does not guarantee its
+native libraries are available. Prefer an available renderer; do not repeat system
+package installation after permission is denied. Embed fonts covering the report's
+language. Verify the finished PDF by extracting its text and inspecting rendered
+pages containing tables and charts. A successful conversion alone proves neither
+readability nor layout. Deliver the PDF itself with its named file link; source
+HTML and build scripts are additional deliverables only when requested.
 
 If the document is already shown natively, answer from it. Do not extract it
 again just to summarize it. A file label saying the contents are not shown is

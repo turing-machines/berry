@@ -2679,9 +2679,10 @@ Historical feed rows retain their occurrence and position; current session and
 recording projections supply their status, count and ending. Incremental pagination
 cannot freeze a recording at its opening state. Standalone document attachments
 retain their title and readable width, independently of adjacent message text.
-In the mobile viewer, the gallery owns horizontal paging and the document owns
-vertical scrolling; reaching a document boundary never dismisses it. Only visual
-media use vertical swipe dismissal. The viewer labels files by title, size and type.
+Only pictures and videos form a viewer gallery: its pager, arrow keys and mobile
+swipes move between visual media. Documents open independently, without a gallery
+footer or paging gesture; reaching a document boundary never dismisses it. Only
+visual media use vertical swipe dismissal. The viewer labels files by title, size and type.
 Mobile documents fill the available area below the toolbar, without an inset card
 or a desktop width cap; safe areas keep controls clear of system bars. Text padding
 belongs to the scroll content so the last line can clear the bottom edge.
@@ -3508,8 +3509,27 @@ the exact source bytes. A plain HTML attachment never gains execution authority
 from its MIME type alone. Browser casts are observations of the agent's browser,
 not the delivery mechanism for a published website.
 Explicit data attachments, including JSON documents, retain their exact bytes.
+Every routine return preserves its explicitly published files, not only screen
+descriptors. The server reads named file links against that returned Content's
+bound edges, with the same Markdown grammar and file resolver as Glass, and
+projects their exact bytes and names as data attachments. Native data parts are
+already attachments, except unnamed JSON carrying a structured return value:
+a JSON document is published by a name or an explicit file link. Bare addresses
+and quoted examples publish nothing; unrelated
+reachable files are never inferred. This reading survives pagination, compaction
+and replay, without rewriting Memory or consulting the mutable workspace.
 Chat consumes returned results and writes a short answer; it does not inherit
-the producer's instructions to publish a deliverable again.
+the producer's instructions to publish a deliverable again. A file address is
+not a screen descriptor; a copied link retains its original kind.
+File bytes have no intrinsic filename. The existing `Content.data.name` carries
+the name at a use site and survives generation admission, return, compilation and
+display projection. Publishing a workspace file records its basename and media
+type there with its bytes. Glass uses one attachment selection for both message
+tiles and Documents: unselected file candidates and tool receipts are not shared
+documents. A later named publication can supply the document list's missing name.
+The chip, viewer, dock and download share one readable naming rule; if no recorded
+name, observed path or link label exists, a type-based name such as `Document.pdf`
+is a display default, never a guessed historical filename or a hash.
 
 Audio and video published in a message render inline playback controls; images
 retain their inline or thumbnail preview. These presentations do not depend on

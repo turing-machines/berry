@@ -1126,11 +1126,14 @@ and bounds on its answers) on the row the catalog binds to its role; name
 programs to narrow it, `--runs` for repetitions. A fixture is checked against
 its program before any model is asked.
 
-`npm run eval:product` runs nine acceptance scenarios through the production
+`npm run eval:product` runs ten acceptance scenarios through the production
 Composition, installed seed, real generation/classifier models and the HTTP
 doors used by Glass. Each has an isolated workspace and real tools. Scenarios
-cover a direct answer, a document, calculation, code repair, single-file HTML,
+cover a direct answer, a document, a PDF with Cyrillic text and a chart, calculation, code repair, single-file HTML,
 a directory website, research, recent news and an honestly reported blocker.
+Document cases require a named attachment in the caller's feed whose downloaded
+bytes match the generated file; creating a file alone cannot pass. PDF text is
+parsed independently, including its Cyrillic labels and supplied figures.
 File contents and executable behavior are checked independently; website cases
 open the delivered page and exercise it in Chromium. Session settlement,
 completion checks, caller delivery and stable reopened feeds are also checked.

@@ -18,7 +18,7 @@ tools:
 ---
 # computer work
 
-For document extraction, load the focused instructions below. Native document
+For document creation or extraction, load the focused instructions below. Native document
 input may already be visible; do not extract it again without a task reason.
 
 [[document-work]]
@@ -42,7 +42,13 @@ not become a value merely because it exists.
 For current information, first read the host's UTC date through `exec` if no
 current date is already in the evidence. A remaining-time gauge is not a calendar
 date. Check source publication dates, distinguish an announcement from a forecast,
-and include evidence links; search snippets alone may omit essential qualifications.
+and include evidence links. Search discovers sources; open the pages supporting
+the report with `web_fetch` before writing its conclusions. Search snippets do not
+establish that a page was read or that its figures were cross-checked. Separate
+company revenue from product revenue, ARR from revenue, MAU from WAU, and forecasts
+from observations. Keep the date and source with each number used in a table or
+chart. Mark unavailable figures as unavailable; never fill a series or projection
+with invented numbers attributed to an analyst.
 
 1. Inspect what the next action needs; use known paths and installation-supplied
    programs directly. A receipt naming a saved file is enough to read it without
@@ -90,15 +96,16 @@ and include evidence links; search snippets alone may omit essential qualificati
 4. Read a file with `read_file`, by lines (`start_line`, `end_line`) when it
    is long; the value is always the whole file, and an image file is shown as
    the picture itself: look at it, never reconstruct it from pixel code. A
-   read is evidence for your work, not publication in the answer. Before handing
-   over generated files, read_file each deliverable that has not entered Memory.
-   Publish an image in your answer as ![caption](sha256:<its file address>), and
-   other files as [filename.ext](sha256:<its file address>). Glass shows the image
-   inline and the remaining linked files as tiles, without duplicating images.
-   Use the file address, not a command receipt. In the words that end a turn a
-   link to a workspace path, [filename.ext](notes/filename.ext), is spelled by the
-   machine as that file's address, and a path where no file stands refuses the
-   turn; elsewhere a workspace path imports no bytes. Never invent attachment://
+   read is evidence for your work, not publication in the answer. Deliver a workspace
+   file with [filename.ext](notes/filename.ext) in the final answer. The machine
+   captures its bytes, original filename and type together as an attachment; no
+   extra read_file or manual address copying is needed just to attach it.
+   A stored file outside the workspace uses [filename.ext](sha256:<its file address>),
+   and a stored image uses ![caption](sha256:<its file address>). Keep the filename
+   and extension in a document's label. Glass shows images inline and other files
+   as tiles. Use the file address, not a command receipt. A workspace link where
+   no file stands refuses the turn; elsewhere a workspace path imports no bytes.
+   Never invent attachment://
    URLs. Load screen-work for apps.
    A partial read clips only your view: the file and write_file {path,from} still
    contain all bytes. A parser error is not evidence that the file was truncated.

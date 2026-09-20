@@ -1,4 +1,4 @@
-import { markdownReader } from "./markdown.ts"
+import { markdownReader } from "../../../utils/markdown.ts"
 
 /** The most bubbles a reply's breaks may make of it. A few sections read as a messenger's few messages; a long
  * sectioned document would shatter the feed, and on the phone every bubble of Berry's is a web view of its own

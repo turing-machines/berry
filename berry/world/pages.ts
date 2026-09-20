@@ -5,6 +5,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
+import { fileMediaType } from "../utils/media.ts"
 import { absent, admit, manifest, type FileLimits, type Files, type FileValue } from "./files.ts"
 
 /** The refusal's code beside its words, as a cut's: the record keeps why the words were not admitted as data. */
@@ -125,6 +126,16 @@ export class Pages {
     try {
       const items: Generation["items"][number][] = []
       for (const item of generation.items) items.push(item.kind !== "text" ? item : { kind: "text", text: await this.#linked(item.text, made, links) })
+      // A file's name belongs to its Content use, not its immutable byte Block.
+      // Carry it with the attachment so returns never depend on the caller seeing
+      // the producer's write_file receipt or copying a Markdown label correctly.
+      const attached = new Set<string>()
+      for (const [key, address] of made) if (links.some(link => link.outcome === "file" && link.as === reference(address)) && !attached.has(address.toString())) {
+        const name = key.replaceAll("\\", "/").split("/").at(-1)!
+        const data = this.#memory.get(address)!.data()
+        items.push({ kind: "data", data, mediaType: fileMediaType(data, name), name })
+        attached.add(address.toString())
+      }
       return { generation: made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }, links }
     } catch (error) {
       return { generation: { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }, links }

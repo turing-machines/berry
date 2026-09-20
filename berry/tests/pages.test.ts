@@ -102,6 +102,7 @@ test("a link to any other workspace file names its bytes as they stand, the form
   assert.ok(words(admitted).endsWith(`[the stylesheet](${styles}).`), "one file under two names is one value")
   assert.equal(decodeUtf8(memory.get(Address.parse(styles.slice(7)))!.data()), "h1{margin:0}")
   assert.equal(decodeUtf8(memory.get(Address.parse(app.slice(7)))!.data()), "document.title = 'Kiosk'")
+  assert.deepEqual(admitted.items.flatMap(item => item.kind === "data" ? [item.name] : []), ["styles.css", "app.js"], "workspace publication records original filenames once, independent of the prose label")
   assert.deepEqual([...admitted.made!].sort(), [.../\(screen:sha256:([0-9a-f]{64})\)/.exec(words(admitted))!.slice(1), styles.slice(7), app.slice(7)].sort(), "the words name only what the machine made of them, so the record binds each as an edge")
   for (const [link, reason] of [["[notes](kiosk/notes.md)", /\[notes\]\(kiosk\/notes\.md\) names no file that can be opened.*kiosk holds/], ["[the kiosk](kiosk)", /kiosk is a directory; a link opens one file/], ["[the shop](shop.example.com)", /shop\.example\.com.*write a web address whole, with its https:\/\//]] as const) {
     const refused = await pages.publish(said(`Everything is saved: ${link}`))

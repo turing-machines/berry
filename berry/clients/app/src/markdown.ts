@@ -1,5 +1,5 @@
 import { externalHttpUrl } from "../../../utils/url.cjs"
-import MarkdownIt from "markdown-it"
+import { createMarkdown, markdownReader } from "../../../utils/markdown.ts"
 import { referenceLink } from "./screen-link.ts"
 
 export type FenceColorer = (source: string, language: string) => string
@@ -7,14 +7,9 @@ export type MarkdownMedia = Readonly<{
   resolve(target: string): Readonly<{ address: string; mediaType: string; uri: string }> | undefined
   inline: Set<string>
   linked: Set<string>
-  names?: Map<string, string>
   screens?: boolean
 }>
 
-/** The parser that reads a text and draws nothing: which links are prose, where a reply's top-level breaks fall
- * (reply-sections.ts). Its block rules are the drawing instance's own, `buildMarkdown` adding none, so a break it reads
- * is a break the page draws. */
-export const markdownReader = new MarkdownIt({ linkify: true })
 /** Only actual prose links qualify; code blocks, inline code and image URLs do not. */
 export function previewLinks(text: string): readonly string[] {
   const links = new Set<string>()
@@ -34,12 +29,10 @@ export function previewLinks(text: string): readonly string[] {
 }
 
 export const buildMarkdown = (color: FenceColorer) => {
-  const markdown = new MarkdownIt({
-    linkify: true,
-    highlight: (source, language): string => {
-      try { return color(source, language) } catch { return "" }
-    },
-  })
+  const markdown = createMarkdown()
+  markdown.set({ highlight: (source, language): string => {
+    try { return color(source, language) } catch { return "" }
+  } })
   markdown.core.ruler.after("inline", "berry-link-policy", (state) => {
     const media = state.env as MarkdownMedia | undefined
     for (const token of state.tokens) {
@@ -95,20 +88,6 @@ export const buildMarkdown = (color: FenceColorer) => {
     }
   })
   const renderImage = markdown.renderer.rules.image!
-  const renderLink = markdown.renderer.rules.link_open
-  markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-    const media = env as MarkdownMedia | undefined
-    const address = tokens[index]?.attrGet("data-media")
-    if (address !== null && address !== undefined) {
-      let label = ""
-      for (let at = index + 1; at < tokens.length && tokens[at]?.type !== "link_close"; at++) {
-        const token = tokens[at]!
-        if (token.type === "text" || token.type === "code_inline") label += token.content
-      }
-      if (label.trim() !== "") media?.names?.set(String(address), label.trim().replaceAll("\\", "/").split("/").at(-1)!.slice(0, 200))
-    }
-    return renderLink === undefined ? self.renderToken(tokens, index, options) : renderLink(tokens, index, options, env, self)
-  }
   markdown.renderer.rules.image = (tokens, index, options, env, self) => {
     const token = tokens[index]!
     const address = token.attrGet("data-media")

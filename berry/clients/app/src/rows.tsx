@@ -9,7 +9,8 @@ import { color, font, themedStyles } from "./theme"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
-import { copyText, displayParts, replyWords, resolveFile } from "./message-parts.ts"
+import { copyText, displayParts, messageAttachments, replyWords } from "./message-parts.ts"
+import { resolveFile } from "../../../utils/markdown.ts"
 import { replySections } from "./reply-sections.ts"
 import type { MenuPoint } from "./message-menu.tsx"
 import { sessionStanding, timeLabel } from "./feed-rows.ts"
@@ -82,7 +83,7 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
   /** A reply's text is shown a bubble a section (reply-sections.ts); a transcript's line is what was said and stays whole. */
   sectioned?: boolean
   parts: readonly WirePart[]
-  files?: readonly WirePart[]
+  files?: readonly Extract<WirePart, { kind: "data" }>[]
   assistant: boolean
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
@@ -91,12 +92,8 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
   answers: readonly WireJson[]
   onReport(address: string, event: WireJson): void
 }>) => {
-  const native = dataEntries(parts, source)
-  const candidates = [...dataEntries(files, source), ...native]
-  const unique = new Map<string, MediaEntry>()
-  for (const entry of candidates) if (!unique.has(entry.address)) unique.set(entry.address, entry)
-  const entries = [...unique.values()]
-  const media = { resolve: (target: string) => resolveFile(target, candidates), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const published = dataEntries(messageAttachments({ role: assistant ? "assistant" : "user", content: parts, files }), source)
+  const media = { resolve: (target: string) => resolveFile(target, published), inline: new Set<string>(), linked: new Set<string>() }
   const openAttachment = (address: string): void => {
     const index = published.findIndex(entry => entry.address === address)
     if (index >= 0) onMedia(published, index)
@@ -137,8 +134,6 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
     }
   }
   settle()
-  const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
-    .map(entry => entry.name !== undefined || !media.names.has(entry.address) ? entry : { ...entry, name: media.names.get(entry.address)! })
   const shown = published.filter(entry => !media.inline.has(entry.address))
   return <>{body}<Gallery entries={shown} onOpen={index => { const entry = shown[index]; if (entry !== undefined) openAttachment(entry.address) }} /><LinkPreviews text={parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")} load={linkPreview} /></>
 }

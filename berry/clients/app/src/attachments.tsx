@@ -13,6 +13,7 @@ import { ProseView } from "./prose-view"
 import { DocumentFrame } from "./document-frame"
 import { pdfDocument } from "./pdf-document.ts"
 import { extension } from "../../../utils/media.ts"
+import { attachmentName } from "../../../utils/file-name.ts"
 import { MediaPlayer } from "./media-player"
 import { VideoTile } from "./video-tile"
 import { ScreenContent } from "./screen-content"
@@ -22,7 +23,7 @@ import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 export const downloadUri = (entry: MediaEntry): string => {
   const directory = entry.screen !== undefined && entry.mediaType === "application/vnd.berry.directory"
   const url = new URL(directory ? new Api(new URL(entry.uri).origin).screenData(entry.screen!) : entry.uri)
-  const name = (entry.name ?? entry.address).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 180) || entry.address
+  const name = attachmentName(entry).replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 180)
   url.searchParams.set("filename", directory ? `${name}.tar` : /\.[a-z0-9]{1,10}$/i.test(name) ? name : `${name}.${extension(entry.mediaType)}`)
   return url.toString()
 }
@@ -39,13 +40,15 @@ export const dataEntries = (parts: readonly WirePart[], source: (address: string
   parts.flatMap((part) => part.kind === "data" ? [{ address: part.address, mediaType: part.mediaType, uri: source(part.address), ...(part.name === undefined ? {} : { name: part.name }), ...(part.path === undefined ? {} : { path: part.path }), ...(part.bytes === undefined ? {} : { bytes: part.bytes }), ...(part.screen === undefined ? {} : { screen: part.screen }) }] : [])
 
 const VISUAL = /^(image|video)\//
+const galleryIndices = (entries: readonly MediaEntry[], index: number): readonly number[] =>
+  VISUAL.test(entries[index]?.mediaType ?? "") ? entries.flatMap((entry, at) => VISUAL.test(entry.mediaType) ? [at] : []) : []
 const MOSAIC_WIDTH = 360
 const GAP = 3
 const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`
 
 /** A picture fills its tile at its own aspect ratio; in a mosaic the tile crops it like a messenger does. */
 const PhotoTile = ({ entry, onAspect }: Readonly<{ entry: MediaEntry; onAspect?(aspect: number): void }>) => (
-  <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.fill} accessibilityLabel={entry.name ?? entry.mediaType}
+  <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.fill} accessibilityLabel={attachmentName(entry)}
     onLoad={event => {
       const source = (event.nativeEvent as { source?: { width?: number; height?: number } }).source
       if (source?.width && source.height) onAspect?.(source.width / source.height)
@@ -73,8 +76,8 @@ const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: 
           const box = single ?? { width: wide ? width : cell, height: wide ? Math.round(width * 9 / 16) : cell }
           const video = entry.mediaType.startsWith("video/")
           return (
-            <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onOpen(index)} style={[styles.tile, box]}>
-              {video ? <VideoTile uri={entry.uri} {...(entry.name === undefined ? {} : { name: entry.name })} {...(single ? { onAspect: setAspect } : {})} />
+            <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${attachmentName(entry)}`} onPress={() => onOpen(index)} style={[styles.tile, box]}>
+              {video ? <VideoTile uri={entry.uri} name={attachmentName(entry)} {...(single ? { onAspect: setAspect } : {})} />
                 : <PhotoTile entry={entry} {...(single ? { onAspect: setAspect } : {})} />}
               {video && <View pointerEvents="none" style={styles.play}><Ionicons name="play" size={22} color="#fff" style={styles.playGlyph} /></View>}
             </Pressable>
@@ -86,10 +89,10 @@ const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: 
 }
 
 const FileChip = ({ entry, onPress }: Readonly<{ entry: MediaEntry; onPress(): void }>) => (
-  <Pressable accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={onPress} style={styles.chip}>
+  <Pressable accessibilityRole="button" accessibilityLabel={`Open ${attachmentName(entry)}`} onPress={onPress} style={styles.chip}>
     <View style={styles.chipGlyph}><Ionicons name={entry.screen === undefined ? glyph(entry.mediaType) : "globe-outline"} size={20} color={color.accent} /></View>
     <View style={styles.chipText}>
-      <Text numberOfLines={1} style={styles.chipName}>{entry.name ?? entry.mediaType}</Text>
+      <Text numberOfLines={1} style={styles.chipName}>{attachmentName(entry)}</Text>
       <Text numberOfLines={1} style={styles.chipMeta}>{entry.screen === undefined ? [entry.bytes === undefined ? undefined : size(entry.bytes), entry.name === undefined ? undefined : entry.mediaType].filter(Boolean).join(" · ") : "Open web page"}</Text>
     </View>
   </Pressable>
@@ -106,7 +109,7 @@ export const Gallery = ({ entries, onOpen }: Readonly<{ entries: readonly MediaE
       {visual.length > 0 && <Mosaic items={visual} onOpen={onOpen} />}
       {audio.map(({ entry, index }) => (
         <View key={`${entry.address}:${index}`} style={styles.audio}>
-          <MediaPlayer uri={entry.uri} mediaType={entry.mediaType} {...(entry.name === undefined ? {} : { name: entry.name })} />
+          <MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={attachmentName(entry)} />
         </View>
       ))}
       {files.map(({ entry, index }) => <FileChip key={`${entry.address}:${index}`} entry={entry} onPress={() => onOpen(index)} />)}
@@ -154,7 +157,7 @@ const PdfMedia = ({ entry }: Readonly<{ entry: MediaEntry }>) => {
     return () => controller.abort()
   }, [entry.uri])
   const html = useMemo(() => bytes ? pdfDocument(bytes) : undefined, [bytes])
-  return html ? <DocumentFrame html={html} title={entry.name ?? "PDF document"} /> : <Text style={styles.fileText}>{error || "Loading PDF…"}</Text>
+  return html ? <DocumentFrame html={html} title={attachmentName(entry)} /> : <Text style={styles.fileText}>{error || "Loading PDF…"}</Text>
 }
 
 /** A picture drawn at its own fitted size, so what stands around it is the backdrop, and a tap there closes the viewer
@@ -182,12 +185,11 @@ export const MediaPane = ({ entry, autoplay = false }: Readonly<{ entry: MediaEn
   if (entry.mediaType === "application/pdf") return <View style={styles.document}><PdfMedia key={entry.uri} entry={entry} /></View>
   if (mediaFamily === "text" || entry.mediaType === "application/json") return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} /></View>
   // A clip someone opened starts playing: opening it was the gesture.
-  if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={entry.name} autoplay={autoplay && mediaFamily === "video"} /></View>
+  if (mediaFamily === "audio" || mediaFamily === "video") return <View style={styles.viewerPlayer}><MediaPlayer uri={entry.uri} mediaType={entry.mediaType} name={attachmentName(entry)} autoplay={autoplay && mediaFamily === "video"} /></View>
   return <View style={styles.document}><TextMedia key={entry.uri} entry={entry} binary /></View>
 }
 
-/** Horizontal paging belongs to the gallery. Only pictures and videos have a vertical dismissal scroll;
- * documents own their vertical gestures, including at either end of the document. */
+/** Only pictures and videos enter the gallery and its paging and dismissal gestures. */
 const SwipePages = ({ entries, index, onIndex, onClose, label }: Readonly<{ entries: readonly MediaEntry[]; index: number; onIndex(index: number): void; onClose(): void; label: string }>) => {
   const [box, setBox] = useState<Readonly<{ width: number; height: number }>>()
   const pages = useRef<ScrollView>(null)
@@ -201,17 +203,17 @@ const SwipePages = ({ entries, index, onIndex, onClose, label }: Readonly<{ entr
     </View>)}
   </ScrollView>
   return <View style={styles.surface} onLayout={event => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
-    {box && VISUAL.test(entries[index]!.mediaType) ? <ScrollView pagingEnabled showsVerticalScrollIndicator={false} overScrollMode="never" bounces={false} contentOffset={{ x: 0, y: box.height }}
+    {box && <ScrollView pagingEnabled showsVerticalScrollIndicator={false} overScrollMode="never" bounces={false} contentOffset={{ x: 0, y: box.height }}
       onMomentumScrollEnd={event => { if (Math.round(event.nativeEvent.contentOffset.y / box.height) !== 1) onClose() }}>
       <View style={{ height: box.height }} />
       {paging}
       <View style={{ height: box.height }} />
-    </ScrollView> : paging}
+    </ScrollView>}
   </View>
 }
 
 /** The one surface a picture, clip or document stands on, over the chat or in the dock: the media at its own
- * size, the backdrop around it, the pager under it; a tap on the backdrop closes whichever host holds it. */
+ * size, with paging only between pictures and videos; documents own their scrolling area. */
 export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay", label = "Close viewer" }: Readonly<{
   entries: readonly MediaEntry[]
   index: number
@@ -222,20 +224,22 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
 }>) => {
   const entry = entries[index]
   if (entry === undefined) return null
+  const gallery = galleryIndices(entries, index)
+  const at = gallery.indexOf(index)
   const ink = tone === "overlay" && Platform.OS === "web" ? color.overlayInk : color.inkSecondary
   return (
     <View style={styles.surface}>
-      {tone === "overlay" && Platform.OS !== "web" ? <SwipePages entries={entries} index={index} onIndex={onIndex} onClose={onClose} label={label} /> : <>
+      {tone === "overlay" && Platform.OS !== "web" && at >= 0 ? <SwipePages entries={gallery.map(i => entries[i]!)} index={at} onIndex={i => onIndex(gallery[i]!)} onClose={onClose} label={label} /> : <>
         <Pressable accessibilityLabel={label} onPress={onClose} style={StyleSheet.absoluteFill} />
         <View style={styles.viewerBody} pointerEvents="box-none">
           <MediaPane entry={entry} tone={tone} autoplay />
         </View>
       </>}
-      {entries.length > 1 && (
+      {gallery.length > 1 && (
         <View style={styles.pager} pointerEvents="box-none">
-          <Pressable accessibilityLabel="Previous attachment" disabled={index === 0} onPress={() => onIndex(index - 1)}><Ionicons name="chevron-back" size={20} color={ink} /></Pressable>
-          <Text style={[styles.pagerText, tone === "panel" && { color: color.inkMuted }]}>{`${index + 1} / ${entries.length}`}</Text>
-          <Pressable accessibilityLabel="Next attachment" disabled={index === entries.length - 1} onPress={() => onIndex(index + 1)}><Ionicons name="chevron-forward" size={20} color={ink} /></Pressable>
+          <Pressable accessibilityLabel="Previous attachment" disabled={at === 0} onPress={() => onIndex(gallery[at - 1]!)}><Ionicons name="chevron-back" size={20} color={ink} /></Pressable>
+          <Text style={[styles.pagerText, tone === "panel" && { color: color.inkMuted }]}>{`${at + 1} / ${gallery.length}`}</Text>
+          <Pressable accessibilityLabel="Next attachment" disabled={at === gallery.length - 1} onPress={() => onIndex(gallery[at + 1]!)}><Ionicons name="chevron-forward" size={20} color={ink} /></Pressable>
         </View>
       )}
     </View>
@@ -264,9 +268,10 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
 }>) => {
   useKeydown(useCallback((event: KeyboardEvent) => {
     if (event.key === "Escape") onClose()
-    if (event.key === "ArrowLeft" && index > 0) onIndex(index - 1)
-    if (event.key === "ArrowRight" && index < entries.length - 1) onIndex(index + 1)
-  }, [entries.length, index, onClose, onIndex]))
+    const gallery = galleryIndices(entries, index), at = gallery.indexOf(index)
+    if (event.key === "ArrowLeft" && at > 0) onIndex(gallery[at - 1]!)
+    if (event.key === "ArrowRight" && at >= 0 && at < gallery.length - 1) onIndex(gallery[at + 1]!)
+  }, [entries, index, onClose, onIndex]))
   // The overlay runs edge to edge, so its header stands below the status bar and its pager above the gesture bar: the
   // close button sat under the clock, where no tap reached it (Android 2026-09-19).
   const insets = useContext(SafeAreaInsetsContext)
@@ -278,7 +283,7 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
       <View style={[styles.viewer, { paddingTop: insets?.top ?? 0, paddingBottom: insets?.bottom ?? 0 }]}>
         <View style={styles.viewerHeader}>
           <View style={styles.viewerTitle}>
-            <Text style={styles.viewerName} numberOfLines={1}>{entry.name ?? entry.mediaType}</Text>
+            <Text style={styles.viewerName} numberOfLines={1}>{attachmentName(entry)}</Text>
             <Text style={styles.viewerMeta} numberOfLines={1}>{[entry.bytes === undefined ? undefined : size(entry.bytes), entry.mediaType].filter(Boolean).join(" · ")}</Text>
           </View>
           <AttachmentActions entry={entry} ink={ink} />

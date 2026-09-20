@@ -10,14 +10,16 @@ import { Composition } from "../composition/runtime.ts"
 import { BerryServer } from "../server/server.ts"
 import type { WireConversation, WireScreen, WireSession } from "../server/wire.ts"
 import { parseJson } from "../utils/parse-json.cjs"
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
 
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
 // The news case measures delivery and sourced research, not the truth of every claim.
-type Case = Readonly<{ name: string; request: string; task?: boolean; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; page?: "single" | "directory"; research?: boolean }>
+type Case = Readonly<{ name: string; request: string; task?: boolean; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
 const cases: readonly Case[] = [
   { name: "answer", request: "Explain in two short sentences how a rainbow forms.", check: (_workspace, text) => assert.match(text, /light|sun|water|rain/i) },
-  { name: "document", task: true, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },
+  { name: "document", task: true, attachment: { path: "deliverables/meeting.md", mediaType: "text/markdown" }, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },
+  { name: "pdf", task: true, attachment: { path: "deliverables/report.pdf", mediaType: "application/pdf" }, request: "Run a task: create deliverables/report.pdf in Russian, titled 'Отчёт по ИИ', with a small table and a bar chart. Use these fictional figures: Альфа — 12, Бета — 25, Гамма — 18. Label them as sample data; no web research is needed. Verify Cyrillic readability and the chart. Deliver the PDF attachment in chat, without source files or build scripts." },
   { name: "calculation", task: true, files: { "orders.csv": "item,quantity,price\nLamp,2,12\nBook,3,7\n" }, request: "Run a task: calculate total revenue from orders.csv, write only the number to total.txt, and tell me the result. Verify the calculation.", check: workspace => assert.equal(readFileSync(join(workspace, "total.txt"), "utf8").trim(), "45") },
   { name: "repair", task: true, files: { "crates.py": "def needed(units):\n    return units // 10\n" }, request: "Run a task: fix crates.py. needed(units) must give the number of crates needed for a nonnegative integer number of units, at most 10 units per crate. Check boundary cases and report the result.", check: workspace => assert.equal(execFileSync("python3", ["-B", "-c", "import crates; assert [crates.needed(n) for n in [0,1,9,10,11,20,21]]==[0,1,1,1,2,2,3]; print('PASS')"], { cwd: workspace, encoding: "utf8", timeout: 5000 }).trim(), "PASS") },
   { name: "html", task: true, page: "single", request: "Run a task: create a polished self-contained HTML counter at counter/index.html. Show a heading 'Counter demo', a number starting at 0 in an element with id count, and a button labelled Add which increments it. No external dependencies. Inspect it in the browser and give me the page so I can open and use it." },
@@ -93,6 +95,30 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
       assert.ok(runtime.world.compile().messages.some(message => message.origin?.via === "runtime:return" && message.origin.from === source), "the task result reaches its caller")
     }
     scenario.check?.(workspace, text)
+    if (scenario.attachment) {
+      const expected = readFileSync(join(workspace, scenario.attachment.path))
+      const attachments = conversation.messages.flatMap(message => message.content).filter(part => part.kind === "data" && (part.mediaType === scenario.attachment!.mediaType || scenario.attachment!.mediaType.startsWith("text/") && part.mediaType === "text/plain"))
+      assert.ok(attachments.length > 0, "the caller conversation actually publishes the requested attachment")
+      let delivered = false
+      for (const part of attachments) {
+        assert.ok(part.kind === "data" && part.name, "attachments have readable names")
+        const response = await fetch(`${base}/data?address=${part.address}`)
+        assert.equal(response.status, 200)
+        if (Buffer.from(await response.arrayBuffer()).equals(expected)) delivered = true
+      }
+      assert.ok(delivered, "the attachment door serves the exact generated file")
+      if (scenario.attachment.mediaType === "application/pdf") {
+        const loading = getDocument({ data: new Uint8Array(expected) })
+        try {
+          const pdf = await loading.promise
+          let contents = ""
+          for (let number = 1; number <= pdf.numPages; number++) contents += (await (await pdf.getPage(number)).getTextContent()).items.map(item => "str" in item ? item.str : "").join(" ")
+          assert.match(contents, /Отчёт по ИИ/i)
+          for (const name of ["Альфа", "Бета", "Гамма"]) assert.ok(contents.includes(name), "the PDF preserves Cyrillic text")
+          for (const value of ["12", "25", "18"]) assert.ok(contents.includes(value), "the PDF contains the supplied figures")
+        } finally { await loading.destroy() }
+      }
+    }
     if (scenario.page) {
       const part = conversation.messages.flatMap(message => message.content).find(part => part.kind === "data" && part.screen !== undefined)
       assert.ok(part?.kind === "data" && part.screen, "the delivered card retains its executable screen")
@@ -110,7 +136,7 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
       } finally { await browser.close() }
     }
     const log = readFileSync(join(trial, "runtime.jsonl"), "utf8").split("\n").filter(Boolean).map(line => parseJson(line) as { event: string; data?: Record<string, unknown> })
-    if (scenario.research) assert.ok(log.some(row => row.event === "machine.tool.end" && ["web_search", "web_fetch"].includes(String(row.data?.name))), "research has actual tool receipts")
+    if (scenario.research) assert.ok(log.some(row => row.event === "machine.tool.end" && row.data?.name === "web_fetch"), "research opens sources, not just search snippets")
     if (scenario.task) assert.ok(log.some(row => row.event === "model.classify.end"), "the real completion model ran")
     const branches = log.filter(row => row.event === "processor.branch").map(row => row.data)
     assert.ok(branches.filter(branch => branch?.selected === "else" && tasks.some(task => task.sessid === branch.sessid)).length <= 3, "task completion must converge within three corrections")

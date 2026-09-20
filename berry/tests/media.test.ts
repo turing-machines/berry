@@ -13,7 +13,8 @@ import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 import { mediaParts, MessageMedia } from "../server/media.ts"
 import type { WireContext, WireMessage } from "../server/wire.ts"
-import { displayParts, resolveFile } from "../clients/app/src/message-parts.ts"
+import { displayParts } from "../clients/app/src/message-parts.ts"
+import { publishedFiles, resolveFile } from "../utils/markdown.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
 import { appendContent, appendEvent } from "../processor/record.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -370,7 +371,7 @@ test("Markdown publishes addressed images inline and links files once without ex
   const file = { address: "b".repeat(64), mediaType: "text/csv", path: "/workspace/scores.csv", name: "scores.csv", uri: "https://berry.test/data?address=" + "b".repeat(64) }
   const files = [image, file]
   const markdown = buildMarkdown(() => "")
-  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>() }
   const html = markdown.render(`Before\n\n![Plot](sha256:${image.address.slice(0, 12)})\n\nAfter\n\n[plot.png](plot.png)\n\n\`/workspace/scores.csv\`\n\n[scores.csv](sha256:${file.address})\n\n![remote](https://tracker.invalid/a.png)\n\n![missing](attachment://other.png)\n\n\`not-a-file\``, media)
   assert.equal((html.match(/<img /g) ?? []).length, 1)
   assert.ok(html.indexOf("Before") < html.indexOf("<img") && html.indexOf("<img") < html.indexOf("After"))
@@ -378,7 +379,7 @@ test("Markdown publishes addressed images inline and links files once without ex
   assert.deepEqual([...media.linked].filter(address => !media.inline.has(address)), [file.address])
   assert.doesNotMatch(html, /src="https:\/\/tracker|src="attachment:/)
   assert.match(html, /data-media="b{64}"/)
-  assert.equal(media.names.get(file.address), "scores.csv")
+  assert.equal(publishedFiles(`[scores.csv](sha256:${file.address})`, files)[0]?.name, "scores.csv")
   const code = { ...media, inline: new Set<string>(), linked: new Set<string>() }
   markdown.render('```md\n![plot](plot.png)\n```', code)
   assert.equal(code.inline.size, 0, "code fences cannot publish images")
@@ -397,10 +398,10 @@ test("named stored values publish readable documents; bookkeeping addresses do n
   const address = appendContent(memory, [{ kind: "text", text }])
   const [message] = new MessageMedia({ read: address => memory.get(address) }).project([{ role: "assistant" as const, address: address.toString(), content: [{ kind: "text" as const, text }] } as WireMessage])
   const files = message!.files!.map(part => { assert.equal(part.kind, "data"); return { ...part as Extract<typeof part, { kind: "data" }>, uri: "https://berry.test/data" } })
-  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const media = { resolve: (target: string) => resolveFile(target, files), inline: new Set<string>(), linked: new Set<string>() }
   const html = buildMarkdown(() => "").render(text, media)
   assert.deepEqual([...media.linked], [value.toString()])
-  assert.equal(media.names.get(value.toString()), "Research report")
+  assert.equal(publishedFiles(text, files)[0]?.name, "Research report")
   assert.match(html, /Research report<\/a>/)
   const document = files.find(file => file.address === value.toString())!
   assert.equal(document.mediaType, "application/json")

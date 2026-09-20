@@ -649,8 +649,8 @@ export class Processor {
         }
         if (item.kind === "data") {
           const type = mediaType(item.mediaType)
-          const address = type === "application/json" ? materialize(this.#memory, visible, decodeJson(item.data), "JSON result") : this.#memory.append(item.data, [])
-          return [{ kind: "data", address, mediaType: type }]
+          const address = type === "application/json" && item.name === undefined ? materialize(this.#memory, visible, decodeJson(item.data), "JSON result") : this.#memory.append(item.data, [])
+          return [{ kind: "data", address, mediaType: type, ...(item.name === undefined ? {} : { name: item.name }) }]
         }
         return [invocation(this.#memory, this.#tools, item, compiled, head, this.#withheld)]
       })

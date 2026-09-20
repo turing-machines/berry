@@ -120,11 +120,10 @@ test("a section's bubble copies that section: its Markdown source, a card's fenc
 test("one media serves every section: a file resolves wherever it stands and is linked once", () => {
   const file = { address: "a".repeat(64), mediaType: "image/png", uri: "https://cloud.example/data?a" }
   const report = { address: "b".repeat(64), mediaType: "application/pdf", uri: "https://cloud.example/data?b" }
-  const media = { resolve: (target: string) => target === "pier.png" ? file : target === "report.pdf" ? report : undefined, inline: new Set<string>(), linked: new Set<string>(), names: new Map<string, string>() }
+  const media = { resolve: (target: string) => target === "pier.png" ? file : target === "report.pdf" ? report : undefined, inline: new Set<string>(), linked: new Set<string>() }
   const html = replySections("See [the report](report.pdf).\n\n---\n\n![The pier](pier.png)\n\n---\n\nAgain: [the report](report.pdf).").map(section => renderMarkdown(section, media))
   assert.equal(html.length, 3)
   assert.match(html[1]!, new RegExp(`data-media="${file.address}"`), "an image in the second section resolves")
   assert.deepEqual([...media.inline], [file.address])
   assert.deepEqual([...media.linked], [report.address], "a file linked from two sections is one tile")
-  assert.equal(media.names.get(report.address), "the report")
 })

@@ -73,7 +73,9 @@ export class MiniMaxResponsesDialect extends ResponsesDialect {
     if (reasoned && calling && !/^\s*</.test(joined)) {
       let offset = 0
       for (const word of words) {
-        if (/^\s*<\/(?:mm:)?think>\s*$/.test(word) && !joined.slice(0, offset).includes("`")) { cut = offset + word.length; break }
+        // A split thought may begin after an opening backtick already filed under
+        // reasoning. Its remaining backtick is not a quoted public envelope.
+        if (/^\s*<\/(?:mm:)?think>\s*$/.test(word) && !/^\s*(?:`|~{3})/.test(joined)) { cut = offset + word.length; break }
         offset += word.length
       }
       // The router can drop the closing too, leaving only the tail of a thought: it begins mid-sentence beside the

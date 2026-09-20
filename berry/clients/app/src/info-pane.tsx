@@ -2,6 +2,8 @@ import { Ionicons } from "@expo/vector-icons"
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import type { WireMessage } from "../../../server/wire.ts"
 import { dataEntries } from "./attachments.tsx"
+import { messageAttachments } from "./message-parts.ts"
+import { attachmentName } from "../../../utils/file-name.ts"
 import { VideoTile } from "./video-tile"
 import { sessionStanding, workStatus } from "./feed-rows.ts"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
@@ -25,8 +27,10 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
   const messages = machine.conversation?.messages ?? []
   const unique = new Map<string, MediaEntry>()
   for (const message of messages) {
-    const parts = [...message.content, ...("media" in message ? message.media ?? [] : []), ...("files" in message ? message.files ?? [] : [])]
-    for (const entry of dataEntries(parts, machine.data)) if (!unique.has(entry.address)) unique.set(entry.address, entry)
+    for (const entry of dataEntries(messageAttachments(message), machine.data)) {
+      const prior = unique.get(entry.address)
+      if (prior === undefined || entry.name !== undefined) unique.set(entry.address, { ...prior, ...entry })
+    }
   }
   const entries = [...unique.values()].reverse()
   const media = entries.filter(entry => VISUAL.test(entry.mediaType))
@@ -75,9 +79,9 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
       {media.length === 0 ? <Text style={styles.empty}>Photos and videos you exchange appear here.</Text>
         : <View style={styles.grid}>
           {media.map((entry, index) => (
-            <Pressable key={entry.address} accessibilityRole="button" accessibilityLabel={`Open ${entry.name ?? entry.mediaType}`} onPress={() => onMedia(media, index)} style={styles.tile}>
-              {entry.mediaType.startsWith("image/") ? <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.tileImage} accessibilityLabel={entry.name ?? entry.mediaType} />
-                : <><View style={styles.tileVideo}><VideoTile uri={entry.uri} {...(entry.name === undefined ? {} : { name: entry.name })} /></View>
+            <Pressable key={entry.address} accessibilityRole="button" accessibilityLabel={`Open ${attachmentName(entry)}`} onPress={() => onMedia(media, index)} style={styles.tile}>
+              {entry.mediaType.startsWith("image/") ? <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.tileImage} accessibilityLabel={attachmentName(entry)} />
+                : <><View style={styles.tileVideo}><VideoTile uri={entry.uri} name={attachmentName(entry)} /></View>
                   <View pointerEvents="none" style={styles.tilePlay}><Ionicons name="play" size={20} color="#fff" /></View></>}
             </Pressable>
           ))}
@@ -85,7 +89,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
       <Text style={styles.section}>DOCUMENTS</Text>
       {documents.length === 0 ? <Text style={styles.empty}>Files you exchange appear here.</Text>
         : <View style={styles.group}>
-          {documents.map((entry, index) => <Row key={entry.address} icon="document-outline" label={entry.name ?? entry.mediaType} detail={entry.name === undefined ? undefined : entry.mediaType} onPress={() => onMedia(documents, index)} />)}
+          {documents.map((entry, index) => <Row key={entry.address} icon="document-outline" label={attachmentName(entry)} detail={entry.mediaType} onPress={() => onMedia(documents, index)} />)}
         </View>}
       <Text style={styles.section}>ADVANCED</Text>
       <View style={styles.group}>

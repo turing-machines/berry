@@ -46,7 +46,7 @@ export type ToolDefinition = Readonly<{
 
 export type GenerationItem =
   | Readonly<{ kind: "text"; text: string }>
-  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string }>
+  | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string; name?: string }>
   | Readonly<{ kind: "call"; tool: string; arguments: Json }>
 
 /** yield ends a response and waits for input; stop returns the invocation. */

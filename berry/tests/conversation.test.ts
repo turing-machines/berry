@@ -2,7 +2,7 @@ import { Address } from "../memory/address.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { appendContent, appendEvent, decodeContent } from "../processor/record.ts"
+import { appendContent, appendEvent, contentBlock, decodeContent } from "../processor/record.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -105,6 +105,42 @@ test("returned websites retain their screen target; plain HTML remains an attach
   }
   const raw = appendEvent(memory, { kind: "input", predecessor: origin, content: [{ kind: "data", address: file, mediaType: "text/html" }] })
   assert.deepEqual(new Conversation({ head: raw, read: address => memory.get(address) }).page().messages[0]!.content, [{ kind: "data", address: String(file), mediaType: "text/html" }])
+})
+
+test("routine returns publish ordinary files and native attachments through bound content across replay and pagination", () => {
+  const memory = volatileMemory()
+  const empty = appendValue(memory, {})
+  const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
+  const pdf = memory.append(Buffer.from("%PDF-1.4\nreport"), [])
+  const csv = memory.append(Buffer.from("item,total\nA,42\n"), [])
+  const hidden = memory.append(Buffer.from("not a deliverable"), [])
+  const body = appendContent(memory, [
+    { kind: "text", text: `Done. [AI report.pdf](sha256:${pdf}) and [the same report](sha256:${pdf}).\n\n[Table][table]\n\n[table]: sha256:${csv}\n\nBare sha256:${hidden}\n\n\`[Example](sha256:${hidden})\`\n\n\`\`\`md\n[Example](sha256:${hidden})\n\`\`\`` },
+    { kind: "data", address: csv, mediaType: "text/csv", name: "table.csv" },
+  ])
+  const delivery = appendEvent(memory, { kind: "input", predecessor: origin, source: "machine", origin: { via: "runtime:return" }, contentAddress: body, content: decodeContent(memory.get(body)!) })
+  const reply = appendContent(memory, [{ kind: "text", text: "Your report is ready." }])
+  const head = appendEvent(memory, { kind: "return", predecessor: delivery, value: reply })
+  const reader = { head, read: (address: Address) => memory.get(address) }
+  const page = new Conversation(reader).page()
+  assert.equal(page.messages.length, 2)
+  const files = page.messages[0]!.content
+  assert.equal(files.length, 2, "only published files, each once")
+  assert.ok(files.some(part => part.kind === "data" && part.address === String(pdf) && part.mediaType === "application/pdf" && part.name !== undefined))
+  assert.ok(files.some(part => part.kind === "data" && part.address === String(csv) && part.name === "table.csv"))
+  assert.ok(!files.some(part => part.kind === "data" && part.address === String(hidden)))
+  assert.ok(page.addresses.includes(String(pdf)))
+  const latest = new Conversation(reader).page(head, [], { limit: 1 })
+  assert.equal(latest.older, head.toString(), "the attachment delivery is a real older feed entry")
+  assert.deepEqual(new Conversation(reader).page(head, [], { before: head, limit: 1 }).messages, [page.messages[0]])
+  assert.deepEqual(new Conversation(reader).page(head, [], { since: delivery }).messages, page.messages)
+  const replay = volatileMemory(), restored = importBundle(replay, exportBundle(memory, head))
+  assert.deepEqual(new Conversation({ head: restored, read: address => replay.get(address) }).page(), page)
+
+  const unbound = contentBlock([{ kind: "text", text: `[Not authorized](sha256:${hidden})` }], false)
+  const unboundAddress = memory.append(unbound.data(), unbound.edges)
+  const unboundDelivery = appendEvent(memory, { kind: "input", predecessor: origin, source: "machine", origin: { via: "runtime:return" }, contentAddress: unboundAddress, content: decodeContent(unbound) })
+  assert.deepEqual(new Conversation({ ...reader, head: unboundDelivery }).page().messages, [], "printed addresses without bound edges grant no attachment authority")
 })
 
 test("a session's span is the first and last admission clock its own record shows", () => {

@@ -58,6 +58,7 @@ test("MiniMax JSON values preserve types and native continuations without changi
 test("MiniMax envelopes remain opaque across message, part and call boundaries", () => {
   const cases: Json[][] = [
     [reasoning, message("know how to run commands."), call, message("</think>")],
+    [reasoning, message("task` tool to delegate this work."), call, message("</think>")],
     [reasoning, message("</think>"), call],
     [message("<think>Now let me execute the extraction script."), call, message("</think>")],
     [message("<mm:think>Inspecting the document."), call, message("</mm:think>")],
@@ -96,6 +97,10 @@ test("MiniMax envelopes remain opaque across message, part and call boundaries",
 })
 
 test("the default protocol and MiniMax prose do not reinterpret quoted delimiters", () => {
+  for (const marker of ["```", "~~~"]) {
+    const output = [reasoning, message(`${marker}xml\n`), call, message("</think>"), message(`\n${marker}`)]
+    assert.equal(generation(output).items.filter(item => item.kind === "text").map(item => item.text).join(""), `${marker}xml\n</think>\n${marker}`)
+  }
   for (const text of ['Use </think> here', '`<think>example</think>`', '```xml\n<think>example</think>\n```', 'A <think> marker in prose']) {
     assert.deepEqual(generation([reasoning, message(text), call]).items[0], { kind: "text", text })
   }

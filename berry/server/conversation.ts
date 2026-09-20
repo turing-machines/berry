@@ -6,7 +6,6 @@ import { RecordedValues } from "../world/recorded-values.ts"
 import { parseReference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
-import { Screens } from "./screen.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
 import type { WireConversation, WireMessage, WirePart, WireRecording, WireSession } from "./wire.ts"
 
@@ -39,6 +38,8 @@ export class Conversation {
 
   page(head: Address = this.#world.head, sessions: readonly WireSession[] = [], window: ConversationWindow = {}, recordings: readonly WireRecording[] = []): WireConversation {
     const reader = { get: (address: Address) => this.#world.read(address) }
+    const media = new MessageMedia(this.#world)
+    const returned = (event: Extract<Event, { kind: "input" }>, address: Address): readonly WirePart[] => media.returned(event.content, event.contentAddress ?? address)
     // The publication that opened a listed recording: a machine input on the root line whose manifest has no chunk yet.
     const opening = (event: Event): WireRecording | undefined => {
       if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:recordings" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
@@ -64,7 +65,7 @@ export class Conversation {
     // page cut between the two changes nothing.
     const speaks = (event: Event, address?: Address): boolean =>
       event.kind === "output" && address !== undefined && candidates.has(address.toString()) ? false :
-      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (opening(event) !== undefined || event.origin?.via === RETURN_VIA && new Screens(this.#world).referenced(event.content).length > 0))
+      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (opening(event) !== undefined || event.origin?.via === RETURN_VIA && address !== undefined && returned(event, address).length > 0))
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
     // The walk, newest first: the page's events until the limit, the since event or the origin; then the lookback,
@@ -183,8 +184,7 @@ export class Conversation {
         }
       } else if (event.kind === "input" && event.source === "machine") {
         if (event.origin?.via === RETURN_VIA) {
-          const artifacts: WirePart[] = new Screens(this.#world).referenced(event.content).flatMap(screen => screen.kind === "app" ? [] : [{ kind: "data" as const, address: screen.content, mediaType: screen.mediaType, name: screen.title, bytes: this.#world.read(Address.parse(screen.content))!.dataSize,
-            ...(screen.kind === "page" || screen.kind === "site" ? { screen: screen.address } : {}) }])
+          const artifacts = returned(event, address)
           for (const part of artifacts) if (part.kind === "data") { visible.add(part.address); if (part.screen !== undefined) visible.add(part.screen) }
           if (artifacts.length > 0) add(address, { role: "assistant", content: artifacts, origin: event.origin })
           continue
@@ -215,7 +215,7 @@ export class Conversation {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
       }
     }
-    const projected = new MessageMedia(this.#world).project(messages)
+    const projected = media.project(messages)
     const shown = projected.slice(pageStart)
     const addresses = new Set<string>()
     for (const message of shown) for (const address of owned.get(message.id) ?? []) addresses.add(address)

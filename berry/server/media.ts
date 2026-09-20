@@ -1,10 +1,11 @@
 import type { Block } from "../memory/block.ts"
-import { decodeContent, readEvent } from "../processor/record.ts"
+import { decodeContent, readEvent, type Content } from "../processor/record.ts"
 import { fileMediaType, imageType } from "../utils/media.ts"
 import type { WirePart, WireMessage } from "./wire.ts"
 import { Address } from "../memory/address.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { Screens } from "./screen.ts"
+import { publishedFiles } from "../utils/markdown.ts"
 
 type Media = Extract<WirePart, { kind: "data" }>
 type Reader = Readonly<{ read(address: Address): Block | undefined }>
@@ -26,7 +27,7 @@ export const mediaParts = (block: Block): readonly Extract<WirePart, { kind: "da
   if (mediaType !== undefined) return [{ kind: "data", address: block.address.toString(), mediaType }]
   try {
     return decodeContent(block).flatMap(part => part.kind === "data"
-      ? [{ kind: "data" as const, address: part.address.toString(), mediaType: part.mediaType }] : [])
+      ? [{ ...part, address: part.address.toString() }] : [])
   } catch { return [] }
 }
 
@@ -34,6 +35,18 @@ export const mediaParts = (block: Block): readonly Extract<WirePart, { kind: "da
 export class MessageMedia {
   readonly #reader: Reader
   constructor(reader: Reader) { this.#reader = reader }
+
+  /** Returning a routine preserves its published attachments without asking its caller to publish them again. */
+  returned(content: Content, address: Address): readonly Media[] {
+    const parts = content.map(part => part.kind === "text" ? part : { ...part, address: part.address.toString() })
+    const message = this.project<WireMessage>([{ role: "assistant", address: address.toString(), content: parts }])[0]!
+    // Unnamed JSON is the routine's structured result, not an attached JSON document.
+    const explicit = parts.filter((part): part is Media => part.kind === "data" && (part.mediaType !== "application/json" || part.name !== undefined))
+    const linked = content.flatMap(part => part.kind === "text" ? publishedFiles(part.text, message.files ?? []) : [])
+    const screens: Media[] = new Screens(this.#reader).referenced(content).flatMap(screen => screen.kind === "app" ? [] : [{ kind: "data", address: screen.content, mediaType: screen.mediaType, name: screen.title, bytes: this.#reader.read(Address.parse(screen.content))!.dataSize,
+      ...(screen.kind === "page" || screen.kind === "site" ? { screen: screen.address } : {}) }])
+    return [...new Map([...screens, ...linked, ...explicit].map(part => [part.address, part])).values()]
+  }
 
   #argument(id: string): Block | undefined {
     const match = /^([0-9a-f]{64}):(\d+)$/.exec(id)
@@ -92,7 +105,11 @@ export class MessageMedia {
         try { screens.resolve(edge); continue } catch { /* Ordinary content. */ }
         media.push(filePart(file))
       }
-      return media.length === 0 ? message : { ...message, files: media }
+      const published = new Map(publishedFiles(text, media).map(file => [file.address, file]))
+      return media.length === 0 ? message : { ...message, files: media.map(file => {
+        const name = published.get(file.address)?.name
+        return name === undefined ? file : { ...file, name, mediaType: fileMediaType(this.#reader.read(addressOf(file.address))!.data(), name) }
+      }) }
     })
   }
 }

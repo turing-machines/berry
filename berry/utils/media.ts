@@ -4,7 +4,7 @@ const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/
 
 export const extension = (mediaType: string): string => {
   const known: Readonly<Record<string, string>> = {
-    "text/plain": "txt", "text/markdown": "md", "text/html": "html", "application/json": "json",
+    "text/plain": "txt", "text/markdown": "md", "text/html": "html", "text/csv": "csv", "application/json": "json", "application/octet-stream": "bin",
     "application/pdf": "pdf", "audio/mpeg": "mp3", "audio/mp4": "m4a",
     "audio/wav": "wav", "audio/x-wav": "wav", "image/jpeg": "jpg", "image/png": "png", "video/mp4": "mp4",
   }
