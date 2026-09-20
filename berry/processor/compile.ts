@@ -212,11 +212,6 @@ const inlineValue = (block: Block): Json | undefined => {
   } catch { return undefined }
 }
 
-/** The observation's sample as JSON, or null when the value is no JSON: the gauge then has nothing to speak. */
-const sampleOf = (block: Block): Json => {
-  try { return decodeJson(block.data()) } catch { return null }
-}
-
 const describeValue = (block: Block, resultBytes: number, window?: Window): Readonly<Record<string, Json>> => {
   const whole = window === undefined || (window.kind === "lines" && window.start === 1 && window.end === undefined)
   const value = whole && block.data().length <= resultBytes ? inlineValue(block) : undefined
@@ -613,7 +608,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       // invocation nothing could admit.
       if (statesLastGeneration(block)) lastGeneration = true
       const projected = valueProjection(block, resultBytes)
-      const gauge = spokenGauge(sampleOf(block))
+      const gauge = spokenGauge(jsonValue(block) ?? null)
       addresses.add(event.value.toString())
       for (const visible of projected.addresses) addresses.add(visible.toString())
       // The selected children at this boundary are the snapshot. Do not copy a

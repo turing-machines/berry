@@ -1,18 +1,34 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { RoutingAsk } from "../machine.ts"
+import type { InvocationRoute, SessionView } from "../machine.ts"
+import type { World } from "../world/world.ts"
+import { readEvent, isInvocation } from "../processor/record.ts"
+import { contextDescriptorAt } from "../processor/context-descriptor.ts"
+import { appendValue, type ToolInvocation } from "../processor/invocation.ts"
+import { reference } from "../processor/references.ts"
 import type { Json } from "../utils/json.ts"
 import type { Logger } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
-import { isJsonObject } from "../utils/json.ts"
+import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { voiceCallHistory } from "./voice-call-history.ts"
 import { classify } from "./classification.ts"
-import type { ExecutionWorld } from "./execution.ts"
+import { argumentOf, type ExecutionWorld } from "./execution.ts"
+
+export type RoutingAsk = Readonly<{ line: Address; request: string; candidates: readonly SessionView[] }>
+type RoutingWorld = ExecutionWorld & Pick<World, "sessionsView" | "identityOf" | "tool">
+
+/** Whether a routine takes `continues` in its argument: a session of it that ended goes on in a new one. */
+const continuable = (parameters: Json): boolean => {
+  if (!isJsonObject(parameters)) return false
+  const properties = parameters["properties"]
+  if (isJsonObject(properties) && "continues" in properties) return true
+  return parameters["additionalProperties"] === true
+}
 
 /** `live` says whether the asking line is a voice call: there a receipt that takes seconds is heard, so the
  * classification has a bound of its own. */
 type Options = Readonly<{ timeoutMs?: number; liveTimeoutMs?: number; threshold?: number; live?: (line: Address) => boolean }>
-/** The slots a task stands under in one ask, as the seed's routing program names them; `new` is work of its own. */
+/** The slots a task stands under in one ask, as the seed's routing routine names them; `new` is work of its own. */
 export const ROUTE_SLOTS = ["first", "second", "third", "fourth"] as const
 export const ROUTE_NEW = "new"
 /** The routing's answer: the option chosen and the probability of each. */
@@ -27,8 +43,8 @@ const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => 
   return { route: held["choice"], probabilities }
 }
 
-/** The routing owner: the seed's routing program, a program of the classifier class the composition withholds from
- * the model, asked at a session program's door where a request for work goes. One ask holds every candidate, each
+/** The routing owner: the seed's routing routine, a routine of the classifier class the composition withholds from
+ * the model, asked at a session routine's door where a request for work goes. One ask holds every candidate, each
  * under a slot, running first, so the tasks are compared with each other and the request costs one exchange however
  * many stand; the probabilities are read over the slots that hold a task and `new` alone, and a task takes the
  * request only above the threshold, since words in the wrong task cost more than a task too many. The model decides
@@ -36,7 +52,7 @@ const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => 
  * started a new task instead (desktop 2026-09-18). */
 export class Routing {
   readonly #memory: Memory
-  readonly #world: () => ExecutionWorld
+  readonly #world: () => RoutingWorld
   readonly #target: Address | undefined
   readonly #logger: Logger | undefined
   readonly #timeoutMs: number
@@ -44,7 +60,7 @@ export class Routing {
   readonly #live: ((line: Address) => boolean) | undefined
   readonly #threshold: number
 
-  constructor(memory: Memory, world: () => ExecutionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
+  constructor(memory: Memory, world: () => RoutingWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
     this.#memory = memory
     this.#world = world
     this.#target = target
@@ -58,8 +74,76 @@ export class Routing {
     this.#threshold = options.threshold ?? 0.7
   }
 
-  /** Whether this machine classifies at all: the seed offers the program and the catalog binds a classifier row to it. */
+  /** Whether this machine classifies at all: the seed offers the routine and the catalog binds a classifier row to it. */
   get offered(): boolean { return this.#target !== undefined }
+
+  /** Whether a request at a session routine's door goes on with a session the asking line launched: the candidates
+   * are that routine's sessions of the line, running first, then the two newest ended; none asks nothing, and neither does a
+   * request that names the session of the line it continues; a name that is no session of the line is asked about. A classification that fails leaves the request a session of its own. */
+  async plan(invocation: ToolInvocation): Promise<InvocationRoute> {
+    const { tool: target, argument } = invocation
+    let request: string, continues: string | undefined
+    try {
+      const value = decodeJson(this.#memory.get(argument)!.data())
+      if (!isJsonObject(value) || typeof value["request"] !== "string" || value["request"].trim() === "") return { how: "not_a_request" }
+      request = value["request"]
+      continues = typeof value["continues"] === "string" ? value["continues"] : undefined
+    } catch { return { how: "not_a_request" } }
+    let line: Address
+    try { line = this.#world().identityOf(invocation.request) } catch { return { how: "not_a_request" } }
+    // A generation that asks for work and interrupts a task in one batch means the work for anywhere but that task:
+    // the calls of a batch run in no order, and a request routed into a session the same batch cuts dies with it
+    // (living model 2026-09-19: a misheard request's correction rode into the wrong task, which was then interrupted).
+    const interrupted = this.#interruptedBy(invocation.request)
+    const own = this.#world().sessionsView({ ended: true }).filter(session => {
+      const origin = readEvent(this.#memory, session.sessid)
+      return origin.kind === "origin" && origin.target.equals(target) && session.launcher?.equals(line) === true
+      && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled))
+    })
+    if (continues !== undefined) {
+      // The request names the session it goes on with: a running one takes the words at once, no classifier asked
+      // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
+      // with `continues` always did, its new session reading the old line.
+      const spelled = continues.replace(/^sha256:/, "")
+      const named = spelled.length >= 12 ? own.find(session => session.sessid.toString().startsWith(spelled)) : undefined
+      if (named !== undefined) return named.status === "terminal" ? { how: "continues_ended" } : { how: "continues_running", continued: { session: named.sessid, content: [{ kind: "text", text: request }] } }
+      // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
+    }
+    if (this.#target === undefined) return { how: "no_routing" }
+    // A task the person interrupted is no place for a request to go on: they turned it down. A task that failed
+    // stays one: "run it again" goes on from what it made and read, as with a task that returned.
+    const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
+    if (candidates.length === 0) return { how: "no_candidates" }
+    try {
+      const session = await this.choose({ line, request, candidates })
+      return session === undefined ? { how: "classified_new" } : { how: "classified_continue", continued: { session, content: [{ kind: "text", text: request }] } }
+    } catch { return { how: "routing_failed" } }
+  }
+
+  /** The sessions a generation's own batch interrupts, as it spelled them: read from the batch's `interrupt` calls. */
+  #interruptedBy(request: Address): readonly string[] {
+    const tool = this.#world().tool("interrupt")
+    if (tool === undefined) return []
+    try {
+      const event = readEvent(this.#memory, request)
+      if (event.kind !== "output") return []
+      return event.items.flatMap(item => {
+        if (!isInvocation(item) || !item.tool.equals(tool)) return []
+        const value = decodeJson(this.#memory.get(item.argument)!.data())
+        const spelled = isJsonObject(value) && typeof value["session"] === "string" ? value["session"].replace(/^sha256:/, "") : ""
+        return spelled.length >= 12 ? [spelled] : []
+      })
+    } catch { return [] }
+  }
+
+  /** Assistant continuation is ordinary argument data, never a reserved runtime field. */
+  relaunch(sessid: Address): Address | undefined {
+    const origin = readEvent(this.#memory, sessid)
+    if (origin.kind !== "origin") return undefined
+    const descriptor = contextDescriptorAt(this.#memory, origin.target)
+    if (descriptor === undefined || !continuable(descriptor.parameters)) return undefined
+    return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(sessid) })
+  }
 
   /** The session the request goes on with, or nothing: a classification that fails, names no standing slot or stays
    * under the threshold leaves the request a session of its own. */

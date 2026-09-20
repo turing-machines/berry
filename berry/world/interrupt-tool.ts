@@ -1,11 +1,11 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
-import { argumentEdge, argumentObject, INTERRUPT_NAME, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { argumentEdge, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 
 export const INTERRUPT_DEFINITION: ToolDefinition = Object.freeze({
-  name: INTERRUPT_NAME,
+  name: "interrupt",
   description: "Stop a task of this machine on the person's word: its work is cut at once and it ends cancelled, reporting no result. Name the task by its sessid as the sessions list shows it; a reason, in a few words, stays with the record. A call is never interrupted this way: it ends when the person hangs up.",
   parameters: {
     type: "object", additionalProperties: false, required: ["session"],

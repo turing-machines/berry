@@ -189,8 +189,8 @@ const select = (value: ContinuationValue, key: Json): ContinuationValue => {
   throw new Error(`continuation field is unavailable: ${name}`)
 }
 
-const evaluate = (node: Expression, reader: ExpressionReader, path: readonly string[]): ContinuationValue => {
-  const child = (value: Expression): ContinuationValue => evaluate(value, reader, [...path, "operand"])
+const evaluate = (node: Expression, reader: ExpressionReader): ContinuationValue => {
+  const child = (value: Expression): ContinuationValue => evaluate(value, reader)
   switch (node.kind) {
     case "literal": return node.value
     case "register": return reader.register(node.name)
@@ -217,7 +217,7 @@ export const continuationValue = (value: Json, reader: ExpressionReader, path: r
   if (!isJsonObject(value)) return value
   switch (operator(value)) {
     case "$literal": return value["$literal"]!
-    case "$expr": return evaluate(parseExpression(value["$expr"] as string), reader, path)
+    case "$expr": return evaluate(parseExpression(value["$expr"] as string), reader)
     case "$call": return reader.call(value["$call"] as string, child(value["args"]!, "args"), path)
     case undefined: return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, child(item, key)]))
     default: throw new Error("unknown continuation operator")

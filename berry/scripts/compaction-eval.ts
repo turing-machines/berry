@@ -1,3 +1,4 @@
+import { SummaryCompaction } from "../processor/compaction.ts"
 import { takeOption } from "../utils/cli.ts"
 import assert from "node:assert/strict"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
@@ -86,7 +87,7 @@ const suites = await Promise.allSettled(models.map(async name => {
     const observedCompactors = new Set<string>()
     const compacted = scenario !== "baseline"
     const makeMachine = (heads: VolatileHead) => new Machine({ memory, heads, resultBytes: limits.resultBytes, contextBytes: limits.contextBytes,
-      ...(compacted ? { compaction: () => prepared.compact } : {}),
+      ...(compacted ? { compactors: () => [new SummaryCompaction(prepared.compact)] } : {}),
       frameSteps: limits.frameSteps, clock: () => performance.now(), deadlineAt: performance.now() + limits.timeoutMs, yield: createHostYield(),
       observe: async event => {
         trace.push(event)

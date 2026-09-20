@@ -17,7 +17,7 @@ import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
 import { readSource } from "../composition/source.ts"
-import { Machine, type RoutingAsk, type MachineTrace } from "../machine.ts"
+import { Machine, type MachineTrace } from "../machine.ts"
 import { Routing } from "../composition/routing.ts"
 import { classifierFrame } from "../model.ts"
 import type { Address } from "../memory/address.ts"
@@ -176,7 +176,8 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   machine = new Machine({ own: target => registry?.hidden(target) === true, memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: worldTools,
     yield: createHostYield(), clock: () => performance.now(),
-    ...(routingProgram === undefined || classifier === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
+    routing: invocation => routing!.plan(invocation),
+    relaunch: sessid => routing!.relaunch(sessid),
     model: target => ({ generate: async (context, signal) => {
       const program = readContextDescriptor(memory, target)
       const name = program.name
@@ -221,7 +222,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   })
   await machine.start(exportBundleOf(memory, main), appendValue(memory, {}))
   world = new World(machine, { maxSteps: 96 })
-  routing = routingProgram === undefined || classifier === undefined ? undefined : new Routing(memory, () => world, routingProgram, log.channel("routing"))
+  routing = new Routing(memory, () => world, classifier === undefined ? undefined : routingProgram, log.channel("routing"))
   // The chat's surface as the seed compiled it: the tools the eval judges by must stand there, or the eval judges nothing.
   for (const name of ["send", "interrupt", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const sessions = new AssistantSessions(memory, () => world, { chat: main, voice, task: importBundle(memory, compileSeed(source, "task", offered)), classifications: [routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: [] }, { logger: log })
@@ -364,7 +365,7 @@ const routing = (line: "chat" | "voice") => {
   const sends = (h: Harness) => h.invocations.filter(call => call.program === line && (call.tool === "send" || call.to !== undefined))
   const after = (h: Harness, before: readonly string[]) => h.tasks().filter(task => !before.includes(task.sessid.toString()))
   /** The messages another computation delivered to a task's line: the effect of a send, however the line spelled it. */
-  const heardBy = (h: Harness, sessid: Address): number => { try { return h.world.compile(sessid).messages.filter(message => message.role === "user" && (message.origin?.via === "host:task" || message.content.some(part => part.kind === "text" && /^Message from another computation/.test(part.text)))).length } catch { return 0 } }
+  const heardBy = (h: Harness, sessid: Address): number => { try { return h.world.compile(sessid).messages.filter(message => message.role === "user" && (message.origin?.via === "runtime:route" || message.content.some(part => part.kind === "text" && /^Message from another computation/.test(part.text)))).length } catch { return 0 } }
   /** The line's own words after a point: what it said instead of, or beside, its calls. */
   const saidBy = (h: Harness, call: Address | undefined, since: number): string => {
     try { const page = call === undefined ? new Conversation(h.world).page(h.world.head).messages : h.world.compile(call).messages; return page.slice(since).filter(message => message.role === "assistant").map(message => h.text(message)).join(" / ").replace(/\s+/g, " ").slice(0, 200) } catch { return "" }

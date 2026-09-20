@@ -103,42 +103,6 @@ const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "regi
   return undefined
 }
 
-/** The decision at a ready boundary of a frame that is not itself the compactor: adopt a delivered summary, start
- * a compactor, or nothing. */
-export const completedCompaction = (memory: Memory, processor: Processor, head: Address, targets: readonly Address[], read: EventReader = eventReader(memory)): Compaction | undefined => {
-  const history = line(memory, head, read, "computation")
-  const context = processor.compile(head, read)
-  return adoption(memory, processor, { registers: processor.registers(head, read), compiled: { context } }, targets,
-    history, history.slice(history.findLastIndex(({ event }) => event.kind === "base") + 1), contextBytes(context), read)
-}
-
-export const compaction = (memory: Memory, processor: Processor, state: Ready, target: Address, policy: WindowPolicy, { atWall, covered }: Admission, targets: readonly Address[] = [target], read: EventReader = eventReader(memory)): Compaction => {
-  if (targets.some(candidate => state.compiled.target.equals(candidate))) return { kind: "none" }
-  const head = state.registers.head
-  const history = line(memory, head, read, "computation")
-  const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
-  const recent = history.slice(lastBase + 1)
-  const beforeBytes = contextBytes(state.compiled.context)
-  const adopted = adoption(memory, processor, state, targets, history, recent, beforeBytes, read)
-  if (adopted !== undefined) return adopted
-  if (state.children.some(child => targets.some(candidate => child.tool.equals(candidate)))) return { kind: "none" }
-  // One attempt per base, one more at the wall: below the hard bound a failed or unhelpful result stays ordinary
-  // evidence and the same base is not compacted again, so no retry loop starts. At the hard bound, where the
-  // alternative is refusing admission, one more attempt follows each stretch of the frame's own work since the
-  // last attempt: an input, or a generation that invoked something other than the compactor. Words alone are
-  // not work, so a failure is never retried on the window that failed.
-  const lastAttempt = recent.findLastIndex(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(target)))
-  const work = ({ event }: Line[number]): boolean => event.kind === "input"
-    || (event.kind === "output" && event.source !== "machine" && event.items.some(item => isInvocation(item) && !item.tool.equals(target)))
-  if (lastAttempt >= 0) {
-    if (!atWall || !recent.slice(lastAttempt + 1).some(work)) return { kind: "none" }
-  } else if (lastBase >= 0 && !recent.some(({ event }) => event.kind === "input" || event.kind === "output" || event.kind === "return")) return { kind: "none" }
-  const pressing = atWall ? "wall" : pressure(windowFill(memory, head, policy.contextTokens, read), beforeBytes - mediaBytes(state.compiled.context), policy)
-  if (pressing === undefined) return { kind: "none" }
-  if (!covered) return { kind: "none" }
-  return { kind: "start", request: processor.invoke(head, target, appendValue(memory, {})), pressure: pressing, by: "summary" }
-}
-
 /** Maintenance can settle after the answer. Preserve that answer without
  * admitting another Model generation; recorded results retain their ordinary
  * semantics, including histories produced before this scheduling policy. */
@@ -269,7 +233,7 @@ export class SummaryCompaction implements Compactor {
  * first `head` characters. */
 export type FoldRule = Readonly<{ keepRecent: number; minBytes: number; head: number }>
 
-type Candidate = Readonly<{ at: number; request: Address; slot: number; value: Address; bytes: number; age: number; tool: Address; argument: Address }>
+type Candidate = Readonly<{ request: Address; slot: number; value: Address; bytes: number; age: number; tool: Address; argument: Address }>
 
 /** The results a fold may name: those since the base that are not folded, not a compactor's own, old enough and big
  * enough, the biggest first. */
@@ -285,7 +249,7 @@ const candidates = (view: View, rule: FoldRule, exclude: readonly Address[]): re
     if (bytes < rule.minBytes) return
     const age = view.recent.slice(at + 1).filter(({ event: later }) => later.kind === "output" && later.source !== "machine").length
     if (age < rule.keepRecent) return
-    found.push({ at, request: event.request, slot: event.slot, value: event.value, bytes, age, tool: invocation.tool, argument: invocation.argument })
+    found.push({ request: event.request, slot: event.slot, value: event.value, bytes, age, tool: invocation.tool, argument: invocation.argument })
   })
   return found.sort((left, right) => right.bytes - left.bytes)
 }
@@ -415,6 +379,3 @@ export class ClassifierCompaction implements Compactor {
     return { request, slot: candidate["slot"] as number, head: matters >= this.#rule.threshold ? this.#rule.head : 0 }
   }
 }
-
-/** The questions a program that folds asks, by name: the seed's fold routine answers these two. */
-export const FOLD_QUESTIONS = Object.freeze(["call_matters", "result_verbatim"] as const)

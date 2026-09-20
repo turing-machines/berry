@@ -355,10 +355,6 @@ export class Processor {
   }
 
   execution(head: Address, read: EventReader = eventReader(this.#memory)): StandingState {
-    return this.#standing(head, read)
-  }
-
-  #standing(head: Address, read: EventReader): StandingState {
     const projection = this.#execution.observe(head, read)
     const { current, length: historyLength, status } = projection
     return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, ...(projection.control === undefined ? {} : { control: projection.control }), children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
@@ -367,7 +363,7 @@ export class Processor {
   /** One admission may share its reader with the decisions taken on the same
    * synchronous snapshot; the reader retains verified decodings, never heads. */
   state(head: Address, read: EventReader = eventReader(this.#memory)): ProcessorState {
-    const standing = this.#standing(head, read)
+    const standing = this.execution(head, read)
     const { status, registers: current } = standing
     if (status !== "ready") return Object.freeze({ ...standing, status })
     const history = line(this.#memory, head, read, "computation")

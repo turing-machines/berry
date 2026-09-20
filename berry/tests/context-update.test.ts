@@ -1,3 +1,4 @@
+import { SummaryCompaction } from "../processor/compaction.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs"
@@ -118,7 +119,7 @@ test("a changed or removed compactor can finish old maintenance after a cold boo
     heads.compareExchange(undefined, answered)
     let generations = 0
     const machine = new Machine({ ...options, memory, heads,
-      compaction: root => root.equals(oldRoot) ? compact : remove ? undefined : replacement,
+      compactors: root => root.equals(oldRoot) ? [new SummaryCompaction(compact)] : remove ? [] : [new SummaryCompaction(replacement)],
       model: target => ({ generate: async () => {
         assert.ok(target.equals(compact), "only the already admitted compactor may run")
         generations++

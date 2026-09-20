@@ -10,8 +10,8 @@ import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import { computationStart, contextInvocation, latestClock, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
-import { adoptions, compact, maintenanceReturn, viewAt, windowFill, SummaryCompaction, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
-import { appendValue, encodeValue, INTERRUPT_NAME, RETURN_VIA, RETURN_RECEIPT_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
+import { adoptions, compact, maintenanceReturn, viewAt, windowFill, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
+import { appendValue, encodeValue, RETURN_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
@@ -53,8 +53,8 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "fold" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.fold"; head: string; by: string; entries: number; beforeBytes: number; afterBytes: number }>
-  | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string; how: RouteHow }>
-  | Readonly<{ kind: "machine.launch"; line: string; session: string; program: string; request?: string; asked?: string; how: RouteHow }>
+  | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string; how: string }>
+  | Readonly<{ kind: "machine.launch"; line: string; session: string; routine: string; request?: string; asked?: string; how: string }>
   | Readonly<{ kind: "machine.send"; from: string; to: string; caller: boolean; delivered: boolean; continues?: string; reason?: string; value: string }>
   | Readonly<{ kind: "machine.publication"; via: string; value: string; facts: Facts; words?: string; invoked: boolean; effect?: "invoke" | "input"; to?: string; wake?: boolean }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
@@ -83,14 +83,11 @@ export type MachineTrace =
 
 export type MachineObserver = (event: MachineTrace | ProcessorTrace) => void
 
-/** What the machine asks at a session program's door: the line that asks, the program, the request in the line's
- * words, and the candidates, the sessions of that program the line launched, running first, then the newest ended. */
-/** The via of a request the machine continued into a session at the task's door: the words of the line that asked. */
-export const ROUTED_VIA = "host:task"
+/** Optional host policy redirects an invocation into input on an existing session.
+ * The scheduler never interprets application argument fields. */
+export type InvocationRoute = Readonly<{ how: string; continued?: Readonly<{ session: Address; content: InputContent }> }>
 
-export type RoutingAsk = Readonly<{ line: Address; program: string; request: string; candidates: readonly SessionView[] }>
-
-/** One session of the machine as the one view shows it: its identity and head, its program, what it was asked, its
+/** One session of the machine as the one view shows it: its identity and head, its routine, what it was asked, its
  * standing, whether it works, the line that launched it and what it is at now. */
 export type SessionView = Readonly<{ sessid: Address; head: Address; name: string; status: "terminal" | "waiting" | "ready"; busy: boolean; request?: string; launcher?: Address; launchedBy?: string; doing?: string
   /** What the person asked, in their own words, where the record binds them to the launch: the input the asking
@@ -156,18 +153,15 @@ export type MachineOptions = Readonly<{
   contextTokens?: (target: Address, registers: Registers) => number | undefined
   contextPressure?: number
   /** Select an ordinary routine from the already imported root closure. */
-  /** A program whose organ this machine lacks: withheld from the surface with the words returned. */
-  withheld?: (program: Address) => string | undefined
-  /** The machine's own programs, the compaction, attention, the speaking classifier, the summaries: their sessions are the host's
+  /** A routine whose organ this machine lacks: withheld from the surface with the words returned. */
+  withheld?: (routine: Address) => string | undefined
+  /** The machine's own routines, the compaction, attention, the speaking classifier, the summaries: their sessions are the host's
    * classifications and reports, never sessions a model or a person addresses, so no view lists them. */
-  own?: (program: Address) => boolean
-  /** Where a request for work lives: asked at the door of a session program, with the sessions of that program the
-   * asking line launched, running or just ended, as candidates; the session the request goes on with, or nothing
-   * for a session of its own. The model decides that it is work and says what; the machine decides where. */
-  routing?: (ask: RoutingAsk) => Promise<Address | undefined>
-  compaction?: (root: Address) => Address | undefined
-  /** The compaction ladder for a root, in order: the mechanisms tried under pressure, each with its frames. Absent,
-   * the summary alone, from `compaction`. */
+  own?: (routine: Address) => boolean
+  routing?: (invocation: ToolInvocation) => Promise<InvocationRoute>
+  /** Optional host policy supplies the argument for a new invocation of an ended session's routine. */
+  relaunch?: (sessid: Address) => Address | undefined
+  /** The compaction mechanisms in order; an empty list disables automatic compaction. */
   compactors?: (root: Address) => readonly Compactor[]
 }>
 
@@ -179,14 +173,6 @@ export type RunResult = Readonly<{ head: Address; steps: number }>
 class Exhausted extends Error {
   constructor() { super("the run's budget is spent") }
 }
-/** Whether a program takes `continues` in its argument: a session of it that ended goes on in a new one. */
-const continuable = (parameters: Json): boolean => {
-  if (!isJsonObject(parameters)) return false
-  const properties = parameters["properties"]
-  if (isJsonObject(properties) && "continues" in properties) return true
-  return parameters["additionalProperties"] === true
-}
-
 class FinishComputation extends Error {
   readonly value: Address
   readonly complete: boolean
@@ -217,9 +203,6 @@ const face = (memory: Memory, address: Address): Readonly<{ bytes: number; facts
   }
 }
 
-/** How a request for work found its session, for the trace: named by the request itself, asked of the routing
- * classifier, or a session of its own and why nobody was asked. */
-export type RouteHow = "not_a_request" | "continues_running" | "continues_ended" | "no_routing" | "no_candidates" | "classified_continue" | "classified_new" | "routing_failed" | "continued_session_gone"
 /** A trace's head of a text: what a person reads in a log line, never the text. */
 const TRACE_HEAD = 300
 const traceHead = (text: string): string => text.length <= TRACE_HEAD ? text : text.slice(0, TRACE_HEAD)
@@ -316,10 +299,10 @@ export class Machine {
   readonly #returnMs: number[] = []
   readonly #live: MachineOptions["live"]
   readonly #contextBytes: number
-  readonly #compaction: MachineOptions["compaction"]
   readonly #withheld: MachineOptions["withheld"]
   readonly #own: MachineOptions["own"]
   readonly #routing: MachineOptions["routing"]
+  readonly #relaunchArgument: MachineOptions["relaunch"]
   readonly #compactorsOf: MachineOptions["compactors"]
   #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
@@ -331,10 +314,10 @@ export class Machine {
     if (!Number.isSafeInteger(this.#maxSessions) || this.#maxSessions < 1) throw new Error("maxSessions must be a positive integer")
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
-    this.#compaction = options.compaction
     this.#withheld = options.withheld
     this.#own = options.own
     this.#routing = options.routing
+    this.#relaunchArgument = options.relaunch
     this.#compactorsOf = options.compactors
     this.#contextTokens = options.contextTokens
     this.#contextPressure = options.contextPressure ?? 0.75
@@ -473,11 +456,11 @@ export class Machine {
     })
   }
 
-  /** The one view of the machine's sessions, read from the record: each by its identity and program, what it was
+  /** The one view of the machine's sessions, read from the record: each by its identity and routine, what it was
    * asked, whether it works or waits, which line launched it and what it is at now. A model reads it in its
-   * observation, a classifier program is handed it as state, a client lists it; one reader, so they never differ. Ended
+   * observation, a classifier routine is handed it as state, a client lists it; one reader, so they never differ. Ended
    * sessions are left out unless asked for: what has ended is named by its ending, delivered where it belongs. The
-   * machine's own programs, compaction, attention, the speaking classifier, the summaries, are never listed. */
+   * machine's own routines, compaction, attention, the speaking classifier, the summaries, are never listed. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}): readonly SessionView[] {
     const read = eventReader(this.#memory)
     const root = this.#processor.execution(this.head, read)
@@ -490,7 +473,7 @@ export class Machine {
       if (origin.kind !== "origin") continue
       if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
       let name = "session"
-      try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable program keeps the plain name. */ }
+      try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable routine keeps the plain name. */ }
       let launcher: Address | undefined, launchedBy: string | undefined
       if (origin.parent !== undefined) {
         try { launcher = computationStart(this.#processor.registers(origin.parent)); const parent = read(launcher); if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name } catch { launcher = undefined }
@@ -564,16 +547,15 @@ export class Machine {
   }
 
   launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
-    // The classifier is asked before the machine's line is taken: a classification takes its time on the wire, and the
-    // machine's commits do not wait for it.
-    return this.#routingPlan(invocation, target, argument).then(({ how: planned, continued }) => this.#serialize(async () => {
+    // Host routing may perform model work; it must not hold the publication queue.
+    return (this.#routing?.(invocation) ?? Promise.resolve<InvocationRoute>({ how: "no_routing" })).then(({ how: planned, continued }) => this.#serialize(async () => {
       let how = planned
       const identity = computationStart(this.#processor.registers(invocation.request))
       const source = this.#tree.locate(this.head, identity)
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires the pending invocation on the caller's line")
       if (continued !== undefined) {
         // The request goes on with a session the line launched: its words land on that line, a session that ended
-        // going on in a new one of the same program, and the receipt names the session the words reached.
+        // going on in a new one of the same routine, and the receipt names the session the words reached.
         let head = this.head, sessid = continued.session
         let route = this.#tree.locate(head, sessid)
         if (route !== undefined && route.state.status === "terminal") {
@@ -581,7 +563,7 @@ export class Machine {
           if (continued !== undefined) { head = continued.head; sessid = continued.sessid; route = this.#tree.locate(head, sessid) }
         }
         if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
-          const delivered = this.#processor.input(route.state.registers.head, [{ kind: "text", text: continued.request }], { origin: { via: ROUTED_VIA, from: reference(identity) } })
+          const delivered = this.#processor.input(route.state.registers.head, continued.content, { origin: { via: "runtime:route", from: reference(identity) } })
           head = this.#tree.replace(route, delivered)
           // The receipt says where the words went and what stands there, as the one view reads the session the
           // request goes on with: a bare `continued` left the line that asked nothing true to say of the task (phone
@@ -594,82 +576,23 @@ export class Machine {
           this.#awaken(sessid.toString())
           this.#wakeScheduler?.()
           this.#inputWakes.get(sessid.toString())?.()
-          this.#observe?.({ kind: "machine.routing", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: traceHead(continued.request), how })
+          this.#observe?.({ kind: "machine.routing", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: traceHead(continued.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")), how })
           return receipt
         }
         // The session the classifier named is gone: the request is work of its own.
         how = "continued_session_gone"
       }
       this.#admitSession()
-      if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
       const { head: root, sessid, receipt } = this.#launchInvocation(this.head, target, argument, invocation.request, invocation.slot)
       await this.#commit(root, "result")
       if (this.#observe !== undefined) {
         // Both stand in the log, the person's words the launch binds and what the line made of them, so a task
         // judged or titled by a paraphrase is read from one line.
         const request = subjectAt(this.#memory, argument), asked = sessionAsked(this.#memory, sessid)
-        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), program: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), ...(asked === undefined ? {} : { asked: traceHead(asked) }), how })
+        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), routine: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), ...(asked === undefined ? {} : { asked: traceHead(asked) }), how })
       }
       return receipt
     }, false))
-  }
-
-  /** Whether a request at a session program's door goes on with a session the asking line launched: the candidates
-   * are that program's sessions of the line, running first, then the two newest ended; none asks nothing, and neither does a
-   * request that names the session of the line it continues; a name that is no session of the line is asked about. A classification that fails leaves the request a session of its own. */
-  async #routingPlan(invocation: ToolInvocation, target: Address, argument: Address): Promise<Readonly<{ how: RouteHow; continued?: Readonly<{ session: Address; request: string }> }>> {
-    let request: string, continues: string | undefined
-    try {
-      const value = decodeJson(this.#memory.get(argument)!.data())
-      if (!isJsonObject(value) || typeof value["request"] !== "string" || value["request"].trim() === "") return { how: "not_a_request" }
-      request = value["request"]
-      continues = typeof value["continues"] === "string" ? value["continues"] : undefined
-    } catch { return { how: "not_a_request" } }
-    let line: Address, program: string
-    try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return { how: "not_a_request" } }
-    // A generation that asks for work and interrupts a task in one batch means the work for anywhere but that task:
-    // the calls of a batch run in no order, and a request routed into a session the same batch cuts dies with it
-    // (living model 2026-09-19: a misheard request's correction rode into the wrong task, which was then interrupted).
-    const interrupted = this.#interruptedBy(invocation.request)
-    const own = this.sessionsView({ ended: true }).filter(session => {
-      const origin = readEvent(this.#memory, session.sessid)
-      return origin.kind === "origin" && origin.target.equals(target) && session.launcher?.equals(line) === true
-      && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled))
-    })
-    if (continues !== undefined) {
-      // The request names the session it goes on with: a running one takes the words at once, no classifier asked
-      // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
-      // with `continues` always did, its new session reading the old line.
-      const spelled = continues.replace(/^sha256:/, "")
-      const named = spelled.length >= 12 ? own.find(session => session.sessid.toString().startsWith(spelled)) : undefined
-      if (named !== undefined) return named.status === "terminal" ? { how: "continues_ended" } : { how: "continues_running", continued: { session: named.sessid, request } }
-      // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
-    }
-    if (this.#routing === undefined) return { how: "no_routing" }
-    // A task the person interrupted is no place for a request to go on: they turned it down. A task that failed
-    // stays one: "run it again" goes on from what it made and read, as with a task that returned.
-    const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
-    if (candidates.length === 0) return { how: "no_candidates" }
-    try {
-      const session = await this.#routing({ line, program, request, candidates })
-      return session === undefined ? { how: "classified_new" } : { how: "classified_continue", continued: { session, request } }
-    } catch { return { how: "routing_failed" } }
-  }
-
-  /** The sessions a generation's own batch interrupts, as it spelled them: read from the batch's `interrupt` calls. */
-  #interruptedBy(request: Address): readonly string[] {
-    const tool = this.#processor.tool(INTERRUPT_NAME)
-    if (tool === undefined) return []
-    try {
-      const event = readEvent(this.#memory, request)
-      if (event.kind !== "output") return []
-      return event.items.flatMap(item => {
-        if (!isInvocation(item) || !item.tool.equals(tool)) return []
-        const value = decodeJson(this.#memory.get(item.argument)!.data())
-        const spelled = isJsonObject(value) && typeof value["session"] === "string" ? value["session"].replace(/^sha256:/, "") : ""
-        return spelled.length >= 12 ? [spelled] : []
-      })
-    } catch { return [] }
   }
 
   #admitSession(): void {
@@ -798,9 +721,7 @@ export class Machine {
     return this.#serialize(async () => {
       let head = this.head
       let route = this.#tree.locate(head, identity)
-      // Words for a session that has ended continue it: a session of the same program, its argument naming the
-      // one it continues, takes the words (the person's law of 2026-09-18: new input to a finished task is the
-      // task going on, in a new session).
+      // A composed policy may relaunch an ended routine; the original session stays terminal.
       if (route !== undefined && route.state.status === "terminal" && !identity.equals(this.registers.sessid)) {
         const continued = this.#continued(head, identity)
         if (continued !== undefined) { head = continued.head; identity = continued.sessid; route = this.#tree.locate(head, identity) }
@@ -842,7 +763,7 @@ export class Machine {
             // the open sessions by their references and requests, and the road a refinement takes.
             const open = this.sessionsView().filter(session => !session.sessid.equals(identity)).slice(0, 6)
               .map(session => `${reference(session.sessid)} (${session.name}${session.request === undefined ? "" : `: ${session.request.slice(0, 80)}`})`)
-            throw new Error(`this line has no caller and no computation has messaged it, so caller names nothing here and repeating the call changes nothing. ${open.length === 0 ? "No other session is open." : `Open sessions: ${open.join("; ")}.`} To answer a question a task asked, send to its sessid. Words that refine a task or go on with it, running or ended, are asked with task: the machine routes them into the task they belong to`)
+            throw new Error(`this line has no caller and no computation has messaged it, so caller names nothing here and repeating the call changes nothing. ${open.length === 0 ? "No other session is open." : `Open sessions: ${open.join("; ")}.`} To answer a computation, send to its sessid. To start or continue work, invoke the routine that owns it with its declared arguments`)
           }
           destination = messenger
         }
@@ -855,8 +776,7 @@ export class Machine {
       if (destination.equals(identity)) throw new Error("send requires a different computation")
       let head = this.head
       let target = this.#tree.locate(head, destination)
-      // A message for a session that has ended continues it: the same program, a new session whose argument names
-      // the one it continues, takes the message, and the receipt names the new session.
+      // A composed policy may relaunch an ended routine; the receipt names the new session.
       let continued: Address | undefined
       // A session the person interrupted is not gone on with by a message: they turned it down, and the work they
       // want now is asked for anew.
@@ -869,7 +789,7 @@ export class Machine {
       // a nested caller. Only terminal or explicitly closing scopes refuse input.
       const closed = target === undefined || (target.state.status === "terminal" && !destination.equals(this.registers.sessid)) || this.#executors.get(destination.toString())?.controller.signal.aborted
       let receipt: Address
-      if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: turnedDown ? "computation_cancelled: the person interrupted this task; ask for the work they want now with task" : "computation_closed" })
+      if (closed) receipt = appendValue(this.#memory, { delivered: false, to: reference(destination), reason: turnedDown ? "computation_cancelled: the person interrupted this computation; invoke the appropriate routine for the work they want now" : "computation_closed" })
       else {
         const envelope = appendValue(this.#memory, { from: reference(identity), to: reference(destination), request: reference(invocation.request), slot: invocation.slot, tool: reference(invocation.tool), value: reference(value) })
         const delivered = this.#processor.input(target!.state.registers.head, [
@@ -893,19 +813,14 @@ export class Machine {
     }, false)
   }
 
-  /** A session that has ended, continued: a session of the same program whose argument is the ended one's with
-   * `continues` naming it, under the same parent, selected at the head. Only a program whose parameters accept
-   * `continues` is continued; any other ended session stays ended. */
+  /** Relaunch uses the same invocation path; only the composed policy constructs its argument. */
   #continued(head: Address, sessid: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
     let origin
     try { origin = readEvent(this.#memory, sessid) } catch { return undefined }
     if (origin.kind !== "origin") return undefined
-    const descriptor = contextDescriptorAt(this.#memory, origin.target)
-    if (descriptor === undefined || !continuable(descriptor.parameters)) return undefined
+    const argument = this.#relaunchArgument?.(sessid)
+    if (argument === undefined) return undefined
     this.#admitSession()
-    let given: Record<string, Json> = {}
-    try { const value = decodeJson(this.#memory.get(origin.argument)!.data()); if (isJsonObject(value)) given = value } catch { /* An argument that is no object carries nothing on. */ }
-    const argument = appendValue(this.#memory, { ...given, continues: reference(sessid) })
     const owner = origin.parent === undefined ? this.#processor.registers(head).sessid : this.#processor.registers(origin.parent).sessid
     const route = this.#tree.locate(head, owner)
     if (route === undefined) throw new Error("continued invocation has no initiating session")
@@ -914,9 +829,6 @@ export class Machine {
     return { head: next.head, sessid: next.sessid }
   }
 
-  /** The sessions open beside a computation, for its observation: what is running now, by name and identity. */
-  /** The computation whose message stands newest on a line: what a root, which has no caller of its own, answers when
-   * it sends to its caller. */
   /** The computation whose message a root is answering: the newest on its line that a computation sent it by `send`,
    * a task's question. A session's delivered ending is no such message: which task the person's next words go on
    * with is the routing's to say, never the order endings arrived in (living model 2026-09-19: read as a message,
@@ -1534,7 +1446,7 @@ export class Machine {
   }
 
   /** Independent calls return once to their initiating session's current line.
-   * The delivery receipt and input share the same root commit, including recovery. */
+   * The delivered input is the receipt, retained by the root commit across recovery. */
   #deliverReturns(head: Address): Readonly<{ head: Address; deliveries: readonly Readonly<{ from: string; to: string; value: string; wake: boolean }>[] }> {
     const deliveries: { from: string; to: string; value: string; wake: boolean }[] = []
     const read = eventReader(this.#memory)
@@ -1542,13 +1454,10 @@ export class Machine {
     const completed = state.sessions.filter(session => read(session.head).kind === "return")
     if (completed.length === 0) return { head, deliveries }
     const delivered = new Set<string>()
-    for (const { event } of line(this.#memory, head, read, "computation")) {
-      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== RETURN_RECEIPT_VIA) continue
-      const part = event.content[0]
-      if (part?.kind !== "data") throw new Error("invalid routine delivery receipt")
-      const value = decodeJson(this.#memory.get(part.address)!.data())
-      if (!isJsonObject(value) || typeof value["from"] !== "string") throw new Error("invalid routine delivery receipt")
-      delivered.add(value["from"])
+    for (const selected of [head, ...state.sessions.map(session => session.head)]) {
+      for (const { event } of line(this.#memory, selected, read, "computation")) {
+        if (event.kind === "input" && event.source === "machine" && event.origin?.via === RETURN_VIA && event.origin.from !== undefined) delivered.add(event.origin.from)
+      }
     }
     for (const session of completed) {
       const from = reference(session.sessid)
@@ -1558,10 +1467,7 @@ export class Machine {
       const request = read(origin.parent)
       if (request.kind !== "output" || !request.items.some(item => isInvocation(item) && item.tool.equals(origin.target) && item.argument.equals(origin.argument))) continue
       let to = this.#processor.registers(origin.parent).sessid
-      const visited = new Set<string>()
       for (;;) {
-        if (visited.has(to.toString())) throw new Error("cyclic invocation ancestry")
-        visited.add(to.toString())
         const owner = this.#tree.locate(head, to)
         if (owner !== undefined && (owner.state.status !== "terminal" || to.equals(state.registers.sessid))) break
         const parent = read(to)
@@ -1569,15 +1475,12 @@ export class Machine {
         to = this.#processor.registers(parent.parent).sessid
       }
       const content = decodeContent(this.#memory.get(end.value)!)
+      if (content.every(part => part.kind === "text" && part.text.trim() === "")) continue
       const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
-      const receipt = appendValue(this.#memory, { from, to: reference(to), value: reference(end.value) })
-      head = this.#processor.input(head, [{ kind: "data", address: receipt, mediaType: "application/json" }], { source: "machine", origin: { via: RETURN_RECEIPT_VIA }, wake: false })
       const receiver = this.#tree.locate(head, to)
-      const empty = content.every(part => part.kind === "text" && part.text.trim() === "")
-      if (receiver !== undefined && !empty) {
-        head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, content, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
-      }
-      deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: receiver !== undefined && !empty && !cancelled })
+      if (receiver === undefined) continue
+      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, content, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
+      deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled })
       delivered.add(from)
     }
     return { head, deliveries }
@@ -1587,23 +1490,16 @@ export class Machine {
     return this.#compactionTargets.some(candidate => candidate.equals(target))
   }
 
-  /** The ladder for a root: the composed compactors, else the summary alone from the compaction descriptor. */
-  #ladder(root: Address): readonly Compactor[] {
-    if (this.#compactorsOf !== undefined) return this.#compactorsOf(root)
-    const target = this.#compaction?.(root)
-    return target === undefined ? [] : [new SummaryCompaction(target)]
-  }
-
   #selectCompaction(root: Address, head?: Address): void {
-    const compactors = this.#ladder(root)
+    const compactors = this.#compactorsOf?.(root) ?? []
     // A version change affects future maintenance, not already admitted work.
-    // This disposable projection is reconstructed from the root's recorded selections. A compaction program is the
+    // This disposable projection is reconstructed from the root's recorded selections. A compaction routine is the
     // machine's own, a root of its own beside the conversation's and never inside its closure (2026-09-18: the
-    // compaction programs left the chat's tools): a target must stand in memory as a descriptor, nothing more.
+    // compaction routines left the chat's tools): a target must stand in memory as a descriptor, nothing more.
     const roots = head === undefined ? [] : line(this.#memory, head, undefined, "computation").flatMap(({ event }) => event.kind === "origin" || event.kind === "context" ? [event.target] : [])
     const targets = new Map<string, Address>()
     for (const descriptor of [...roots, root]) {
-      for (const candidate of (descriptor.equals(root) ? compactors : this.#ladder(descriptor)).flatMap(compactor => compactor.targets)) {
+      for (const candidate of (descriptor.equals(root) ? compactors : this.#compactorsOf?.(descriptor) ?? []).flatMap(compactor => compactor.targets)) {
         if (targets.has(candidate.toString())) continue
         if (this.#memory.get(candidate) === undefined) throw new Error("compaction descriptor is not imported")
         readContextDescriptor(this.#memory, candidate)

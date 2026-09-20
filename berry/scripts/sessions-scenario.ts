@@ -12,17 +12,16 @@ import type { Context, Generation } from "../model.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { contextDescriptorData, readContextDescriptor, toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { appendContent, decodeContent } from "../processor/record.ts"
+import { appendContent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { InterruptTool, INTERRUPT_DEFINITION } from "../world/interrupt-tool.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
-import { RETURN_VIA, RETURN_RECEIPT_VIA } from "../processor/invocation.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
 import { Routing } from "../composition/routing.ts"
 import { continuationCalls, type Continuation } from "../processor/continuation.ts"
 import { parseReference } from "../processor/references.ts"
 import { encodeJson } from "../utils/json.ts"
-import type { RoutingAsk } from "../machine.ts"
 import { classifierQuestions } from "../model.ts"
 
 /** One generation of one session: which program, which session, what it sees. */
@@ -83,8 +82,7 @@ const COMPLETION_QUESTIONS: Readonly<Record<string, Json>> = {
   unfinished: { type: "noul", instructions: "The return says the work is still going on." },
 }
 
-/** A machine with the three programs of the doctrine, chat, voice and task, each a session when it runs, the message
- * and launch tools, and the sessions owner delivering every ending; the script plays every model. */
+/** Chat, voice and task routines share Machine's invocation and return mechanism; the script plays every model. */
 export async function scenario(script: Script, options: Readonly<{ maxSteps?: number; maxSessions?: number; inputTimeoutMs?: number; now?: () => string; speaking?: Readonly<Record<string, never>>; routing?: Readonly<{ threshold?: number; timeoutMs?: number; liveTimeoutMs?: number; live?: (line: Address) => boolean }>; completion?: Readonly<Record<string, never>> }> = {}) {
   const memory = volatileMemory(), heads = new VolatileHead()
   let world!: World
@@ -123,7 +121,8 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
         const interrupted = await sessions.interrupt(session, { by: reference(machine.identityOf(invocation.request)), ...(reason === undefined ? {} : { reason }) })
         return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
       })],
-    ...(routingProgram === undefined ? {} : { routing: (ask: RoutingAsk) => routing === undefined ? Promise.resolve(undefined) : routing.choose(ask) }),
+    routing: invocation => routing!.plan(invocation),
+    relaunch: sessid => routing!.relaunch(sessid),
     model: (target, registers) => ({ generate: (context, signal) => {
       const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context, ...(signal === undefined ? {} : { signal }) }
       turns.push(turn)
@@ -133,19 +132,13 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   })
   await machine.start(exportBundle(memory, main), appendValue(memory, {}))
   world = new World(machine, { maxSteps: options.maxSteps ?? 400 })
-  routing = routingProgram === undefined ? undefined : new Routing(memory, () => world, routingProgram, undefined, options.routing)
+  routing = new Routing(memory, () => world, routingProgram, undefined, options.routing)
   const born = () => new AssistantSessions(memory, () => world, { chat: main, voice, task, classifications: [speakingProgram, routingProgram, completionProgram].filter((target): target is Address => target !== undefined), summaries: [] })
   sessions = born()
   const reborn = (): void => { sessions = born() }
-  const delivered = () => world.trace().events.flatMap(({ event }) => {
-    if (event.kind !== "input" || event.origin?.via !== RETURN_RECEIPT_VIA || event.content[0]?.kind !== "data") return []
-    const receipt = decodeJson(memory.get(event.content[0].address)!.data())
-    if (!isJsonObject(receipt) || typeof receipt["value"] !== "string") return []
-    const address = parseReference(receipt["value"], "returned value")
-    const content = decodeContent(memory.get(address)!)
-    if (content.every(part => part.kind === "text" && part.text.trim() === "")) return []
-    if (content.some(part => part.kind === "data" && part.mediaType === "application/json" && isJsonObject(decodeJson(memory.get(part.address)!.data())) && (decodeJson(memory.get(part.address)!.data()) as Record<string, Json>)["cancelled"] === true)) return []
-    return [{ address: address.toString(), content, to: receipt["to"], from: receipt["from"] }]
+  const delivered = () => world.trace().events.flatMap(({ address, event }) => {
+    if (event.kind !== "input" || event.origin?.via !== RETURN_VIA || event.wake === false) return []
+    return [{ address: address.toString(), content: event.content, to: reference(machine.identityOf(address)), from: event.origin.from }]
   })
   const close = async () => { await world.shutdown() }
   const startCall = (argument: Readonly<Record<string, Json>> = {}) => world.launch(voice, appendValue(memory, argument))

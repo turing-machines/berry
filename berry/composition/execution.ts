@@ -1,11 +1,9 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { SessionView } from "../machine.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
-import { decodeContent, readEvent, type Event, type InputOptions } from "../processor/record.ts"
+import { decodeContent, readEvent, type Event } from "../processor/record.ts"
 import { sessionAsked, titled } from "../processor/session-view.ts"
-import type { InputContent } from "../processor/processor.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { World } from "../world/world.ts"
@@ -14,7 +12,7 @@ import type { World } from "../world/world.ts"
 export type Ending = Readonly<{ value: Address; words?: string; data?: Json; unconfirmed?: readonly string[] }>
 
 /** The world as a session sees it: enough to be launched, to wait, to be read and to be spoken to. */
-export type ExecutionWorld = Pick<World, "sessions" | "sessionsView" | "launch" | "subscribe" | "acceptTo" | "identityOf" | "publish" | "head" | "interrupt">
+export type ExecutionWorld = Pick<World, "sessions" | "launch" | "subscribe" | "publish" | "head" | "interrupt">
 
 /** Who interrupts a session: the person, by a client's Stop, or a line on their word, by its reference. */
 export type InterruptCause = Readonly<{ by: string; reason?: string }>
@@ -36,14 +34,8 @@ export class IndependentExecution {
     this.sessid = sessid
   }
 
-  get routine(): string { return routineOf(this.#memory, this.sessid)?.name ?? this.sessid.toString() }
-
   status(): "ready" | "waiting" | "terminal" | undefined {
     return this.#world().sessions().find(session => session.sessid.equals(this.sessid))?.status
-  }
-
-  view(): SessionView | undefined {
-    return this.#world().sessionsView({ ended: true }).find(session => session.sessid.equals(this.sessid))
   }
 
   /** The head of this session's line as the world lists it now. */
@@ -51,21 +43,10 @@ export class IndependentExecution {
     return this.#world().sessions().find(session => session.sessid.equals(this.sessid))?.head
   }
 
-  launcher(): Address | undefined {
-    try {
-      const origin = readEvent(this.#memory, this.sessid)
-      return origin.kind === "origin" && origin.parent !== undefined ? this.#world().identityOf(origin.parent) : undefined
-    } catch { return undefined }
-  }
-
   argument(): Json {
     const origin = readEvent(this.#memory, this.sessid)
     if (origin.kind !== "origin") throw new Error("an independent execution starts at an origin")
     return decodeJson(this.#memory.get(origin.argument)!.data())
-  }
-
-  input(content: InputContent, options: InputOptions = {}): Promise<Address> {
-    return this.#world().acceptTo(this.sessid, content, options)
   }
 
   interrupt(cause?: InterruptCause): Promise<boolean> {
@@ -102,10 +83,10 @@ export class IndependentExecution {
     const head = this.head()
     const returned = head === undefined ? undefined : returnAt(this.#memory, head)
     if (returned === undefined) return undefined
-    const words = returnedWords(this.#memory, head!)
-    let data: Json | undefined
+    let words: string | undefined, data: Json | undefined
     try {
       const parts = decodeContent(this.#memory.get(returned.value)!)
+      words = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim() || undefined
       const part = parts.length === 1 ? parts[0] : undefined
       if (part?.kind === "data" && part.mediaType === "application/json") data = decodeJson(this.#memory.get(part.address)!.data())
       else if (words !== undefined) data = parseJson(words, { repair: false }) as Json
@@ -137,20 +118,9 @@ const returnAt = (memory: Memory, head: Address): Extract<Event, { kind: "return
     const event = readEvent(memory, cursor)
     if (event.kind === "return") return event
     if (event.kind === "origin" || event.kind === "frame") return undefined
-    cursor = "predecessor" in event ? event.predecessor : undefined
+    cursor = event.predecessor
   }
   return undefined
-}
-
-/** The words a returned computation ended with, or nothing when it ended without any. */
-export const returnedWords = (memory: Memory, head: Address): string | undefined => {
-  const returned = returnAt(memory, head)
-  const block = returned === undefined ? undefined : memory.get(returned.value)
-  if (block === undefined) return undefined
-  try {
-    const text = decodeContent(block).flatMap(part => part.kind === "text" ? [part.text] : []).join("\n").trim()
-    return text === "" ? undefined : text
-  } catch { return undefined }
 }
 
 /** The argument a session was launched with, as JSON, read from its origin; nothing when it is not an object. */

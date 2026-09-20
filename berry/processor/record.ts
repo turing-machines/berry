@@ -345,16 +345,6 @@ export const eventReader = (memory: Memory): EventReader => {
  * process, the look at it, and the pids it left; the guard names a repeat by the rest (caffe-cifar-10 2026-09-09:
  * four byte-identical make lines were never counted, their journal paths differing). */
 const VOLATILE = new Set(["ms", "journal", "process", "liveness", "left"])
-/** a wait is not a loop: a receipt that reports a process still running is a sample of a moment, not an answer,
- * so observing a live process again is never the same call answered the same way. */
-export const isSample = (memory: Memory, value: Address): boolean => {
-  const block = memory.get(value)
-  if (block === undefined) return false
-  try {
-    const held = decodeJson(block.data())
-    return isJsonObject(held) && held["state"] === "running"
-  } catch { return false }
-}
 export const answerOf = (memory: Memory, value: Address): string => {
   const block = memory.get(value)
   if (block === undefined) return value.toString()

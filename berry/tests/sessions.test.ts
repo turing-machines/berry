@@ -47,6 +47,22 @@ async function fixture(generate: (name: string, context: Context, signal?: Abort
   return { memory, heads, machine, world, worker, root, finish }
 }
 
+test("request and continues are ordinary arguments without a composed routing policy", { timeout: 5000 }, async t => {
+  let rootTurns = 0, workers = 0
+  const f = await fixture(async name => {
+    if (name === "worker") { workers++; return parked }
+    if (++rootTurns === 1) return ScriptedModel.call("worker", { request: "First" })
+    if (rootTurns === 2) return ScriptedModel.call("worker", { request: "Second", continues: reference(f.world.sessions()[1]!.sessid) })
+    return ScriptedModel.say("Launched")
+  })
+  t.after(() => f.world.shutdown())
+  void f.world.resume()
+  await until(() => workers === 2)
+  assert.equal(f.world.sessions().length, 3, "the second invocation has its own origin")
+  for (const session of f.world.sessions().slice(1)) await f.finish(session.sessid)
+  await f.world.resume()
+})
+
 test("independent session identities preserve a resting chat, accept messages and keep completed feeds after reconstruction", { timeout: 5000 }, async () => {
   const received: Context[] = []
   let workerTurns = 0

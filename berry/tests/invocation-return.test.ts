@@ -8,15 +8,38 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { edgeSet } from "../memory/block.ts"
-import { appendValue, RETURN_VIA, RETURN_RECEIPT_VIA } from "../processor/invocation.ts"
+import { appendValue, RETURN_VIA } from "../processor/invocation.ts"
 import { contextDescriptorData } from "../processor/context-descriptor.ts"
-import { readEvent } from "../processor/record.ts"
+import { appendContent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { Conversation } from "../server/conversation.ts"
 import { Screens } from "../server/screen.ts"
 import { sessionEnd } from "../processor/session-view.ts"
 import { encodeJson } from "../utils/json.ts"
 import type { Context } from "../model.ts"
+
+test("a return delivered to a nested caller is not delivered again after that caller ends and the machine restarts", async () => {
+  const memory = volatileMemory(), heads = new VolatileHead()
+  const system = memory.append(Buffer.from("Handle input"), [])
+  const routine = memory.append(contextDescriptorData({ name: "worker", description: "Worker", session: true, parameters: { type: "object" } }, 0), [system])
+  const options = { memory, heads, resultBytes: 16000, model: () => ({ generate: async () => { throw new Error("This test only commits transitions") } }) }
+  const machine = new Machine(options)
+  await machine.start(exportBundle(memory, routine), appendValue(memory, {}))
+  const caller = await machine.launch(routine, appendValue(memory, { depth: 1 }))
+  const child = await machine.launch(routine, appendValue(memory, { depth: 2 }), caller)
+  await machine.finish(child, appendContent(memory, [{ kind: "text", text: "Child result" }]))
+  const received = () => machine.trace().events.filter(({ event }) => event.kind === "input" && event.origin?.via === RETURN_VIA && event.origin.from === reference(child))
+  assert.equal(received().length, 1)
+  assert.ok(machine.identityOf(received()[0]!.address).equals(caller))
+  await machine.finish(caller, appendContent(memory, [{ kind: "text", text: "Caller result" }]))
+  assert.equal(received().length, 1)
+  const restored = new Machine(options)
+  await restored.start()
+  await restored.input([{ kind: "text", text: "Next turn" }])
+  const deliveries = restored.trace().events.filter(({ event }) => event.kind === "input" && event.origin?.via === RETURN_VIA)
+  assert.equal(deliveries.length, 2, "one delivery for each return, without a separate receipt journal")
+  assert.equal(deliveries.filter(({ event }) => event.kind === "input" && event.origin?.from === reference(child)).length, 1)
+})
 
 for (const continuation of [false, true]) test(`application result fields cannot cancel delivery (${continuation ? "declared return" : "model return"})`, async t => {
   const memory = volatileMemory()
@@ -97,13 +120,14 @@ for (const trigger of ["interface", "model"] as const) test(`${trigger} invocati
   assert.equal(attachments.length, 1, "the artifact chip does not depend on the caller copying its address")
   assert.ok(page.messages.some(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "The report is ready. We agreed on the next step.")))
   assert.deepEqual(new Screens(world).list(world.trace()), [{ address: artifact.toString(), title: "Meeting report" }])
-  const receipts = () => world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_RECEIPT_VIA)
+  const receipts = () => world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA)
   assert.equal(receipts().length, 1)
   await world.resume()
   assert.equal(receipts().length, 1)
   const restored = new Machine({ memory, heads, resultBytes: 16000, model: () => ({ generate: async () => { throw new Error("restoration must not replay") } }) })
   await restored.start()
-  assert.equal(restored.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_RECEIPT_VIA).length, 1)
+  await restored.input([{ kind: "text", text: "Next turn" }])
+  assert.equal(restored.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA).length, 1)
   const before = world.head
   await assert.rejects(world.launch(worker, appendValue(memory, {})), /artifact/)
   assert.ok(world.head.equals(before), "invalid arguments cannot publish a partial launch")

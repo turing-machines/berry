@@ -31,7 +31,7 @@ const holds = (context: Context, key: string): boolean => machineValues(context)
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
-test("a task launched from the chat ends in one line of the chat: its words with a link to its session, and the chat never generates for it", { timeout: 10_000 }, async t => {
+test("a task returns once to the chat that launched it; the chat consumes its result", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
     if (turn.name === "chat") return launched(turn.context).length ? ScriptedModel.say("Underway") : f.launch("Find the three latest quotes")
@@ -60,7 +60,7 @@ test("a task launched from the chat ends in one line of the chat: its words with
   assert.equal(f.world.sessions()[1]!.status, "terminal")
 })
 
-test("a task launched from a call ends on the call's line, waking it, and in the chat with its link; the call speaks the result", { timeout: 10_000 }, async t => {
+test("a task launched from a call returns to that call; the call speaks the result without waking chat", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat answer")
@@ -233,8 +233,8 @@ test("the machine routes a request at the task's door: words that go on with a r
   await stage("the stored screen", () => f.world.sessionsView().some(session => session.sessid.equals(flights.sessid) && session.made !== undefined && !session.busy))
   // A condition on the running search: the machine continues it, the flights task hears it on its line, no new session.
   await f.say("Only morning departures, please.")
-  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
-  const continued = f.world.compile(flights.sessid).messages.find(message => message.role === "user" && message.origin?.via === "host:task")!
+  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "runtime:route"))
+  const continued = f.world.compile(flights.sessid).messages.find(message => message.role === "user" && message.origin?.via === "runtime:route")!
   assert.match(text(continued), /^Only morning departures/, "the request's words, as the line said them")
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
   assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"], "asked once, the one candidate under the first slot")
@@ -302,7 +302,7 @@ test("the routing stands at the task's door on a call's line too: the voice asks
   const flights = f.world.sessionsView().find(session => session.name === "task")!
   assert.ok(flights.launcher!.equals(call), "launched by the call")
   await f.world.acceptTo(call, [{ kind: "text", text: "Only morning departures, please." }])
-  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "host:task"))
+  await stage("the continued words", () => f.world.compile(flights.sessid).messages.some(message => message.role === "user" && message.origin?.via === "runtime:route"))
   assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1, "no task of its own")
   assert.deepEqual(asks, ["Only morning departures, please. asked-morning @ first=Find flights to Lisbon this Friday"])
   assert.match(strayed ?? "", /^sha256:/, "the request named a message as what it continues, and was asked about all the same")
@@ -440,7 +440,7 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   await f.say("Only morning departures, please.")
   await until(() => f.delivered().length === 2, 6000)
   const errors = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])
-  assert.match(errors[0] ?? "", /running or ended, are asked with task/, "a delivered ending is no message to answer: the refusal says the road")
+  assert.match(errors[0] ?? "", /invoke the routine that owns it with its declared arguments/, "a delivered ending is no message to answer: the refusal says the road")
   const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
   assert.equal(tasks.length, 2, "asked with task, the words went on in a continuation of the task that ended")
   const continuation = tasks.find(session => !session.sessid.equals(first.sessid))!
@@ -459,7 +459,7 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   assert.ok(receipts.some(receipt => receipt["delivered"] === false && typeof receipt["reason"] === "string" && receipt["reason"].startsWith("computation_cancelled")), `the receipt says the person interrupted it: ${JSON.stringify(receipts)}`)
 })
 
-test("a root that sends to caller before anyone messaged it is told what would work: the open sessions by reference and request, and that a refinement is asked with task", { timeout: 15_000 }, async t => {
+test("a root that sends to caller before anyone messaged it is told what would work: the open sessions by reference and request, and how to invoke the owning routine", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   let tried = false
   f = await scenario(turn => {
@@ -480,7 +480,7 @@ test("a root that sends to caller before anyone messaged it is told what would w
   assert.match(refusal()!, /no caller and no computation has messaged it/)
   assert.ok(refusal()!.includes(task.sessid.toString().slice(0, 12)), "the refusal names the open session by its reference")
   assert.match(refusal()!, /Find flights from Berlin to Lisbon this Friday/, "with what it was asked")
-  assert.match(refusal()!, /asked with task/, "and says the road a refinement takes")
+  assert.match(refusal()!, /invoke the routine that owns it/, "and says the road a refinement takes")
 })
 
 test("on a call the routing classification has a bound of its own: a classifier that runs past it leaves the request a task of its own, and the receipt is not held for it", { timeout: 15_000 }, async t => {

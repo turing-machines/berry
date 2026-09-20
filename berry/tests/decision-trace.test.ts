@@ -76,7 +76,7 @@ test("the log explains artifact admission, declared calls, classifier results an
   assert.equal(of("completion.pass").length, 0, "no parallel policy engine logs another verdict")
 
   // The task's life beside the door: its launch and how it was routed, the call that asked for it, its return, its ending.
-  assert.deepEqual(of("machine.launch").map(line => [line.data.session, line.data.program, line.data.request, line.data.how]), [[task, "task", "Make the harbour page", "no_candidates"]])
+  assert.deepEqual(of("machine.launch").map(line => [line.data.session, line.data.routine, line.data.request, line.data.how]), [[task, "task", "Make the harbour page", "no_candidates"]])
   const call = of("machine.tool.end").find(line => line.data.name === "task")!
   assert.deepEqual([call.level, call.data.outcome, call.data.subject, typeof call.data.ms], ["info", "success", "Make the harbour page", "number"])
   assert.ok(of("machine.tool.begin").some(line => line.data.name === "task" && line.data.sessid === runtime.world.sessions()[0]!.sessid.toString()))

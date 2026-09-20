@@ -1,4 +1,3 @@
-import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { World } from "../world/world.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -31,7 +30,6 @@ const digest = (identity: string): string => identity.replace(/^sha256:/, "")
 export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
   readonly #recordings: Recordings
   readonly #speech: SpeechStreams | undefined
-  readonly #read: (address: Address) => Block | undefined
   readonly #utcNow: () => string
   readonly #logger: Logger | undefined
   readonly #routine: Address | undefined
@@ -48,7 +46,6 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
     this.#speech = speech
     this.#memory = memory
     this.#world = world
-    this.#read = address => memory.get(address)
     this.#utcNow = utcNow
     this.#logger = logger
     this.#routine = routine
@@ -90,7 +87,7 @@ export class Recorders extends MediaSessions<BoundRecording, RecordingOptions> {
   }
 
   #value(address: Address): Readonly<Record<string, Json>> | undefined {
-    const block = this.#read(address)
+    const block = this.#memory.get(address)
     if (block === undefined) return undefined
     try { const value = decodeJson(block.data()); return isJsonObject(value) ? value : undefined } catch { return undefined }
   }

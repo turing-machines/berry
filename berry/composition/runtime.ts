@@ -567,7 +567,8 @@ class Runtime {
       own: program => this.#assistant.hidden(program),
       held: registers => this.#assistant.held(registers),
       // Where a request for work lives is the machine's classification at the task's door, by the seed's routing program.
-      routing: ask => this.routing.choose(ask),
+      routing: invocation => this.routing.plan(invocation),
+      relaunch: sessid => this.routing.relaunch(sessid),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),

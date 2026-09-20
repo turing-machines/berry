@@ -814,8 +814,9 @@ if that session ended, its causal ancestry selects the nearest open session.
 Routine and declared continuation returns preserve their own authorship. Only
 a lifecycle return with `source: machine` carries runtime cancellation/failure;
 fields named `cancelled` or `error` in an ordinary result are application data.
-Machine commits the returned Content as runtime:return input and a
-runtime:returns delivery receipt together. Restoration cannot deliver it twice.
+Machine commits the returned Content as runtime:return input. That input is the
+delivery receipt; scanning selected trajectories prevents duplicate delivery,
+including after its recipient ends or the machine restarts. No second journal exists.
 Cancellation is returned as non-waking data; empty Content creates no answer.
 An internal host computation without an invoking request has no implicit return
 destination. Ordinary nested calls retain their existing frame join contract.
@@ -1980,11 +1981,12 @@ it with the summary only at the wall; `ladder`, the fold, the rule, the summary;
 executes a proposal as a fold write, a base write or a frame's launch, and never
 decides.
 
-Composition may select a compaction descriptor Address from the imported root
-closure. The Node seed includes `compact-summary` as an ordinary zero-argument routine and `compact-fold` as its classifier program.
-Its source is compiled into the initial Bundle; execution and restoration use
-the loaded descriptor, with no runtime source read, second Machine or summary
-service. A root without that descriptor has no automatic summarizer.
+Composition supplies one ordered `compactors(root)` list; omission or an empty
+list disables automatic compaction. Summary-only policy uses the same list with
+one SummaryCompaction, not a separate Machine option or decision algorithm.
+The Node seed compiles `compact-summary` and `compact-fold` as ordinary roots.
+Execution and restoration use their imported descriptors, with no runtime
+source read, second Machine or summary service.
 
 A Model call and automatic Machine invocation use the same frame path. Before
 the selected compaction frame's first generation, Machine records its base as
@@ -2605,6 +2607,13 @@ New origin, selection and invocation receipt become reachable in one
 compare-and-swap; restart cannot replay an acknowledged invocation.
 A host request during another session's generation preserves that generation's
 input snapshot. Its eventual return is delivered as described above.
+
+Invocation routing and relaunch arguments are composed policies. Machine applies
+a redirected input and its invocation receipt in one commit, or performs an ordinary
+launch. It does not interpret `request` or `continues` argument fields. The assistant
+composition uses those fields to select related work and to construct a new invocation
+of an ended routine; the original session remains terminal. Without this policy,
+arguments with these names have no special execution semantics.
 
 One scheduler runs every selected nonterminal space through the same frame/tool
 executor. Each independently admitted space has its own step budget; frames share

@@ -1,3 +1,4 @@
+import { SummaryCompaction } from "../processor/compaction.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ModelCatalog } from "../adapters/models/model-catalog.ts"
@@ -30,7 +31,7 @@ test("hard text admission and compaction exclude separately bounded PDF bytes", 
   const f = fixture()
   let calls = 0
   const machine = new Machine({ memory: f.memory, heads: new VolatileHead(), resultBytes: 4096,
-    contextBytes: 32_000, mediaBytes: 1_000_000, compaction: () => f.root,
+    contextBytes: 32_000, mediaBytes: 1_000_000, compactors: () => [new SummaryCompaction(f.root)],
     model: () => ({ generate: async context => {
       calls++
       assert.equal(mediaBytes(context), f.bytes.length)

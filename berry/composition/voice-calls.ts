@@ -111,7 +111,6 @@ class BoundVoiceCall implements VoiceCall, Model {
   readonly #models: LiveModels
   readonly #options: VoiceCallOptions
   readonly #lifecycle: MediaSessionLifecycle
-  #words = 0
   readonly #controller = new AbortController()
   readonly #unsubscribe: () => void
   readonly #timer: ReturnType<typeof setTimeout> | undefined
@@ -173,7 +172,6 @@ class BoundVoiceCall implements VoiceCall, Model {
           if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
           // A passage of a hearing still going on is recorded and wakes nobody: the answer belongs to its end.
           const delivered = await this.#world.acceptTo(this.identity, [{ kind: "text", text }], { origin: { via: "call" }, ...(heard?.passage === true ? { wake: false as const } : {}) })
-          this.#words++
           return reference(delivered)
         },
         onEvent: event => {

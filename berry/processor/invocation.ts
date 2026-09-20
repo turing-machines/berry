@@ -14,8 +14,6 @@ import { FOLD_WORDS } from "./text.ts"
 
 const CALL_OPERANDS = ["tool", "argument"] as const
 export const CALL_NAME = "call"
-/** The tool a line interrupts a session with; the machine reads a generation's batch for it at the task's door. */
-export const INTERRUPT_NAME = "interrupt"
 
 /** The raw call declaration stays constant even when descriptor reads change
  * named bindings. Its target is a visible reference, never a generated enum. */
@@ -193,9 +191,8 @@ export class ToolSet {
   readonly #connected: () => readonly Tool[]
   readonly #bound = new WeakMap<Tool, ToolBinding>()
   readonly #launch: ((invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) | undefined
-  readonly #sessions = new Map<string, ToolBinding>()
-  /** Descriptors read once and found to be no session: the index asks at every replayed call, the record is not reread. */
-  readonly #plain = new Set<string>()
+  /** Address-keyed projection, including negative matches. It owns no execution state. */
+  readonly #sessions = new Map<string, ToolBinding | undefined>()
 
   constructor(memory: Memory, tools: readonly Tool[], connected: () => readonly Tool[] = () => [], launch?: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) {
     this.#memory = memory
@@ -238,12 +235,9 @@ export class ToolSet {
     const launch = this.#launch
     if (launch === undefined) return undefined
     const key = address.toString()
-    const held = this.#sessions.get(key)
-    if (held !== undefined) return held
-    if (this.#plain.has(key)) return undefined
+    if (this.#sessions.has(key)) return this.#sessions.get(key)
     const descriptor = contextDescriptorAt(this.#memory, address)
-    if (descriptor === undefined || descriptor.session !== true) { this.#plain.add(key); return undefined }
-    const binding: ToolBinding = Object.freeze({ address, definition: { name: descriptor.name, description: descriptor.description, parameters: descriptor.parameters },
+    const binding: ToolBinding | undefined = descriptor?.session !== true ? undefined : Object.freeze({ address, definition: { name: descriptor.name, description: descriptor.description, parameters: descriptor.parameters },
       execute: (_memory: Memory, invocation: ToolInvocation) => launch(invocation, address, invocation.argument) })
     this.#sessions.set(key, binding)
     return binding
@@ -333,6 +327,5 @@ export const exactArguments = (value: Readonly<Record<string, Json>>, required: 
   ]
   if (errors.length > 0) throw new Error(`${name === undefined ? "" : `${name} refused: `}${errors.join("; ")}. Required fields: ${jsonText(required)}. Optional fields: ${jsonText(optional)}. Received fields: ${jsonText(received)}.`)
 }
-/** Returned independent invocations and their atomic delivery receipts. */
+/** The delivered input is the receipt of an independent invocation's return. */
 export const RETURN_VIA = "runtime:return"
-export const RETURN_RECEIPT_VIA = "runtime:returns"
