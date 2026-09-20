@@ -427,6 +427,9 @@ export class Machine {
     })
   }
 
+  /** Whether a head is selected yet: a host may stand, and a server listen, before its machine starts. */
+  get started(): boolean { return this.#head !== undefined }
+
   get head(): Address {
     const head = this.#head
     if (head === undefined) throw new Error("machine is not started")

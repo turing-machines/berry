@@ -1069,7 +1069,9 @@ test("silence is observed without guessing its cause, and actual process signals
     const self = await observe(tools, memory, "exec", { command: "pkill -9 -f berry-self-pattern-7f3a; echo survived" })
     assert.equal(self["exitCode"], 0)
     assert.equal(self["stdout"], "survived\n", "the line's own words are not in its shell's command line")
-    const child = await observe(tools, memory, "exec", { command: "sleep 30 & pkill -9 -f 'sleep 30'; wait; echo done; pgrep -fc 'sleep 30' || true" })
+    // The program's argument is this test's alone: `sleep 30` as a pattern also named every `sleep 300` and
+    // `sleep 3000` on the developer's computer, which the test killed and then counted as its own failure.
+    const child = await observe(tools, memory, "exec", { command: "sleep 30.073117 & pkill -9 -f 'sleep 30[.]073117'; wait; echo done; pgrep -fc 'sleep 30[.]073117' || true" })
     assert.equal(child["exitCode"], 0)
     assert.match(String(child["stdout"]), /^done\n0\n$/, "the pattern found the program and not the shell, and pgrep counts no shell")
     const killed = await observe(tools, memory, "exec", { command: "pkill -9 -f berry-nothing-here; kill -9 $$" })

@@ -244,7 +244,9 @@ export class BerryServer {
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
     this.#unsubscribeBrowsers()
-    this.#noticed = this.#world.execution(undefined)?.registers.head
+    // A server may listen before its machine starts: no head has been examined then, and the first one that lands is
+    // where the telling begins (a Cloud fixture listened over a composition not yet started and `listen` threw).
+    this.#noticed = this.#world.started ? this.#world.execution(undefined)?.registers.head : undefined
     this.#unsubscribeHead = this.#world.subscribe(head => { this.#broadcast({ kind: "head", head: head.toString() }); void this.#away() })
     this.#unsubscribeActivity = this.#world.subscribeActivity(busy => this.#broadcast({ kind: "activity", busy }))
     // A page opens before the receipt that names it lands: the viewer that hosts it must hear of it now, not at the next head.

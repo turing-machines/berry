@@ -80,6 +80,8 @@ export class World {
     })
   }
 
+  get started(): boolean { return this.#machine.started }
+
   get head(): Address {
     return this.#machine.head
   }

@@ -18,6 +18,9 @@ const level = (event: Event): LogLevel => {
   // The decisions a session is explained by afterwards stand at info, one line each: a call's start and end, a
   // task's launch and where a request was routed, a return admitted, a message sent, a host publication (2026-09-20:
   // at info the log of a task that failed held its generations and nothing of what it called, asked or returned).
+  // A recording's chunk is its sound arriving and no decision: a capture of ten minutes wrote a hundred lines that
+  // said "open" and nothing else (2026-09-20T02:47Z). Its opening and its closing stay at info.
+  if (event.kind === "machine.publication" && event.via === "host:recordings" && event.words === "open" && Number(event.facts["count"] ?? 0) > 0) return "debug"
   if (DECISIONS.has(event.kind)) return "info"
   if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start" || event.kind === "computer.files" || event.kind === "computer.shutdown") return "info"
   if (event.kind.startsWith("memory.") || event.kind.startsWith("machine.state.") || event.kind === "machine.wait" || event.kind === "machine.wake" || event.kind === "processor.context" || event.kind === "processor.select" || event.kind.startsWith("processor.step.")) return "trace"
