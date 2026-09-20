@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
-import { isValidElement, useState, type ReactNode } from "react"
-import { Platform, Pressable, Text, View, type TextStyle } from "react-native"
+import { createElement, isValidElement, useState, type MouseEvent, type ReactNode } from "react"
+import { Platform, Pressable, Text, View, type AccessibilityActionEvent, type TextStyle, type ViewProps } from "react-native"
 import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
 import { dataEntries, Gallery } from "./attachments.tsx"
 import type { MediaEntry } from "./presentation-types.ts"
@@ -9,7 +9,8 @@ import { color, font, themedStyles } from "./theme"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
 import { screenReport } from "./screen-report.ts"
-import { displayParts, resolveFile } from "./message-parts.ts"
+import { copyText, displayParts, resolveFile } from "./message-parts.ts"
+import type { MenuPoint } from "./message-menu.tsx"
 import { sessionStanding, timeLabel } from "./feed-rows.ts"
 import { ProseView } from "./prose-view"
 import type { ReferenceLink } from "./screen-link.ts"
@@ -20,10 +21,39 @@ const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "
   ? { overflowWrap: "anywhere", wordBreak: "break-word" }
   : {}
 
-const TextPart = ({ part, assistant, html, onOpen, onAttachment }: Readonly<{ part: Extract<WirePart, { kind: "text" }>; assistant: boolean; html?: string; onOpen(link: ReferenceLink): void; onAttachment(address: string): void }>) => {
+/** A long press on a message's words: with a place it asks for the message's menu there, without one, as a screen
+ * reader's action comes, for the copy itself. */
+type Hold = (at?: MenuPoint) => void
+
+/** The copy a screen reader offers on an element it reads. The phone's alone: on the web the context menu's own key
+ * opens the menu from the keyboard. */
+const copyAction = (onHold: Hold | undefined) => Platform.OS === "web" || onHold === undefined ? {} : {
+  accessibilityActions: [{ name: "copy", label: "Copy message" }],
+  onAccessibilityAction: (event: AccessibilityActionEvent) => { if (event.nativeEvent.actionName === "copy") onHold() },
+}
+
+/** A message's bubble, which answers the way a messenger's does: a long press on the phone, a right click where there
+ * is a mouse, and only while no words of it are selected, since then the click belongs to the selection and the
+ * browser's own menu. The mouse's long press is left alone, it is how a selection begins. Words drawn by a web view
+ * (`prose`) are read by a screen reader from the page itself, link by link, so that bubble is not made one element
+ * over them and the copy is offered on the message's stamp instead. */
+const Bubble = ({ mine, prose = false, onHold, children }: Readonly<{ mine: boolean; prose?: boolean; onHold: Hold | undefined; children: ReactNode }>) => {
+  const style = mine ? styles.bubbleOut : styles.bubbleIn
+  if (onHold === undefined) return <View style={style}>{children}</View>
+  if (Platform.OS === "web") return createElement(View, { style, "aria-haspopup": "menu", onContextMenu: (event: MouseEvent<HTMLElement>) => {
+    const selection = globalThis.getSelection?.()
+    if (selection != null && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return
+    event.preventDefault()
+    onHold({ x: event.clientX, y: event.clientY })
+  } } as ViewProps, children)
+  return <Pressable accessible={!prose} {...(prose ? {} : copyAction(onHold))} onLongPress={event => onHold({ x: event.nativeEvent.pageX, y: event.nativeEvent.pageY })} style={style}>{children}</Pressable>
+}
+
+const TextPart = ({ part, assistant, html, onOpen, onAttachment, onHold }: Readonly<{ part: Extract<WirePart, { kind: "text" }>; assistant: boolean; html?: string; onOpen(link: ReferenceLink): void; onAttachment(address: string): void; onHold: Hold | undefined }>) => {
   if (part.text === "") return null
-  if (assistant) return <ProseView html={html ?? renderMarkdown(part.text)} onOpen={onOpen} onAttachment={onAttachment} />
-  return <Text selectable style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
+  if (assistant) return <ProseView html={html ?? renderMarkdown(part.text)} onOpen={onOpen} onAttachment={onAttachment} {...(onHold === undefined ? {} : { onHold })} />
+  // On the phone a selectable text takes the long press for itself, and the press is the menu's.
+  return <Text selectable={Platform.OS === "web" || onHold === undefined} style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
 }
 
 const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string; detail: string; pending?: boolean }>) => {
@@ -40,8 +70,9 @@ const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string
   )
 }
 
-const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, address, answers, onReport, linkPreview }: Readonly<{
+const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, address, answers, onReport, linkPreview, onHold }: Readonly<{
   linkPreview: PreviewLoader
+  onHold: Hold | undefined
   parts: readonly WirePart[]
   files?: readonly WirePart[]
   assistant: boolean
@@ -68,7 +99,7 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, addres
       if (segment.kind === "card" && address !== undefined) return <CardFaceView key={`${index}:${at}`} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />
       if (segment.kind !== "words") return null
       const html = assistant ? renderMarkdown(segment.text, media) : undefined
-      return <TextPart key={`${index}:${at}`} part={{ kind: "text", text: segment.text }} assistant={assistant} {...(html === undefined ? {} : { html })} onOpen={onOpen} onAttachment={openAttachment} />
+      return <TextPart key={`${index}:${at}`} part={{ kind: "text", text: segment.text }} assistant={assistant} {...(html === undefined ? {} : { html })} onOpen={onOpen} onAttachment={openAttachment} onHold={onHold} />
     })
   })
   const published = entries.filter(entry => native.some(part => part.address === entry.address) || media.linked.has(entry.address) || media.inline.has(entry.address))
@@ -77,7 +108,7 @@ const Content = ({ parts, files = [], assistant, source, onMedia, onOpen, addres
   // Words share one bubble, the way a messenger frames a message; cards stand on their own between bubbles.
   const body: ReactNode[] = []
   let run: ReactNode[] = []
-  const settle = (): void => { if (run.length) { body.push(<View key={`bubble:${body.length}`} style={assistant ? styles.bubbleIn : styles.bubbleOut}>{run}</View>); run = [] } }
+  const settle = (): void => { if (run.length) { body.push(<Bubble key={`bubble:${body.length}`} mine={!assistant} prose={assistant} onHold={onHold}>{run}</Bubble>); run = [] } }
   for (const element of words) {
     if (element === null) continue
     if (isValidElement(element) && element.type === CardFaceView) { settle(); body.push(element) } else run.push(element)
@@ -115,9 +146,13 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
   )
 }
 
-export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview }: Readonly<{
+export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold }: Readonly<{
   linkPreview: PreviewLoader
   message: WireMessage
+  /** A call's transcript, where words beside a call were said aloud and stand, so they are copied too. */
+  spoken?: boolean
+  /** A long press on the message's words, with the words a copy would take; a screen reader's copy comes without a place. */
+  onHold?(text: string, at?: MenuPoint): void
   /** The admission wall time, shown under the bubble the way a messenger stamps a message. */
   time?: string
   onSession?(sessid: string): void
@@ -129,6 +164,9 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
   onReport(address: string, event: WireJson): void
 }>) => {
   const stamp = time === undefined ? "" : timeLabel(time)
+  // Words to copy make a message pressable, and nothing else does: a chip, a card, a picture and a day's line have no menu.
+  const words = onHold === undefined ? undefined : copyText(message, spoken)
+  const hold: Hold | undefined = words === undefined ? undefined : at => onHold?.(words, at)
   // A link in the words opens what it names: a page, a recording's transcript, a thread's conversation.
   const open = (link: ReferenceLink): void => {
     if (link.kind === "screen") onScreen(link.address)
@@ -160,9 +198,9 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
     return (
       <View style={mine ? styles.userStack : styles.assistantStack}>
         {message.speaker === "other" && <Text style={styles.speaker}>Someone else</Text>}
-        <View style={mine ? styles.bubbleOut : styles.bubbleIn}>
+        <Bubble mine={mine} onHold={hold}>
           <Text style={mine ? styles.userText : styles.assistantText}>{message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")}</Text>
-        </View>
+        </Bubble>
         {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Heard at ${stamp}`}>{stamp}</Text>}
       </View>
     )
@@ -180,15 +218,15 @@ export const FeedRow = ({ message, time, source, onMedia, onScreen, onSession, o
   if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
   if (message.role === "user") return (
     <View style={styles.userStack}>
-      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} />
+      <Content parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Sent at ${stamp}`}>{stamp}</Text>}
     </View>
   )
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
-      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} />
-      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`}>{stamp}</Text>}
+      <Content parts={displayParts(message)} files={message.files} assistant source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
+      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`} {...copyAction(hold)}>{stamp}</Text>}
     </View>
   )
 }

@@ -15,8 +15,8 @@ import { appendValue, encodeValue, INTERRUPT_NAME, type Tool, type ToolInvocatio
 import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
-import { contextDescriptorAt, programClass, readContextDescriptor } from "./processor/context-descriptor.ts"
-import { sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation } from "./processor/session-view.ts"
+import { contextDescriptorAt, programClass, readContextDescriptor, toolNameAt } from "./processor/context-descriptor.ts"
+import { callSubject, sessionCancelled, sessionDoing, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 
@@ -49,7 +49,10 @@ export type MachineTrace =
   | Readonly<{ kind: "machine.head"; before?: string; after: string; transition: "origin" | "input" | "observation" | "step" | "selection" | "result" | "base" | "fold" | "context" }>
   | Readonly<{ kind: "machine.compaction"; head: string; base: string; result: string; beforeBytes: number; afterBytes: number }>
   | Readonly<{ kind: "machine.fold"; head: string; by: string; entries: number; beforeBytes: number; afterBytes: number }>
-  | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string }>
+  | Readonly<{ kind: "machine.routing"; line: string; session: string; continues?: string; request: string; how: RouteHow }>
+  | Readonly<{ kind: "machine.launch"; line: string; session: string; program: string; request?: string; how: RouteHow }>
+  | Readonly<{ kind: "machine.send"; from: string; to: string; caller: boolean; delivered: boolean; continues?: string; reason?: string; value: string }>
+  | Readonly<{ kind: "machine.publication"; via: string; value: string; facts: Facts; words?: string; invoked: boolean; effect?: "launch" | "invoke" | "input"; to?: string; wake?: boolean }>
   | Readonly<{ kind: "machine.compaction.start"; head: string; request: string; pressure: Pressure; by: string }>
   | Readonly<{ kind: "machine.model"; head: string; target: string; sessid: string; frame?: string; request: string; turn: number; step: number; frameSteps: number; elapsedMs?: number; remainingMs?: number }>
   | Readonly<{ kind: "machine.model.end"; head: string; step: number; finishReason: string; items: number }>
@@ -60,11 +63,11 @@ export type MachineTrace =
   /** A cycle's seconds by owner: the model's, the tools' and the machine's own between the generation's end and the
    * next admission, so the harness's share of the pace is a number and not a remainder. */
   | Readonly<{ kind: "machine.cycle"; request: string; run: string; step: number; modelMs: number; toolsMs: number; doorMs: number; overheadMs: number }>
-  | Readonly<{ kind: "machine.model.failed"; head: string; step: number; cancelled: boolean }>
+  | Readonly<{ kind: "machine.model.failed"; head: string; sessid: string; frame?: string; request: string; step: number; cancelled: boolean; reason: string }>
   | Readonly<{ kind: "machine.state.begin"; head: string }>
   | Readonly<{ kind: "machine.state.end"; head: string; status: ProcessorStatus; history: number; children: number; tools: number }>
-  | Readonly<{ kind: "machine.tool.begin"; request: string; slot: number; tool: string; argument: string; argumentBytes: number; facts: Facts }>
-  | Readonly<{ kind: "machine.tool.end"; request: string; slot: number; outcome: "success" | "failure" | "cancelled"; value?: string; valueBytes?: number; facts?: Facts }>
+  | Readonly<{ kind: "machine.tool.begin"; sessid: string; request: string; slot: number; tool: string; name: string; subject?: string; argument: string; argumentBytes: number; facts: Facts }>
+  | Readonly<{ kind: "machine.tool.end"; sessid: string; request: string; slot: number; name: string; subject?: string; outcome: "success" | "failure" | "cancelled"; value?: string; valueBytes?: number; facts?: Facts; reason?: string }>
   | Readonly<{ kind: "machine.wait"; head: string; active: number }>
   | Readonly<{ kind: "machine.wake"; head: string; active: number }>
   | Readonly<{ kind: "machine.invocation.failure"; request: string; slot: number; reason: string }>
@@ -200,6 +203,28 @@ const face = (memory: Memory, address: Address): Readonly<{ bytes: number; facts
   } catch {
     return { bytes, facts: {} }
   }
+}
+
+/** How a request for work found its session, for the trace: named by the request itself, asked of the routing
+ * classifier, or a session of its own and why nobody was asked. */
+export type RouteHow = "not_a_request" | "continues_running" | "continues_ended" | "no_routing" | "no_candidates" | "classified_continue" | "classified_new" | "routing_failed" | "continued_session_gone"
+/** A trace's head of a text: what a person reads in a log line, never the text. */
+const TRACE_HEAD = 300
+const traceHead = (text: string): string => text.length <= TRACE_HEAD ? text : text.slice(0, TRACE_HEAD)
+/** What a call was about, as the one view reads it from the call's own argument. */
+const subjectAt = (memory: Memory, argument: Address): string | undefined => {
+  try { return callSubject(decodeJson(memory.get(argument)!.data())) } catch { return undefined }
+}
+/** The words a published value carries for a person, where it carries any: a reminder's, an ending's. */
+const wordsAt = (memory: Memory, address: Address): string | undefined => {
+  try {
+    const held = decodeJson(memory.get(address)!.data())
+    if (!isJsonObject(held)) return undefined
+    const action = held["action"]
+    const words = [held["text"], held["title"], isJsonObject(action) ? action["words"] : undefined, isJsonObject(action) ? action["kind"] : undefined].find(value => typeof value === "string" && value !== "")
+    const said = [typeof held["kind"] === "string" ? held["kind"] : undefined, typeof held["status"] === "string" ? held["status"] : undefined, typeof held["at"] === "string" ? held["at"] : undefined, typeof words === "string" ? words : undefined].filter(part => part !== undefined).join(" ")
+    return said === "" ? undefined : traceHead(said)
+  } catch { return undefined }
 }
 
 class InvocationFailure extends Error {
@@ -506,7 +531,8 @@ export class Machine {
   launchFrom(invocation: ToolInvocation, target: Address, argument: Address): Promise<Address> {
     // The classifier is asked before the machine's line is taken: a classification takes its time on the wire, and the
     // machine's commits do not wait for it.
-    return this.#routingPlan(invocation, target, argument).then(continued => this.#serialize(async () => {
+    return this.#routingPlan(invocation, target, argument).then(({ how: planned, continued }) => this.#serialize(async () => {
+      let how = planned
       const identity = computationStart(this.#processor.registers(invocation.request))
       const source = this.#tree.locate(this.head, identity)
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires the pending invocation on the caller's line")
@@ -533,10 +559,11 @@ export class Machine {
           this.#awaken(sessid.toString())
           this.#wakeScheduler?.()
           this.#inputWakes.get(sessid.toString())?.()
-          this.#observe?.({ kind: "machine.routing", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: continued.request })
+          this.#observe?.({ kind: "machine.routing", line: identity.toString(), session: sessid.toString(), ...(sessid.equals(continued.session) ? {} : { continues: continued.session.toString() }), request: traceHead(continued.request), how })
           return receipt
         }
         // The session the classifier named is gone: the request is work of its own.
+        how = "continued_session_gone"
       }
       this.#admitSession()
       if (source === undefined || !source.state.tools.some(tool => tool.request.equals(invocation.request) && tool.slot === invocation.slot && tool.tool.equals(invocation.tool) && tool.argument.equals(invocation.argument))) throw new Error("launch requires a pending invocation")
@@ -546,6 +573,10 @@ export class Machine {
       const sender = this.#tree.locate(root, identity)!
       root = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
       await this.#commit(root, "result")
+      if (this.#observe !== undefined) {
+        const request = subjectAt(this.#memory, argument)
+        this.#observe({ kind: "machine.launch", line: identity.toString(), session: sessid.toString(), program: toolNameAt(this.#memory, target), ...(request === undefined ? {} : { request: traceHead(request) }), how })
+      }
       return receipt
     }, false))
   }
@@ -553,16 +584,16 @@ export class Machine {
   /** Whether a request at a session program's door goes on with a session the asking line launched: the candidates
    * are that program's sessions of the line, running first, then the two newest ended; none asks nothing, and neither does a
    * request that names the session of the line it continues; a name that is no session of the line is asked about. A classification that fails leaves the request a session of its own. */
-  async #routingPlan(invocation: ToolInvocation, target: Address, argument: Address): Promise<Readonly<{ session: Address; request: string }> | undefined> {
+  async #routingPlan(invocation: ToolInvocation, target: Address, argument: Address): Promise<Readonly<{ how: RouteHow; continued?: Readonly<{ session: Address; request: string }> }>> {
     let request: string, continues: string | undefined
     try {
       const value = decodeJson(this.#memory.get(argument)!.data())
-      if (!isJsonObject(value) || typeof value["request"] !== "string" || value["request"].trim() === "") return undefined
+      if (!isJsonObject(value) || typeof value["request"] !== "string" || value["request"].trim() === "") return { how: "not_a_request" }
       request = value["request"]
       continues = typeof value["continues"] === "string" ? value["continues"] : undefined
-    } catch { return undefined }
+    } catch { return { how: "not_a_request" } }
     let line: Address, program: string
-    try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return undefined }
+    try { line = computationStart(this.#processor.registers(invocation.request)); program = readContextDescriptor(this.#memory, target).name } catch { return { how: "not_a_request" } }
     // A generation that asks for work and interrupts a task in one batch means the work for anywhere but that task:
     // the calls of a batch run in no order, and a request routed into a session the same batch cuts dies with it
     // (living model 2026-09-19: a misheard request's correction rode into the wrong task, which was then interrupted).
@@ -575,17 +606,17 @@ export class Machine {
       // with `continues` always did, its new session reading the old line.
       const spelled = continues.replace(/^sha256:/, "")
       const named = spelled.length >= 12 ? own.find(session => session.sessid.toString().startsWith(spelled)) : undefined
-      if (named !== undefined) return named.status === "terminal" ? undefined : { session: named.sessid, request }
+      if (named !== undefined) return named.status === "terminal" ? { how: "continues_ended" } : { how: "continues_running", continued: { session: named.sessid, request } }
       // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
     }
-    if (this.#routing === undefined) return undefined
+    if (this.#routing === undefined) return { how: "no_routing" }
     // A task the person interrupted is no place for a request to go on: they turned it down.
     const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
-    if (candidates.length === 0) return undefined
+    if (candidates.length === 0) return { how: "no_candidates" }
     try {
       const session = await this.#routing({ line, program, request, candidates })
-      return session === undefined ? undefined : { session, request }
-    } catch { return undefined }
+      return session === undefined ? { how: "classified_new" } : { how: "classified_continue", continued: { session, request } }
+    } catch { return { how: "routing_failed" } }
   }
 
   /** The sessions a generation's own batch interrupts, as it spelled them: read from the batch's `interrupt` calls. */
@@ -708,6 +739,11 @@ export class Machine {
         head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, proposed.value))
       }
       await this.#commit(head, invocation === undefined ? "input" : "result")
+      if (this.#observe !== undefined) {
+        const words = wordsAt(this.#memory, proposed.value)
+        this.#observe({ kind: "machine.publication", via, value: proposed.value.toString(), facts: face(this.#memory, proposed.value).facts, ...(words === undefined ? {} : { words }), invoked: invocation !== undefined,
+          ...(effect === undefined ? {} : { effect: effect.kind }), ...(effect?.kind === "input" ? { to: effect.to.toString(), wake: effect.options?.wake !== false } : {}) })
+      }
       if (session !== undefined) this.#awaken(session)
       if (recipient !== undefined) this.#inputWakes.get(recipient)?.()
       return { value: proposed.value, active: effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false),
@@ -808,6 +844,8 @@ export class Machine {
       if (sender === undefined) throw new Error("delivery lost its sender")
       head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
       await this.#commit(head, "result")
+      this.#observe?.({ kind: "machine.send", from: identity.toString(), to: destination.toString(), caller: to === "caller", delivered: !closed, ...(continued === undefined ? {} : { continues: continued.toString() }),
+        ...(closed ? { reason: turnedDown ? "computation_cancelled" : "computation_closed" } : {}), value: value.toString() })
       if (!closed) this.#awaken(target!.state.registers.sessid.toString())
       this.#wakeScheduler?.()
       this.#inputWakes.get(destination.toString())?.()
@@ -1156,9 +1194,11 @@ export class Machine {
         for (const invocation of standing.tools) {
           const key = requestId(invocation.request, invocation.slot)
           if (active.has(key)) continue
+          // A call is named in the trace as the one view names it: its tool and what it was about, on whose line.
+          const called = this.#observe === undefined ? undefined : { sessid: this.#processor.registers(invocation.request).sessid.toString(), name: toolNameAt(this.#memory, invocation.tool), ...((subject) => subject === undefined ? {} : { subject })(subjectAt(this.#memory, invocation.argument)) }
           if (this.#observe !== undefined) {
             const argument = face(this.#memory, invocation.argument)
-            this.#observe({ kind: "machine.tool.begin", request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
+            this.#observe({ kind: "machine.tool.begin", ...called!, request: invocation.request.toString(), slot: invocation.slot, tool: invocation.tool.toString(), argument: invocation.argument.toString(), argumentBytes: argument.bytes, facts: argument.facts })
           }
           // a wait never outlives the run's return: a tool that waits sees the run's remaining wall clock less the
           // return's reserve and bounds its wait by it, so a line released at its wall still leaves the frame its last
@@ -1175,13 +1215,13 @@ export class Machine {
               cycle.toolsEnded = performance.now()
               if (this.#observe !== undefined) {
                 const receipt = face(this.#memory, value)
-                this.#observe({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: "success", value: value.toString(), valueBytes: receipt.bytes, facts: receipt.facts })
+                this.#observe({ kind: "machine.tool.end", ...called!, request: invocation.request.toString(), slot: invocation.slot, outcome: "success", value: value.toString(), valueBytes: receipt.bytes, facts: receipt.facts })
               }
               return { ok: true, kind: "tool", request: invocation.request, slot: invocation.slot, value }
             },
             (error: unknown): Settlement => {
               cycle.toolsEnded = performance.now()
-              this.#observe?.({ kind: "machine.tool.end", request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure" })
+              this.#observe?.({ kind: "machine.tool.end", ...called!, request: invocation.request.toString(), slot: invocation.slot, outcome: cancellation.aborted ? "cancelled" : "failure", reason: traceHead(errorMessage(error)) })
               return { ok: false, request: invocation.request, slot: invocation.slot, error: new InvocationFailure(error) }
             },
           )
@@ -1337,7 +1377,10 @@ export class Machine {
             if (this.#persistenceFailure) throw this.#persistenceFailure
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
           }).catch((error: unknown) => {
-            this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), step, cancelled: cancellation.aborted })
+            // Why a generation failed stands in the trace: a task that ends on it is delivered as failed, and the
+            // adapter's own line keeps the error's name alone (2026-09-20: a site task ended after 165 s on a failure
+            // the log named "Error" and nothing else). The composition's door has redacted the message by here.
+            this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, step, cancelled: cancellation.aborted, reason: traceHead(errorMessage(error)) })
             cancellation.throwIfAborted()
             // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}`, { cause: error }))

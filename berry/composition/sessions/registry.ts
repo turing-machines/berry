@@ -13,7 +13,7 @@ import type { SessionEnding } from "../media-sessions.ts"
 import { ChatSession } from "./chat-session.ts"
 import type { EndingContext } from "./ending-context.ts"
 import { ClassificationSession } from "./classification-session.ts"
-import { InterruptRefused, programOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
+import { InterruptRefused, argumentOf, programOf, type BaseSession, type InterruptCause, type SessionKind, type SessionWorld } from "./session.ts"
 import { SummarySession } from "./summary-session.ts"
 import { TaskSession } from "./task-session.ts"
 import { SESSIONS_VIA } from "./via.ts"
@@ -81,6 +81,15 @@ export class SessionRegistry implements EndingContext {
     return program === undefined ? undefined : this.kindOfProgram(program.target)
   }
 
+  /** How a log line names a session: its address as it is, its kind, and the head of what it was asked, or its
+   * program's name where nothing was. One spelling, so a session is followed through the log by one grep. */
+  tag(sessid: Address): Readonly<{ session: string; kind?: SessionKind; title?: string }> {
+    const program = programOf(this.#memory, sessid)
+    if (program === undefined) return { session: sessid.toString() }
+    const request = argumentOf(this.#memory, sessid)["request"]
+    return { session: sessid.toString(), kind: this.kindOfProgram(program.target), title: typeof request === "string" && request.trim() !== "" ? request.trim().slice(0, 80) : program.name }
+  }
+
   /** Whether a program's sessions are the machine's own, never listed to a model or a person. */
   hidden(target: Address): boolean {
     const kind = this.kindOfProgram(target)
@@ -110,10 +119,20 @@ export class SessionRegistry implements EndingContext {
    * and a line's `interrupt` name theirs. What it means, and whether it may be, is the session's own. */
   async interrupt(sessid: Address | undefined, cause?: InterruptCause): Promise<boolean> {
     const session = this.of(sessid ?? this.chat)
-    if (session === undefined || session.hidden) throw new InterruptRefused("no session a person or a line can interrupt stands at that address")
-    const interrupted = await session.interrupt(cause)
-    this.logger?.info("session.interrupted", { session: session.sessid.toString(), kind: session.kind, by: cause?.by ?? "person", interrupted })
-    return interrupted
+    const by = cause?.by ?? "person"
+    if (session === undefined || session.hidden) {
+      this.logger?.info("session.interrupt.refused", { ...this.tag(sessid ?? this.chat), by, reason: "no_such_session" })
+      throw new InterruptRefused("no session a person or a line can interrupt stands at that address")
+    }
+    try {
+      const interrupted = await session.interrupt(cause)
+      this.logger?.info("session.interrupted", { ...this.tag(session.sessid), by, ...(cause?.reason === undefined ? {} : { reason: cause.reason.slice(0, 200) }), interrupted })
+      return interrupted
+    } catch (error) {
+      // A refusal is a decision too: who asked, of which session, and why it stood (a call refuses, an ended task has nothing to stop).
+      this.logger?.info("session.interrupt.refused", { ...this.tag(session.sessid), by, reason: errorMessage(error).slice(0, 200) })
+      throw error
+    }
   }
 
   open(identity: Address): boolean {

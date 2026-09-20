@@ -1,14 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk"
 import type { MessageStreamParams } from "@anthropic-ai/sdk/resources/messages/messages"
-import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../../../utils/json.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { Logger, WireSink } from "../../../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, type ModalityDefinition, REASONING_WALL_REASON, REASONING_WALL_CAUSE, ModelUnavailable } from "../../../model.ts"
+import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, type ModalityDefinition, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { ANTHROPIC_ENDPOINT, AnthropicMedia, anthropicGeneration, anthropicMessages, anthropicTool, type AnthropicIdentity, type AssembledMessage } from "./anthropic-codec.ts"
 import { assertRequestBytes, GENERATION_WALL, STREAM_IDLE, type LostCall } from "../generation-cuts.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
-import { RetryBackoff } from "../responses/retry-backoff.ts"
+import { brokenTransport, retried, statusReason, type RetryFailure } from "../responses/retry-backoff.ts"
 
 export type AnthropicModelOptions = Readonly<{
   key: string
@@ -36,24 +35,18 @@ export type AnthropicModelOptions = Readonly<{
 /** The effort in the API's own words: Berry's seven steps onto the five the API takes; none leaves the model's default. */
 const EFFORTS: Readonly<Record<ReasoningEffort, "low" | "medium" | "high" | "xhigh" | "max" | undefined>> = { none: undefined, minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" }
 const HIDDEN_KEPT = 256 * 1024
-const TRANSPORT_CODE = /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/
 
-const brokenTransport = (error: unknown): boolean => {
-  if (error instanceof Anthropic.APIConnectionError) return true
-  if (!(error instanceof Error)) return false
-  const cause = error.cause
-  if (cause instanceof Error && "code" in cause && typeof cause.code === "string" && TRANSPORT_CODE.test(cause.code)) return true
-  return error instanceof TypeError && /fetch failed|terminated|network|socket/i.test(error.message)
-}
-
-/** A failure the next attempt may outlive: the API overloaded (529) or failing, the key rate limited, the connection
- * broken. The SDK's own retries are off: this loop is the one retry mechanism. */
-const retryReason = (error: unknown): "rate" | "server" | "connection" | undefined => {
-  if (brokenTransport(error)) return "connection"
+/** What a next attempt may outlive on this road: the API overloaded (529) or failing, the key rate limited, the
+ * connection broken, the response's head not come within the SDK's clock. The SDK's own retries are off: the shared
+ * loop is the one retry mechanism. A stream is assembled here and handed downstream only whole, so one that broke
+ * before its final event has delivered nothing and is generated again; a wall's fall is a result, never a failure,
+ * and does not come here. */
+const failure = (error: unknown): RetryFailure | undefined => {
+  if (error instanceof Anthropic.APIConnectionTimeoutError) return { reason: "timeout" }
+  if (error instanceof Anthropic.APIConnectionError || brokenTransport(error)) return { reason: "connection" }
   if (!(error instanceof Anthropic.APIError) || typeof error.status !== "number") return undefined
-  if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
-  if (error.status >= 500) return "server"
-  return undefined
+  const reason = statusReason(error.status)
+  return reason === undefined ? undefined : { reason, headers: error.headers }
 }
 
 /** The API refused a replayed thinking block: the turn it rode changed, or the model is not the one that wrote it. */
@@ -94,32 +87,27 @@ export class AnthropicModel implements Model {
     return observeGeneration({ provider: "anthropic", model: options.model, context, fetch: options.fetch, ...(options.log === undefined ? {} : { log: options.log }), ...(options.wire === undefined ? {} : { wire: options.wire }), ...(signal === undefined ? {} : { signal }) }, async (fetch, log) => {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: applied ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const client = new Anthropic({ apiKey: options.key, baseURL: this.#identity.endpoint, maxRetries: 0, timeout: options.timeoutMs, fetch })
-      const patience = Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity)
-      const started = performance.now()
-      const backoff = new RetryBackoff()
+      const admitted = performance.now()
+      const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
+      const wall = clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }
       let thinking = true
-      for (let attempt = 1; ; attempt++) {
-        try {
-          const request = this.#request(context, applied, thinking)
-          assertRequestBytes(request, options.maxRequestBytes)
-          const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          const wall = clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }
-          const { message, generation: made } = await this.#streamed(client, request, wall, log, signal, started)
-          return { exchange: exchangeOf(message), generation: made }
-        } catch (error) {
-          if (signal?.aborted === true) throw error
-          // A refused thinking block is not a fault of the road: the turn stands by its words and the generation goes on.
-          if (thinking && thinkingRefused(error)) { thinking = false; log.warn("model.thinking.dropped", { attempt, reason: error instanceof Error ? error.message.slice(0, 200) : String(error) }); continue }
-          const reason = retryReason(error)
-          const waitMs = backoff.delay(attempt, error instanceof Anthropic.APIError ? error.headers : undefined)
-          if (reason === undefined || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) {
-            if (reason !== undefined) throw new ModelUnavailable(error)
-            throw error
-          }
-          log.warn("model.retry", { attempt, maxAttempts: options.maxAttempts, reason, waitMs, patienceMs: patience })
-          await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
-        }
+      const streamed = async (): Promise<Readonly<{ exchange: GenerationExchange; generation: Generation }>> => {
+        const request = this.#request(context, applied, thinking)
+        assertRequestBytes(request, options.maxRequestBytes)
+        const { message, generation: made } = await this.#streamed(client, request, wall, log, signal, admitted)
+        return { exchange: exchangeOf(message), generation: made }
       }
+      // The retries stand within the generation's wall, whatever the patience says; see the Responses road.
+      return retried(async attempt => {
+        try { return await streamed() } catch (error) {
+          // A refused thinking block is not a fault of the road and no matter of the retries: the turn stands by its
+          // words and the same attempt asks again, once.
+          if (!thinking || signal?.aborted === true || !thinkingRefused(error)) throw error
+          thinking = false
+          log.warn("model.thinking.dropped", { attempt, reason: error instanceof Error ? error.message.slice(0, 200) : String(error) })
+          return await streamed()
+        }
+      }, { maxAttempts: options.maxAttempts, patienceMs: Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity), failure, signal, log })
     })
   }
 

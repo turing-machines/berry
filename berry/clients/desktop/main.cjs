@@ -148,10 +148,11 @@ app.whenReady().then(() => {
   const appSession = session.defaultSession
   appSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const trusted = contents.getURL().startsWith("berry://app/")
-    callback(trusted && permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")
+    // Glass copies a message's text on the person's gesture: a sanitized clipboard write, never a read.
+    callback(trusted && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")))
   })
   appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
-    !!contents && contents.getURL().startsWith("berry://app/") && origin === "berry://app" && permission === "media" && details.mediaType === "audio")
+    !!contents && contents.getURL().startsWith("berry://app/") && origin === "berry://app" && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaType === "audio")))
   appSession.protocol.handle("berry", (request) => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })

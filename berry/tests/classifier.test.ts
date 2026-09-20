@@ -74,6 +74,25 @@ test("the road's failures: rate limits and server faults are retried within the 
   assert.throws(() => bound.classify("x".repeat(100), questions), /exceeds the 64 byte bound/)
 })
 
+test("a classification that does not answer within its attempt's clock is asked again under the same operation; the caller's abort ends it as the caller's own", async () => {
+  const keys: string[] = []
+  // The first attempt never answers: it ends only when its signal does, as a request on a dead upstream would.
+  const silent: typeof globalThis.fetch = (_url, init) => {
+    keys.push((init!.headers as Record<string, string>)["idempotency-key"]!)
+    if (keys.length > 1) return Promise.resolve(Response.json(road))
+    return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true }))
+  }
+  const classified = await factory(silent, { classifyTimeoutMs: 30 }).classify("decide").classify("s", questions)
+  assert.equal(classified.answers["urgent"]!.type, "noul")
+  assert.equal(keys.length, 2, "the timeout is a failure of the road, retried, where the answer was simply lost")
+  assert.equal(keys[0], keys[1], "the retry cannot mint a second paid classification")
+  keys.length = 0
+  const caller = new AbortController()
+  const never: typeof globalThis.fetch = (_url, init) => { keys.push("asked"); setTimeout(() => caller.abort(), 10); return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true })) }
+  await assert.rejects(factory(never).classify("decide").classify("s", questions, caller.signal), error => (error as Error).name === "AbortError" && !(error instanceof ModelUnavailable))
+  assert.equal(keys.length, 1, "an abort is never retried")
+})
+
 test("answers are admitted only as the questions asked: one per question, of its type, within its options and levels", async () => {
   const ask = async (body: unknown) => factory(async () => Response.json(body)).classify("decide").classify("s", questions)
   for (const broken of [

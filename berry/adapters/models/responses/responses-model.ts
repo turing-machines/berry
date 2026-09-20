@@ -1,16 +1,14 @@
 import OpenAI from "openai"
-import { randomUUID } from "node:crypto"
 import type { Response, ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
-import { setTimeout as delay } from "node:timers/promises"
 import { isJsonObject, type Json } from "../../../utils/json.ts"
 import type { Logger, WireSink } from "../../../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE, ModelUnavailable } from "../../../model.ts"
+import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
 import { ResponsesMedia } from "./responses-media.ts"
 import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
-import { RetryBackoff } from "./retry-backoff.ts"
+import { brokenTransport, retried, statusReason, type RetryFailure } from "./retry-backoff.ts"
 
 /** The wall's word: the rejection a wall-cut generation carries, spelled letter for letter as processor/processor.ts
  * names REASONING_WALL_REASON from the model contract; the processor counts it as a spiral. */
@@ -43,8 +41,8 @@ export type ResponsesModelOptions = Readonly<{
   upstream?: readonly string[]
   maxAttempts: number
   timeoutMs: number
-  /** Wall bound on retrying a route, rate, server or connection failure with capped backoff; maxAttempts bounds
-   * the count. Absent or 0, only the count bounds. The composition supplies the deployment's patience. */
+  /** Wall bound on retrying a route, rate, server or connection failure or a timeout with capped backoff; maxAttempts
+   * bounds the count. Absent or 0, only the count bounds. The composition supplies the deployment's patience. */
   patienceMs?: number
   fetch: typeof globalThis.fetch
   log?: Logger
@@ -85,18 +83,8 @@ const explicitSchema = (schema: Json): Json => {
   return out
 }
 
-/** A failure the next attempt may outlive: the router found no endpoint, the host is rate limited or failing, the
- * request timed out or the connection broke. The SDK's own retries are off: this loop is the one retry mechanism. */
-const TRANSPORT_CODE = /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/
-
 /** A broken transport, however it surfaces: the SDK's wrapper, or the raw fetch failure undici throws with its cause code. */
-const brokenTransport = (error: unknown): boolean => {
-  if (error instanceof OpenAI.APIConnectionError) return true
-  if (!(error instanceof Error)) return false
-  const cause = error.cause
-  if (cause instanceof Error && "code" in cause && typeof cause.code === "string" && TRANSPORT_CODE.test(cause.code)) return true
-  return error instanceof TypeError && /fetch failed|terminated|network|socket/i.test(error.message)
-}
+const broken = (error: unknown): boolean => error instanceof OpenAI.APIConnectionError || brokenTransport(error)
 
 /** The provider's own token count rides the generation: the fill of the model's window, measured by the model. */
 const withUsage = (generation: Generation, completion: Response, model: string): Generation => {
@@ -113,18 +101,26 @@ const responsesExchange = (completion: Response): GenerationExchange => ({
   ...(completion.usage == null ? {} : { usage: { inputTokens: completion.usage.input_tokens, outputTokens: completion.usage.output_tokens, totalTokens: completion.usage.total_tokens, cachedTokens: completion.usage.input_tokens_details?.cached_tokens, reasoningTokens: completion.usage.output_tokens_details?.reasoning_tokens } }),
 })
 
-const retryReason = (error: unknown, provider: ResponsesIdentity["provider"]): "route" | "rate" | "server" | "connection" | undefined => {
+/** What a next attempt may outlive on this road: the router found no endpoint, the host is rate limited or failing,
+ * the response's head did not come within the SDK's clock or the connection broke. The SDK's own retries are off: the
+ * shared loop is the one retry mechanism. A replay the gateway cannot resolve (its first attempt's outcome unknown,
+ * left to recovery) is waited out like a rate limit and continues under a fresh operation identity. A stream is
+ * assembled here and handed downstream only whole, so one that broke before its final event has delivered nothing
+ * and is generated again; a wall's fall is a result, never a failure, and does not come here. */
+const failure = (error: unknown, provider: ResponsesIdentity["provider"]): RetryFailure | undefined => {
+  const headers = error instanceof OpenAI.APIError ? error.headers : undefined
+  if (error instanceof OpenAI.APIError && error.status === 409 && isJsonObject(error.error) && error.error["code"] === "operation_unresolved") return { reason: "rate", headers, freshKey: true }
   if (error instanceof OpenAI.APIError && isJsonObject(error.error) && error.error["retryable"] === false) return undefined
-  if (brokenTransport(error)) return "connection"
-  if (error instanceof ResponsesError) return error.code === "server_error" ? "server" : error.code === "rate_limit_exceeded" ? "rate" : undefined
+  if (error instanceof OpenAI.APIConnectionTimeoutError) return { reason: "timeout" }
+  if (broken(error)) return { reason: "connection" }
+  if (error instanceof ResponsesError) return error.code === "server_error" ? { reason: "server" } : error.code === "rate_limit_exceeded" ? { reason: "rate" } : undefined
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
-  if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return "route"
+  if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return { reason: "route", headers }
   // A denial that names a policy of the provider, not a fault of the request, is a transient of the road (2026-09-09:
   // ten streams refused in one minute with "Access denied by security policy", every run ended at its first ask).
-  if (error.status === 403 && /security policy|access denied/i.test(error.message)) return "rate"
-  if (error.status === 408 || error.status === 409 || error.status === 429) return "rate"
-  if (error.status >= 500) return "server"
-  return undefined
+  if (error.status === 403 && /security policy|access denied/i.test(error.message)) return { reason: "rate", headers }
+  const reason = statusReason(error.status)
+  return reason === undefined ? undefined : { reason, headers }
 }
 
 /** Only failures while obtaining the next stream event are transport failures.
@@ -135,7 +131,7 @@ async function* responseEvents<T>(stream: AsyncIterable<T>, model: string, signa
     for (;;) {
       let next: IteratorResult<T>
       try { next = await iterator.next() } catch (error) {
-        if (error instanceof OpenAI.APIError || signal.aborted || brokenTransport(error)) throw error
+        if (error instanceof OpenAI.APIError || signal.aborted || broken(error)) throw error
         throw new OpenAI.APIConnectionError({ message: `${model} stream broke before its final event`, ...(error instanceof Error ? { cause: error } : {}) })
       }
       if (next.done) return
@@ -184,7 +180,6 @@ export class ResponsesModel implements Model {
 
   async #attempts(context: Context, fetch: typeof globalThis.fetch, log: Logger, signal: AbortSignal | undefined, generation: GenerationOptions | undefined, dialect: ResponsesDialect, requested: ReasoningEffort | undefined, reasoningEffort: ReasoningEffort | undefined): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const options = this.#options
-    let operation = randomUUID()
     {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order: readonly string[]; allow_fallbacks: false }> }> = {
@@ -204,33 +199,20 @@ export class ResponsesModel implements Model {
       // The retries stand within the generation's wall, the run's remaining clock less the reserve, whatever the
       // patience says: a provider's outage under a deadline is waited out only while the run has clock (dna-assembly
       // 2026-09-10: a look's retries, patient for the whole deadline, ran 480 s past the run's end into the kill).
-      const patience = Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity)
-      const started = performance.now()
-      const backoff = new RetryBackoff()
-      for (let attempt = 1; ; attempt++) {
-        try {
-          const requestOptions = { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) }
-          // one wall: under a clock the wall is the clock's share alone; the character wall stands only where no
-          // clock does, since two walls fell every long thought at the shorter one whatever the budget held
-          // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
-          const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
-          if (options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked) return await this.#walled(fetch, request, clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall }, log, signal, started, operation, dialect)
-          const completion = await this.#client.withOptions({ fetch }).responses.create(request, requestOptions)
-          return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
-        } catch (error) {
-          if (signal?.aborted === true) throw error
-          const unresolved = error instanceof OpenAI.APIError && error.status === 409 && isJsonObject(error.error) && error.error["code"] === "operation_unresolved"
-          if (unresolved) { operation = randomUUID(); log.warn("model.operation.rotated", { attempt, reason: "operation_unresolved" }) }
-          const reason = unresolved ? "rate" : retryReason(error, options.provider)
-          const waitMs = backoff.delay(attempt, error instanceof OpenAI.APIError ? error.headers : undefined)
-          if (reason === undefined || attempt >= options.maxAttempts || (Number.isFinite(patience) && performance.now() - started + waitMs > patience)) {
-            if (reason !== undefined) throw new ModelUnavailable(error)
-            throw error
-          }
-          log.warn("model.retry", { attempt, maxAttempts: options.maxAttempts, reason, waitMs, patienceMs: patience })
-          await delay(waitMs, undefined, signal === undefined ? undefined : { signal })
-        }
-      }
+      const patienceMs = Math.min(options.patienceMs === undefined || options.patienceMs <= 0 ? Infinity : options.patienceMs, generation?.generationWallMs ?? Infinity)
+      const admitted = performance.now()
+      // one wall: under a clock the wall is the clock's share alone; the character wall stands only where no
+      // clock does, since two walls fell every long thought at the shorter one whatever the budget held
+      // (circuit-fibsqrt 2026-09-08: six character walls at 84 to 96 s while the clock allowed 152 to 358 s).
+      const clocked = generation?.reasoningWallMs !== undefined || generation?.generationWallMs !== undefined
+      const wall = options.reasoningWall !== undefined || options.streamIdleMs !== undefined || clocked ? clocked ? { ms: generation?.reasoningWallMs, totalMs: generation?.generationWallMs } : { chars: options.reasoningWall } : undefined
+      // One logical generation is one operation: the loop keeps its identity across the attempts, so a retry cannot
+      // mint a second paid operation, and rotates it only when the road's policy says the identity is spent.
+      return retried(async (_attempt, _signal, operation) => {
+        if (wall !== undefined) return await this.#walled(fetch, request, wall, log, signal, admitted, operation, dialect)
+        const completion = await this.#client.withOptions({ fetch }).responses.create(request, { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) })
+        return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
+      }, { maxAttempts: options.maxAttempts, patienceMs, failure: error => failure(error, options.provider), signal, log })
     }
   }
 

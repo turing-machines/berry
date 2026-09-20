@@ -36,7 +36,7 @@ test("overlapping sessions with the same step number retain independent generati
   now = 10
   begin("second")
   now = 30
-  diagnostics.observe({ kind: "machine.model.failed", head: "second", step: 1, cancelled: false })
+  diagnostics.observe({ kind: "machine.model.failed", head: "second", sessid: "second", request: "second", step: 1, cancelled: false, reason: "the road failed" })
   now = 50
   diagnostics.observe({ kind: "machine.model.end", head: "first", step: 1, finishReason: "stop", items: 1 })
   assert.deepEqual(diagnostics.summary().timings["machine.model.failed"], { count: 1, totalMs: 20, maxMs: 20 })
@@ -125,7 +125,7 @@ test("structured diagnostics route faults above trace and skip disabled serializ
   diagnostics.observe({ kind: "memory.get", address: "address", outcome: "absent" })
   diagnostics.observe({ kind: "computer.files", files: 2, bytes: 11, skipped: 1, partial: false })
   diagnostics.observe({ kind: "memory.fault", address: "address", operation: "get", reason: "broken\nrecord" })
-  diagnostics.observe({ kind: "processor.rejection", before: "before", after: "after", reason: "invalid generation" })
+  diagnostics.observe({ kind: "processor.rejection", before: "before", after: "after", reason: "invalid generation", sessid: "session" })
   diagnostics.observe({ kind: "machine.run.begin", head: "head", maxSteps: 2 })
   diagnostics.observe({ kind: "machine.run.end", head: "head", steps: 1 })
   log.trace("hidden", () => { assert.fail("disabled data must remain unevaluated") })

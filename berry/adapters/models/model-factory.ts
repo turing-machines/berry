@@ -17,6 +17,8 @@ export type ModelFactoryOptions = Readonly<{
   maxAttempts: number
   maxRequestBytes: number
   timeoutMs: number
+  /** One classification attempt's clock; CLASSIFY_ATTEMPT_MS by default, never past timeoutMs. */
+  classifyTimeoutMs?: number
   streamIdleMs?: number
   patienceMs?: number
   maxConcurrency?: number
@@ -24,6 +26,13 @@ export type ModelFactoryOptions = Readonly<{
   log?: Logger
   wire?: WireSink | undefined
 }>
+
+/** One classification attempt's clock. A classifier answers in one forward pass (Jev 2026-09-19: about 0.4 s a check),
+ * so an attempt silent for ten of those is lost and the retry loop asks again, under the same operation identity. The
+ * clock was the generation's, 600 s as deployed, which outlives every bound a classification is asked under (2.5 to
+ * 25 s): a slow answer was never retried, only lost with its asker's bound (2026-09-20: a completion check admitted a
+ * task's return unchecked at 5 s). */
+const CLASSIFY_ATTEMPT_MS = 4000
 
 /** Constructs a Model from one catalog row and explicit host configuration. */
 export class ModelFactory {
@@ -86,7 +95,8 @@ export class ModelFactory {
     return new ClassifierModel({
       provider: "openrouter", key, model: entry.wire,
       ...(entry.provider.baseUrl === undefined ? {} : { endpoint: entry.provider.baseUrl }),
-      maxRequestBytes: this.#options.maxRequestBytes, maxAttempts: this.#options.maxAttempts, timeoutMs: this.#options.timeoutMs,
+      maxRequestBytes: this.#options.maxRequestBytes, maxAttempts: this.#options.maxAttempts,
+      timeoutMs: Math.min(this.#options.timeoutMs, this.#options.classifyTimeoutMs ?? CLASSIFY_ATTEMPT_MS),
       ...(this.#options.patienceMs === undefined ? {} : { patienceMs: this.#options.patienceMs }),
       fetch: this.#options.fetch,
       ...(this.#options.log === undefined ? {} : { log: this.#options.log }),

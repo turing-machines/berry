@@ -908,9 +908,15 @@ export class BerryServer {
         const since = this.#noticed
         if (head === undefined || since?.equals(head)) continue
         this.#noticed = head
-        if (since === undefined || this.#attended()) continue
+        if (since === undefined) continue
+        // A notice that left the machine, and one that did not because someone was looking, each say so once: whether
+        // the phone was told of an ending is read from the log, never guessed from the phone (2026-09-20).
+        if (this.#attended()) { this.#logger?.debug("notices.attended", { head: head.toString() }); continue }
         for (const notice of (await new Notices(this.#world).page(head, since, false, this.#attentionPort)).notices) {
-          try { await delivery.deliver(notice) } catch (error) { this.#logger?.warn("notices.undelivered", { id: notice.id, error: errorMessage(error) }) }
+          const began = performance.now()
+          const said = { id: notice.id, title: notice.title.slice(0, 80), characters: notice.body.length, ...(notice.session === undefined ? {} : { session: notice.session }), ...(notice.interrupt === undefined ? {} : { interrupt: notice.interrupt }) }
+          try { await delivery.deliver(notice); this.#logger?.info("notices.pushed", { ...said, ms: Math.round(performance.now() - began) }) }
+          catch (error) { this.#logger?.warn("notices.undelivered", { ...said, error: errorMessage(error).slice(0, 300) }) }
         }
       } while (this.#tellAgain)
     } catch (error) { this.#logger?.warn("notices.away", { error: errorMessage(error) }) }

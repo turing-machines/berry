@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
+import { Platform, Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
 import { FeedRow } from "./rows.tsx"
@@ -13,10 +13,14 @@ import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
 import type { WireJson, WireMessage } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
+import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
+import { writeClipboard } from "./clipboard"
 
 const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
 const TOP_REACH = 320
+/** From Android 13 the system shows what was copied by itself, and asks an app not to say it a second time. */
+const SYSTEM_SAYS_COPIED = Platform.OS === "android" && Number(Platform.Version) >= 33
 
 export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, stream = false, spoken = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
@@ -49,6 +53,21 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const [atTail, setAtTail] = useState(true)
   const [settled, setSettled] = useState(false)
   const [composerHeight, setComposerHeight] = useState(readOnly ? 0 : 76)
+  // One message's menu at a time, by the place it was pressed at, and a word said once the copy is made.
+  const [menu, setMenu] = useState<Readonly<{ text: string; at: MenuPoint }>>()
+  const [flash, setFlash] = useState<string>()
+  const flashed = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const copy = useCallback((text: string): void => {
+    setMenu(undefined)
+    void writeClipboard(text).then(done => {
+      if (done && SYSTEM_SAYS_COPIED) return
+      setFlash(done ? "Copied" : "Couldn't copy")
+      clearTimeout(flashed.current)
+      flashed.current = setTimeout(() => setFlash(undefined), 1400)
+    })
+  }, [])
+  useEffect(() => () => clearTimeout(flashed.current), [])
+  const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
   const messages = machine.conversation?.messages ?? []
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
   const working = workStatus(messages, machine.busy)
@@ -137,7 +156,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
             ? <DaySeparator label={entry.label} />
             : entry.kind === "call" ? <ActivityCall line={entry} />
             : entry.kind === "note" ? <ActivityNote text={entry.text} />
-            : <FeedRow message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} />}
+            : <FeedRow message={current(entry.message)} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
         {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}
@@ -158,6 +177,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
           <Ionicons name="arrow-down" size={15} color={color.ink} />
         </Pressable>
       )}
+      {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
+      {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }]} />}
       {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View>
   )
@@ -185,4 +206,5 @@ const styles = themedStyles(() => ({
   jump: { position: "absolute", alignSelf: "center", width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 3px 10px ${color.shadowSoft}` },
   loading: { position: "absolute", alignSelf: "center", paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border },
   loadingText: { color: color.inkMuted, fontSize: 12 },
+  flashText: { color: color.ink, fontSize: 12, fontWeight: "600" },
 }))

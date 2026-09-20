@@ -762,10 +762,15 @@ address and byte coverage; they are never repaired into executable calls.
 ordinary text, or `start_byte` / `end_byte` (0-based, end-exclusive) for long
 lines and binary Blocks. Do not mix line and byte bounds. Partial views supply
 the next range and retain the whole Block's address.
-One retry mechanism covers route, rate, server and connection failures with
-capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds the count and
-`BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK retries nothing
-on its own. Catalog rows declare `modalities: {input: [text, image, video], output: [text]}`.
+One retry mechanism serves every model call, a generation on the Responses or
+the Messages road and a classification alike
+(`adapters/models/responses/retry-backoff.ts`): each road states a policy and
+holds no loop of its own. It covers route, rate, server and connection failures
+and an attempt's timeout with capped backoff: `BERRY_MODEL_ATTEMPTS` (12) bounds
+the count and `BERRY_MODEL_PATIENCE_MS` (300000) the wall; the provider SDK
+retries nothing on its own. A classification attempt has its own clock, 4 s,
+where a generation's wait for the response's head has `BERRY_MODEL_TIMEOUT_MS`.
+A live session redials by its own protocol. Catalog rows declare `modalities: {input: [text, image, video], output: [text]}`.
 The effective lists intersect model, protocol and hosting capabilities. Native
 PDF uses the `file` input modality. Omitted modality configuration defaults to
 text input/output, including for custom endpoints. Supported models receive exact

@@ -38,7 +38,8 @@ export class TaskSession extends BaseSession {
       const told = requester !== undefined && !requester.equals(context.chat) && context.open(requester) && cancelled.by !== reference(requester)
       await context.publish(id, note, told ? { to: requester, content: [{ kind: "data" as const, address: note, mediaType: "application/json" }],
         options: { source: "machine" as const, origin: { via: SESSIONS_VIA, from: reference(this.sessid) }, wake: false } } : undefined)
-      context.logger?.info("task.cancelled", { routine: this.program, session: id, by: cancelled.by, ...(cancelled.reason === undefined ? {} : { reason: cancelled.reason }) })
+      context.logger?.info("task.cancelled", { routine: this.program, session: id, kind: this.kind, title: this.title(), by: cancelled.by, ...(cancelled.reason === undefined ? {} : { reason: cancelled.reason.slice(0, 200) }),
+        receivers: [{ line: context.chat.toString(), kind: "chat", how: "publication_no_wake" }, ...(requester === undefined || requester.equals(context.chat) ? [] : [{ line: requester.toString(), kind: context.kindOf(requester), how: told ? "input_no_wake" : !context.open(requester) ? "not_told_line_closed" : "not_told_it_interrupted" }])] })
       return
     }
     // A return that stands here passed the completion check at the model's door or was admitted by its bound, the
@@ -61,6 +62,11 @@ export class TaskSession extends BaseSession {
     if (!published) return
     const held = floored && context.speaking!.hold({ id, to: requester!, from: this.sessid, value, words: words ?? "The task ended without a result.", kind: "task" })
     if (floored && !held) await this.world().acceptTo(requester!, delivery.content, delivery.options)
-    context.logger?.info("task.delivered", { routine: this.program, session: id, ...(requester === undefined ? {} : { requester: requester.toString(), heard, ...(held ? { held: true } : {}) }), ...(words === undefined ? { failed: true } : { characters: words.length }), ...(unconfirmed === undefined ? {} : { unconfirmed: unconfirmed.length }) })
+    // The ending's road to each receiver, in one line: the chat reads the publication either way; the line that asked
+    // takes it as input, a call has it held for the speaking classifier, a closed line hears nothing.
+    const how = requester === undefined || requester.equals(context.chat) ? undefined : !heard ? "not_told_line_closed" : held ? "held_for_speaking" : floored ? "input_hold_refused" : "input"
+    context.logger?.info("task.delivered", { routine: this.program, session: id, kind: this.kind, title: this.title(), ...(requester === undefined ? {} : { requester: requester.toString(), heard, ...(held ? { held: true } : {}) }),
+      receivers: [{ line: context.chat.toString(), kind: "chat", how: "publication" }, ...(how === undefined ? [] : [{ line: requester!.toString(), kind: context.kindOf(requester!), how }])],
+      ...(words === undefined ? { failed: true } : { characters: words.length, words: words.slice(0, 200) }), ...(unconfirmed === undefined ? {} : { unconfirmed: unconfirmed.length }) })
   }
 }

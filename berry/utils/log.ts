@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { inspect } from "node:util"
 import { parseJson } from "./parse-json.cjs"
 import { record } from "./objects.ts"
@@ -60,23 +60,62 @@ export class LogConfig {
   }
 }
 
+/** The bound of a log kept on disk: past `bytes` the file becomes `.1`, and the oldest of `kept` generations goes. */
+export type LogRotation = Readonly<{ bytes: number; kept: number }>
+export const LOG_ROTATION: LogRotation = { bytes: 32 * 1024 * 1024, kept: 3 }
+
+/** A log file is append-only and bounded by rotation, never by truncation or deletion: what explains a failure is
+ * the lines before it, and a file that starts over at every reset explains nothing (2026-09-20: a hosted machine
+ * that had run for hours held 38 lines, its log removed by the reset before the run the owner asked about). Appends
+ * are synchronous, since the lines that matter are the last before a crash. The size is the file's own at every
+ * append, never a count kept here: a machine before and after its reset are two writers of one file, and an append
+ * opens the file anyway, so the reading costs nothing beside it. */
+export class RotatingFile {
+  readonly file: string
+  readonly #rotation: LogRotation
+
+  constructor(file: string, rotation: LogRotation = LOG_ROTATION) {
+    this.file = file
+    this.#rotation = rotation
+  }
+
+  /** Throws what the file system throws: whether a log that cannot be written stops anything is the caller's law. */
+  append(text: string): void {
+    let size = 0
+    try { size = statSync(this.file).size } catch { /* no file yet */ }
+    if (size > 0 && size + Buffer.byteLength(text) > this.#rotation.bytes) this.#rotate()
+    appendFileSync(this.file, text, "utf8")
+  }
+
+  #rotate(): void {
+    rmSync(`${this.file}.${this.#rotation.kept}`, { force: true })
+    for (let at = this.#rotation.kept - 1; at >= 1; at--) try { renameSync(`${this.file}.${at}`, `${this.file}.${at + 1}`) } catch { /* no such generation yet */ }
+    renameSync(this.file, `${this.file}.1`)
+  }
+}
+
+/** The names a rotated log stands under: the file and its generations, for an owner that erases around them. */
+export const logFileNames = (name: string, rotation: LogRotation = LOG_ROTATION): readonly string[] => [name, ...Array.from({ length: rotation.kept }, (_, at) => `${name}.${at + 1}`)]
+
 export class StderrSink implements LogSink {
-  readonly #file: string | undefined
+  readonly #file: RotatingFile | string | undefined
   readonly #terminal: Readonly<{ isTTY?: boolean; write(text: string): unknown }>
 
-  constructor(file?: string, terminal: Readonly<{ isTTY?: boolean; write(text: string): unknown }> = process.stderr) {
-    this.#file = file
+  /** With a rotation the file is a standing log, bounded by generations; without one it is a run's own artifact,
+   * appended whole, as an evaluation's trace is read afterwards from its first line. */
+  constructor(file?: string, terminal: Readonly<{ isTTY?: boolean; write(text: string): unknown }> = process.stderr, rotation?: LogRotation) {
+    this.#file = file === undefined || file === "" ? undefined : rotation === undefined ? file : new RotatingFile(file, rotation)
     this.#terminal = terminal
   }
 
   write(line: string): void {
     try { this.#terminal.write(`${this.#terminal.isTTY ? terminalLog(line) : line}\n`) } catch { /* the file sink remains independent */ }
-    if (this.#file !== undefined && this.#file !== "") {
-      try {
-        appendFileSync(this.#file, `${line}\n`, "utf8")
-      } catch {
-        /* diagnostics never stop the machine */
-      }
+    if (this.#file === undefined) return
+    try {
+      if (typeof this.#file === "string") appendFileSync(this.#file, `${line}\n`, "utf8")
+      else this.#file.append(`${line}\n`)
+    } catch {
+      /* diagnostics never stop the machine */
     }
   }
 }

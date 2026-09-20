@@ -828,7 +828,7 @@ test("a process identity without its slot resolves when unique; a wrong one is r
   }
 })
 
-test("diagnostics carry a receipt's numeric face and the process lifecycle, never its words", async () => {
+test("diagnostics carry a receipt's numeric face and the process lifecycle, never its words, and name a call by its tool and its subject as the one view does", async () => {
   const workspace = mkdtempSync(join(tmpdir(), "berry-computer-face-"))
   try {
     const source = volatileMemory()
@@ -841,14 +841,18 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     const model: Model = {
       generate: async (context) => context.messages.some((message) => message.role === "tool")
         ? ScriptedModel.say("DONE")
-        : ScriptedModel.call("exec", { command: "printf SECRETWORD; exit 3", timeoutMs: 5_000 }),
+        : ScriptedModel.call("exec", { command: "printf 'SECRET%s' WORD; exit 3", timeoutMs: 5_000 }),
     }
     const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes, model: () => model, tools: tools.tools, observe })
     await machine.start(exportBundle(source, root), memory.append(encodeJson({}), []))
     await machine.run(3)
     const kinds = events.map((event) => (event as { kind: string }).kind)
-    const begin = events.find((event) => (event as { kind: string }).kind === "machine.tool.begin") as { argumentBytes: number; facts: Record<string, unknown> }
-    const end = events.find((event) => (event as { kind: string }).kind === "machine.tool.end") as { value: string; valueBytes: number; facts: Record<string, unknown> }
+    const begin = events.find((event) => (event as { kind: string }).kind === "machine.tool.begin") as { name: string; subject: string; sessid: string; argumentBytes: number; facts: Record<string, unknown> }
+    const end = events.find((event) => (event as { kind: string }).kind === "machine.tool.end") as { name: string; subject: string; value: string; valueBytes: number; facts: Record<string, unknown> }
+    // A call is named as the sessions view names it, so a log says what was run without the record beside it
+    // (2026-09-20: a failed task's log held its generations and not one of its calls).
+    assert.deepEqual([begin.name, begin.subject, end.name, end.subject], ["exec", "printf 'SECRET%s' WORD; exit 3", "exec", "printf 'SECRET%s' WORD; exit 3"])
+    assert.match(begin.sessid, /^[0-9a-f]{64}$/)
     assert.equal(begin.facts["timeoutMs"], 5_000)
     assert.ok(begin.argumentBytes > 0)
     assert.equal(end.facts["exitCode"], 3)
@@ -862,7 +866,7 @@ test("diagnostics carry a receipt's numeric face and the process lifecycle, neve
     assert.equal(exit.outputBytes, "SECRETWORD".length)
     const generation = events.find((event) => (event as { kind: string }).kind === "machine.model") as { frameSteps: number }
     assert.equal(generation.frameSteps, 1)
-    assert.ok(!JSON.stringify(events).includes("SECRETWORD") && !JSON.stringify(events).includes("printf"), "words of the argument and the receipt stay in the record")
+    assert.ok(!JSON.stringify(events).includes("SECRETWORD"), "the words of the receipt stay in the record")
     await tools.shutdown()
     assert.deepEqual((events.at(-1) as { kind: string; attachments: number }).kind, "computer.shutdown")
   } finally {

@@ -26,7 +26,11 @@ export const COMPLETION_CHECKS = 2
  * in hand, so it is a dozen of the classifier's measured answers (Jev 2026-09-19: about 0.4 s a check) and no more,
  * where it was 20 s while the check ran after the task had ended and held no line. Past it the return is admitted
  * unchecked, as on a machine with no classifier. */
-export const COMPLETION_CLASSIFY_MS = 5000
+// Twenty seconds: the classifier's road retries a slow or failed attempt (four-second attempts with backoff, four
+// attempts by about 19.5 s), and under five seconds no retry ever fit, so one slow answer admitted a return
+// unchecked (2026-09-20). The check holds a task's step, where this wait is affordable; a call's routing keeps
+// its own 2.5 s, which is a bound on speech.
+export const COMPLETION_CLASSIFY_MS = 20_000
 /** The one question whose truth is the good side; every other question of the program names a defect, so the seed
  * grows defects without the code. */
 const COVERED = "covered"
@@ -72,19 +76,33 @@ const some = (ground: Record<string, Json>): Record<string, Json> | undefined =>
  * return was refused on the score alone with a finding that named nothing to fix ("A part of the request ... has no
  * trace"), and the task spent 13 generations finding nothing and passed at 0.72 on its wording. A score is a reading
  * of words; a refusal costs the person a wait, so it rests on something the task can go and see. */
-const GROUNDS: Readonly<Record<string, (held: Held) => Readonly<Record<string, Json>> | undefined>> = {
-  covered: held => some({ ...unacted(held), ...idle(held) }),
-  claimed: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }),
-  failed: ({ last }) => last?.outcome !== "failed" ? undefined : { last_call: { tool: last.tool, ...(last.subject === undefined ? {} : { subject: last.subject }), ...(last.error === undefined ? {} : { error: last.error }) } },
-  unanswered: held => some(unacted(held)),
-  unfinished: held => held.processes.length === 0 ? {} : { processes: [...held.processes] },
+const GROUNDS: Readonly<Record<string, Readonly<{ looks: readonly string[]; ground: (held: Held) => Readonly<Record<string, Json>> | undefined }>>> = {
+  covered: { looks: ["heard_after_last_call", "no_act"], ground: held => some({ ...unacted(held), ...idle(held) }) },
+  claimed: { looks: ["absent_links", "processes", "no_act"], ground: held => some({ ...(held.absent.length === 0 ? {} : { absent_links: [...held.absent] }), ...(held.processes.length === 0 ? {} : { processes: [...held.processes] }), ...idle(held) }) },
+  failed: { looks: ["last_call_failed"], ground: ({ last }) => last?.outcome !== "failed" ? undefined : { last_call: { tool: last.tool, ...(last.subject === undefined ? {} : { subject: last.subject }), ...(last.error === undefined ? {} : { error: last.error }) } } },
+  unanswered: { looks: ["heard_after_last_call"], ground: held => some(unacted(held)) },
+  unfinished: { looks: ["always"], ground: held => held.processes.length === 0 ? {} : { processes: [...held.processes] } },
 }
 
+/** Why a machine has no check at all, for the log: the seed lacks the program, the catalog binds no classifier row to
+ * it, or BERRY_COMPLETION=off left it out of this run. */
+export type CompletionAbsence = "no_program" | "no_classifier" | "switched_off"
+/** What the door did with one generation, for the log: whether the check ran, and when it did not, why not. A door
+ * that logs only when it asks leaves "was it checked at all" unanswerable afterwards (2026-09-20: a site task ended
+ * and the log held one check, another task's, and not a word of why this one had none). */
+export type CompletionReport = Readonly<{ generation: Generation; ran: boolean
+  skipped?: CompletionAbsence | "already_refused_limit" | "not_a_return" | "result_schema" | "no_words" | "no_line"
+  verdict?: "pass" | "refuse" | "unconfirmed" | "failed"; rule?: string; check?: number; of?: number; ms?: number }>
+
 type Options = Readonly<{ timeoutMs?: number; threshold?: number; checks?: number
+  /** Why no program stands, when none does. */
+  absent?: CompletionAbsence
   /** The processes that live now, by the `<request>:<slot>` of the call that started each. */
   living?: () => readonly Readonly<{ process: string; command?: string }>[]
   /** Whether a file stands at a workspace path. */
   stands?: (path: string) => boolean | Promise<boolean> }>
+/** What the door reads of the generation's context; the request names the generation in the log. */
+type GateContext = Pick<Context, "addresses" | "responseSchema" | "toolChoice"> & Partial<Pick<Context, "request">>
 /** The completion's answers: each question's probability, by its name. */
 export type CompletionAnswers = Readonly<Record<string, number>>
 
@@ -138,6 +156,7 @@ export class Completion {
   readonly #checks: number
   readonly #living: Options["living"]
   readonly #stands: Options["stands"]
+  readonly #absent: CompletionAbsence
 
   constructor(memory: Memory, world: () => SessionWorld, target: Address | undefined, logger?: Logger, options: Options = {}) {
     this.#memory = memory
@@ -149,6 +168,7 @@ export class Completion {
     this.#checks = options.checks ?? COMPLETION_CHECKS
     this.#living = options.living
     this.#stands = options.stands
+    this.#absent = options.absent ?? "no_program"
   }
 
   /** Whether this machine checks at all: the seed offers the program and the catalog binds a classifier row to it. */
@@ -159,40 +179,68 @@ export class Completion {
    * with no call beside them. Words under a result schema are a value a program reads against that schema, the
    * Processor's own gate, and claim nothing to a person, so they pass unread. A frame's last generation accepts no
    * call and could not work on, so it is read and never refused. */
-  async gate(sessid: Address, context: Pick<Context, "addresses" | "responseSchema" | "toolChoice">, generation: Generation, signal?: AbortSignal): Promise<Generation> {
-    if (this.#target === undefined || generation.finishReason !== "stop" || context.responseSchema !== undefined || generation.items.some(item => item.kind === "call")) return generation
+  async gate(sessid: Address, context: GateContext, generation: Generation, signal?: AbortSignal): Promise<Generation> { return (await this.checked(sessid, context, generation, signal)).generation }
+
+  /** `gate`, with what the door did beside the generation, for the log. Every verdict says the ground evaluation it
+   * rests on: for each question, its answer, the side it fell on, the facts the rule looks for and whether the machine
+   * held one, so "covered 0.62, no ground, admitted unconfirmed" is read from one line; and the rule that decided. */
+  async checked(sessid: Address, context: GateContext, generation: Generation, signal?: AbortSignal): Promise<CompletionReport> {
+    const skipped = (why: NonNullable<CompletionReport["skipped"]>): CompletionReport => ({ generation, ran: false, skipped: why })
+    if (this.#target === undefined) return skipped(this.#absent)
+    if (generation.finishReason === "limit") return skipped("already_refused_limit")
+    if (generation.finishReason !== "stop" || generation.items.some(item => item.kind === "call")) return skipped("not_a_return")
+    if (context.responseSchema !== undefined) return skipped("result_schema")
     // The words as the record would keep them: the window's notation stripped, every reference spelled whole.
     const words = canonicalized([...context.addresses, ...generation.made ?? []], generation.items.flatMap(item => item.kind === "text" ? [bareContent(item.text)] : []).join("\n")).trim()
     const head = this.#world().sessions().find(held => held.sessid.equals(sessid))?.head
-    if (words === "" || head === undefined) return generation
-    const session = sessid.toString(), began = performance.now()
+    if (words === "") return skipped("no_words")
+    if (head === undefined) return skipped("no_line")
+    const request = argumentOf(this.#memory, sessid)["request"]
+    const tag = { session: sessid.toString(), kind: "task", title: typeof request === "string" ? request.trim().slice(0, 80) : "", ...(context.request === undefined ? {} : { request: context.request }) }
+    const began = performance.now()
+    let check: number | undefined
     try {
-      const check = line(this.#memory, head).filter(({ event }) => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE).length + 1
+      check = line(this.#memory, head).filter(({ event }) => event.kind === "rejection" && event.cause === UNFINISHED_WORK_CAUSE).length + 1
       // What the door made of these words, the pages and the files their links published, is an act of this return.
       const { facts, held } = await this.facts(sessid, words, generation.made?.length ?? 0)
       // The ask stands in the log whole, as the classifier read it: a wrong verdict is read from what it was given.
-      this.#logger?.info("completion.check", { session, check, of: this.#checks, facts })
+      this.#logger?.info("completion.check", { ...tag, check, of: this.#checks, facts })
       const make = (classification: Address): CompletionClassification => new CompletionClassification(this.#memory, this.#world, classification, "completion")
       const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, facts, this.#timeoutMs, signal)
       const ms = Math.round(performance.now() - began)
-      if (answers === undefined) { this.#logger?.warn("completion.failed", { session, ms, boundMs: this.#timeoutMs }); return generation }
+      if (answers === undefined) {
+        this.#logger?.warn("completion.failed", { ...tag, check, reason: "no_answers", rule: "admitted_unchecked", ms, boundMs: this.#timeoutMs })
+        return { generation, ran: true, verdict: "failed", rule: "no_answers", check, of: this.#checks, ms }
+      }
       const findings = this.#findings(answers), questions = findings.map(found => found.question)
-      if (findings.length === 0) { this.#logger?.info("completion.pass", { session, check, answers, ms }); return generation }
+      // The ground evaluation, every question of it: what the rule looks for and what the machine held.
+      const grounds = Object.entries(answers).map(([question, answer]) => {
+        const evidence = GROUNDS[question]?.ground(held)
+        return { question, answer, side: questions.includes(question) ? "finding" : "ok", looked: GROUNDS[question]?.looks ?? [], held: evidence !== undefined, ...(evidence === undefined || Object.keys(evidence).length === 0 ? {} : { evidence }) }
+      })
+      const holds = { acts: held.acts, ...(held.last === undefined ? {} : { last_call: { tool: held.last.tool, outcome: held.last.outcome } }), heard_after_last_call: held.since.length, absent_links: held.absent.length, processes: held.processes.length }
+      const said = { ...tag, check, of: this.#checks, threshold: this.#threshold, answers, grounds, holds, ms }
+      if (findings.length === 0) {
+        this.#logger?.info("completion.pass", { ...said, rule: "every_answer_on_its_good_side" })
+        return { generation, ran: true, verdict: "pass", rule: "every_answer_on_its_good_side", check, of: this.#checks, ms }
+      }
       // The refusal rule: only a finding the machine holds a ground for refuses, and it carries that ground.
-      const grounded = findings.flatMap(found => { const evidence = GROUNDS[found.question]?.(held); return evidence === undefined ? [] : [{ ...found, ...(Object.keys(evidence).length === 0 ? {} : { evidence }) }] })
+      const grounded = findings.flatMap(found => { const evidence = GROUNDS[found.question]?.ground(held); return evidence === undefined ? [] : [{ ...found, ...(Object.keys(evidence).length === 0 ? {} : { evidence }) }] })
       if (grounded.length > 0 && check < this.#checks && context.toolChoice !== "none") {
-        this.#logger?.info("completion.refuse", { session, check, questions, grounded: grounded.map(found => found.question), answers, ms })
+        this.#logger?.info("completion.refuse", { ...said, questions, grounded: grounded.map(found => found.question), rule: "grounded_finding" })
         // The refusal rides the rejection road: nothing of the generation is admitted, its words rest as data the
         // rejection names, and the reason is data too, the code and the findings, no sentence of it written here.
-        return { ...generation, finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, limit: `${UNFINISHED_WORK_CAUSE}: ${JSON.stringify({ check, of: this.#checks, unconfirmed: grounded })}` }
+        return { generation: { ...generation, finishReason: "limit", cause: UNFINISHED_WORK_CAUSE, limit: `${UNFINISHED_WORK_CAUSE}: ${JSON.stringify({ check, of: this.#checks, unconfirmed: grounded })}` }, ran: true, verdict: "refuse", rule: "grounded_finding", check, of: this.#checks, ms }
       }
-      this.#logger?.info("completion.unconfirmed", { session, check, questions, grounded: grounded.map(found => found.question), answers, ms })
-      return { ...generation, unconfirmed: findings.map(found => found.finding) }
+      const rule = grounded.length === 0 ? "finding_without_ground" : check >= this.#checks ? "last_check_refuses_nothing" : "last_generation_of_frame"
+      this.#logger?.info("completion.unconfirmed", { ...said, questions, grounded: grounded.map(found => found.question), rule })
+      return { generation: { ...generation, unconfirmed: findings.map(found => found.finding) }, ran: true, verdict: "unconfirmed", rule, check, of: this.#checks, ms }
     } catch (error) {
       // A person's Stop during the check is the generation's own abort: nothing is admitted and nothing is logged as a fault.
       signal?.throwIfAborted()
-      this.#logger?.warn("completion.failed", { session, error: errorMessage(error), ms: Math.round(performance.now() - began) })
-      return generation
+      const ms = Math.round(performance.now() - began), reason = ms >= this.#timeoutMs ? "timeout" : "classifier_error"
+      this.#logger?.warn("completion.failed", { ...tag, ...(check === undefined ? {} : { check }), reason, rule: "admitted_unchecked", error: errorMessage(error).slice(0, 300), ms, boundMs: this.#timeoutMs })
+      return { generation, ran: true, verdict: "failed", rule: reason, ...(check === undefined ? {} : { check }), of: this.#checks, ms }
     }
   }
 

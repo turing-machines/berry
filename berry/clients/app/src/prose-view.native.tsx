@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Linking, View } from "react-native"
 import { WebView } from "react-native-webview"
 import { encodeBase64 } from "../../../utils/base64.ts"
@@ -15,8 +15,13 @@ import type { ProseProps } from "./prose-view"
  * unwrapped, and a frame takes that width, bounded by the room the bubble has, and the page's height. The frame holds
  * the size because the web view cannot: its `style` reaches an inner view under a container of its own that flexes,
  * which stood 400 points tall around one line of 26. */
-export function ProseView({ html, onOpen, onAttachment }: ProseProps) {
+export function ProseView({ html, onOpen, onAttachment, onHold }: ProseProps) {
   const [size, setSize] = useState<Readonly<{ width: number; height: number }>>()
+  const frame = useRef<View>(null)
+  // A message's words answer a long press with the message's menu, the way a messenger does, so the page gives up its
+  // own answer to the same press, the selection of a word: the engine selects before the page hears of the press, and
+  // both would stand at once. A document in the viewer has no menu and keeps its selection.
+  const menu = onHold !== undefined
   const [images, setImages] = useState<ReadonlyMap<string, string>>(new Map())
   useEffect(() => {
     const controller = new AbortController()
@@ -51,21 +56,32 @@ export function ProseView({ html, onOpen, onAttachment }: ProseProps) {
   const source = useMemo(() => {
     let content = html
     for (const [uri, data] of images) content = content.replaceAll(`src="${uri}"`, `src="${data}"`)
-    return { html: `<!doctype html><html data-theme="${color.ink === tokensOf("dark").ink ? "dark" : "light"}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCss()}${PROSE_CSS}html,body{margin:0;background:transparent}body{color:${color.ink}}.doc{color:${color.ink}}</style></head><body><div class="doc">${content}</div><script>
+    return { html: `<!doctype html><html data-theme="${color.ink === tokensOf("dark").ink ? "dark" : "light"}"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${themeCss()}${PROSE_CSS}html,body{margin:0;background:transparent}body{color:${color.ink}}.doc{color:${color.ink}}${menu ? "body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}" : ""}</style></head><body><div class="doc">${content}</div><script>
 const send=value=>window.ReactNativeWebView.postMessage(JSON.stringify(value));
 const doc=document.querySelector('.doc');
 const measure=()=>{doc.style.position='absolute';doc.style.width='max-content';const width=Math.ceil(doc.getBoundingClientRect().width)+1;doc.style.position='';doc.style.width='';send({width,height:Math.ceil(document.body.getBoundingClientRect().height)})};
 new ResizeObserver(measure).observe(document.body);
-document.addEventListener('click',event=>{const link=event.target.closest('a,[data-screen],[data-recording],[data-session],[data-media]');if(!link)return;event.preventDefault();send({screen:link.getAttribute('data-screen'),recording:link.getAttribute('data-recording'),session:link.getAttribute('data-session'),media:link.getAttribute('data-media'),href:link.getAttribute('href')})});
+let timer,pressed=false,from;
+document.addEventListener('click',event=>{if(pressed){pressed=false;event.preventDefault();return}const link=event.target.closest('a,[data-screen],[data-recording],[data-session],[data-media]');if(!link)return;event.preventDefault();send({screen:link.getAttribute('data-screen'),recording:link.getAttribute('data-recording'),session:link.getAttribute('data-session'),media:link.getAttribute('data-media'),href:link.getAttribute('href')})});
+${menu ? `document.addEventListener('touchstart',event=>{pressed=false;clearTimeout(timer);if(event.touches.length!==1||event.target.closest('img,video'))return;from=[event.touches[0].clientX,event.touches[0].clientY];timer=setTimeout(()=>{pressed=true;send({press:from})},500)},{passive:true});
+document.addEventListener('touchmove',event=>{const touch=event.touches[0];if(!from||!touch||Math.hypot(touch.clientX-from[0],touch.clientY-from[1])>10)clearTimeout(timer)},{passive:true});
+for(const end of['touchend','touchcancel'])document.addEventListener(end,()=>clearTimeout(timer),{passive:true});` : ""}
 </script></body></html>` }
-  }, [html, images, color.ink])
-  return <View style={{ width: size?.width ?? 10_000, maxWidth: "100%", height: size?.height ?? 80, overflow: "hidden" }}><WebView source={source} style={{ flex: 1, backgroundColor: "transparent" }} scrollEnabled={false}
+  }, [html, images, color.ink, menu])
+  return <View ref={frame} collapsable={false} style={{ width: size?.width ?? 10_000, maxWidth: "100%", height: size?.height ?? 80, overflow: "hidden" }}><WebView source={source} style={{ flex: 1, backgroundColor: "transparent" }} scrollEnabled={false}
     allowFileAccess={false} allowFileAccessFromFileURLs={false} allowUniversalAccessFromFileURLs={false} mixedContentMode="never"
     originWhitelist={["about:blank"]} onShouldStartLoadWithRequest={request => request.url === "about:blank"}
     onMessage={event => {
       try {
-        const value = parseJson(event.nativeEvent.data) as { width?: number; height?: number; screen?: string; recording?: string; session?: string; media?: string; href?: string }
-        if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000 && Number.isFinite(value.width) && value.width! > 0) {
+        const value = parseJson(event.nativeEvent.data) as { width?: number; height?: number; screen?: string; recording?: string; session?: string; media?: string; href?: string; press?: unknown }
+        // A long press is a signal and a place: two numbers held to the frame, and nothing of the page's words.
+        if (Array.isArray(value.press)) {
+          const [x, y] = value.press as readonly unknown[]
+          if (size === undefined || typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return
+          const within = { x: Math.min(Math.max(x, 0), size.width), y: Math.min(Math.max(y, 0), size.height) }
+          frame.current?.measureInWindow((left, top) => onHold?.({ x: left + within.x, y: top + within.y }))
+        }
+        else if (Number.isFinite(value.height) && value.height! > 0 && value.height! <= 100_000 && Number.isFinite(value.width) && value.width! > 0) {
           const next = { width: Math.min(value.width!, 10_000), height: value.height! }
           setSize(held => held?.width === next.width && held.height === next.height ? held : next)
         }

@@ -16,6 +16,12 @@ const LINK = /(?<!!)\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^()\s]+)(?:\s+"[^"\n]*")?\s*\
 const ELSEWHERE = /^[a-z][a-z0-9+.-]*:|^\/\/|^#/i
 const BESIDE = /\b(?:src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 
+/** What the door made of one workspace link: a page published alone or as its directory, a file's bytes spelled as
+ * their address, or nothing standing there, which refuses the words. The log's view; nothing of it reaches a model. */
+export type PageLink = Readonly<{ path: string; outcome: "page" | "directory" | "file" | "absent"; as?: string; error?: string }>
+export type PagesReport = Readonly<{ generation: Generation; skipped?: "not_an_ending" | "words_beside_a_call"; links: readonly PageLink[] }>
+const LOGGED = 240
+
 /** The targets of the links words name, in order and once each, by the one reading of a link: code is quoted, never
  * said, so a link inside a fence or a code span names nothing. */
 export const linkTargets = (text: string): readonly string[] => {
@@ -86,7 +92,9 @@ export class Pages {
   }
 
   /** The screen of the page standing at a workspace path, as it stands now: its descriptor, immutable from here. */
-  async screen(path: string, title?: string): Promise<Address> {
+  async screen(path: string, title?: string): Promise<Address> { return (await this.#screen(path, title)).address }
+
+  async #screen(path: string, title?: string): Promise<Readonly<{ address: Address; site: boolean }>> {
     const value = await this.#standing(path, "a page is one HTML file: name its index.html")
     const bytes = await value.read()
     const cut = path.lastIndexOf("/")
@@ -99,26 +107,31 @@ export class Pages {
     if (site !== undefined) admit(site, this.#limits, `publishing ${path} with the files beside it copies every file under ${directory} into memory`, directory)
     const content = site === undefined ? this.#memory.append(bytes, []) : await manifest(site, this.#memory)
     const named = (title ?? "").replace(/[*`]/g, "").trim().slice(0, 200) || (directory === "." || directory === "/" ? path.slice(cut + 1) : directory.slice(directory.lastIndexOf("/") + 1))
-    return appendValue(this.#memory, { title: named, content: reference(content), mediaType: site === undefined ? "text/html" : "application/vnd.berry.directory" })
+    return { address: appendValue(this.#memory, { title: named, content: reference(content), mediaType: site === undefined ? "text/html" : "application/vnd.berry.directory" }), site: site !== undefined }
   }
 
   /** The words that end a turn, with every workspace path they link made openable: a page published and its link
    * naming the screen, any other file read into memory and its link naming the bytes. Words beside a call are not an
    * ending and publish nothing. A path that cannot be opened refuses the words as a cut does: nothing is admitted,
    * the reason names the path and the words rest as data. */
-  async publish(generation: Generation): Promise<Generation> {
-    if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return generation
-    const made = new Map<string, Address>()
+  async publish(generation: Generation): Promise<Generation> { return (await this.published(generation)).generation }
+
+  /** `publish`, with what the door did beside it, for the log: every workspace link it found and what became of it,
+   * or why it read nothing. A door that says nothing of a return leaves "published" unexplained afterwards
+   * (2026-09-20: a site task's ending could not be told from the log to have passed here at all). */
+  async published(generation: Generation): Promise<PagesReport> {
+    if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return { generation, skipped: generation.items.some(item => item.kind === "call") ? "words_beside_a_call" : "not_an_ending", links: [] }
+    const made = new Map<string, Address>(), links: PageLink[] = []
     try {
       const items: Generation["items"][number][] = []
-      for (const item of generation.items) items.push(item.kind !== "text" ? item : { kind: "text", text: await this.#linked(item.text, made) })
-      return made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }
+      for (const item of generation.items) items.push(item.kind !== "text" ? item : { kind: "text", text: await this.#linked(item.text, made, links) })
+      return { generation: made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }, links }
     } catch (error) {
-      return { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }
+      return { generation: { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }, links }
     }
   }
 
-  async #linked(text: string, made: Map<string, Address>): Promise<string> {
+  async #linked(text: string, made: Map<string, Address>, links: PageLink[]): Promise<string> {
     const quoted = [...text.matchAll(CODE)].map(match => [match.index, match.index + match[0].length] as const)
     let result = "", from = 0
     for (const match of text.matchAll(LINK)) {
@@ -127,7 +140,12 @@ export class Pages {
       // A screen is titled by its link, so one page under two names is two screens; a file's bytes have one address.
       const page = PAGE.test(path), key = page ? `${path}\n${match[1]!}` : path
       if (!made.has(key)) {
-        try { made.set(key, page ? await this.screen(path, match[1]!) : await this.file(path)) } catch (error) {
+        try {
+          const screen = page ? await this.#screen(path, match[1]!) : undefined
+          made.set(key, screen?.address ?? await this.file(path))
+          links.push({ path: path.slice(0, LOGGED), outcome: screen === undefined ? "file" : screen.site ? "directory" : "page", as: `${page ? "screen:" : ""}${reference(made.get(key)!)}` })
+        } catch (error) {
+          links.push({ path: path.slice(0, LOGGED), outcome: "absent", error: errorMessage(error).slice(0, LOGGED) })
           throw new Error(`the link ${match[0]} names ${page ? "no page that can be published" : "no file that can be opened"}, so nothing of these words was said and the person would open nothing: ${errorMessage(error)}. A link to a workspace path opens what stands there, ${page ? "a page published by the link that names its HTML file" : "a file by the link that names it"}: write the file first or name the path where it stands, and write a web address whole, with its https://`)
         }
       }

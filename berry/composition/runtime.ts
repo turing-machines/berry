@@ -3,8 +3,8 @@ import { SpendMeter } from "./meter.ts"
 import { Redactor } from "../utils/redact.ts"
 import { guardGeneration, guardTools } from "../world/guard.ts"
 import type { UsagePage } from "../server/wire.ts"
-import { LogConfig, Logger, StderrSink, WireDirectory } from "../utils/log.ts"
-import { dirname, extname, join, resolve, sep } from "node:path"
+import { LOG_ROTATION, LogConfig, Logger, StderrSink, WireDirectory, logFileNames } from "../utils/log.ts"
+import { basename, dirname, extname, join, resolve, sep } from "node:path"
 import { createRequire } from "node:module"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -67,6 +67,7 @@ import { Mcp } from "../world/mcp.ts"
 import { Workspace } from "../world/workspace.ts"
 import { FileTools, type Files } from "../world/files.ts"
 import { Pages } from "../world/pages.ts"
+import { codeIdentity } from "./code-identity.ts"
 import { World } from "../world/world.ts"
 import { Build } from "./build.ts"
 import { pace, walls, wallsInARow, reserveOf } from "./governor.ts"
@@ -80,6 +81,12 @@ import type { Computer } from "../world/computer.ts"
 import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
+
+/** The machine's log on disk: LOG_FILE, append-only across restarts and resets and bounded by rotation, LOG_FILE_BYTES
+ * a generation and LOG_FILE_KEPT of them (32 MiB and three unless named). */
+const positive = (text: string | undefined, otherwise: number): number => { const value = Number(text); return Number.isSafeInteger(value) && value > 0 ? value : otherwise }
+const logSink = (environment: Readonly<Record<string, string | undefined>>): StderrSink =>
+  new StderrSink(environment["LOG_FILE"], undefined, { bytes: positive(environment["LOG_FILE_BYTES"], LOG_ROTATION.bytes), kept: positive(environment["LOG_FILE_KEPT"], LOG_ROTATION.kept) })
 
 /** Where the browser server keeps the files it writes unasked, relative to the workspace it runs in. */
 export const BROWSER_OUTPUT = ".mcp/browser"
@@ -201,7 +208,7 @@ class Runtime {
     secrets.load(secretsFile)
     this.#secrets = secrets.snapshot()
     this.redactor = Redactor.fromEnvironment(this.environment.snapshot(), this.#secrets)
-    this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), this.redactor.sink(new StderrSink(this.environment.get("LOG_FILE"))))
+    this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), this.redactor.sink(logSink(this.environment.snapshot())))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
     this.door = `http://${doorHost(this.bind)}:${this.port}`
@@ -495,8 +502,25 @@ class Runtime {
           // that, and the check reads the links as the screens they became. The chat, a call, the machine's own
           // sessions and every frame below a session's line are no task's return and are never asked about.
           if (live !== undefined) return guardGeneration(redactor, generation)
-          const published = await this.pages.publish(guardGeneration(redactor, generation))
-          return registers.frame === undefined && this.#registry.kindOf(registers.sessid) === "task" ? this.completion.gate(registers.sessid, context, published, signal) : published
+          const arrived = performance.now()
+          const pages = await this.pages.published(guardGeneration(redactor, generation))
+          const task = registers.frame === undefined && this.#registry.kindOf(registers.sessid) === "task"
+          const completion = task ? await this.completion.checked(registers.sessid, context, pages.generation, signal) : undefined
+          const admitted = completion?.generation ?? pages.generation
+          // The door says what it did with every generation that would end a turn or return, and of each check that
+          // did not run, why not: a log that speaks only when the classifier is asked cannot answer "was this return
+          // checked, and if not, why" (2026-09-20: a site task ended, the owner asked exactly that, and the log held
+          // one completion.check, another task's). A generation that calls is its tools' lines, never one here.
+          if (!generation.items.some(item => item.kind === "call")) this.logger.channel("door").info("door.generation", () => {
+            const absent = pages.links.some(link => link.outcome === "absent")
+            return { ...this.#registry.tag(registers.sessid), request: context.request, turn: context.messages.length, ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }),
+              finish: generation.finishReason, characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0), generationMs: Math.round(arrived - began), doorMs: Math.round(performance.now() - arrived),
+              pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}) },
+              completion: completion === undefined ? { ran: false, skipped: "not_a_task" } : (({ generation: _, ...said }) => said)(completion),
+              admitted: admitted.finishReason !== "limit", ...(admitted.cause === undefined ? {} : { cause: admitted.cause }), ...(admitted.limit === undefined ? {} : { reason: admitted.limit.slice(0, 300) }),
+              ...(admitted.made === undefined ? {} : { made: admitted.made.length }), ...(admitted.unconfirmed === undefined ? {} : { unconfirmed: admitted.unconfirmed.length }) }
+          })
+          return admitted
         } }
       },
       // The shown part of a result: above the receipt's inline bound with its own escaping, so an inline stream is never cut a second time.
@@ -586,6 +610,7 @@ class Runtime {
     // is asked at the model's door above, never by the sessions owner: a task that ended is delivered, no more.
     this.completion = new Completion(memory, () => this.world, own.completion !== undefined && !this.#withheld.has(own.completion.toString()) && this.environment.get("BERRY_COMPLETION") !== "off" ? own.completion : undefined, this.logger.channel("completion"),
       { threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), timeoutMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS),
+        absent: own.completion === undefined ? "no_program" : this.#withheld.has(own.completion.toString()) ? "no_classifier" : "switched_off",
         living: () => this.#computerTools.living, stands: async path => (await files.stat?.(path)) !== undefined || (await files.read(path)) !== undefined })
     // Every session is one of the registry's kinds by its program, and every ending goes where its kind says: a task's
     // words to the line that asked and the chat, a call's transcript to its summary, a summary's words to the chat, a
@@ -595,6 +620,16 @@ class Runtime {
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.delivery = services.notices
+    // One line says which code and which switches produced this log: the checkout's commit and the digest of the code
+    // as this process read it (a hosted machine runs a build, which may be older than the source beside it), the
+    // seed's programs by the addresses they compiled to, and every switch the decisions below are read against.
+    this.logger.channel("machine").info("machine.boot", () => ({ code: codeIdentity(ROOT, this.environment.snapshot()), node: process.version, pid: process.pid, restored, model: this.#modelName,
+      seed: { chat: chat.toString(), voice: voice.toString(), ...Object.fromEntries(Object.entries(own).flatMap(([name, address]) => address === undefined ? [] : [[name, address.toString()]])) },
+      withheld: [...this.#withheld.values()].map(reason => reason.slice(0, 200)),
+      switches: { LOG: this.environment.get("LOG") ?? "warn", LOG_FILE: this.environment.get("LOG_FILE") ?? null,
+        completion: { offered: this.completion.offered, BERRY_COMPLETION: this.environment.get("BERRY_COMPLETION") ?? null, threshold: Number(this.environment.get("BERRY_COMPLETION_THRESHOLD") ?? String(COMPLETION_THRESHOLD)), checks: this.environment.integer("BERRY_COMPLETION_CHECKS", COMPLETION_CHECKS), classifyMs: this.environment.integer("BERRY_COMPLETION_CLASSIFY_MS", COMPLETION_CLASSIFY_MS) },
+        routing: { offered: this.routing.offered, threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7") }, speaking: own.speaking !== undefined && !this.#withheld.has(own.speaking.toString()),
+        generationWallMs, returnReserveMs, deadline: this.#deadlineAt !== undefined, steps: this.environment.integer("BERRY_STEPS", 256), frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256), compaction: this.environment.get("BERRY_COMPACTION") ?? "classifier", contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75") } }))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions().map(session => session.head))
@@ -889,6 +924,13 @@ export class Composition {
       })
       if (!computer.reset) throw new Error("this Computer does not support a full reset")
       this.#unavailable = true
+      // The log outlives the reset: it is the one thing that explains the machine that is being erased, so a reset
+      // says so in it and never removes it (2026-09-20: the reset removed LOG_FILE, and a hosted machine that had run
+      // for hours held the 38 lines written since its last reset, none of them about the task the owner asked of).
+      const log = options.environment.LOG_FILE ? resolve(options.environment.LOG_FILE) : undefined
+      const logger = (held?.logger ?? new Logger("berry", new LogConfig(options.environment.LOG), logSink(options.environment))).channel("machine")
+      const began = performance.now()
+      logger.info("machine.reset", () => { let sessions = 0; try { sessions = held?.world.sessions().length ?? 0 } catch { /* a machine that never started holds none */ } return { phase: "begin", generation: this.#generation, sessions } })
       const marker = join(this.#directory, "reset-pending")
       writeFileSync(marker, "reset\n", { mode: 0o600, flush: true })
       this.#lifetime.abort()
@@ -897,11 +939,9 @@ export class Composition {
       await computer.reset()
       // Preserve only the durable intent until all physical resources and the
       // fresh seed are ready. Account credentials are outside these owned paths.
-      await eraseDirectory(this.#directory, ["reset-pending", "identity", WRITER_LOCK_FILE])
+      await eraseDirectory(this.#directory, ["reset-pending", "identity", WRITER_LOCK_FILE, ...(log !== undefined && dirname(log) === this.#directory ? logFileNames(basename(log), { bytes: LOG_ROTATION.bytes, kept: positive(options.environment.LOG_FILE_KEPT, LOG_ROTATION.kept) }) : [])])
       new RuntimeCompatibility(this.#directory).open()
       if (wire) await eraseDirectory(wire)
-      const log = options.environment.LOG_FILE
-      if (log) await rm(log, { force: true })
       const generation = randomUUID()
       writeFileSync(join(this.#directory, "generation"), generation, { mode: 0o600, flush: true })
       const fresh = new Runtime(options)
@@ -911,6 +951,7 @@ export class Composition {
       this.#generation = generation
       this.#lifetime = new AbortController()
       this.#unavailable = false
+      fresh.logger.channel("machine").info("machine.reset", { phase: "done", generation, ms: Math.round(performance.now() - began) })
     }).finally(() => { this.#reset = undefined })
     return this.#reset
   }

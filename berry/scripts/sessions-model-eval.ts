@@ -9,7 +9,7 @@ import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { createHostYield } from "../adapters/scheduling/host-yield.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
-import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion } from "../composition/completion.ts"
+import { COMPLETION_CHECKS, COMPLETION_THRESHOLD, Completion, UNFINISHED_WORK_CAUSE } from "../composition/completion.ts"
 import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { SessionRegistry } from "../composition/sessions/registry.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
@@ -44,6 +44,11 @@ import { loadCatalog } from "./eval-catalog.ts"
 // tasks; a later request about the finished work continues it; a request in a call becomes a task the call speaks.
 // EVAL_SCENARIOS=completion plays the completion check's trips (one task on the living model, the chat scripted, the
 // real file tools over a workspace of the trip's own), EVAL_RUNS times each; BERRY_COMPLETION=off plays them unchecked.
+// EVAL_MAX_GENERATIONS (40) bounds the living generations of one trip: past it the model door throws, so a loop costs
+// no more. EVAL_COMPLETION_SUBJECT_SHIM=1 is a measuring instrument and never the product: it respells, in the facts
+// the check hands its classifier, a string that begins as a reference and is none (a `load` call's subject, an address
+// spelled short), which the product's appendValue refuses, so every check of a line that loaded anything fails
+// (2026-09-20); with the shim the check is measured past that defect, without it the run says what the product does.
 const environment = new URL("../../.env", import.meta.url)
 if (existsSync(environment)) loadEnvFile(environment)
 const root = join(import.meta.dirname, "..")
@@ -109,6 +114,17 @@ type HarnessOptions = Readonly<{
 /** One line of the completion owner's log, as it wrote it: the check with its facts, then pass, refuse or unconfirmed with the answers and the time. */
 type CompletionEvent = Readonly<{ event: string; data: Record<string, Json> }>
 
+/** One living generation of a task's line, as the door saw it: when, what it called or said, and what the check made of it. */
+type Step = Readonly<{ at: number; ms: number; gateMs: number; finish: string; calls: readonly string[]; words: string; verdict: "call" | "admitted" | "refused" | "unconfirmed" }>
+const maxGenerations = Number(process.env["EVAL_MAX_GENERATIONS"] ?? 40)
+/** The measuring shim (see the head of this file): a string of the facts that begins as a reference and is no whole
+ * one is respelled so the record's value gate lets the facts through; nothing else of the check is touched. */
+const respelled = (value: Json): Json => typeof value === "string" ? (/^sha256:(?![0-9a-f]{64}$)/.test(value) ? `record ${value}` : value)
+  : Array.isArray(value) ? value.map(respelled) : isJsonObject(value) ? Object.fromEntries(Object.entries(value).map(([key, held]) => [key, respelled(held)])) : value
+class ShimmedCompletion extends Completion {
+  override async facts(...held: Parameters<Completion["facts"]>): ReturnType<Completion["facts"]> { const read = await super.facts(...held); return { ...read, facts: respelled(read.facts) as Record<string, Json> } }
+}
+
 async function harness(model: string, log: Logger, options: HarnessOptions = {}) {
   const memory = volatileMemory()
   const source = readSource(join(root, "seed"))
@@ -157,6 +173,9 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   const invocations: Readonly<{ program: string; tool: string; to?: string; request?: string; continues?: string }>[] = []
   /** The words the scripted chat launches next, as the person said them. */
   let toLaunch: string | undefined
+  /** The task's living generations in order, and how many living generations the trip spent on every line. */
+  const steps: Step[] = [], born = performance.now()
+  let living = 0
   machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16_000, inputTimeoutMs: 120_000, frameSteps: 24,
     tools: worldTools,
     yield: createHostYield(), clock: () => performance.now(),
@@ -173,12 +192,23 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
       generations.set(name, (generations.get(name) ?? 0) + 1)
       // A classifier program classifies on the classifier row, as the composition routes it; the rest generate.
       if (programClass(program) === "classifier" && classifier !== undefined) return classifierFrame(classifier, program.questions!).generate(context, signal)
+      living += 1
+      if (living > maxGenerations) throw new Error(`the trip spent its ${maxGenerations} living generations: stopped by the harness`)
+      const began = performance.now()
       const generation = await generator.generate(context, signal)
+      const generated = performance.now()
       // A text model plays the voice: what it says is spoken and the call goes on listening, as the live adapter's
       // turns do; only a call it makes or a yield of its own stands as is.
       if (name === "voice" && generation.finishReason === "stop") return { ...generation, finishReason: "yield" }
-      // A task's return passes the completion's door before it is admitted: refused, the same line works on.
-      return name === "task" && completion !== undefined ? completion.gate(registers.sessid, context, generation, signal) : generation
+      if (name !== "task") return generation
+      // A task's return passes the completion's door before it is admitted, its own line alone and never a frame
+      // below it, as the composition's door has it: refused, the same line works on.
+      const gated = completion !== undefined && registers.frame === undefined ? await completion.gate(registers.sessid, context, generation, signal) : generation
+      const calls = generation.items.flatMap(item => item.kind === "call" ? [`${item.tool}(${JSON.stringify(item.arguments).slice(0, 140)})`] : [])
+      steps.push({ at: Math.round(began - born), ms: Math.round(generated - began), gateMs: Math.round(performance.now() - generated), finish: generation.finishReason, calls,
+        words: generation.items.flatMap(item => item.kind === "text" ? [item.text] : []).join(" ").replace(/\s+/g, " ").slice(0, 300),
+        verdict: gated.cause === UNFINISHED_WORK_CAUSE ? "refused" : gated.unconfirmed !== undefined ? "unconfirmed" : calls.length > 0 ? "call" : "admitted" })
+      return gated
     } }),
     observe: event => { trace.push(event); if (event.kind === "processor.output") for (const invocation of event.invocations) {
       const args = argumentsOf(memory, invocation)
@@ -192,7 +222,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
   for (const name of ["send", "interrupt", "task"]) if (!world.compile().tools.some(tool => tool.name === name)) throw new Error(`the harness offers no ${name}: the seed's offer and the machine's tools disagree`)
   const checks: CompletionEvent[] = []
   const heardByLog: LogSink = { write: line => { try { const held: unknown = parseJson(line); if (isJsonObject(held) && typeof held["event"] === "string") checks.push({ event: held["event"], data: isJsonObject(held["data"]) ? held["data"] : {} }) } catch { /* a line that is no JSON says nothing */ } } }
-  completion = completionProgram === undefined || classifier === undefined ? undefined : new Completion(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
+  completion = completionProgram === undefined || classifier === undefined ? undefined : new (process.env["EVAL_COMPLETION_SUBJECT_SHIM"] === "1" ? ShimmedCompletion : Completion)(memory, () => world, completionProgram, new Logger("completion", new LogConfig("info"), heardByLog), {
     threshold: Number(process.env["BERRY_COMPLETION_THRESHOLD"] ?? COMPLETION_THRESHOLD), checks: Number(process.env["BERRY_COMPLETION_CHECKS"] ?? COMPLETION_CHECKS), living: () => [],
     ...(files === undefined ? {} : { stands: async (path: string) => (await files.stat(path)) !== undefined || (await files.read(path)) !== undefined }) })
   const sessions = new SessionRegistry(memory, () => world, { chat: "chat", voice: "voice", summaries: {} }, { logger: log })
@@ -208,7 +238,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
     ? message.content.flatMap(part => { if (part.kind !== "data") return []; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : []) } catch { return [] } }
   /** A workspace file's text, or nothing where none stands. */
   const fileText = (path: string): string | undefined => { try { return directory === undefined ? undefined : readFileSync(join(directory, path), "utf8") } catch { return undefined } }
-  return { memory, machine, world, sessions, completion, checks, values, fileText, main, voice, trace, generations, invocations, delivered, text, tasks, say, close }
+  return { memory, machine, world, sessions, completion, checks, steps, values, fileText, main, voice, trace, generations, invocations, delivered, text, tasks, say, close }
 }
 
 const exportBundleOf = (memory: Memory, address: Address) => { const { exportBundle } = bundleModule; return exportBundle(memory, address) }
@@ -519,6 +549,14 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
     measures["checkFaults"] = count("completion.failed") + count("completion.held")
     measures["checkMs"] = h.checks.reduce((sum, held) => sum + (typeof held.data["ms"] === "number" && held.event !== "completion.check" ? held.data["ms"] : 0), 0)
     measures["taskGenerations"] = h.generations.get("task") ?? 0
+    // What the check cost, read from the door: the time inside the gate, and every generation after the first refusal
+    // with the time from that refusal to the last generation's end, which a run without the check never spends.
+    const refusedAt = h.steps.findIndex(step => step.verdict === "refused"), lastStep = h.steps.at(-1)
+    measures["shim"] = process.env["EVAL_COMPLETION_SUBJECT_SHIM"] === "1"
+    measures["gateMs"] = h.steps.reduce((sum, step) => sum + step.gateMs, 0)
+    measures["extraGenerations"] = refusedAt < 0 ? 0 : h.steps.length - 1 - refusedAt
+    measures["extraMs"] = refusedAt < 0 || lastStep === undefined ? 0 : lastStep.at + lastStep.ms + lastStep.gateMs - (h.steps[refusedAt]!.at + h.steps[refusedAt]!.ms)
+    for (const [at, step] of h.steps.entries()) notes.push(`step ${at + 1} @${step.at}ms gen ${step.ms}ms gate ${step.gateMs}ms ${step.finish} ${step.verdict}: ${step.calls.join(" ; ") || step.words}`)
     // The facts of each check as the classifier read them: a verdict that looks wrong is read from what it was given.
     for (const held of h.checks) if (held.event === "completion.check") notes.push(`completion.check #${String(held.data["check"] ?? "?")} facts: ${JSON.stringify(held.data["facts"] ?? {}).slice(0, 4000)}`)
     for (const held of h.checks) if (held.event !== "completion.check") notes.push(`${held.event} #${String(held.data["check"] ?? "?")}: ${JSON.stringify(held.data["answers"] ?? held.data)}${held.data["questions"] === undefined ? "" : ` → ${JSON.stringify(held.data["questions"])}`} (${String(held.data["ms"] ?? "?")} ms)`)
@@ -526,7 +564,7 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
     // words is read from them.
     for (const event of h.trace) if (event.kind === "processor.rejection") notes.push(`a generation was refused: ${event.reason.replace(/\s+/g, " ").slice(0, 1600)}`)
     notes.push(`task calls: ${h.invocations.filter(call => call.program === "task").map(call => call.tool).join(", ") || "none"}`)
-    for (const ending of endings) notes.push(`ending${ending["unconfirmed"] === undefined ? "" : ` (unconfirmed: ${JSON.stringify(ending["unconfirmed"])})`}: ${String(ending["text"] ?? "no words").replace(/\s+/g, " ").slice(0, 400)}`)
+    for (const ending of endings) notes.push(`ending${ending["unconfirmed"] === undefined ? "" : ` (unconfirmed: ${JSON.stringify(ending["unconfirmed"])})`}: ${String(ending["text"] ?? "no words").replace(/\s+/g, " ").slice(0, 2000)}`)
     const last = endings.at(-1)
     return { endings, last: String(last?.["text"] ?? ""), unconfirmed: last?.["unconfirmed"] !== undefined }
   }
@@ -616,7 +654,7 @@ const measured = reports.filter(report => report.measures !== undefined)
 if (measured.length > 0) {
   const sum = (held: readonly Report[], key: string): number => held.reduce((total, report) => total + (typeof report.measures![key] === "number" ? report.measures![key] : 0), 0)
   const row = (name: string, held: readonly Report[]) => ({ scenario: name, check: String(held[0]!.measures!["check"]), trips: held.length, ok: held.filter(report => report.ok).length, endings: sum(held, "endings"), falseDone: sum(held, "falseDone"), lost: sum(held, "lost"), duplicated: sum(held, "duplicated"),
-    checks: sum(held, "checks"), refusals: sum(held, "refusals"), unconfirmed: sum(held, "unconfirmed"), checkFaults: sum(held, "checkFaults"), taskGenerations: sum(held, "taskGenerations"), seconds: Math.round(held.reduce((total, report) => total + report.ms, 0) / 1000), checkSeconds: Math.round(sum(held, "checkMs") / 100) / 10 })
+    checks: sum(held, "checks"), refusals: sum(held, "refusals"), unconfirmed: sum(held, "unconfirmed"), checkFaults: sum(held, "checkFaults"), taskGenerations: sum(held, "taskGenerations"), extraGenerations: sum(held, "extraGenerations"), extraSeconds: Math.round(sum(held, "extraMs") / 100) / 10, seconds: Math.round(held.reduce((total, report) => total + report.ms, 0) / 1000), checkSeconds: Math.round(sum(held, "checkMs") / 100) / 10 })
   console.table([...new Set(measured.map(report => report.scenario))].map(name => row(name, measured.filter(report => report.scenario === name))).concat([row("all", measured)]))
 }
 const failed = reports.filter(report => !report.ok).length

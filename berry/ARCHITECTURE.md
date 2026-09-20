@@ -1818,7 +1818,22 @@ ended at its first ask); a denial of the key is not. One generation retains one
 operation identity across exponential retries: a 500 ms base doubles to a 30 s
 ceiling with 20% jitter. `Retry-After` seconds or HTTP dates are minimum delays;
 the remaining patience and attempt limit decide whether another attempt fits.
-Cancellation interrupts backoff. Desktop and hosted machines inherit this common
+Cancellation interrupts backoff and an attempt alike, as the caller's own abort:
+never retried, never `ModelUnavailable`. The loop is written once
+(`adapters/models/responses/retry-backoff.ts`, `retried`) and serves every model
+call, generations on the Responses and the Messages roads and classifications
+on the decisions road: a road states a policy as data (the attempts, the
+patience, one attempt's clock, which failures a next attempt may outlive) and
+hands over its one attempt; a test reads the adapters' sources and refuses a
+wait, a backoff or a retry's word anywhere else. An attempt past its clock is a
+`timeout`, retried like a rate, server or connection failure; a classification
+attempt's clock is its own (4 s, ten measured answers) where the generation's
+clock, the wait for the response's head, would outlive every bound a
+classification is asked under. Every retry is one log line of one shape,
+`model.retry` with the attempt, the reason, the wait, the time elapsed and the
+bounds, and the attempt that ends the retries says which bound ended them
+(`model.retry.exhausted`). Live sessions are sockets and redial by their own
+protocol. Desktop and hosted machines inherit this common
 policy; Desktop does not shorten it to three attempts. Retryable failures remain
 inside the adapter until recovery or exhaustion. Exhaustion raises
 `ModelUnavailable` with a stable public message and the raw transport cause only
@@ -2732,14 +2747,17 @@ policy for choosing which memories a task should retain. Diagnostic observers
 remain observational and do not enforce this limit.
 
 The vendor OpenAI SDK owns the Responses transport, timeout, cancellation,
-and standard error decoding; its internal retries are disabled. The adapter's
-single bounded retry loop applies the same error classification to streaming and
-nonstreaming requests. HTTP refusals retain their status and provider error:
+and standard error decoding; its internal retries are disabled. The shared
+bounded retry loop applies the adapter's one error classification to streaming and
+nonstreaming requests; a stream is assembled in the adapter and handed on only
+whole, so one that broke before its final event has delivered nothing and is
+generated again, while a wall's fall is a result and never a failure. HTTP refusals retain their status and provider error:
 opening a rejected stream is not a broken connection. Permanent request errors
 are not retried. Transport failures and truncated stream JSON may be retried;
 local processing errors retain their identity and cannot become transport failures.
-Each logical generation sends a fresh HTTP `Idempotency-Key`, held constant
-across its streaming or nonstreaming transport retries. A configured intermediary
+Each logical generation sends a fresh HTTP `Idempotency-Key`, minted by the
+retry loop and held constant across its streaming or nonstreaming transport
+retries. A configured intermediary
 may use it to replay a durable result without repeating upstream work. A typed
 HTTP error with `retryable: false` forbids automatic retry regardless of status.
 These are transport contracts, not billing or account concepts in the machine.

@@ -1,3 +1,21 @@
+import { ModelUnavailable } from "../../../model.ts"
+import type { Logger } from "../../../utils/log.ts"
+
+/** THE retry mechanism of every model call (the owner's law, 2026-09-20: "retries must be SSOT for any model call",
+ * provoked by a completion check admitted unchecked when its classifier did not answer within the bound). A road
+ * states a policy as data and hands its one attempt to `retried`; no adapter holds a loop, a wait or a backoff of its
+ * own, which tests/model-retry.test.ts refuses by reading the sources. Until this day the loop was written three
+ * times (Responses, Messages, decisions), the same but for each SDK's error names, and every one of them read an
+ * attempt's timeout as a broken connection.
+ *
+ * The file stands at this path because the import law (scripts/arch-check.ts) admits this path, and no other shared
+ * one, to the three roads, and that file was another hand's on the day; its home is adapters/models/retry.ts. For the
+ * same law it imports no node module: the wait is the global timer, the identity the global crypto.
+ *
+ * Live sessions (gemini/live-session.ts, remote/live-session.ts) are not calls: a duplex socket that lost its wire
+ * redials by its own protocol, within a recovery window and from the machine's record, and a realtime session
+ * (openai/realtime-session.ts) ends with its wire. They stay outside this mechanism by design. */
+
 /** Exponential transport backoff with jitter. Retry-After is a server minimum,
  * not a reason to exceed the caller's remaining retry budget. */
 export class RetryBackoff {
@@ -13,5 +31,109 @@ export class RetryBackoff {
     if (!hint) return exponential
     const seconds = /^\d+(?:\.\d+)?$/.test(hint) ? Number(hint) * 1000 : Date.parse(hint) - this.#now()
     return Number.isFinite(seconds) && seconds >= 0 ? Math.max(exponential, Math.ceil(seconds)) : exponential
+  }
+}
+
+/** Why a next attempt may outlive the failure: the router found no endpoint, the host is rate limited, the server
+ * failed, the connection broke, the attempt ran past its clock. */
+export type RetryReason = "route" | "rate" | "server" | "connection" | "timeout"
+
+/** A road's reading of one failure. `headers` carry the provider's Retry-After; `freshKey` says the operation's
+ * identity is spent (a replay the gateway could not resolve) and the next attempt rides a new one. */
+export type RetryFailure = Readonly<{ reason: RetryReason; headers?: Headers | undefined; freshKey?: boolean }>
+
+/** The one shape a retry is observed in, on every road, as `model.retry`; the attempt that ends the retries says the
+ * same with the bound that ended them, as `model.retry.exhausted`. Each attempt's transport (bytes, status, timing)
+ * is model-diagnostics' `model.http.*`, numbered alike. */
+export type RetryObservation = Readonly<{ attempt: number; maxAttempts: number; reason: RetryReason; waitMs: number; elapsedMs: number; patienceMs: number; freshKey?: true }>
+
+export type RetryClock = Readonly<{ now: () => number; sleep: (ms: number, signal?: AbortSignal) => Promise<void> }>
+
+export type RetryPolicy = Readonly<{
+  /** The count of attempts, the first among them. */
+  maxAttempts: number
+  /** The wall for retrying, from the first attempt's start: a wait that would end past it is not begun, a provider's
+   * Retry-After included, so the hint is honoured and never past the patience. Absent or 0, only the count bounds. */
+  patienceMs?: number | undefined
+  /** One attempt's clock, armed by the loop and handed to the attempt as its signal; its fall is the `timeout`
+   * reason and is retried like any other (a slow classifier answer was simply lost before 2026-09-20). A road whose
+   * SDK holds the attempt's clock (the wait for the response's head; a stream's body is bounded by the walls, never
+   * by this) leaves it absent and reads the SDK's timeout in `failure`. */
+  timeoutMs?: number | undefined
+  /** Which failures a next attempt may outlive. Undefined is the request's own fault or a result in disguise, thrown
+   * as it is. A road that hands parts of a generation downstream before its end answers undefined once a part has
+   * left: the rule is the road's, the loop knows nothing of streams. */
+  failure: (error: unknown) => RetryFailure | undefined
+  /** The caller's abort ends the attempt and the wait at once, as the caller's own: never retried, never wrapped,
+   * never a failure of the model. */
+  signal?: AbortSignal | undefined
+  /** The road's existing observer: the log its observation (model-diagnostics) handed it. */
+  log: Pick<Logger, "warn">
+  backoff?: RetryBackoff
+  clock?: RetryClock
+}>
+
+const REAL: RetryClock = {
+  now: () => performance.now(),
+  sleep: (ms, signal) => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted === true) { reject(signal.reason); return }
+    const abort = (): void => { clearTimeout(timer); reject(signal!.reason) }
+    const timer = setTimeout(() => { signal?.removeEventListener("abort", abort); resolve() }, ms)
+    signal?.addEventListener("abort", abort, { once: true })
+  }),
+}
+
+/** The statuses a next attempt may outlive, the same on every HTTP road: the request timed out, the operation is
+ * unresolved or the host is rate limited; the server failed (529, an overloaded API, among them). Any other refusal
+ * (400, 401, 404, 422) is the request's own fault. */
+export const statusReason = (status: number): "rate" | "server" | undefined =>
+  status === 408 || status === 409 || status === 429 ? "rate" : status >= 500 ? "server" : undefined
+
+/** A broken transport, however undici surfaces it: the raw fetch failure, or its cause's code. An SDK's own wrapper
+ * is its road's to name. */
+export const brokenTransport = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+  const cause = error.cause
+  if (cause instanceof Error && "code" in cause && typeof cause.code === "string" && /^(?:UND_ERR_[A-Z_]+|E[A-Z]+)$/.test(cause.code)) return true
+  return error instanceof TypeError && /fetch failed|terminated|network|socket/i.test(error.message)
+}
+
+/** One model call: the attempt, again while the policy lets a next one outlive the failure. An attempt is told its
+ * number, its signal (the caller's and the attempt's clock as one) and the operation's identity, which is kept across
+ * the attempts so a replay cannot mint a second paid operation; a road with no such header ignores it. Retries that
+ * end without an answer end as ModelUnavailable with the last failure as its cause; everything else is thrown as met. */
+export const retried = async <T>(attempt: (n: number, signal: AbortSignal, key: string) => Promise<T>, policy: RetryPolicy): Promise<T> => {
+  const clock = policy.clock ?? REAL
+  const backoff = policy.backoff ?? new RetryBackoff()
+  const patienceMs = policy.patienceMs === undefined || policy.patienceMs <= 0 ? Infinity : policy.patienceMs
+  const caller = policy.signal
+  const started = clock.now()
+  let key = crypto.randomUUID()
+  for (let n = 1; ; n++) {
+    caller?.throwIfAborted()
+    const timeout = new AbortController()
+    const over = new AbortController()
+    if (policy.timeoutMs !== undefined) void clock.sleep(policy.timeoutMs, over.signal).then(() => timeout.abort(new DOMException("the attempt ran past its clock", "TimeoutError")), () => undefined)
+    let error: unknown
+    let failure: RetryFailure | undefined
+    try {
+      return await attempt(n, caller === undefined ? timeout.signal : AbortSignal.any([caller, timeout.signal]), key)
+    } catch (caught) {
+      if (caller?.aborted === true) throw caught
+      error = caught
+      failure = timeout.signal.aborted ? { reason: "timeout" } : policy.failure(caught)
+    } finally { over.abort() }
+    if (failure === undefined) throw error
+    const waitMs = backoff.delay(n, failure.headers)
+    const elapsedMs = clock.now() - started
+    const observation: RetryObservation = { attempt: n, maxAttempts: policy.maxAttempts, reason: failure.reason, waitMs, elapsedMs: Math.round(elapsedMs), patienceMs, ...(failure.freshKey === true ? { freshKey: true } : {}) }
+    const bound = n >= policy.maxAttempts ? "attempts" : elapsedMs + waitMs > patienceMs ? "patience" : undefined
+    if (bound !== undefined) {
+      policy.log.warn("model.retry.exhausted", { ...observation, bound })
+      throw new ModelUnavailable(error)
+    }
+    if (failure.freshKey === true) key = crypto.randomUUID()
+    policy.log.warn("model.retry", observation)
+    await clock.sleep(waitMs, caller)
   }
 }

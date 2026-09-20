@@ -95,12 +95,12 @@ export class Routing {
       const began = performance.now()
       const { answers } = await ClassificationSession.classify(make, this.#world(), this.#memory, this.#target, state, bound)
       // The ask stands in the log whole, as the classifier read it: a wrong route is read from what it was given.
-      this.#logger?.info("routing.classified", { candidates: tasks.length, request: ask.request.slice(0, 200), tasks: tasks.map(task => ({ slot: task.slot, status: task.status, request: ("request" in task ? String(task.request) : "").slice(0, 120), doing: ("doing" in task ? String(task.doing) : "").slice(0, 120),
+      this.#logger?.info("routing.classified", { line: ask.line.toString(), candidates: tasks.length, request: ask.request.slice(0, 200), tasks: tasks.map(task => ({ slot: task.slot, status: task.status, request: ("request" in task ? String(task.request) : "").slice(0, 120), doing: ("doing" in task ? String(task.doing) : "").slice(0, 120),
           ...("holds" in task ? { holds: task.holds } : {}), ...("made" in task ? { made: task.made } : {}), ...("heard" in task ? { heard: task.heard } : {}) })),
         recent: state.recent.length, ms: Math.round(performance.now() - began), boundMs: bound, ...(answers === undefined ? { failed: true } : { route: answers.route, probabilities: answers.probabilities }) })
       return answers
     } catch (error) {
-      this.#logger?.warn("routing.failed", { error: errorMessage(error) })
+      this.#logger?.warn("routing.failed", { line: ask.line.toString(), request: ask.request.slice(0, 200), error: errorMessage(error).slice(0, 300) })
       return undefined
     }
   }

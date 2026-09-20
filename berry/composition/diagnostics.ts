@@ -15,10 +15,19 @@ const level = (event: Event): LogLevel => {
   if (event.kind === "machine.model.end" && event.finishReason === "limit") return "warn"
   if (event.kind === "machine.compaction") return "info"
   if (event.kind === "machine.tool.end" && event.outcome === "failure") return "warn"
+  // The decisions a session is explained by afterwards stand at info, one line each: a call's start and end, a
+  // task's launch and where a request was routed, a return admitted, a message sent, a host publication (2026-09-20:
+  // at info the log of a task that failed held its generations and nothing of what it called, asked or returned).
+  if (DECISIONS.has(event.kind)) return "info"
   if (event.kind.startsWith("world.") || event.kind.startsWith("machine.run.") || event.kind === "machine.start" || event.kind === "computer.files" || event.kind === "computer.shutdown") return "info"
   if (event.kind.startsWith("memory.") || event.kind.startsWith("machine.state.") || event.kind === "machine.wait" || event.kind === "machine.wake" || event.kind === "processor.context" || event.kind === "processor.select" || event.kind.startsWith("processor.step.")) return "trace"
   return "debug"
 }
+
+const DECISIONS: ReadonlySet<string> = new Set(["machine.tool.begin", "machine.tool.end", "machine.routing", "machine.launch", "machine.send", "machine.publication", "processor.return"])
+/** A log line holds a reason's head; the record and the trace hold it whole. */
+const REASON_HEAD = 300
+const logged = (event: Event): Event | (Event & { reasonChars: number }) => "reason" in event && typeof event.reason === "string" && event.reason.length > REASON_HEAD ? { ...event, reason: event.reason.slice(0, REASON_HEAD), reasonChars: event.reason.length } : event
 
 /** Disposable measurements over public observations; never execution state. */
 export class Diagnostics {
@@ -71,7 +80,7 @@ export class Diagnostics {
     }
     if (key === "run" && !begin) this.#starts.clear()
     const log = this.#logs[event.kind.split(".")[0]!]
-    log?.[level(event)](event.kind, ms === undefined ? event : { ...event, ms })
+    log?.[level(event)](event.kind, () => ms === undefined ? logged(event) : { ...logged(event), ms })
   }
 
   summary(): Readonly<{ events: Readonly<Record<string, number>>; timings: Readonly<Record<string, Readonly<Timing>>> }> {

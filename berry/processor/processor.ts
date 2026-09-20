@@ -77,8 +77,8 @@ export type ProcessorTrace =
   | Readonly<{ kind: "processor.step.begin"; head: string; sessid: string; frame?: string }>
   | Readonly<{ kind: "processor.context"; head: string; messages: number; visibleAddresses: number }>
   | Readonly<{ kind: "processor.output"; address: string; kinds: readonly string[]; invocations: readonly Readonly<{ tool: string; argument: string; name: string }>[] }>
-  | Readonly<{ kind: "processor.return"; address: string; value: string }>
-  | Readonly<{ kind: "processor.rejection"; before: string; after: string; reason: string }>
+  | Readonly<{ kind: "processor.return"; address: string; value: string; sessid?: string; frame?: string; source?: "machine"; words?: string; characters?: number; made?: number; unconfirmed?: number }>
+  | Readonly<{ kind: "processor.rejection"; before: string; after: string; reason: string; sessid: string; frame?: string; cause?: string }>
   | Readonly<{ kind: "processor.result"; request: string; slot: number; tool: string; name: string; value: string }>
   | Readonly<{ kind: "processor.fork"; request: string; slot: number; target: string; frame: string; selection: string }>
   | Readonly<{ kind: "processor.select"; caller: string; child: string; frame: string; selection: string }>
@@ -262,7 +262,7 @@ export class Processor {
     if (block === undefined) throw new Error("return value does not stand")
     decodeContent(block)
     const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, source: "machine" })
-    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
+    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: state.registers.sessid.toString(), ...(state.registers.frame === undefined ? {} : { frame: state.registers.frame.toString() }), source: "machine" })
     return completed
   }
 
@@ -461,7 +461,9 @@ export class Processor {
       // were said and read as data, never resolved.
       const record = error instanceof Rejected ? error.record : words.length === 0 ? (draft === undefined ? {} : { value: draft }) : { value: draft === undefined ? this.#memory.append(encodeUtf8(words.map((item) => item.text).join("\n")), []) : appendContent(this.#memory, [...words, { kind: "data", address: draft, mediaType: "application/json" }]), ...(generation.usage === undefined ? {} : { usage: generation.usage }) }
       const rejected = appendEvent(this.#memory, { kind: "rejection", predecessor: head, reason: why, ...record })
-      this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why })
+      // The rejection names its line and its cause in the trace as it does in the record: which session was refused and
+      // by which law is read from one line (2026-09-20: the trace held the reason's words alone).
+      this.#observe?.({ kind: "processor.rejection", before: before.head.toString(), after: rejected.toString(), reason: why, sessid: before.sessid.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }), ...(record.cause === undefined ? {} : { cause: record.cause }) })
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: rejected.toString() })
       return rejected
     }
@@ -472,7 +474,12 @@ export class Processor {
     if (generation.finishReason === "stop" && (!unread || compiled.lastGeneration)) {
       const value = appendContent(this.#memory, content)
       const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }), ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed }) })
-      this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString() })
+      if (this.#observe !== undefined) {
+        // An admitted return in the trace: whose, the head of its words, what it made and what rode unconfirmed.
+        const words = content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
+        this.#observe({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: before.sessid.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }),
+          words: words.slice(0, 300), characters: words.length, made: generation.made?.length ?? 0, ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed.length }) })
+      }
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
     }

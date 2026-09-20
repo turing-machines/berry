@@ -1,36 +1,23 @@
-import { appendFileSync, mkdirSync, openSync, readSync, closeSync, renameSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, openSync, readSync, closeSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
+import { RotatingFile } from "../utils/log.ts"
 
 /** Where a developer's stack keeps what it said: the Cloud's terminal, the phone's log. BERRY_DEV_LOGS names another. */
 export const journalDirectory = (): string => process.env["BERRY_DEV_LOGS"] ?? resolve(import.meta.dirname, "../logs")
 
-const ROTATE_BYTES = 32 * 1024 * 1024
-const KEPT = 3
-
 /** A log kept on disk whoever reads the terminal: `npm run dev | tail -3` showed three lines and kept none, so a
- * failure on the phone had no Cloud side to be read against (2026-09-19). Appends are synchronous, since the lines
- * that matter are the last before a crash; a file past its size becomes .1, and the oldest of three goes. */
+ * failure on the phone had no Cloud side to be read against (2026-09-19). The file is the one rotating log of
+ * utils/log.ts: synchronous appends, a file past its size becomes .1, and the oldest of three goes. */
 export class Journal {
   readonly file: string
-  #bytes: number
+  readonly #log: RotatingFile
   constructor(name: string, directory = journalDirectory()) {
     mkdirSync(directory, { recursive: true })
     this.file = join(directory, `${name}.log`)
-    try { this.#bytes = statSync(this.file).size } catch { this.#bytes = 0 }
+    this.#log = new RotatingFile(this.file)
   }
   write(line: string): void {
-    const text = `${line}\n`
-    try {
-      if (this.#bytes + text.length > ROTATE_BYTES) this.#rotate()
-      appendFileSync(this.file, text)
-      this.#bytes += Buffer.byteLength(text)
-    } catch { /* a log that cannot be written never stops what it records */ }
-  }
-  #rotate(): void {
-    rmSync(`${this.file}.${KEPT}`, { force: true })
-    for (let at = KEPT - 1; at >= 1; at--) try { renameSync(`${this.file}.${at}`, `${this.file}.${at + 1}`) } catch { /* no such generation yet */ }
-    renameSync(this.file, `${this.file}.1`)
-    this.#bytes = 0
+    try { this.#log.append(`${line}\n`) } catch { /* a log that cannot be written never stops what it records */ }
   }
   /** The end of what is kept, for a writer that resumes where it stopped. */
   tail(bytes = 8192): string {
