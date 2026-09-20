@@ -86,7 +86,7 @@ test("a return the record bears out is admitted and delivered once, exactly as w
     request: "Put the Lisbon departures on a board", heard: ["Only morning departures"],
     returned: `Morning departures are on the [board](https://example.com/lisbon), notes in [the plan](notes/plan.md), the screen is [here](screen:${screen}).`,
     made: ["screen: Lisbon board"],
-    calls: [{ tool: "store", subject: "https://example.com/lisbon", outcome: "ok" }, { tool: "send", subject: `${screen.slice(0, 19)} to no one`, outcome: "failed", error: fault }], last_failed: true,
+    calls: [{ tool: "store", subject: "https://example.com/lisbon", outcome: "ok" }, { tool: "send", subject: `${screen.slice(7, 19)} to no one`, outcome: "failed", error: fault }], last_failed: true,
     processes: ["npm run serve"],
     links: [{ target: "https://example.com/lisbon", standing: "opened" }, { target: "notes/plan.md", standing: "absent" }, { target: `screen:${screen}`, standing: "stands" }],
   }, "the request, what was heard, the return as it came from the model, what was made, the calls oldest first, each with what it was about and how it came out, what still runs and how each link stands, a web address a call named as opened")
@@ -341,7 +341,7 @@ test("a refusal names the fact the machine holds: the failed last call, the link
   const failed = await played(t, { acts: [lamp("Brass"), { tool: "send" }], returned: "The brass lamp page is on a screen and sent.", answers: { covered: 0.5, failed: 0.9 } })
   const call = (failed.refused[0]![0]!["evidence"] as Record<string, Record<string, Json>>)["last_call"]!
   assert.deepEqual(failed.refused, [[{ question: "failed", finding: "failed is true", evidence: { last_call: { tool: "send", subject: call["subject"]!, error: call["error"]! } } }]], "covered fell short too, with no fact under it, so it rides no refusal")
-  assert.match(`${call["subject"]}: ${call["error"]}`, /^sha256:[0-9a-f]{12} to no one: send\.to must name a frame/, "the call is named by what it was about and the head of its fault")
+  assert.match(`${call["subject"]}: ${call["error"]}`, /^[0-9a-f]{12} to no one: send\.to must name a frame/, "the call is named by what it was about and the head of its fault")
   assert.deepEqual({ asks: failed.asks.length, delivered: failed.delivered, unconfirmed: failed.unconfirmed }, { asks: 2, delivered: "The second return.", unconfirmed: undefined })
   const absent = await played(t, { acts: [lamp("Brass")], returned: "The page is on a screen, notes in [the plan](notes/plan.md).", answers: { claimed: 0.9 }, stands: false })
   assert.deepEqual(absent.refused, [[{ question: "claimed", finding: "claimed is true", evidence: { absent_links: ["notes/plan.md"] } }]])

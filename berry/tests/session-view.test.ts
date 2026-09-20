@@ -80,28 +80,28 @@ const SUBJECTS: Readonly<Record<string, readonly (readonly [Json, string | undef
   stdin: [[{ process: `${"5c".repeat(32)}:0`, text: "yes" }, "5c5c5c5c5c5c:0 yes"]], stop: [[{ process: `${"5c".repeat(32)}:0` }, "5c5c5c5c5c5c:0"]],
   // Phone 2026-09-19T22:13Z: a routine set as asked reached the completion's facts as a bare `timer`, and was held back.
   timer: [[{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "input", value: "Review the ferry bookings" } }, "set 2026-09-21T09:00:00+03:00 input Review the ferry bookings"],
-    [{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "launch", tool: `sha256:${"cd".repeat(32)}`, args: { request: "Check the morning ferry prices" } } }, "set 2026-09-21T09:00:00+03:00 launch Check the morning ferry prices sha256:cdcdcdcdcdcd"],
-    [{ op: "cancel", id: `sha256:${"ef".repeat(32)}` }, "cancel sha256:efefefefefef"], [{ op: "list" }, "list"]],
-  recording: [[{ op: "close", id: `sha256:${"ef".repeat(32)}` }, "close sha256:efefefefefef"]],
+    [{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "launch", tool: `sha256:${"cd".repeat(32)}`, args: { request: "Check the morning ferry prices" } } }, "set 2026-09-21T09:00:00+03:00 launch Check the morning ferry prices cdcdcdcdcdcd"],
+    [{ op: "cancel", id: `sha256:${"ef".repeat(32)}` }, "cancel efefefefefef"], [{ op: "list" }, "list"]],
+  recording: [[{ op: "close", id: `sha256:${"ef".repeat(32)}` }, "close efefefefefef"]],
   send: [[{ to: "caller", value: "Two of the three quotes are in" }, "caller Two of the three quotes are in"]],
-  interrupt: [[{ session: `sha256:${"12".repeat(32)}`, reason: "the person withdrew it" }, "the person withdrew it sha256:121212121212"]],
+  interrupt: [[{ session: `sha256:${"12".repeat(32)}`, reason: "the person withdrew it" }, "the person withdrew it 121212121212"]],
   recall: [[{ query: "ferry bookings last week" }, "ferry bookings last week"]],
   task: [[{ request: "Book the morning ferry" }, "Book the morning ferry"]],
   language: [[{ task: "Translate the notice into Portuguese" }, "Translate the notice into Portuguese"]], workflow: [[{ task: "Compare three ferry lines", acceptance: "A table of three rows" }, "Compare three ferry lines"]],
   acceptance: [[{ task: "Compare three ferry lines", evidence: ["a table"] }, "Compare three ferry lines"]], counterexample: [[{ task: "Compare three ferry lines", candidate: "a table" }, "Compare three ferry lines"]],
   diagnose: [[{ task: "Compare three ferry lines", failure: "no prices" }, "Compare three ferry lines"]], replan: [[{ task: "Compare three ferry lines", state: "two read" }, "Compare three ferry lines"]],
   "compact-fold": [[{ goal: "Compare three ferry lines", recent: ["read two"] }, "Compare three ferry lines read two"]], "compact-summary": [[{}, undefined]],
-  build: [[{ sources: [`sha256:${"34".repeat(32)}`] }, "sha256:343434343434"]],
+  build: [[{ sources: [`sha256:${"34".repeat(32)}`] }, "343434343434"]],
   mcp: [[{ action: "connect", command: "npx calendar-server", name: "calendar" }, "npx calendar-server"], [{ action: "disconnect", connection: "calendar" }, "disconnect calendar"], [{ action: "list" }, "list"]],
   browser: [[{ action: "open", url: "https://example.com/ferries" }, "https://example.com/ferries"], [{ action: "list" }, "list"]],
   browser_navigate: [[{ url: "https://example.com/ferries" }, "https://example.com/ferries"]],
   browser_click: [[{ element: "Book now button", target: "e12" }, "Book now button e12"]], browser_type: [[{ element: "Destination field", target: "e7", text: "Cacilhas", submit: true }, "Destination field e7 Cacilhas"]],
   browser_select_option: [[{ element: "Class", target: "e9", values: ["Deck"] }, "Class e9 Deck"]], browser_press_key: [[{ key: "Enter" }, "Enter"]], browser_wait_for: [[{ time: 2 }, "2"], [{ text: "Booked" }, "Booked"]],
   browser_fill_form: [[{ fields: [{ name: "Passenger", type: "textbox", target: "e3", value: "A. Reader" }] }, "Passenger"]], browser_tabs: [[{ action: "select", index: 1 }, "select 1"]], browser_snapshot: [[{}, undefined]],
-  [CALL_NAME]: [[{ tool: `sha256:${"56".repeat(32)}`, argument: { request: "Book the morning ferry" } }, "Book the morning ferry sha256:565656565656"]],
+  [CALL_NAME]: [[{ tool: `sha256:${"56".repeat(32)}`, argument: { request: "Book the morning ferry" } }, "Book the morning ferry 565656565656"]],
   store: [[{ value: { title: "Ferry board", url: "https://example.com/board" } }, "https://example.com/board"], [{ value: { title: "Ferry notes", content: `sha256:${"78".repeat(32)}`, mediaType: "text/markdown" } }, "Ferry notes"]],
-  load: [[{ from: `sha256:${"9a".repeat(32)}`, start_line: 1 }, "sha256:9a9a9a9a9a9a 1"]], history: [[{ head: `sha256:${"9a".repeat(32)}`, text: "ferry" }, "sha256:9a9a9a9a9a9a ferry"]],
-  diff: [[{ before: `sha256:${"9a".repeat(32)}`, after: `sha256:${"bc".repeat(32)}` }, "sha256:bcbcbcbcbcbc sha256:9a9a9a9a9a9a"]], referrers: [[{ root: `sha256:${"9a".repeat(32)}`, target: `sha256:${"bc".repeat(32)}` }, "sha256:9a9a9a9a9a9a sha256:bcbcbcbcbcbc"]],
+  load: [[{ from: `sha256:${"9a".repeat(32)}`, start_line: 1 }, "9a9a9a9a9a9a 1"]], history: [[{ head: `sha256:${"9a".repeat(32)}`, text: "ferry" }, "9a9a9a9a9a9a ferry"]],
+  diff: [[{ before: `sha256:${"9a".repeat(32)}`, after: `sha256:${"bc".repeat(32)}` }, "bcbcbcbcbcbc 9a9a9a9a9a9a"]], referrers: [[{ root: `sha256:${"9a".repeat(32)}`, target: `sha256:${"bc".repeat(32)}` }, "9a9a9a9a9a9a bcbcbcbcbcbc"]],
 }
 
 test("every tool a line is offered gets a subject from its own argument, bounded: what it names outright, or its verb and time first and its own values after, an address spelled short; a call with no argument has none, and what a session holds stays what its calls name outright", () => {
@@ -109,6 +109,8 @@ test("every tool a line is offered gets a subject from its own argument, bounded
   // The seed is the offer: a tool it names that has no case here fails, so a new tool's argument is read before it ships.
   const offered = new Set([...readSource(new URL("../seed", import.meta.url).pathname).values()].flatMap(descriptor => [...descriptor.tools]))
   assert.deepEqual([...offered, ...PROCESSOR_TOOL_NAMES, CALL_NAME].filter(name => SUBJECTS[name] === undefined), [], "every tool the seed names and the Processor's own have a case")
+  assert.equal(callSubject({ address: "sha256:" + "5".repeat(64) }), "5".repeat(12), "a subject never reads as a reference: the scheme is dropped, so the facts it rides in can be appended")
+  assert.doesNotMatch(callSubject({ url: "https://example.org/a", note: "see sha256:514ecd7f067f" }) ?? "", /sha256:/)
   assert.ok(callSubject({ op: "set", action: { kind: "input", value: "word ".repeat(400) } })!.length <= 2 * HOLDS_GLIMPSE, "a composed subject is bounded before the view's glimpse")
   assert.equal(callSubject({ a: { b: { c: { d: { e: "too deep" } } } } }), undefined, "and so is how deep an argument is read")
 

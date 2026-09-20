@@ -86,7 +86,11 @@ const named = (value: Json | undefined): string | undefined => {
 export const callSubject = (value: Json | undefined, depth: number = SUBJECT.depth): string | undefined => {
   const outright = named(value)
   if (outright !== undefined) return outright
-  if (typeof value === "string" || typeof value === "number") return String(value).trim().replace(/\b([0-9a-f]{12})[0-9a-f]{52}\b/g, "$1").slice(0, SUBJECT.reach) || undefined
+  // A subject is words about a call, never a reference: a value that opens with `sha256:` is read by the record as
+  // one, so a `load` call's subject, its address cut to twelve characters, made the completion facts unappendable and
+  // every task that had loaded a skill was admitted unchecked (eval 2026-09-20: 10 of 18 checks failed silently,
+  // "value.calls[0].subject is not a valid sha256: reference"). The scheme is dropped, the characters stay.
+  if (typeof value === "string" || typeof value === "number") return String(value).trim().replace(/\b([0-9a-f]{12})[0-9a-f]{52}\b/g, "$1").replaceAll("sha256:", "").slice(0, SUBJECT.reach) || undefined
   if (value === null || typeof value !== "object" || depth < 0) return undefined
   // A verb is a word: `timer`'s action is a value it carries, read in its place after the time.
   const leads = (key: string): boolean => (LEAD_KEYS as readonly string[]).includes(key) && typeof (value as Readonly<Record<string, Json>>)[key] === "string"
