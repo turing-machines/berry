@@ -40,7 +40,7 @@ import { VoiceCallSocket } from "./voice-call-socket.ts"
 import { RecordingSocket } from "./recording-socket.ts"
 /** What the server holds of a media socket, a call's or a recording's: its end and its finish. */
 type MediaWire = Readonly<{ finished: Promise<void>; close(code?: string): Promise<void> }>
-import { HEARTBEAT_MS, type Notification, type StatePage, type TracePage, type WireContext, type WireRecording, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem, type UsagePage } from "./wire.ts"
+import { HEARTBEAT_MS, type Notification, type WireGenerating, type StatePage, type TracePage, type WireContext, type WireRecording, type WireTraceContentItem, type WireTraceEvent, type WireTraceItem, type UsagePage } from "./wire.ts"
 
 export type ModelSelectionPort = Readonly<{
   current(): string
@@ -67,6 +67,9 @@ export type ServerOptions = Readonly<{
 }> & (Readonly<{ world: World; runtime?: never }> | Readonly<{ world?: never; runtime: RuntimePort }>)
 
 /** Composed lifecycle; transport never owns a directory or account. */
+/** A session's generation as the composition tells it: what it is making, or that it has ended. */
+type SessionProgress = Omit<WireGenerating, "kind" | "root">
+
 type RuntimePort = Readonly<{
   linkPreviews?: LinkPreviews
   ready: Promise<void>
@@ -77,6 +80,8 @@ type RuntimePort = Readonly<{
   /** The screen of the page standing at a workspace path, made through the file port. */
   pages?: Readonly<{ screen(path: string): Promise<Address> }>
   generation: string
+  /** What each session's generation is making right now, for the clients that watch. */
+  generations?: Readonly<{ current(): readonly SessionProgress[]; subscribe(listener: (progress: SessionProgress) => void): () => void }>
   resetting: boolean
   updating?: boolean
   reset(): Promise<void>
@@ -214,6 +219,7 @@ export class BerryServer {
   #unsubscribeHead: () => void = () => {}
   #unsubscribeActivity: () => void = () => {}
   #unsubscribeBrowsers: () => void = () => {}
+  #unsubscribeGenerations: () => void = () => {}
   readonly #heartbeat: ReturnType<typeof setInterval>
 
   constructor(options: ServerOptions) {
@@ -255,6 +261,9 @@ export class BerryServer {
     this.#unsubscribeActivity = this.#world.subscribeActivity(busy => this.#broadcast({ kind: "activity", busy }))
     // A page opens before the receipt that names it lands: the viewer that hosts it must hear of it now, not at the next head.
     this.#unsubscribeBrowsers = this.#browsers?.subscribe(() => this.#broadcast({ kind: "browsers" })) ?? (() => {})
+    // What a generation is making is told as it comes, whole in the word itself: a client draws it and asks nothing.
+    this.#unsubscribeGenerations()
+    this.#unsubscribeGenerations = this.#options.runtime?.generations?.subscribe(progress => this.#broadcast(this.#generating(progress))) ?? (() => {})
   }
 
 
@@ -433,6 +442,7 @@ export class BerryServer {
     this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => {
       if (!this.#guard(webSocket, access)) return
       webSocket.send(JSON.stringify(this.#state()))
+      for (const progress of this.#options.runtime?.generations?.current() ?? []) webSocket.send(JSON.stringify(this.#generating(progress)))
       // The one word a client says on this wakeup channel: whether the person is looking. Anything else ends it.
       webSocket.on("message", (data, binary) => {
         try {
@@ -472,6 +482,7 @@ export class BerryServer {
     this.#unsubscribeHead()
     this.#unsubscribeActivity()
     this.#unsubscribeBrowsers()
+    this.#unsubscribeGenerations()
     for (const socket of this.#webSockets.clients) socket.terminate()
     this.#webSockets.close()
     for (const socket of this.#browserSockets.clients) socket.terminate()
@@ -938,6 +949,13 @@ export class BerryServer {
       } while (this.#tellAgain)
     } catch (error) { this.#logger?.warn("notices.away", { error: errorMessage(error) }) }
     finally { this.#telling = false }
+  }
+
+  #generating(progress: SessionProgress): WireGenerating {
+    const { session, ...rest } = progress
+    let root = false
+    try { root = this.#world.started && this.#world.execution(undefined)?.registers.sessid.toString() === session } catch { root = false }
+    return { kind: "generating", session, root, ...rest }
   }
 
   #broadcast(notification: Notification): void {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import OpenAI from "openai"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
-import type { Context } from "../model.ts"
+import type { GenerationProgress, Context } from "../model.ts"
 import { ModelUnavailable, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../model.ts"
 import { LogConfig, Logger } from "../utils/log.ts"
 
@@ -388,4 +388,28 @@ test("the assembled text is the concatenation of the provider's text deltas, byt
   const cut = await new ResponsesModel(plain).generate(context, undefined, { reasoningWallMs: 50, generationWallMs: 150 })
   assert.equal(cut.finishReason, "limit")
   assert.deepEqual(cut.items, [{ kind: "text", text: words }], "a message in flight at the cut is its deltas, joined as they came")
+})
+
+test("a generation tells what it is making as its stream names it: hidden reasoning, then the note before a call and the call by its tool with the head of its argument, whatever the tool", async () => {
+  // Phone 2026-09-20: a call whose argument, a whole file, took two minutes to write showed a typing indicator alone.
+  const note = { type: "message", id: "msg", role: "assistant", status: "in_progress", content: [] }
+  const call = { type: "function_call", call_id: "call", id: "fc", name: "any_tool_at_all", arguments: "", status: "in_progress" }
+  const argument = `{"path":"site/index.html","content":"${"x".repeat(900)}"}`
+  const done = { ...call, arguments: argument, status: "completed" }
+  const said = { ...note, status: "completed", content: [{ type: "output_text", text: "Writing the page now.", annotations: [] }] }
+  const body = created + frame({ type: "response.reasoning_text.delta", output_index: 0, content_index: 0, delta: "thinking it over" })
+    + frame({ type: "response.output_item.added", output_index: 1, item: note }) + frame({ type: "response.output_text.delta", output_index: 1, content_index: 0, delta: "Writing the page now." })
+    + frame({ type: "response.output_item.done", output_index: 1, item: said }) + frame({ type: "response.output_item.added", output_index: 2, item: call })
+    + frame({ type: "response.function_call_arguments.delta", output_index: 2, delta: argument.slice(0, 40) }) + frame({ type: "response.function_call_arguments.delta", output_index: 2, delta: argument.slice(40) })
+    + frame({ type: "response.output_item.done", output_index: 2, item: done }) + frame({ type: "response.completed", response: { id: "resp_1", status: "completed", output: [said, done] } })
+  const fetch: typeof globalThis.fetch = async () => new Response(body, { headers: { "content-type": "text/event-stream" } })
+  const told: GenerationProgress[] = []
+  const generation = await new ResponsesModel({ ...modelOptions(fetch, 1000), streamIdleMs: 1000 }).generate(context, undefined, { progress: progress => { told.push(progress); throw new Error("a watcher's fault is its own") } })
+  assert.equal(generation.finishReason, "tool")
+  assert.deepEqual(told[0], { thinking: 16, calls: [] }, "reasoning is told as hidden characters and nothing of it")
+  const named = told.find(progress => progress.calls.length === 1)!
+  assert.deepEqual(named, { thinking: 16, text: "Writing the page now.", calls: [{ tool: "any_tool_at_all", chars: 0, head: "" }] }, "the call is told the moment the stream names it, with the note before it")
+  const last = told.at(-1)!
+  assert.deepEqual([last.calls[0]!.chars, last.calls[0]!.head.length, last.calls[0]!.head.startsWith('{"path":"site/index.html"')], [argument.length, 300, true], "the argument's size grows and its head stays bounded")
+  assert.ok(told.every(progress => progress.calls.length > 0 || progress.text === undefined), "words alone are never told: they may be the reply itself")
 })

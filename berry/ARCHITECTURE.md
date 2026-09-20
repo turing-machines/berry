@@ -3230,6 +3230,18 @@ they are never another state channel. Requests admit absent origins, loopback,
 `file:`, the exact privileged Desktop origin `berry://app`, and explicitly
 configured origins; no other `berry:` authority is admitted.
 
+One notification carries its news whole, `generating`: what a session's generation is making right now, in the shape
+its step will land in, the note said before its calls and each call the stream has named, by its tool, with the
+beginning of its argument text and how many characters of it have come, and `done` when the generation ended; `root`
+marks the chat's own line. The model port reports it (`GenerationOptions.progress`, agnostic of any tool), the
+composition's `GenerationActivity` tells a call or a note at once and the growth of the same thing at most twice a
+second, and a watcher that connects in the middle reads what stands. It is a projection over the model's stream for
+the people watching: never in the record, nothing depends on it being heard, and a listener's fault is its own. A
+client sets the step at the end of the conversation it holds (`clients/app/src/forming.ts`), so the work stream, the
+presence pill and a session's standing show it by the one rule they show a running call by, the fields of the
+argument that are whole read from its head, and the record's own message takes its place when the step lands. Words
+alone are never told: they may be the reply itself, which the feed shows whole.
+
 Notices are one more read of the same door: `GET /notices?since=<head>` is
 the root replies admitted after the head a client last saw with the person
 present, derived from the record like the conversation and remembered nowhere

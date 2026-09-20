@@ -1,12 +1,14 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireRecording, WireSession } from "../../../server/wire.ts"
+import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireGenerating, WireRecording, WireSession } from "../../../server/wire.ts"
 import { Api } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { joinFeed, nextWindow, PAGE, type Feed } from "./feed-store.ts"
 import { useActive } from "./use-active.ts"
+import { sessionForming, withForming } from "./forming.ts"
+import { parseJson } from "../../../utils/parse-json.cjs"
 
 export type MachineHandle = Readonly<{
   callUrl: string
@@ -53,6 +55,15 @@ export type MachineHandle = Readonly<{
 
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
+/** The events socket's word when it says what a generation is making; nothing for any other word. */
+const generatingOf = (data: unknown): WireGenerating | undefined => {
+  if (typeof data !== "string" || !data.includes('"generating"')) return undefined
+  try {
+    const value = parseJson(data) as Partial<WireGenerating> | null
+    return value?.kind === "generating" && typeof value.session === "string" ? value as WireGenerating : undefined
+  } catch { return undefined }
+}
+
 export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
   const active = useActive()
   const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
@@ -65,6 +76,8 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
   const [browsers, setBrowsers] = useState<readonly WireBrowser[]>([])
   const [recordings, setRecordings] = useState<readonly WireRecording[]>([])
   const [sessions, setSessions] = useState<readonly WireSession[]>([])
+  // What each session's generation is making right now, as the events socket tells it; gone with the socket.
+  const [generating, setGenerating] = useState<ReadonlyMap<string, WireGenerating>>(new Map())
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string>()
   const refreshNumber = useRef(0)
@@ -144,15 +157,19 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
         unwatch = subscribeAttention(attend)
         void refresh()
       }
-      current.onmessage = () => {
+      current.onmessage = event => {
         if (disposed) return
         alive()
-        // Machine-wide activity is a wakeup, never the selected session status.
-        void refresh()
+        // What a generation is making comes whole in the word itself and is drawn as it is: no reading follows it.
+        // Every other word is a wakeup: machine-wide activity, never the selected session's status.
+        const told = generatingOf(event.data)
+        if (told === undefined) { void refresh(); return }
+        setGenerating(held => { const next = new Map(held); if (told.done === true) next.delete(told.session); else next.set(told.session, told); return next })
       }
       current.onerror = () => { if (!disposed) setLive(false); current.close() }
       current.onclose = () => {
         clearTimeout(heartbeat)
+        setGenerating(new Map())
         unwatch?.()
         if (disposed) return
         setLive(false)
@@ -197,6 +214,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     }
   }, [refresh])
 
+  const own = sessid === undefined ? [...generating.values()].find(told => told.root) : generating.get(sessid)
   return {
     identity: state.identity,
     generation: state.generation,
@@ -222,7 +240,9 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     currentModel: state.model,
     models: state.models,
     context,
-    conversation: feed,
+    // The step being made stands at the conversation's end while its generation lasts: this line's own, a session's
+    // by its name and the chat's by `root`.
+    conversation: recording === undefined ? withForming(feed, own) : feed,
     olderAvailable: feed?.older !== undefined,
     loadingOlder,
     older,
@@ -230,7 +250,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     usage: () => api.usage(),
     browsers,
     recordings: [...recordings].sort((a, b) => (b.began ?? "").localeCompare(a.began ?? "")),
-    sessions,
+    sessions: sessions.map(session => sessionForming(session, generating.get(session.sessid))),
     screens: () => api.screens(AbortSignal.timeout(10_000)),
     error: error ?? state.failure,
     data: (address) => api.data(address),

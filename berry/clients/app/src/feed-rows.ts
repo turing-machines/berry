@@ -156,7 +156,8 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
     for (const call of calls) {
       const result = results.get(call.id)
       const state = callState(call, result, busy)
-      const detail = callDetail(result, state)
+      // A call its generation still writes says how much of it has come; the line and its spinner are any running call's.
+      const detail = call.forming !== undefined && result === undefined ? `Preparing… ${size(call.forming)}` : callDetail(result, state)
       rows.push({ kind: "call", id: call.id, text: callWords(call.tool, call.args), ...(detail === undefined ? {} : { detail }), state })
     }
   }

@@ -27,7 +27,9 @@ export type WireMessage = (
       role: "assistant"
       content: readonly WirePart[]
       continuation?: Readonly<{ address: string; mediaType: string }>
-      calls?: readonly Readonly<{ id: string; tool: string; args: WireJson; request?: string; argument?: string; target?: string }>[]
+      /** `forming` stands on a call a client shows while its generation still writes it: the characters of its
+       * argument that have come. The record's calls never carry it. */
+      calls?: readonly Readonly<{ id: string; tool: string; args: WireJson; request?: string; argument?: string; target?: string; forming?: number }>[]
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
 ) & Readonly<{
@@ -159,12 +161,19 @@ export type TracePage = Readonly<{
   events: readonly Readonly<{ address: string; event: WireTraceEvent }>[]
 }>
 
+export type WireGenerating = Readonly<{ kind: "generating"; session: string; root: boolean; done?: true; thinking?: number; text?: string
+  calls?: readonly Readonly<{ tool: string; chars: number; head: string }>[] }>
+
 export type Notification =
   | Readonly<{ kind: "head"; head: string }>
   | Readonly<{ kind: "activity"; busy: boolean }>
   /** The machine's browsers changed: one opened or closed, a host or driver came or went. A viewer refreshes. */
   | Readonly<{ kind: "browsers" }>
   | Readonly<{ kind: "heartbeat" }>
+  /** What a session's generation is making right now, in the shape its step will land in: the note before its calls
+   * and each call the stream has named, by its tool, with the beginning of its argument and its size so far; `done`
+   * when the generation ended. `root` says the chat's own line. It carries its news whole: no client refreshes on it. */
+  | WireGenerating
 
 /** A client's word over its events socket: whether the person is looking at it right now. */
 export type Attention = Readonly<{ attention: boolean }>

@@ -1,3 +1,4 @@
+import { GenerationActivity } from "./generation-activity.ts"
 import { Environment } from "../utils/env.ts"
 import { SpendMeter } from "./meter.ts"
 import { Redactor } from "../utils/redact.ts"
@@ -199,7 +200,11 @@ class Runtime {
   /** The secrets file's values, by name: what an MCP server's line may name as {env:NAME}; never the machine's own. */
   readonly #secrets: Readonly<Record<string, string | undefined>>
 
-  constructor(options: CompositionOptions) {
+  /** The composition's one teller of what generations are making: a reset replaces the runtime and never the watchers. */
+  readonly generations: GenerationActivity
+
+  constructor(options: CompositionOptions, generations: GenerationActivity) {
+    this.generations = generations
     this.environment = new Environment(options.environment)
     // The secrets file: BERRY_SECRETS, or secrets.env beside the record. Its values reach an MCP server's process by
     // name and the guard by value; they never join the machine's environment, and the Computer never reads the file.
@@ -487,8 +492,11 @@ class Runtime {
           meter.admit()
           let generation: Generation
           const began = performance.now()
-          try { generation = await (live === undefined ? model.generate(context, signal, wall()) : live.generate(context, signal)) }
+          // What the generation is making is told to whoever watches, by its session, and its end whatever the end.
+          const session = registers.sessid.toString()
+          try { generation = await (live === undefined ? model.generate(context, signal, { ...wall(), progress: progress => this.generations.report(session, progress) }) : live.generate(context, signal)) }
           catch (error) { throw redactor.error(error) }
+          finally { this.generations.done(session) }
           if (generation.usage !== undefined) meter.add(generation.usage)
           // A call's turn leaves a line in the log as a generation does: what was spoken, what was called, and a turn
           // that ended with nothing, since the record keeps the words but not why they stopped.
@@ -820,6 +828,8 @@ export class Composition {
   readonly ready: Promise<void>
   readonly identity: string
   readonly media: MediaPeers
+  /** What each session's generation is making right now, for the clients that watch: disposable, never the record. */
+  readonly generations = new GenerationActivity(() => performance.now())
   #linkPreviews = new WebLinkPreviews(new PublicHttp())
   get linkPreviews(): WebLinkPreviews { return this.#linkPreviews }
   #runtime: Runtime | undefined
@@ -844,7 +854,7 @@ export class Composition {
     if (!existsSync(generation)) writeFileSync(generation, this.#generation, { mode: 0o600, flush: true })
     // A committed reset intent survives process death. Do not reopen partial data.
     if (existsSync(join(this.#directory, "reset-pending"))) this.ready = this.reset()
-    else { this.#runtime = new Runtime(options); this.ready = this.#runtime.ready }
+    else { this.#runtime = new Runtime(options, this.generations); this.ready = this.#runtime.ready }
   }
 
   get #current(): Runtime {
@@ -944,7 +954,7 @@ export class Composition {
       if (wire) await eraseDirectory(wire)
       const generation = randomUUID()
       writeFileSync(join(this.#directory, "generation"), generation, { mode: 0o600, flush: true })
-      const fresh = new Runtime(options)
+      const fresh = new Runtime(options, this.generations)
       await fresh.ready
       this.#runtime = fresh
       await rm(marker)

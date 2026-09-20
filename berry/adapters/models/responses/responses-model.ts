@@ -94,6 +94,11 @@ const withUsage = (generation: Generation, completion: Response, model: string):
   return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}), ...(Number.isSafeInteger(reasoning) && reasoning >= 0 ? { reasoning } : {}), model } }
 }
 
+/** How much of a call's argument text the progress carries: where a call names its subject. */
+const PROGRESS_HEAD = 300
+/** How much of the note before a call it carries: what the work stream shows of a note. */
+const PROGRESS_NOTE = 600
+
 /** The characters an output item carries, whatever its type spells them as: a message's or a reasoning's parts, a call's arguments. */
 const outputChars = (item: unknown): number => {
   const value = item as Readonly<{ arguments?: unknown; content?: unknown; summary?: unknown }>
@@ -220,7 +225,7 @@ export class ResponsesModel implements Model {
       // One logical generation is one operation: the loop keeps its identity across the attempts, so a retry cannot
       // mint a second paid operation, and rotates it only when the road's policy says the identity is spent.
       return retried(async (_attempt, _signal, operation) => {
-        if (wall !== undefined) return await this.#walled(fetch, request, wall, log, signal, admitted, operation, dialect)
+        if (wall !== undefined) return await this.#walled(fetch, request, wall, log, signal, admitted, operation, dialect, generation?.progress)
         const completion = await this.#client.withOptions({ fetch }).responses.create(request, { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) })
         return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
       }, { maxAttempts: options.maxAttempts, patienceMs, failure: error => failure(error, options.provider), signal, log })
@@ -239,8 +244,17 @@ export class ResponsesModel implements Model {
    * every byte of the body, and what a provider may take to write is the generation wall's to bound. A body that ends
    * before its final event is a broken connection the retry loop outlives, whether it ends at an event boundary or
    * inside an event, which the SDK, parsing each event as it arrives, surfaces as a syntax error. */
-  async #walled(fetch: typeof globalThis.fetch, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect): Promise<Readonly<{ completion: Response; generation: Generation }>> {
+  async #walled(fetch: typeof globalThis.fetch, request: ResponseCreateParamsNonStreaming, wall: Readonly<{ chars?: number | undefined; ms?: number | undefined; totalMs?: number | undefined }>, log: Logger, signal: AbortSignal | undefined, admitted: number, operation: string, dialect: ResponsesDialect, progress?: GenerationOptions["progress"]): Promise<Readonly<{ completion: Response; generation: Generation }>> {
     const began = performance.now()
+    // What the stream is making, told to whoever watches in the shape the step will land in: the note before the
+    // calls and each call the stream has named. A listener's fault is its own and never the generation's.
+    const forming = new Map<number, { tool: string; text: string }>()
+    let said = ""
+    const making = (): void => {
+      if (progress === undefined) return
+      const calls = [...forming.values()].map(call => ({ tool: call.tool, chars: call.text.length, head: call.text.slice(0, PROGRESS_HEAD) }))
+      try { progress({ thinking: hidden, ...(calls.length > 0 && said.trim() !== "" ? { text: said.slice(0, PROGRESS_NOTE) } : {}), calls }) } catch { /* the watcher's */ }
+    }
     let hidden = 0
     let visible = false
     let visibleMs: number | undefined
@@ -293,12 +307,12 @@ export class ResponsesModel implements Model {
     // minimax-m3 sends no event at all until a call's argument is whole, and a comment line every 0.42 s meanwhile
     // (probed 2026-09-20: no event for 25.2 s, no gap between bytes over 0.43 s).
     let idle: NodeJS.Timeout
-    const progress = (): void => { clearTimeout(idle); idle = setTimeout(() => fall("idle"), this.#options.streamIdleMs ?? 60_000) }
-    progress()
+    const alive = (): void => { clearTimeout(idle); idle = setTimeout(() => fall("idle"), this.#options.streamIdleMs ?? 60_000) }
+    alive()
     const client = this.#client.withOptions({ fetch: async (input, init) => {
       const response = await fetch(input, init)
       if (response.body === null) return response
-      return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { chunks += 1; progress(); controller.enqueue(chunk) } })), response)
+      return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform(chunk, controller) { chunks += 1; alive(); controller.enqueue(chunk) } })), response)
     } })
     if (wall.ms !== undefined) timers.push(setTimeout(() => { if (!visible) fall("reasoning") }, left(wall.ms)))
     if (wall.totalMs !== undefined) timers.push(setTimeout(() => fall("generation"), left(wall.totalMs)))
@@ -316,6 +330,7 @@ export class ResponsesModel implements Model {
           visibleChars += event.delta.length
           if (!visible) { visible = true; visibleMs = performance.now() - began }
           const item = inFlight.get(event.output_index)
+          said += event.delta
           if (item !== undefined) {
             const content = (item["content"] ?? []) as Array<Record<string, unknown>>
             item["content"] = content
@@ -325,17 +340,17 @@ export class ResponsesModel implements Model {
           }
         }
         if (event.type === "response.created") id = event.response.id
-        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta.slice(0, HIDDEN_KEPT - hiddenText.length) }
+        else if (event.type === "response.reasoning_text.delta" || event.type === "response.reasoning_summary_text.delta") { hidden += event.delta.length; making(); if (hiddenText.length < HIDDEN_KEPT) hiddenText += event.delta.slice(0, HIDDEN_KEPT - hiddenText.length) }
         else if (event.type === "response.output_item.added") {
           items += 1
-          if (event.item.type === "function_call") inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" })
+          if (event.item.type === "function_call") { inFlight.set(event.output_index, { ...event.item, arguments: "", status: "incomplete" }); forming.set(event.output_index, { tool: event.item.name, text: "" }); making() }
           if (event.item.type === "message") inFlight.set(event.output_index, { ...event.item, content: [], status: "incomplete" })
         }
         else if (event.type === "response.function_call_arguments.delta") {
           visibleChars += event.delta.length
           if (event.delta.length > 0 && !visible) { visible = true; visibleMs = performance.now() - began }
           const item = inFlight.get(event.output_index)
-          if (item !== undefined) item["arguments"] = `${String(item["arguments"])}${event.delta}`
+          if (item !== undefined) { item["arguments"] = `${String(item["arguments"])}${event.delta}`; const call = forming.get(event.output_index); if (call !== undefined) { call.text += event.delta; making() } }
         }
         else if (event.type === "response.output_item.done") { done.push(event.item); inFlight.delete(event.output_index); if (!visible && event.item.type !== "reasoning") { visible = true; visibleMs = performance.now() - began } }
         else if (event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") { final = event.response; streamEnd(event.type); break }
