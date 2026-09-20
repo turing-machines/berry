@@ -212,6 +212,7 @@ test("only an explicit wire sink receives complete provider exchanges; diagnosti
   assert.ok(record.responseBody?.includes("PRIVATE_PATH"))
   const end = lines.map((line) => JSON.parse(line)).find((held) => held.event === "model.generate.end")
   assert.deepEqual(end.data.calls, [{ tool: "write_file", argumentBytes: Buffer.byteLength(argumentText) }])
+  assert.deepEqual(end.data.output, [`function_call:${argumentText.length}`], "the provider's output items stand by type and size, so a generation that came to nothing is read from the log")
   assert.equal(end.data.status, "completed")
   assert.ok(!lines.join("\n").includes("PRIVATE_"))
   const directory = mkdtempSync(join(tmpdir(), "berry-wire-"))

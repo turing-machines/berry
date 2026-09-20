@@ -94,10 +94,18 @@ const withUsage = (generation: Generation, completion: Response, model: string):
   return { ...generation, usage: { input: completion.usage.input_tokens, output: completion.usage.output_tokens, ...(Number.isSafeInteger(cached) && cached >= 0 ? { cached } : {}), ...(Number.isSafeInteger(reasoning) && reasoning >= 0 ? { reasoning } : {}), model } }
 }
 
+/** The characters an output item carries, whatever its type spells them as: a message's or a reasoning's parts, a call's arguments. */
+const outputChars = (item: unknown): number => {
+  const value = item as Readonly<{ arguments?: unknown; content?: unknown; summary?: unknown }>
+  const parts = [...(Array.isArray(value.content) ? value.content : []), ...(Array.isArray(value.summary) ? value.summary : [])] as readonly Readonly<{ text?: unknown; refusal?: unknown }>[]
+  return (typeof value.arguments === "string" ? value.arguments.length : 0) + parts.reduce((sum, part) => sum + (typeof part.text === "string" ? part.text.length : 0) + (typeof part.refusal === "string" ? part.refusal.length : 0), 0)
+}
+
 /** The exchange in the fold's words: the completion's identity and status, each call's raw argument bytes, the count. */
 const responsesExchange = (completion: Response): GenerationExchange => ({
   id: completion.id, status: completion.status, incomplete: completion.incomplete_details?.reason,
   calls: (completion.output ?? []).flatMap(item => item.type === "function_call" ? [{ tool: item.name, argumentBytes: Buffer.byteLength(item.arguments) }] : []),
+  output: (completion.output ?? []).slice(0, 16).map(item => `${item.type}:${outputChars(item)}`),
   ...(completion.usage == null ? {} : { usage: { inputTokens: completion.usage.input_tokens, outputTokens: completion.usage.output_tokens, totalTokens: completion.usage.total_tokens, cachedTokens: completion.usage.input_tokens_details?.cached_tokens, reasoningTokens: completion.usage.output_tokens_details?.reasoning_tokens } }),
 })
 

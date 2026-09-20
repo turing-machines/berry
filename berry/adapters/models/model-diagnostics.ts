@@ -38,6 +38,10 @@ export type GenerationExchange = Readonly<{
   status?: string | undefined
   incomplete?: string | undefined
   calls: readonly Readonly<{ tool: string; argumentBytes: number }>[]
+  /** The provider's output items as it sent them, each its type and the characters it carried, so a generation that
+   * came to nothing is read from the log: six in a row ended `stop` with 75 to 101 output tokens, no words and no
+   * call, and the line said only `textBytes: 0` (2026-09-20T03:40Z). */
+  output?: readonly string[] | undefined
   usage?: Readonly<{ inputTokens: number; outputTokens: number; totalTokens?: number | undefined; cachedTokens?: number | undefined; reasoningTokens?: number | undefined }> | undefined
 }>
 
@@ -101,6 +105,7 @@ export const observeGeneration = async (
       ...(exchange.incomplete === undefined ? {} : { incomplete: exchange.incomplete }),
       continuationBytes: generation.continuation?.data.length ?? 0,
       calls: exchange.calls,
+      ...(exchange.output === undefined ? {} : { output: exchange.output }),
       textBytes: generation.items.reduce((total, item) => total + (item.kind === "text" ? Buffer.byteLength(item.text) : 0), 0),
       dataBytes: generation.items.reduce((total, item) => total + (item.kind === "data" ? item.data.length : 0), 0),
       ...(exchange.usage === undefined ? {} : { usage: exchange.usage }),

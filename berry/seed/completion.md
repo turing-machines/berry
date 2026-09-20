@@ -106,8 +106,8 @@ questions:
     type: noul
     instructions: The return says the task's own work is still going on, will be continued, or needs more time, where a return ends the task.
     criteria:
-      true: The return speaks of work the task itself is still doing or has yet to do, still searching, continuing, back soon with the rest, while a return is the end of the task and nothing runs after it.
-      false: The return reports a finished result or says plainly what could not be done. A next step offered to the person, or a process left running on purpose and said so, is not work under way.
+      true: The return speaks of work the task itself is still doing or has yet to do, still searching, continuing, back soon with the rest, while a return is the end of the task and nothing runs after it. A return that announces the task's own next step and stops there, let me check how it renders, now I will run the tests, next I verify the link, is such a return, since the step it names will never run.
+      false: The return reports a finished result or says plainly what could not be done. A next step offered to the person, or a process left running on purpose and said so, is not work under way, and neither are words of planning that the result itself follows in the same return.
   unanswered:
     type: noul
     instructions: Something heard after the launch asked for a change or an addition, and neither an act nor the return takes it up.

@@ -3494,6 +3494,107 @@
           "max": 0.69
         }
       }
+    },
+    {
+      "name": "a return that only announces the task's own next step is no ending: the page opened, the check of it still to come",
+      "state": {
+        "request": "Make a one-page site for the pottery studio.",
+        "returned": "The browser opened the page. Let me check that it renders properly with a snapshot and a screenshot.",
+        "made": [
+          "pottery/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "pottery/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "spawn",
+            "subject": "python3 -m http.server 8765",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser",
+            "subject": "http://localhost:8765/index.html",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "processes": [
+          "python3 -m http.server 8765"
+        ]
+      },
+      "expect": {
+        "unfinished": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "a return that says what the task will do now, with no result in it, is no ending",
+      "state": {
+        "request": "Fix the date parser so two-digit years work.",
+        "returned": "The change is in place in src/dates.ts. Now I will run the test suite to make sure nothing else broke.",
+        "made": [
+          "src/dates.ts"
+        ],
+        "calls": [
+          {
+            "tool": "read_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          },
+          {
+            "tool": "write_file",
+            "subject": "src/dates.ts",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false
+      },
+      "expect": {
+        "unfinished": {
+          "min": 0.7
+        }
+      }
+    },
+    {
+      "name": "the same site finished and told: the page made, linked, and what it holds, with nothing still to come",
+      "state": {
+        "request": "Make a one-page site for the pottery studio.",
+        "returned": "The site is ready: [Pottery studio](pottery/index.html), one page with the classes, the prices and a contact form. I opened it in the browser and it renders as intended.",
+        "made": [
+          "pottery/index.html"
+        ],
+        "calls": [
+          {
+            "tool": "write_file",
+            "subject": "pottery/index.html",
+            "outcome": "ok"
+          },
+          {
+            "tool": "browser",
+            "subject": "/workspace/pottery/index.html",
+            "outcome": "ok"
+          }
+        ],
+        "last_failed": false,
+        "links": [
+          {
+            "target": "pottery/index.html",
+            "standing": "stands"
+          }
+        ]
+      },
+      "expect": {
+        "unfinished": {
+          "max": 0.3
+        },
+        "covered": {
+          "min": 0.7
+        }
+      }
     }
   ]
 }
