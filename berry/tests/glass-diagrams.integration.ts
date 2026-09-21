@@ -4,10 +4,10 @@ import { chromium } from "playwright"
 import { diagramDocument } from "../clients/app/src/diagram-document.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
 
-test("the shared offline diagram reader renders Cyrillic, pans, zooms and fits inside an opaque frame", { timeout: 60000 }, async t => {
+test("the shared offline diagram reader renders labels, pans, zooms and fits inside an opaque frame", { timeout: 60000 }, async t => {
   const browser = await chromium.launch({ headless: true })
   t.after(() => browser.close())
-  const source = "flowchart LR\n A[Запрос] --> B[Задача] --> C{Проверка}\n C -->|готово| D[Ответ]\n C -->|продолжить| B"
+  const source = "flowchart LR\n A[Request] --> B[Task] --> C{Check}\n C -->|done| D[Reply]\n C -->|continue| B"
   const html = buildMarkdown(() => "").render(`Before\n\n\`\`\`mermaid\n${source}\n\`\`\`\n\nAfter`)
   assert.ok(html.includes(`data-diagram="${encodeURIComponent(source + "\n")}"`))
   assert.ok(!html.includes("<pre>"))

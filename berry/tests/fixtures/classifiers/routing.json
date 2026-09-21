@@ -3,17 +3,17 @@
   "cases": [
     {
       "name": "news-site: fresh news does not inherit a finished market PDF",
-      "state": {"request": "Найди новости по ии агентам", "tasks": [{"slot":"first","request":"Собери отчёт по рынку ИИ-агентов, их выручке и функционалу в PDF","status":"ended","doing":"PDF отчёт готов, 13 страниц","made":["AI_agents_market_report.pdf"]}]},
+      "state": {"request": "Find news about AI agents", "tasks": [{"slot":"first","request":"Prepare a PDF report on the AI agent market, revenue and features","status":"ended","doing":"The 13-page PDF report is ready","made":["AI_agents_market_report.pdf"]}]},
       "expect": {"route":{"choice":"new","min":0.7}}
     },
     {
       "name": "news-site: fan art from a call extends the existing website",
-      "state": {"request":"Кстати, по сайту арт фан фан-арты ещё надо добавить на сайт","tasks":[{"slot":"first","request":"Найди новости по ии агентам","status":"working","doing":"Read news sources"},{"slot":"second","request":"Собери сайт Блейд раннер 2049","status":"working","made":["blade-runner-2049/index.html"],"doing":"Checking the website in the browser"}]},
+      "state": {"request":"By the way, for the website, art fan fan art still needs to be added to the site","tasks":[{"slot":"first","request":"Find news about AI agents","status":"working","doing":"Read news sources"},{"slot":"second","request":"Build a Blade Runner 2049 website","status":"working","made":["blade-runner-2049/index.html"],"doing":"Checking the website in the browser"}]},
       "expect": {"route":{"choice":"second","min":0.7}}
     },
     {
       "name": "news-site: an unrelated website is independent of the running news task",
-      "state": {"request":"И собери сайт Блейд раннер 2049","tasks":[{"slot":"first","request":"Найди новости по ии агентам","status":"working"}]},
+      "state": {"request":"Also build a Blade Runner 2049 website","tasks":[{"slot":"first","request":"Find news about AI agents","status":"working"}]},
       "expect": {"route":{"choice":"new","min":0.7}}
     },
     {
