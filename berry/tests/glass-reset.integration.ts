@@ -59,6 +59,8 @@ test("Glass fully resets the current machine and presentation in every connected
   await a.evaluate(`(${feed}).scrollTop = 600`)
   await a.getByLabel("Jump to latest", { exact: true }).waitFor()
   assert.equal(await a.evaluate(async () => (await (globalThis as unknown as { prepareUpdate(): Promise<{ ready: boolean }> }).prepareUpdate()).ready), true)
+  // A late lifecycle flush in the other tab must not overwrite the open panel with its stale preferences.
+  await b.evaluate('globalThis.dispatchEvent(new Event("pagehide"))')
   await a.reload()
   await a.getByText("Private conversation reply", { exact: true }).waitFor()
   // Both tabs attached the same file to the shared draft; at least one chip must survive the reload.

@@ -59,4 +59,14 @@ const decode = (text: string | null): UiState => {
   }
 }
 
-export const uiStore = new CoalescedStore<UiState>("berry.glass", decode, (state) => JSON.stringify({ v: 1, ...state }))
+export const uiStore = new CoalescedStore<UiState>("berry.glass", decode, (state) => JSON.stringify({ v: 1, ...state }), (previous, next, current) => ({
+  theme: next.theme === previous.theme ? current.theme : next.theme,
+  server: next.server === previous.server ? current.server : next.server,
+  dock: {
+    open: next.dock.open === previous.dock.open ? current.dock.open : next.dock.open,
+    width: next.dock.width === previous.dock.width ? current.dock.width : next.dock.width,
+  },
+  mediaInDock: next.mediaInDock === previous.mediaInDock ? current.mediaInDock : next.mediaInDock,
+  notify: next.notify === previous.notify ? current.notify : next.notify,
+  seen: JSON.stringify(next.seen) === JSON.stringify(previous.seen) ? current.seen : next.seen,
+}))

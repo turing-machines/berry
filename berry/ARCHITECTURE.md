@@ -317,6 +317,9 @@ Account entry, profile categories, plan presentation and security are React Nati
 screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
+Shared preference writes merge the fields changed by that window with the stored
+preferences. An unchanged field in a stale window cannot overwrite another window's
+later choice when its save timer or pagehide runs.
 Account artwork and icon fonts belong to that same compiled Expo artifact.
 Glass exposes voice calling and recording in the composer, one row for both.
 One media session controller owns signaling, microphone capture and playback
