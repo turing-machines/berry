@@ -2718,9 +2718,12 @@ edge count or the currently connected handler set.
 Computation messages appear in activity as delivered updates: their value is
 projected from the recorded input without its model instructions or origin envelope.
 The chat feed leaves these inputs to the caller's response, avoiding duplicate replies.
-An output that leaves execution open is working material, even when it contains
-only prose and files. The projection marks it as working; activity keeps a compact
-note and the chat publishes only the return (or an explicit live await-input turn).
+Outputs beside tool calls, cut generations and candidates awaiting a routine's
+result contract are working material, even when they contain prose and files.
+Activity keeps a compact note; chat publishes the accepted return or an explicit
+live await-input turn. Without a result contract, a complete standalone answer
+is also a reply when newer input keeps execution open. The next turn seeing that
+answer in its context must not mean the person loses it from the conversation.
 An intermediate output cannot consume a pending returned attachment or emit a reply notice.
 Historical feed rows retain their occurrence and position; current session and
 recording projections supply their status, count and ending. Incremental pagination

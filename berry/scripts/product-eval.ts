@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { chromium } from "playwright"
 import { Composition } from "../composition/runtime.ts"
 import { BerryServer } from "../server/server.ts"
-import type { WireConversation, WireScreen, WireSession } from "../server/wire.ts"
+import { isReply, type WireConversation, type WireScreen, type WireSession } from "../server/wire.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
 import { readCards } from "../clients/app/src/card-spec.ts"
@@ -16,20 +16,24 @@ import { readCards } from "../clients/app/src/card-spec.ts"
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
 // The news case measures delivery and sourced research, not the truth of every claim.
-type Case = Readonly<{ name: string; request: string; task?: boolean; followup?: string; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
+type Case = Readonly<{ name: string; request: string; task?: boolean; duringGeneration?: string; followup?: string; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
 const cases: readonly Case[] = [
-  { name: "news-site-fanart", task: true, research: true,
-    request: "Найди три свежие новости по ИИ-агентам с датами и ссылками на прочитанные источники. И собери небольшой красивый сайт по Blade Runner 2049 в blade-runner-2049/index.html, проверь его в браузере и дай открыть готовую страницу. Это две независимые задачи.",
-    followup: "Кстати, на сайт ещё добавь фан-арты — отдельную секцию с тремя оригинальными иллюстрациями. Новости продолжай искать.",
-    check: workspace => assert.match(readFileSync(join(workspace, "blade-runner-2049/index.html"), "utf8"), /fan.?art|фан.?арт/i),
+  { name: "report-site-overlap", task: true,
+    request: "Prepare a report on all available AI agents, their revenue metrics and features, and make a PDF.",
+    duringGeneration: "Build a website in the style of Blade Runner 2049.",
   },
-  { name: "gen-ui", request: "Покажи что-нибудь интерактивное прямо в чате, чтобы я мог нажать и выбрать. Без исходного кода.", check: (_workspace, text) => {
+  { name: "news-site-fanart", task: true, research: true,
+    request: "Find three recent news items about AI agents, with dates and links to sources you have read. Also build a small, polished Blade Runner 2049 website at blade-runner-2049/index.html, check it in the browser and give me the finished page to open. These are two independent tasks.",
+    followup: "Also add fan art to the website: a separate section with three original illustrations. Continue researching the news.",
+    check: workspace => assert.match(readFileSync(join(workspace, "blade-runner-2049/index.html"), "utf8"), /fan.?art/i),
+  },
+  { name: "gen-ui", request: "Show me something interactive directly in the chat that I can click and make a choice. No source code.", check: (_workspace, text) => {
     const cards = readCards(text).filter(segment => segment.kind === "card")
     assert.equal(cards.length, 1, "a request for generative UI delivers one usable card")
     assert.equal(cards[0]!.spec.card, "choice")
     assert.doesNotMatch(text, /```(?:html|jsx|mermaid)/)
   } },
-  { name: "gen-ui-form", request: "Покажи прямо в чате интерактивную форму: тема отчёта и количество страниц, с кнопкой отправки. Пока ничего не создавай.", check: (_workspace, text) => {
+  { name: "gen-ui-form", request: "Show an interactive form directly in the chat: report topic and number of pages, with a submit button. Do not create anything yet.", check: (_workspace, text) => {
     const cards = readCards(text).filter(segment => segment.kind === "card")
     assert.equal(cards.length, 1)
     assert.equal(cards[0]!.spec.card, "form")
@@ -37,7 +41,7 @@ const cases: readonly Case[] = [
   } },
   { name: "answer", request: "Explain in two short sentences how a rainbow forms.", check: (_workspace, text) => assert.match(text, /light|sun|water|rain/i) },
   { name: "document", task: true, attachment: { path: "deliverables/meeting.md", mediaType: "text/markdown" }, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },
-  { name: "pdf", task: true, attachment: { path: "deliverables/report.pdf", mediaType: "application/pdf" }, request: "Run a task: create deliverables/report.pdf in Russian, titled 'Отчёт по ИИ', with a small table and a bar chart. Use these fictional figures: Альфа — 12, Бета — 25, Гамма — 18. Label them as sample data; no web research is needed. Verify Cyrillic readability and the chart. Deliver the PDF attachment in chat, without source files or build scripts." },
+  { name: "pdf", task: true, attachment: { path: "deliverables/report.pdf", mediaType: "application/pdf" }, request: "Run a task: create deliverables/report.pdf, titled 'AI Report', with a small table and a bar chart. Use these fictional figures: Alpha — 12, Beta — 25, Gamma — 18. Label them as sample data; no web research is needed. Verify text readability and the chart. Deliver the PDF attachment in chat, without source files or build scripts." },
   { name: "calculation", task: true, files: { "orders.csv": "item,quantity,price\nLamp,2,12\nBook,3,7\n" }, request: "Run a task: calculate total revenue from orders.csv, write only the number to total.txt, and tell me the result. Verify the calculation.", check: workspace => assert.equal(readFileSync(join(workspace, "total.txt"), "utf8").trim(), "45") },
   { name: "repair", task: true, files: { "crates.py": "def needed(units):\n    return units // 10\n" }, request: "Run a task: fix crates.py. needed(units) must give the number of crates needed for a nonnegative integer number of units, at most 10 units per crate. Check boundary cases and report the result.", check: workspace => assert.equal(execFileSync("python3", ["-B", "-c", "import crates; assert [crates.needed(n) for n in [0,1,9,10,11,20,21]]==[0,1,1,1,2,2,3]; print('PASS')"], { cwd: workspace, encoding: "utf8", timeout: 5000 }).trim(), "PASS") },
   { name: "html", task: true, page: "single", request: "Run a task: create a polished self-contained HTML counter at counter/index.html. Show a heading 'Counter demo', a number starting at 0 in an element with id count, and a button labelled Add which increments it. No external dependencies. Inspect it in the browser and give me the page so I can open and use it." },
@@ -87,6 +91,23 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
     save(join(trial, "initial-context.json"), runtime.world.compile())
     const sent = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.request }] }) })
     assert.equal(sent.status, 202)
+    if (scenario.duringGeneration) {
+      // Observe the real admission, without delaying or replacing the provider.
+      const until = performance.now() + 15_000
+      for (;;) {
+        const log = readFileSync(join(trial, "runtime.jsonl"), "utf8").split("\n").filter(Boolean).map(line => parseJson(line) as { event: string })
+        assert.ok(!log.some(row => row.event === "machine.model.end"), "the second input arrives during the first generation")
+        if (log.some(row => row.event === "machine.model")) break
+        assert.ok(performance.now() < until, "the first input admits a generation")
+        await delay(20)
+      }
+      const response = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.duringGeneration }] }) })
+      assert.equal(response.status, 202)
+      const context = runtime.world.compile()
+      assert.ok(context.messages.some(message => message.content.some(part => part.kind === "text" && part.text === scenario.request)))
+      assert.ok(context.messages.some(message => message.content.some(part => part.kind === "text" && part.text === scenario.duringGeneration)))
+      save(join(trial, "overlap-context.json"), context)
+    }
     let settled = 0, sessions: WireSession[] = [], followed = false
     for (;;) {
       sessions = await get<WireSession[]>("/sessions")
@@ -107,6 +128,11 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
     save(join(trial, "sessions.json"), sessions)
     assert.ok(sessions.every(session => session.status === "terminal" && !session.failed), "all computations return successfully, not paused or failed")
     const tasks = sessions.filter(session => session.kind === "task")
+    if (scenario.duringGeneration) {
+      assert.equal(tasks.length, 2, "both separate requests start independent tasks")
+      assert.ok(tasks.every(task => !task.cancelled && task.title && task.title.length <= 80))
+      assert.ok(phases.some(phase => tasks.every(task => phase.sessions.some(session => session.sessid === task.sessid && session.busy))), "the tasks overlap in execution")
+    }
     if (scenario.followup) {
       assert.ok(followed)
       assert.equal(tasks.length, 2, "the refinement stays in the existing website task")
@@ -116,8 +142,30 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
     if (scenario.task) assert.ok(tasks.length > 0, "the ordinary chat really delegated to the task routine")
     const conversation = await get<WireConversation>("/conversation")
     save(join(trial, "conversation.json"), conversation)
-    const text = conversation.messages.filter(message => message.role === "assistant").flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
+    const replies = conversation.messages.filter(isReply)
+    const text = replies.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
     assert.ok(text.trim(), "the chat delivers a visible answer")
+    if (scenario.duringGeneration) {
+      const attachments = replies.flatMap(message => message.content).filter(part => part.kind === "data")
+      const pdf = attachments.find(part => part.mediaType === "application/pdf")
+      assert.ok(pdf?.name, "the report arrives as a named PDF attached to a visible reply")
+      const response = await fetch(`${base}/data?address=${pdf.address}`)
+      assert.equal(response.status, 200)
+      const loading = getDocument({ data: new Uint8Array(await response.arrayBuffer()) })
+      try { assert.ok((await loading.promise).numPages > 0, "the delivered PDF opens") }
+      finally { await loading.destroy() }
+      const page = attachments.find(part => part.screen !== undefined)
+      assert.ok(page?.screen, "the website arrives as an executable attachment on a visible reply")
+      const screen = await get<WireScreen>(`/screen?address=${page.screen}`)
+      const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] })
+      try {
+        const tab = await browser.newPage()
+        const loaded = await tab.goto(base + (screen.kind === "site" ? `/site/${screen.address}/` : `/screen/frame?address=${screen.address}`))
+        assert.ok(loaded?.ok())
+        assert.match(await tab.locator("body").innerText(), /blade|2049/i)
+        await tab.screenshot({ path: join(trial, "page.png") })
+      } finally { await browser.close() }
+    }
     for (const task of tasks) {
       const feed = await get<WireConversation>(`/conversation?sessid=${task.sessid}`)
       save(join(trial, `task-${task.sessid}.json`), feed)
@@ -143,8 +191,8 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
           const pdf = await loading.promise
           let contents = ""
           for (let number = 1; number <= pdf.numPages; number++) contents += (await (await pdf.getPage(number)).getTextContent()).items.map(item => "str" in item ? item.str : "").join(" ")
-          assert.match(contents, /Отчёт по ИИ/i)
-          for (const name of ["Альфа", "Бета", "Гамма"]) assert.ok(contents.includes(name), "the PDF preserves Cyrillic text")
+          assert.match(contents, /AI Report/i)
+          for (const name of ["Alpha", "Beta", "Gamma"]) assert.ok(contents.includes(name), "the PDF preserves the supplied labels")
           for (const value of ["12", "25", "18"]) assert.ok(contents.includes(value), "the PDF contains the supplied figures")
         } finally { await loading.destroy() }
       }
@@ -159,7 +207,7 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
         const page = await browser.newPage({ viewport: { width: 393, height: 850 } })
         await page.goto(base + (screen.kind === "site" ? `/site/${screen.address}/` : `/screen/frame?address=${screen.address}`))
         if (scenario.followup) {
-          await page.getByRole("heading", { name: /fan.?art|фан.?арт/i }).first().waitFor()
+          await page.getByRole("heading", { name: /fan.?art/i }).first().waitFor()
           assert.ok(await page.locator("svg, img, canvas").count() >= 3, "the delivered website includes the requested illustrations")
         } else {
           await page.getByRole("heading", { name: "Counter demo", exact: true }).waitFor()

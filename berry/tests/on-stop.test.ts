@@ -18,6 +18,21 @@ import { parseReference, reference } from "../processor/references.ts"
 import { encodeJson, type Json } from "../utils/json.ts"
 import { Block } from "../memory/block.ts"
 import { Conversation } from "../server/conversation.ts"
+import { isReply } from "../server/wire.ts"
+
+for (const contract of ["returns: {type: object}", "on_stop:\n  return: $($head.edges[json($head.data()).content])"]) test(`input during a generation does not publish an unaccepted candidate: ${contract}`, async () => {
+  const f = await fixture(`---\nmodel: generation\nname: main\ndescription: A contracted answer.\n${contract}\n---\nAnswer.`, () => ({ generate: async () => ScriptedModel.say("unused") }))
+  const processor = new Processor(f.memory, { resultBytes: 16000 })
+  const snapshot = processor.state(f.machine.head)
+  const input = processor.input(f.machine.head, [{ kind: "text", text: "Also include the new figures" }])
+  const candidate = processor.step(snapshot, ScriptedModel.say("unaccepted answer"), input)
+  assert.equal(readEvent(f.memory, candidate).kind, "output")
+  const reader = { head: candidate, read: (address: import("../memory/address.ts").Address) => f.memory.get(address) }
+  const page = new Conversation(reader).page()
+  assert.equal(page.messages.filter(isReply).length, 0)
+  assert.ok(page.messages.some(message => message.role === "assistant" && message.working === true))
+  assert.equal(new Conversation(reader).page(candidate, [], { limit: 1 }).messages.filter(isReply).length, 0)
+})
 
 const source = `---
 model: {class: generation}

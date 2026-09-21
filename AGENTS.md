@@ -93,6 +93,10 @@ public wire. Run the checker after moving an import or responsibility.
   explicit constructor dependencies.
 - Comments explain the invariant or failure history, not the syntax.
 - Repository language is English in code, docs, UI strings, and diagnostics.
+  This includes comments, model prompts, test scenarios and evaluation inputs.
+  A user's Russian message is context to translate, not text to copy into code.
+  Communicate with the user in their language; keep all authored repository text
+  in English. User reaffirmed this requirement on 2026-09-21.
 - Root npm dependencies are architectural decisions. Do not add one for a
   convenience that the existing platform or algebra already supplies.
 - Preserve unrelated changes in a dirty worktree. Use `apply_patch`; never use

@@ -20,6 +20,8 @@ import { readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { resultMessages, pendingCalls, presentedResult } from "../scripts/eval-value.ts"
 import { World } from "../world/world.ts"
+import { Conversation } from "../server/conversation.ts"
+import { isReply } from "../server/wire.ts"
 
 const options = { resultBytes: 10_000 }
 const stop: Generation = { items: [], finishReason: "stop" }
@@ -129,6 +131,12 @@ for (const response of ["stop", "tool"] as const) test(`world input and child co
   if (response === "stop") {
     assert.deepEqual(delivered.slice(-4).map(message => message.role), ["assistant", "user", "user", "user"])
     assert.equal((delivered.at(-4)!.content[0] as { text: string }).text, "outdated stop")
+    const conversation = new Conversation(world).page()
+    assert.deepEqual(conversation.messages.filter(isReply).map(message => message.content), [
+      [{ kind: "text", text: "outdated stop" }], [{ kind: "text", text: "consumed both" }],
+    ], "new input must not hide the preceding answer the model already sees")
+    const answer = conversation.messages.find(message => message.content.some(part => part.kind === "text" && part.text === "outdated stop"))!
+    assert.deepEqual(new Conversation(world).page(world.head, [], { since: Address.parse(answer.id) }).messages.filter(isReply), conversation.messages.filter(isReply), "incremental reads retain the same reply boundary")
   } else {
     assert.deepEqual(delivered.slice(-5).map(message => message.role), ["assistant", "tool", "user", "user", "user"])
   }

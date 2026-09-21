@@ -7,6 +7,7 @@ import { parseReference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
+import { contextDescriptorAt } from "../processor/context-descriptor.ts"
 import type { WireConversation, WireMessage, WirePart, WireRecording, WireSession } from "./wire.ts"
 
 /** A window onto a session's line, the one law every long feed reads by: the messages older than an event, or
@@ -67,6 +68,32 @@ export class Conversation {
       if (held === undefined) { held = readEvent(reader, address); requests.set(key, held) }
       return held
     }
+    // A stop can leave an output instead of a return when newer input still
+    // needs a turn. Its answer is visible unless the routine's result contract
+    // still has to accept it. Tool-call notes remain working text.
+    const uncontracted = new Map<string, boolean>()
+    const outputReply = (event: Event): boolean => {
+      if (event.kind !== "output" || event.source === "machine" || event.items.some(item => item.kind === "invoke") || event.limit !== undefined || event.draft !== undefined) return false
+      if (event.awaitInput === true) return true
+      let cursor = event.predecessor
+      const path: string[] = []
+      let answer: boolean
+      for (;;) {
+        const key = cursor.toString(), known = uncontracted.get(key)
+        if (known !== undefined) { answer = known; break }
+        path.push(key)
+        const preceding = request(cursor)
+        if (preceding.kind === "origin" || preceding.kind === "context") {
+          const descriptor = contextDescriptorAt(reader, preceding.target)
+          answer = descriptor?.on_stop === undefined && descriptor?.returns === undefined
+          break
+        }
+        if (preceding.kind === "frame") { answer = false; break }
+        cursor = preceding.predecessor
+      }
+      for (const key of path) uncontracted.set(key, answer)
+      return answer
+    }
     // Whether an event stands in the feed: a person's or the model's words, a reply, a tool's answer to a call the
     // model made, or the launch of a session the machine lists. A result finds its call by its own request, so a
     // page cut between the two changes nothing.
@@ -111,7 +138,7 @@ export class Conversation {
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
       if (event.kind === "control") candidates.add(event.at.toString())
-      if ((event.kind === "return" || event.kind === "output" && event.awaitInput === true && !event.items.some(item => item.kind === "invoke")) && event.source !== "machine") priorReply = true
+      if (event.kind === "return" && event.source !== "machine" || outputReply(event)) priorReply = true
       prior.push({ address: cursor, event })
       if (speaks(event, cursor)) beyond = true
       cursor = event.kind === "origin" ? undefined : event.predecessor
@@ -238,7 +265,8 @@ export class Conversation {
           return { id: requestId(address, slot), tool, args, request: address.toString(), target: item.tool.toString(), argument: item.argument.toString() }
         })
         const parts = content(event.items.filter(item => item.kind !== "invoke"))
-        add(address, { role: "assistant", ...(event.awaitInput === true ? {} : { working: true as const }), ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: event.awaitInput === true && !invocations.length ? reply(parts) : parts, ...(invocations.length ? { calls: invocations } : {}) })
+        const answered = outputReply(event)
+        add(address, { role: "assistant", ...(answered ? {} : { working: true as const }), ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: answered ? reply(parts) : parts, ...(invocations.length ? { calls: invocations } : {}) })
       } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: reply(value(event.value)) })
       else if (event.kind === "result" && speaks(event)) {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
