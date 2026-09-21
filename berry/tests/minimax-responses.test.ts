@@ -98,6 +98,11 @@ test("MiniMax envelopes remain opaque across message, part and call boundaries",
 
 test("the default protocol and MiniMax prose do not reinterpret quoted delimiters", () => {
   for (const marker of ["```", "~~~"]) {
+    const text = `card\n{"card":"form","fields":["topic"]}\n${marker}`
+    const thought = { type: "reasoning", content: [{ type: "reasoning_text", text: `Let me create the form.${marker}` }] }
+    assert.deepEqual(generation([thought, message(text)]).items, [{ kind: "text", text: marker + text }], "the router's split opening fence is restored without exposing reasoning")
+  }
+  for (const marker of ["```", "~~~"]) {
     const output = [reasoning, message(`${marker}xml\n`), call, message("</think>"), message(`\n${marker}`)]
     assert.equal(generation(output).items.filter(item => item.kind === "text").map(item => item.text).join(""), `${marker}xml\n</think>\n${marker}`)
   }

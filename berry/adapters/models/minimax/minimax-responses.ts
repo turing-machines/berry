@@ -22,6 +22,9 @@ const misfiled = (reasoning: string): string | undefined => /[.!?:\n](\p{Lu}\p{L
   // Shawuga](recording:sha256:…)", the summary's link never rendered). A bare bracket stays where it is: it opens
   // the router's own label, not words.
   ?? /[.!?:\n](\[[\p{Lu}\p{N}][^\n\]]{0,31})$/u.exec(reasoning)?.[1]
+  // A code fence can be that first token too: the router filed "```" under
+  // reasoning and began the public form at "card\n" (gen UI evaluation, 2026-09-21).
+  ?? /[.!?:\n]((?:`{3,}|~{3,})[A-Za-z0-9_-]{0,32})$/.exec(reasoning)?.[1]
 
 /** The router's own tool-call markup, seen inside a call's arguments when its parse of the model's native call went
  * wrong (WebArena 62, 2026-09-16: `{"index":197,"request-headers]<]minimax[":"[</request-headers>"}`; a whole call

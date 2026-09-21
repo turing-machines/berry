@@ -1756,7 +1756,9 @@ source-label removal and unambiguous reference-spelling rules: those presentatio
 changes do not invalidate reasoning or native call IDs. Actual content or argument
 changes still invalidate replay. Original native items remain byte-for-byte data.
 The factory injects a vendor text dialect into the shared Responses transport
-and codec. MiniMax's dialect recognizes leading thinking envelopes, including
+and codec. MiniMax's dialect restores reply prefixes misfiled at the reasoning
+boundary, including opening Markdown fences, without exposing the reasoning.
+It recognizes leading thinking envelopes, including
 delimiters split across parts and messages around native calls, and text tails
 whose opening was already separated into native reasoning by the router. An
 unfinished envelope stays opaque. Calls execute normally and the entire original
