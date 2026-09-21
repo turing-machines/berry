@@ -1,11 +1,9 @@
-import { encodeBase64 } from "../../../utils/base64.ts"
-import { fileMediaType } from "../../../utils/media.ts"
 import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Alert, Platform, Pressable, TextInput, View } from "react-native"
+import { ActivityIndicator, Platform, Pressable, Text, TextInput, View } from "react-native"
 import { ComposerStrip } from "./attachments.tsx"
-import type { DraftAttachment } from "./presentation-types.ts"
+import { ATTACHMENT_HINT, checkAttachmentSelection, pickAttachments } from "./pick-attachments.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
 import { color, layout, themedStyles } from "./theme"
 import { clientEnvironment } from "./client-environment"
@@ -23,6 +21,8 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
   const { text: draft, attachments } = state.draft
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [picking, setPicking] = useState(false)
+  const pickerActive = useRef(false)
+  const [attachmentError, setAttachmentError] = useState<string>()
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
@@ -31,38 +31,40 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
   }, [store])
 
   const attach = useCallback(async () => {
+    if (pickerActive.current) return
     const done = store?.begin()
     if (!done || !store) return
     const generation = store.snapshot().generation
+    pickerActive.current = true
     setPicking(true)
+    setAttachmentError(undefined)
     try {
-      const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true, type: "*/*" })
+      const picked = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true, multiple: true, type: "*/*", base64: false })
       if (picked.canceled) return
-      const next = await Promise.all(picked.assets.map(async (asset): Promise<DraftAttachment> => {
-        try {
-          const bytes = new Uint8Array(await clientEnvironment.readFile(asset.uri))
-          return { name: asset.name, mediaType: fileMediaType(bytes, asset.name, asset.mimeType), data: encodeBase64(bytes) }
-        } finally { clientEnvironment.releaseFile(asset.uri) }
-      }))
+      const next = await pickAttachments(picked.assets, store.snapshot().draft.attachments, clientEnvironment,
+        () => mounted.current && generation === store.snapshot().generation)
       if (mounted.current && generation === store.snapshot().generation) {
         const held = store.snapshot().draft
+        checkAttachmentSelection(picked.assets, held.attachments)
         store.draft({ ...held, attachments: [...held.attachments, ...next] })
         await store.flush()
       }
     } catch (error) {
-      Alert.alert("Could not attach files", error instanceof Error ? error.message : "Please try again.")
+      if (mounted.current) setAttachmentError(error instanceof Error ? error.message : "Could not attach files. Please try again.")
     } finally {
       done()
-      setPicking(false)
+      pickerActive.current = false
+      if (mounted.current) setPicking(false)
     }
   }, [store])
 
   const submit = useCallback(() => {
+    if (pickerActive.current) return
     if (store?.enqueue(clientEnvironment.identity(), new Date().toISOString())) setInputHeight(INPUT_MIN_HEIGHT)
   }, [store])
 
   const editable = state.ready && !state.locked
-  const canSend = editable && state.outbox.length < 64 && (draft.trim() !== "" || attachments.length > 0)
+  const canSend = editable && !picking && state.outbox.length < 64 && (draft.trim() !== "" || attachments.length > 0)
   // While the machine works the one action is Stop; a draft turns it into Send, clearing the draft turns it back.
   const stopping = busy && draft.trim() === "" && attachments.length === 0
   return (
@@ -70,7 +72,7 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
       <View style={styles.card}>
         <ComposerStrip attachments={attachments} onRemove={(index) => store?.draft({ text: draft, attachments: attachments.filter((_, at) => at !== index) })} />
         <View style={styles.row}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Attach files" disabled={!editable || picking} onPress={() => void attach()} style={styles.attach}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Attach files" accessibilityHint={ATTACHMENT_HINT} disabled={!editable || picking} onPress={() => void attach()} style={styles.attach}>
             {picking ? <ActivityIndicator size="small" color={color.inkSecondary} /> : <Ionicons name="add" size={22} color={color.inkSecondary} />}
           </Pressable>
           <TextInput
@@ -99,6 +101,8 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
               <Ionicons name="arrow-up" size={20} color={color.onAccent} />
             </Pressable>}
         </View>
+        {(picking || attachments.length > 0) && <Text style={styles.hint}>{picking ? "Opening files…" : ATTACHMENT_HINT}</Text>}
+        {attachmentError !== undefined && <Text accessibilityRole="alert" style={styles.error}>{attachmentError}</Text>}
       </View>
     </View>
   )
@@ -113,4 +117,6 @@ const styles = themedStyles(() => ({
   action: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.accent, alignItems: "center", justifyContent: "center", marginBottom: 4 },
   stop: { backgroundColor: color.danger },
   disabled: { opacity: 0.4 },
+  hint: { color: color.inkMuted, fontSize: 12, paddingHorizontal: 8, paddingBottom: 3 },
+  error: { color: color.danger, fontSize: 13, paddingHorizontal: 8, paddingBottom: 3 },
 }))

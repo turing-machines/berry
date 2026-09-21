@@ -18,6 +18,7 @@ import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
 import { writeClipboard } from "./clipboard"
 import { ContentLayout } from "./content-layout"
 import { useOutbox } from "./use-outbox"
+import { FirstSession } from "./first-session"
 
 const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
@@ -173,7 +174,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         scrollEventThrottle={32}
       >
         {machine.conversation === undefined && <Text style={styles.empty}>Connecting to your agent…</Text>}
-        {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>Your agent is ready.</Text>}
+        {machine.conversation !== undefined && messages.length === 0 && (!readOnly && session === "root" && !machine.busy
+          ? <FirstSession /> : <Text style={styles.empty}>No messages yet.</Text>)}
         {entries.map(entry => <View key={`${entry.kind}:${entry.kind === "message" ? entry.message.inputId ?? entry.id : entry.id}`} onLayout={event => {
           positions.current.set(`${entry.kind}:${entry.id}`, event.nativeEvent.layout.y)
           if (restoring.current) pin()

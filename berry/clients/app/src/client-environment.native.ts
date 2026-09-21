@@ -50,7 +50,13 @@ const clientName = `Berry/${Constants.expoConfig?.version ?? "0"} (${device.repl
 class NativeClientEnvironment {
   readonly auth = createAuthClient({ baseURL: cloudOrigin, fetchOptions: { headers: { "user-agent": clientName } }, plugins: [expoClient({ scheme: appScheme, storagePrefix: cloudOrigin === distribution ? appScheme : `${appScheme}.dev`, storage: SecureStore })] })
   identity = randomUUID
-  readFile = (uri: string): Promise<ArrayBuffer> => new File(uri).arrayBuffer()
+  readFile = async (uri: string, maximum: number): Promise<ArrayBuffer> => {
+    const file = new File(uri)
+    if (!file.exists || file.size > maximum) throw new Error("This file could not be opened. Choose a file under 8 MB.")
+    const bytes = await file.arrayBuffer()
+    if (bytes.byteLength > maximum) throw new Error("This file is too large. Choose a file under 8 MB.")
+    return bytes
+  }
   releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.
 
   download = (uri: string): Promise<void> => this.#attachment(uri, false)

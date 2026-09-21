@@ -49,7 +49,13 @@ detach. It records an irreversible identity tombstone before removing bytes,
 requires released mounts and locks, and refuses future preparation of that ID.
 
 Glass owns unsent content and view state, outside the machine graph. A single
-workspace presentation owner persists draft text and attachment bytes, addressed
+file selection is validated before reading: at most eight attachments, eight MiB
+per file and sixteen MiB per draft. Unknown sizes require recovery instead of an
+unbounded read. Platform readers enforce the per-file bound; files are read in
+sequence and a failed batch never publishes partial attachments. Reset or disposal
+discards an in-flight selection, picker resources are released, and sending waits
+for selection to settle. Failures remain visible in the composer on every platform.
+A single workspace presentation owner persists draft text and attachment bytes, addressed
 dock selection and per-session scroll anchors under the stable machine identity.
 Generation changes discard that record; runtime port changes do not. Restoring a
 viewer resolves its graph references through the current transport, never a saved
@@ -317,6 +323,9 @@ Account entry, profile categories, plan presentation and security are React Nati
 screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
+An empty writable conversation offers ordinary example tasks. Choosing one fills
+the existing draft for review, never sends a message, overwrites unsent work or
+grants permission for outside actions.
 Shared preference writes merge the fields changed by that window with the stored
 preferences. An unchanged field in a stale window cannot overwrite another window's
 later choice when its save timer or pagehide runs.

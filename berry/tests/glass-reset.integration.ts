@@ -50,7 +50,8 @@ test("Glass fully resets the current machine and presentation in every connected
     const picker = page.waitForEvent("filechooser")
     await page.getByLabel("Attach files", { exact: true }).click()
     await (await picker).setFiles({ name: "private.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-fixture") })
-    await page.getByLabel("Remove private.pdf", { exact: true }).waitFor()
+    // Each tab adds to the shared draft, which may already contain the other tab's file.
+    await page.getByLabel("Remove private.pdf", { exact: true }).first().waitFor()
   }
   // The same persistence path serves ordinary reloads and installer restarts.
   await a.getByLabel("Conversation info", { exact: true }).click()
