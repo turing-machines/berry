@@ -51,7 +51,7 @@ export type MachineHandle = Readonly<{
   failure: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
-  send(content: readonly WireInputPart[]): Promise<boolean>
+  send(content: readonly WireInputPart[], inputId: string): Promise<string>
   report(address: string, event: WireJson): Promise<boolean>
   resume(): Promise<void>
   /** The one Stop: the chat's reply, or the session named. */
@@ -280,7 +280,10 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
     failure: state.failure,
     data: (address) => api.data(address),
     linkPreview: api.linkPreview,
-    send: (content) => perform(() => api.send(content)),
+    send: async (content, inputId) => {
+      try { return await api.send(content, inputId, state.generation) }
+      finally { void refresh() }
+    },
     report: (address, event) => perform(() => api.screenInput(address, { event }, AbortSignal.timeout(300_000))),
     resume: async () => { await perform(() => api.resume()) },
     interrupt: async (session?: string) => { await perform(() => api.interrupt(session)) },

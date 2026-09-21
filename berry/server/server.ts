@@ -777,7 +777,7 @@ export class BerryServer {
     }
     if (route === "POST /send") {
       const body = await this.#body(request)
-      if (!isJsonObject(body) || Object.keys(body).some(key => key !== "content" && key !== "clock")) {
+      if (!isJsonObject(body) || Object.keys(body).some(key => !["content", "clock", "inputId", "generation"].includes(key))) {
         fault(response, 400, "invalid_input")
         return
       }
@@ -787,6 +787,8 @@ export class BerryServer {
       // the offset stands, since a client may know a newer table and its message is not refused for that.
       let clock: PersonClock | undefined
       try {
+        if (body["inputId"] !== undefined && (typeof body["inputId"] !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body["inputId"]))) throw new Error("invalid input identity")
+        if (body["generation"] !== undefined && body["generation"] !== this.#state().generation) { fault(response, 409, "generation_changed"); return }
         content = inputContent(body["content"] as Json)
         if (body["clock"] !== undefined) {
           const { offset, zone } = personClock(body["clock"])
@@ -798,7 +800,7 @@ export class BerryServer {
         fault(response, 400, "invalid_input", errorMessage(error))
         return
       }
-      const head = (await this.#world.accept(content, clock === undefined ? {} : { clock }))
+      const head = await this.#world.accept(content, { ...(clock === undefined ? {} : { clock }), ...(body["inputId"] === undefined ? {} : { inputId: body["inputId"] as string }) })
       answer(response, 202, { head: head.toString() })
       return
     }

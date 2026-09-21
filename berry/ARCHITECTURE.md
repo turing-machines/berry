@@ -3482,6 +3482,17 @@ source symbols, internal source paths, namespace, payload type, process registry
 or mutable copy of a register. Observed workspace file names are display metadata.
 
 Glass preserves transport refusal codes separately from human-readable messages.
+Background read failures and reconnects preserve the conversation and use the
+connection status, never an error or retry action in the feed. Request rejection
+and execution failure remain separate from transport recovery.
+Sending moves the draft into the device's persistent outbox atomically and shows
+it immediately. Dispatch follows local persistence. A sender identity belongs to
+one input in its computation: retries acknowledge that event, without another
+commit or wake; different content under that identity is refused. The graph owns
+the receipt, including after restart. The conversation projects that identity so
+Glass replaces its optimistic message without duplicating it. Unconfirmed sends
+remain visible with retry and discard actions; they never claim delivery. Machine
+reset discards the old outbox and refuses its generation at the HTTP boundary.
 When a socket closes, HTTP reveals the authority's reason; an expired sign-in
 leads to sign-in and a plan refusal leads to account billing. The account page
 does not depend on a running machine or retry its refused connection.

@@ -122,10 +122,11 @@ export class Api {
   /** A typed message carries the clock of the person who typed it, minutes east of UTC and the zone where the
    * runtime names one: the machine's clock is UTC, and it told a person at UTC+3 "the timer is set for 23:08:52 UTC"
    * (phone 2026-09-19). A runtime without Intl's zone sends the offset alone. */
-  async send(content: readonly WireInputPart[]): Promise<void> {
+  async send(content: readonly WireInputPart[], inputId: string, generation?: string): Promise<string> {
     let zone: string | undefined
     try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined } catch { /* the offset stands alone */ }
-    await this.#request("/send", { content, clock: { offset: -new Date().getTimezoneOffset(), ...(zone === undefined ? {} : { zone }) } })
+    const result = await this.#request("/send", { content, inputId, ...(generation === undefined ? {} : { generation }), clock: { offset: -new Date().getTimezoneOffset(), ...(zone === undefined ? {} : { zone }) } }, AbortSignal.timeout(30_000)) as { head: string }
+    return result.head
   }
 
   async resume(): Promise<void> {

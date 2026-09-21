@@ -657,6 +657,8 @@ export class Machine {
   input(content: InputContent, options: InputOptions = {}): Promise<Address> {
     const metadata = inputOptions(options)
     return this.#serialize(async () => {
+      const received = this.#received(this.head, content, metadata)
+      if (received !== undefined) return received
       const head = this.#processor.input(this.head, content, metadata)
       await this.#commit(head, "input")
       if (metadata.wake !== false) {
@@ -666,6 +668,17 @@ export class Machine {
       }
       return head
     })
+  }
+
+  /** A transport retry acknowledges the same durable input, including after a host restart. */
+  #received(head: Address, content: InputContent, metadata: InputOptions): Address | undefined {
+    if (metadata.inputId === undefined) return undefined
+    const received = line(this.#memory, head).find(({ event }) => event.kind === "input" && event.inputId === metadata.inputId)
+    if (received?.event.kind !== "input") return undefined
+    const { clock: _clock, ...options } = metadata
+    const candidate = this.#processor.input(received.event.predecessor, content, { ...options, ...(received.event.clock === undefined ? {} : { clock: received.event.clock }) })
+    if (!candidate.equals(received.address)) throw new Error("input identity already belongs to different content")
+    return received.address
   }
 
   /** A host capability's evidence and optional effect share the one durable
@@ -730,6 +743,8 @@ export class Machine {
     return this.#serialize(async () => {
       let head = this.head
       let route = this.#tree.locate(head, identity)
+      const received = route === undefined ? undefined : this.#received(route.state.registers.head, content, metadata)
+      if (received !== undefined) return received
       // A composed policy may relaunch an ended routine; the original session stays terminal.
       if (route !== undefined && route.state.status === "terminal" && !identity.equals(this.registers.sessid)) {
         const continued = this.#continued(head, identity)

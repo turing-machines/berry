@@ -156,7 +156,8 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
   )
 }
 
-export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold }: Readonly<{
+export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold, delivery }: Readonly<{
+  delivery?: Readonly<{ status: "queued" | "sending" | "failed" | "accepted"; retry(): void; cancel(): void }> | undefined
   linkPreview: PreviewLoader
   /** The message's id in the feed. */
   id: string
@@ -231,7 +232,14 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
   if (message.role === "user") return (
     <View style={styles.userStack}>
       <Content id={id} parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
-      {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Sent at ${stamp}`}>{stamp}</Text>}
+      {delivery === undefined ? stamp !== "" && <Text style={styles.time} accessibilityLabel={`Sent at ${stamp}`}>{stamp}</Text>
+        : <View style={styles.delivery}>
+          <Text style={styles.time}>{delivery.status === "failed" ? "Couldn't confirm delivery" : delivery.status === "accepted" ? "Sent" : "Sending…"}</Text>
+          {delivery.status === "failed" && <>
+            <Pressable accessibilityRole="button" accessibilityLabel="Retry sending message" onPress={delivery.retry}><Text style={styles.deliveryAction}>Retry</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Cancel sending message" onPress={delivery.cancel}><Text style={styles.deliveryAction}>Cancel</Text></Pressable>
+          </>}
+        </View>}
     </View>
   )
   if (message.role === "tool") return null
@@ -244,6 +252,8 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
 }
 
 const styles = themedStyles(() => ({
+  delivery: { flexDirection: "row", alignItems: "center", gap: 12 },
+  deliveryAction: { color: color.inkSecondary, fontSize: 12, paddingVertical: 5 },
   userStack: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   assistantStack: { maxWidth: "92%", minWidth: 0, gap: 6, alignSelf: "flex-start", alignItems: "flex-start", marginBottom: 10 },
   time: { color: color.inkMuted, fontSize: 11, lineHeight: 14, paddingHorizontal: 4 },

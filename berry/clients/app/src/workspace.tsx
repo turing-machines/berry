@@ -192,7 +192,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   }
   // Attachments open over the chat the way a messenger shows them unless the person keeps them in the dock.
   const openMedia = (entries: readonly MediaEntry[], index: number): void => {
-    if (ui.mediaInDock) dockMedia(entries, index)
+    if (Platform.OS === "web" && ui.mediaInDock) dockMedia(entries, index)
     else setViewer({ entries, index })
   }
 
@@ -263,7 +263,6 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                   onNotify: (notify) => setUi((held) => ({ ...held, notify })),
                 }}
                 machine={{
-                  ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
                   ...(machine.generation ? { onReset: machine.reset } : {}),
                 }}
                 onDone={() => onPlace("chat")}

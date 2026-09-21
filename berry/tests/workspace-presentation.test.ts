@@ -10,6 +10,35 @@ class Storage implements TextStorage {
   async write(text: string) { if (this.fail) throw new Error("disk full"); this.text = text }
 }
 
+test("the outbox moves a draft immediately, survives interruption and clears on acknowledgement or reset", async t => {
+  const storage = new Storage(), first = new WorkspacePresentation(storage, "generation")
+  t.after(() => first.close())
+  await first.load()
+  const draft = { text: "Send now", attachments: [{ name: "notes.txt", mediaType: "text/plain", data: "bm90ZXM=" }] }
+  first.draft(draft)
+  assert.equal(first.enqueue("delivery-1", "2026-09-21T12:00:00Z"), true)
+  assert.equal(first.snapshot().draft.text, "")
+  assert.deepEqual(first.snapshot().outbox[0]?.draft, draft)
+  first.outgoing("delivery-1", { status: "sending" })
+  await first.flush()
+  const restored = new WorkspacePresentation(storage, "generation")
+  t.after(() => restored.close())
+  await restored.load()
+  assert.equal(restored.snapshot().outbox[0]?.status, "failed", "a lost acknowledgement is not delivery")
+  restored.outgoing("delivery-1", { status: "queued" })
+  assert.equal(restored.snapshot().outbox[0]?.id, "delivery-1", "retry keeps the identity")
+  restored.acknowledge(new Set(["delivery-1"]))
+  assert.equal(restored.snapshot().outbox.length, 0)
+  restored.draft(draft)
+  restored.enqueue("delivery-2", "2026-09-21T12:01:00Z")
+  restored.outgoing("delivery-2", undefined)
+  assert.equal(restored.snapshot().outbox.length, 0)
+  restored.draft(draft)
+  restored.enqueue("delivery-3", "2026-09-21T12:02:00Z")
+  restored.reset("next-generation")
+  assert.equal(restored.snapshot().outbox.length, 0)
+})
+
 test("a bare World connection remains editable without inventing persistent identity or restart readiness", async t => {
   const store = new WorkspacePresentation(undefined, "")
   t.after(() => store.close())

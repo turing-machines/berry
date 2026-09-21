@@ -43,7 +43,7 @@ test("installed runtime performs a native file task, isolates provider credentia
     if (!written.includes("You are a task Berry runs for a conversation")) {
       assert.doesNotMatch(written, /computer-work.{0,600}?load: sha256:/, "the chat is offered no work skill")
       output = ++chats === 1
-        ? [{ type: "function_call", name: "task", call_id: "send_out", arguments: JSON.stringify({ request: "Create the local report using the attached computer." }) }]
+        ? [{ type: "function_call", name: "task", call_id: "send_out", arguments: JSON.stringify({ title: "Local report", request: "Create the local report using the attached computer." }) }]
         : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: chats === 2 ? "The report is underway." : "The report is ready." }] }]
     } else if (++steps === 1) {
       const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(written)
@@ -87,7 +87,7 @@ test("installed runtime performs a native file task, isolates provider credentia
       assert.equal(state.failure, undefined)
       assert.ok(sessions.every(session => !session.failed), `the installed task must succeed: ${JSON.stringify(sessions)}`)
       if (!state.busy && chats === 3 && completions === 1 && sessions.some(session => session.kind === "task") && sessions.every(session => !session.busy && session.status === "terminal")) break
-      assert.ok(at < 200, "the accepted input settles within the runtime test bound")
+      assert.ok(at < 200, `the accepted input settles within the runtime test bound: ${JSON.stringify({ calls, chats, steps, completions, state, sessions })}`)
       await new Promise(resolve => setTimeout(resolve, 50))
     }
     assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")

@@ -4,7 +4,6 @@ import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ActivityIndicator, Alert, Platform, Pressable, TextInput, View } from "react-native"
-import type { WireInputPart } from "../../../server/wire.ts"
 import { ComposerStrip } from "./attachments.tsx"
 import type { DraftAttachment } from "./presentation-types.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
@@ -14,9 +13,8 @@ import { clientEnvironment } from "./client-environment"
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
-export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
+export const Composer = ({ busy, onStop, onHeight }: Readonly<{
   busy: boolean
-  onSend(content: readonly WireInputPart[]): Promise<boolean>
   onStop(): Promise<void>
   onHeight(height: number): void
 }>) => {
@@ -25,10 +23,8 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
   const { text: draft, attachments } = state.draft
   const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [picking, setPicking] = useState(false)
-  const sending = useRef(false)
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  const [submitting, setSubmitting] = useState(false)
 
   const holdDraft = useCallback((text: string) => {
     if (store) store.draft({ ...store.snapshot().draft, text })
@@ -61,39 +57,12 @@ export const Composer = ({ busy, onSend, onStop, onHeight }: Readonly<{
     }
   }, [store])
 
-  const submit = useCallback(async () => {
-    if (sending.current) return
-    if (!store) return
-    const heldDraft = draft
-    const text = heldDraft.trim()
-    const heldAttachments = attachments
-    if (text === "" && attachments.length === 0) return
-    const done = store.begin()
-    if (!done) return
-    const generation = store.snapshot().generation
-    sending.current = true
-    setSubmitting(true)
-    const content: WireInputPart[] = [
-      ...(text === "" ? [] : [{ kind: "text" as const, text }]),
-      ...heldAttachments.map((attachment) => ({ kind: "data" as const, data: attachment.data, mediaType: attachment.mediaType, name: attachment.name })),
-    ]
-    store.draft({ text: "", attachments: [] })
-    setInputHeight(INPUT_MIN_HEIGHT)
-    let accepted = false
-    try { await store.flush(); accepted = await onSend(content) }
-    catch { /* Unacknowledged input returns to the composer, never auto-resends. */ }
-    finally {
-      if (!accepted && mounted.current && generation === store.snapshot().generation) {
-        const current = store.snapshot().draft
-        store.draft({ text: current.text || heldDraft, attachments: [...heldAttachments, ...current.attachments] })
-        await store.flush().catch(() => {})
-      }
-      done(); sending.current = false; setSubmitting(false)
-    }
-  }, [attachments, draft, store, onSend])
+  const submit = useCallback(() => {
+    if (store?.enqueue(clientEnvironment.identity(), new Date().toISOString())) setInputHeight(INPUT_MIN_HEIGHT)
+  }, [store])
 
   const editable = state.ready && !state.locked
-  const canSend = editable && !submitting && (draft.trim() !== "" || attachments.length > 0)
+  const canSend = editable && state.outbox.length < 64 && (draft.trim() !== "" || attachments.length > 0)
   // While the machine works the one action is Stop; a draft turns it into Send, clearing the draft turns it back.
   const stopping = busy && draft.trim() === "" && attachments.length === 0
   return (

@@ -12,11 +12,12 @@ export type ConversationSnapshot = Readonly<{
 export type ConversationPresentation = { snapshot?: ConversationSnapshot; expanded: Set<string>; anchor?: Exclude<ScrollPosition, null> }
 
 export type Draft = Readonly<{ text: string; attachments: readonly DraftAttachment[] }>
+export type Outgoing = Readonly<{ id: string; time: string; draft: Draft; status: "queued" | "sending" | "failed" | "accepted"; receipt?: string }>
 export type ScrollPosition = Readonly<{ entry: string; offset: number }> | null
-type Saved = Readonly<{ version: 1; generation: string; draft: Draft; dock: DockContent; scroll: Readonly<Record<string, ScrollPosition>> }>
+type Saved = Readonly<{ version: 1; generation: string; draft: Draft; outbox: readonly Outgoing[]; dock: DockContent; scroll: Readonly<Record<string, ScrollPosition>> }>
 type Snapshot = Saved & Readonly<{ ready: boolean; locked: boolean; error?: string | undefined }>
 const emptyDraft: Draft = Object.freeze({ text: "", attachments: [] })
-const empty = (generation: string): Saved => ({ version: 1, generation, draft: emptyDraft, dock: { kind: "info", server: "" }, scroll: {} })
+const empty = (generation: string): Saved => ({ version: 1, generation, draft: emptyDraft, outbox: [], dock: { kind: "info", server: "" }, scroll: {} })
 export const UNREADY_PRESENTATION: Snapshot = Object.freeze({ ...empty(""), ready: false, locked: true })
 
 function decode(text: string | null, generation: string): Saved {
@@ -27,6 +28,12 @@ function decode(text: string | null, generation: string): Saved {
   const draft = value.draft
   if (!draft || typeof draft.text !== "string" || !Array.isArray(draft.attachments)
     || draft.attachments.some(file => !file || typeof file.name !== "string" || typeof file.mediaType !== "string" || typeof file.data !== "string")) throw new Error("Invalid saved draft")
+  const outbox = value.outbox ?? []
+  if (!Array.isArray(outbox) || outbox.length > 64 || outbox.some(message => !message || typeof message.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(message.id)
+    || typeof message.time !== "string" || !Number.isFinite(Date.parse(message.time)) || !["queued", "sending", "failed", "accepted"].includes(message.status)
+    || typeof message.draft?.text !== "string" || !Array.isArray(message.draft.attachments)
+    || message.draft.attachments.some((file: DraftAttachment) => !file || typeof file.name !== "string" || typeof file.mediaType !== "string" || typeof file.data !== "string")
+    || (message.receipt !== undefined && typeof message.receipt !== "string"))) throw new Error("Invalid saved outgoing messages")
   // Viewer corruption must not discard an otherwise valid unsent draft.
   const dock = value.dock
   const validDock = dock && (["info", "screens", "browser"].includes(dock.kind)
@@ -38,7 +45,7 @@ function decode(text: string | null, generation: string): Saved {
   for (const [key, position] of Object.entries(value.scroll ?? {}).slice(-32)) {
     if (position === null || (position && typeof position.entry === "string" && Number.isFinite(position.offset))) scroll[key] = position
   }
-  return { version: 1, generation, draft, dock: validDock ? dock : { kind: "info", server: "" }, scroll }
+  return { version: 1, generation, draft, outbox: outbox.map(message => message.status === "sending" ? { ...message, status: "failed" } : message), dock: validDock ? dock : { kind: "info", server: "" }, scroll }
 }
 
 /** One owner for unsent content and view selection; neither is machine input. */
@@ -110,6 +117,18 @@ export class WorkspacePresentation {
     this.#timer ??= setTimeout(() => { this.#timer = undefined; void this.flush().catch(() => {}) }, 300)
   }
   draft(value: Draft): void { this.#change({ draft: value }) }
+  enqueue(id: string, time: string): boolean {
+    const { draft, outbox, ready, locked } = this.#state
+    if (this.#closed || !ready || locked || outbox.length >= 64 || (!draft.text.trim() && !draft.attachments.length)) return false
+    this.#change({ draft: emptyDraft, outbox: [...outbox, { id, time, draft: { ...draft, text: draft.text.trim() }, status: "queued" }] })
+    return true
+  }
+  outgoing(id: string, update: Pick<Outgoing, "status" | "receipt"> | undefined): void {
+    this.#change({ outbox: this.#state.outbox.flatMap(message => message.id !== id ? [message] : update === undefined ? [] : [{ ...message, ...update }]) })
+  }
+  acknowledge(ids: ReadonlySet<string>): void {
+    if (this.#state.outbox.some(message => ids.has(message.id))) this.#change({ outbox: this.#state.outbox.filter(message => !ids.has(message.id)) })
+  }
   dock(value: DockContent): void {
     // Transport origins are transient, especially the Desktop loopback port.
     const held = value.kind === "media" ? { ...value, entries: value.entries.map(entry => ({ ...entry, uri: "" })) }
@@ -145,8 +164,8 @@ export class WorkspacePresentation {
     this.#write = (async () => {
       while (this.#saved !== this.#revision) {
         const revision = this.#revision
-        const { version, generation, draft, dock, scroll } = this.#state
-        if (this.#storage) await this.#storage.write(JSON.stringify({ version, generation, draft, dock, scroll }))
+        const { version, generation, draft, outbox, dock, scroll } = this.#state
+        if (this.#storage) await this.#storage.write(JSON.stringify({ version, generation, draft, outbox, dock, scroll }))
         this.#saved = revision
       }
       this.#publish({ error: undefined })

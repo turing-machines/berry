@@ -35,6 +35,8 @@ export type WireMessage = (
     }>
   | Readonly<{ role: "tool"; call: string; address: string; content: readonly WirePart[] }>
 ) & Readonly<{
+  /** The sender's delivery identity, acknowledged by the durable input event. */
+  inputId?: string
   /** Observation from which this model generation started; shared with its live draft. */
   at?: string
   address?: string

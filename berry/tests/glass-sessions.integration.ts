@@ -53,6 +53,13 @@ test("an active session returns to its caller on completion and its archive rema
   const browser = await chromium.launch({ headless: true })
   t.after(async () => { await browser.close(); await server.close(); await world.shutdown(); await new Promise<void>(resolve => glass.close(() => resolve())) })
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  let disconnect: (() => void) | undefined
+  let offline = false
+  await page.routeWebSocket("**/events", socket => {
+    if (offline) { socket.close(); return }
+    const server = socket.connectToServer()
+    disconnect = () => { socket.close(); server.close() }
+  })
   const errors: string[] = []
   let readsFail = true, contextReads = 0, resumes = 0
   await page.route("**/compile**", async route => { contextReads++; await route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ fault: { code: "request_failed", hint: "Unsupported code" } }) }) })
@@ -64,13 +71,26 @@ test("an active session returns to its caller on completion and its archive rema
   page.on("pageerror", error => errors.push(error.message))
   await world.input([{ kind: "text", text: "Main chat input" }])
   await page.goto(`http://127.0.0.1:${(glass.address() as { port: number }).port}`)
-  await page.getByText("Couldn't update this conversation.", { exact: true }).waitFor()
+  await page.getByText("Connecting to your agent…", { exact: true }).waitFor()
+  assert.equal(await page.getByRole("alert").count(), 0, "a background read failure is not a failed conversation")
+  assert.equal(await page.getByRole("button", { name: "Refresh conversation", exact: true }).count(), 0)
   assert.equal(await page.getByText("Berry couldn't finish that reply. Give it another try in a moment.", { exact: true }).count(), 0)
   readsFail = false
-  await page.getByRole("button", { name: "Refresh conversation", exact: true }).click()
+  await world.accept([{ kind: "text", text: "Connection restored" }], { wake: false })
   await page.getByText("Main chat is ready", { exact: true }).waitFor()
   assert.equal(resumes, 0, "retrying a read must never resume the model")
   assert.equal(contextReads, 0, "rendering a conversation does not compile executable context")
+  await page.context().setOffline(true)
+  offline = true
+  disconnect?.()
+  await page.getByText("reconnecting…", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Main chat is ready", { exact: true }).count(), 1, "reconnecting preserves the visible conversation")
+  assert.equal(await page.getByRole("alert").count(), 0)
+  assert.equal(await page.getByRole("button", { name: "Try again", exact: true }).count(), 0)
+  await page.context().setOffline(false)
+  offline = false
+  await page.getByText("online", { exact: true }).waitFor()
+  assert.equal(resumes, 0, "restoring transport must never resume the model")
   const sessid = (await world.launch(voice, appendValue(memory, { title: "Meeting review" })))
   const chip = page.getByLabel("Open Meeting review session", { exact: true })
   await chip.waitFor()

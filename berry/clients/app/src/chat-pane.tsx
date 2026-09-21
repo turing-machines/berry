@@ -17,6 +17,7 @@ import { screenReport } from "./screen-report.ts"
 import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
 import { writeClipboard } from "./clipboard"
 import { ContentLayout } from "./content-layout"
+import { useOutbox } from "./use-outbox"
 
 const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
@@ -78,7 +79,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   }, [])
   useEffect(() => () => clearTimeout(flashed.current), [])
   const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
-  const messages = useMemo(() => currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), [machine.conversation?.messages, machine.sessions, machine.recordings])
+  const outbox = useOutbox(machine, !readOnly)
+  const messages = useMemo(() => [...currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), ...outbox.messages], [machine.conversation?.messages, machine.sessions, machine.recordings, outbox.messages])
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
   useEffect(() => {
     const current = new Set(entries.map(entry => `${entry.kind}:${entry.id}`))
@@ -170,9 +172,9 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         onTouchStart={() => { restoring.current = false }}
         scrollEventThrottle={32}
       >
-        {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to your agent…</Text>}
+        {machine.conversation === undefined && <Text style={styles.empty}>Connecting to your agent…</Text>}
         {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>Your agent is ready.</Text>}
-        {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => {
+        {entries.map(entry => <View key={`${entry.kind}:${entry.kind === "message" ? entry.message.inputId ?? entry.id : entry.id}`} onLayout={event => {
           positions.current.set(`${entry.kind}:${entry.id}`, event.nativeEvent.layout.y)
           if (restoring.current) pin()
         }}>
@@ -180,15 +182,14 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
             ? <DaySeparator label={entry.label} />
             : entry.kind === "call" ? <ActivityCall line={entry} expanded={machine.view?.expanded} />
             : entry.kind === "note" ? <ActivityNote text={entry.text} />
-            : <FeedRow id={entry.id} message={entry.message} {...(entry.time === undefined ? {} : { time: entry.time })} source={machine.data} linkPreview={machine.linkPreview} onMedia={onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
+            : <FeedRow id={entry.message.inputId ?? entry.id} message={entry.message} delivery={outbox.delivery(entry.message.inputId ?? "")} {...(entry.time === undefined ? {} : { time: entry.time })} source={outbox.source} linkPreview={machine.linkPreview} onMedia={outbox.delivery(entry.message.inputId ?? "") ? () => {} : onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
         {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}
         {working !== undefined && (stream ? <View style={styles.typing} accessibilityLiveRegion="polite"><Text style={styles.progress}>{doingWords({ busy: machine.busy, doing: machine.sessions.find(held => held.sessid === session)?.doing })}</Text></View> : onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
-        {machine.error !== undefined && <View style={styles.trouble} accessibilityRole="alert">
-          <Text style={styles.troubleText}>{machine.error.kind === "refresh" ? "Couldn't update this conversation." : "That request didn't go through. Please try again."}</Text>
-          {machine.error.kind === "refresh" && <Pressable accessibilityRole="button" accessibilityLabel="Refresh conversation" onPress={() => void machine.refresh()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Refresh</Text></Pressable>}
+        {machine.error?.kind === "request" && <View style={styles.trouble} accessibilityRole="alert">
+          <Text style={styles.troubleText}>That request didn't go through. Please try again.</Text>
         </View>}
         {machine.failure !== undefined && <View style={styles.trouble} accessibilityRole="alert">
           <Text style={styles.troubleText}>{troubleWords(machine.failure)}</Text>
@@ -209,7 +210,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
       )}
       {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
       {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }]} />}
-      {!readOnly && <Composer busy={machine.busy} onSend={machine.send} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
+      {!readOnly && <Composer busy={machine.busy} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View></ContentLayout.Provider>
   )
 }

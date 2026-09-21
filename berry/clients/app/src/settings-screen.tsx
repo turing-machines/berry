@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { Pressable, ScrollView, Text, View } from "react-native"
+import { Platform, Pressable, ScrollView, Text, View } from "react-native"
 import { Action, Note, Panel, accountStyles } from "./account-ui.tsx"
 import { notifier } from "./notify"
 import { DesktopUpdates } from "./desktop-updates.tsx"
@@ -24,7 +24,6 @@ export type Appearance = Readonly<{
 
 /** User actions on the current agent, without exposing runtime configuration. */
 export type MachineSettings = Readonly<{
-  onResume?(): void
   onReset?(): Promise<void>
 }>
 
@@ -95,7 +94,7 @@ export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
         <Text style={styles.section}>APPEARANCE</Text>
         <Panel>
           <Row label="Theme"><Choice value={appearance.theme} options={choices.map(choice => [choice.value, choice.label] as const)} onChange={appearance.onTheme} /></Row>
-          <Row label="Attachments open"><Choice value={appearance.mediaInDock} options={[[false, "Over the chat"], [true, "In the side dock"]]} onChange={appearance.onMediaInDock} /></Row>
+          {Platform.OS === "web" && <Row label="Attachments open"><Choice value={appearance.mediaInDock} options={[[false, "Over the chat"], [true, "In the side dock"]]} onChange={appearance.onMediaInDock} /></Row>}
         </Panel>
         <Text style={styles.section}>NOTIFICATIONS</Text>
         <Panel>
@@ -108,9 +107,6 @@ export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
         </>}
         <DesktopUpdates />
         {machine && <>
-          {machine.onResume && <Panel>
-            <Action label="Continue paused work" onPress={() => { onDone(); machine.onResume?.() }} />
-          </Panel>}
           {machine.onReset && <>
             <Text style={styles.section}>RESET AGENT</Text>
             <Panel>

@@ -222,6 +222,7 @@ export class Conversation {
         // The words alone, with the clock of their delivery: the value's edges name the source the link opens, no attachment.
         else if (summary !== undefined) add(address, { role: "assistant", content: [{ kind: "text", text: summary.text }], ...(event.origin === undefined ? {} : { origin: event.origin }) }, summary.at)
       } else if (event.kind === "input" && event.source !== "machine") add(address, { role: "user", address: (event.contentAddress ?? address).toString(),
+        ...(event.inputId === undefined ? {} : { inputId: event.inputId }),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }),
         content: content(event.content) })
       else if (event.kind === "output" && event.source !== "machine") {

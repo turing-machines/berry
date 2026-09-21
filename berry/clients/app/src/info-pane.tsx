@@ -66,13 +66,13 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
       {/* The chat's row leads to the chat itself: its session is the conversation on the main screen, and the dock
           showing the same feed a second time was a way to nowhere. */}
       {/* What the machine is doing, as its sessions: the chat's own line first, then every open task, each saying what
-          it is at and opening its work; a task's row holds its Stop, the same road as the composer's. */}
+          it is at and opening its work. */}
       {(chat !== undefined || sessions.length > 0) && <>
         <Text style={styles.section}>SESSIONS</Text>
         <View style={styles.group}>
           {chat !== undefined && <Row icon="chatbubble-ellipses-outline" live={working !== undefined} label="Chat" detail={working ?? "Idle"} onPress={onChat} />}
           {sessions.map(session => <Row key={session.sessid} icon="briefcase-outline" live={session.busy} label={session.title ?? session.name} detail={sessionStanding(session)}
-            onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} onStop={() => { void machine.interrupt(session.sessid) }} />)}
+            onPress={() => onContent({ kind: "session", sessid: session.sessid, server })} />)}
         </View>
       </>}
       <Text style={styles.section}>MEDIA</Text>
@@ -95,20 +95,18 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
   )
 }
 
-const Row = ({ icon, label, detail, live = false, onPress, onStop }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; live?: boolean; onPress?(): void; onStop?(): void }>) => (
+const Row = ({ icon, label, detail, live = false, onPress }: Readonly<{ icon: keyof typeof Ionicons.glyphMap; label: string; detail?: string; live?: boolean; onPress?(): void }>) => (
   <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={onPress === undefined} onPress={onPress} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
     <View style={styles.rowGlyph}><Ionicons name={icon} size={18} color={color.accent} />{live && <View style={styles.rowLive} />}</View>
     <View style={styles.rowWords}>
       <Text numberOfLines={1} style={styles.rowLabel}>{label}</Text>
       {detail !== undefined && <Text numberOfLines={1} style={styles.rowDetail}>{detail}</Text>}
     </View>
-    {onStop !== undefined && <Pressable accessibilityRole="button" accessibilityLabel={`Stop ${label}`} hitSlop={8} onPress={onStop} style={styles.rowStop}><Ionicons name="stop" size={12} color={color.danger} /></Pressable>}
     {onPress !== undefined && <Ionicons name="chevron-forward" size={15} color={color.inkFaint} />}
   </Pressable>
 )
 
 const styles = themedStyles(() => ({
-  rowStop: { width: 26, height: 26, borderRadius: 13, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: color.border, backgroundColor: color.surface },
   scroll: { flex: 1 },
   body: { padding: 14, gap: 8, paddingBottom: 40 },
   identity: { alignItems: "center", gap: 4, paddingVertical: 10 },

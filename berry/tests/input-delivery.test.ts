@@ -106,6 +106,43 @@ test("file previews bound bytes, cancel unread streams and surface failed fetche
   await assert.rejects(fileBytes((async () => new Response("denied", { status: 401 })) as typeof fetch, "https://fixture/file", new AbortController().signal, 8), /HTTP 401/)
 })
 
+test("input retry acknowledges one graph event across concurrent delivery and host restart", async t => {
+  const { memory, target, argument } = setup()
+  const heads = new VolatileHead()
+  let generations = 0
+  const options = { memory, heads, resultBytes: 8192, model: () => ({ generate: async () => { generations++; return ScriptedModel.say("Received") } }) }
+  const machine = new Machine(options)
+  await machine.start(exportBundle(memory, target), argument)
+  const content = [{ kind: "text" as const, text: "Only once" }, { kind: "data" as const, data: new TextEncoder().encode("attachment"), mediaType: "text/plain", name: "notes.txt" }]
+  const receipts = await Promise.all(Array.from({ length: 8 }, () => machine.input(content, { inputId: "same-delivery", clock: { offset: 180 } })))
+  assert.equal(new Set(receipts.map(String)).size, 1)
+  await machine.run(10)
+  assert.equal(generations, 1)
+  const head = machine.head
+  await machine.stop()
+  const restored = new Machine(options)
+  await restored.start()
+  t.after(() => restored.stop())
+  const receipt = await restored.input(content, { inputId: "same-delivery", clock: { offset: 60 } })
+  assert.equal(String(receipt), String(receipts[0]))
+  assert.equal(String(restored.head), String(head), "acknowledging a retry cannot rewind or append the head")
+  await restored.run(10)
+  assert.equal(generations, 1, "an acknowledged input must not generate a second reply")
+  await assert.rejects(restored.input([{ kind: "text", text: "Different" }], { inputId: "same-delivery" }), /different content/)
+  assert.equal(String(restored.head), String(head))
+  const world = new World(restored, { maxSteps: 10 })
+  const server = new BerryServer({ world })
+  t.after(() => server.close())
+  await server.listen(0)
+  const base = `http://127.0.0.1:${server.address()!.port}`
+  const conversation = await (await fetch(base + "/conversation")).json() as { messages: { inputId?: string }[] }
+  assert.equal(conversation.messages.filter(message => message.inputId === "same-delivery").length, 1)
+  const stale = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ inputId: "old-generation", generation: "replaced", content: [{ kind: "text", text: "Old outbox" }] }) })
+  assert.equal(stale.status, 409)
+  await stale.body?.cancel()
+  assert.equal(String(restored.head), String(head))
+})
+
 test("a typed input carries the person's clock, admitted at the door, and the observation states their local time beside utc", async t => {
   // Phone tape 2026-09-19T22:54–23:11Z: the observation carried `utc` alone, and a person at UTC+3 was told "the
   // timer is set for 23:08:52 UTC".
