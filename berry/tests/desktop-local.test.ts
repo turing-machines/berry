@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createRequire } from "node:module"
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 
@@ -20,7 +20,8 @@ test("Desktop signs in inside its own app and pairs a local runtime after human 
   const window = { webContents: contents, isDestroyed: () => false, loadURL: async (url: string) => { frame.url = url } }
   const starts: { directory: string; credentials: Record<string, string>; catalog: string }[] = []
   let stops = 0, issues = 0, requests = 0
-  let healthy = true, exportReady = false
+  let healthy = true, exportReady = false, ended = false
+  const doors = new Set<ReadableStreamDefaultController<Uint8Array>>()
   const updates: string[] = []
   const options = { window, directory, resources: directory, environment: {}, accountOrigin: origin,
     storage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "fixture", encryptString: (value: string) => Buffer.from(value), decryptString: (value: Buffer) => value.toString() },
@@ -35,9 +36,17 @@ test("Desktop signs in inside its own app and pairs a local runtime after human 
       if (path === "/api/auth/one-time-token/generate") return Response.json({ token: "one-use" })
       if (path === "/api/auth/one-time-token/verify") return Response.json({ user: { id: "owner", email: "fixture@example.com" } }, { headers: { "set-auth-token": "human-session" } })
       if (path === "/api/account/trial") return Response.json({})
-      if (path === "/api/installations/disconnect") return new Response(null, { status: 204 })
       const installation = { id, expiresAt: new Date(Date.now() + 86400000).toISOString() }
       if (path === "/api/installations") { issues++; return Response.json({ installation, token: credential }) }
+      if (ended) return Response.json({}, { status: 401 })
+      if (path === "/api/installations/lifetime") {
+        assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${credential}`)
+        let held: ReadableStreamDefaultController<Uint8Array>
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) { held = controller; doors.add(controller); init.signal?.addEventListener("abort", () => { doors.delete(controller); try { controller.error(init.signal!.reason) } catch { /* already closed */ } }, { once: true }) },
+          cancel() { doors.delete(held) },
+        }), { headers: { "content-type": "text/event-stream" } })
+      }
       assert.equal(path, "/api/installations/renew")
       assert.equal(new Headers(init.headers).get("authorization"), `Bearer ${credential}`)
       return Response.json({ accountId: "owner", installation, runtime })
@@ -95,6 +104,29 @@ test("Desktop signs in inside its own app and pairs a local runtime after human 
   assert.equal(frame.url, "berry://app/index.html?account")
   assert.equal(readFileSync(join(directory, "machine", "retained.txt"), "utf8"), "local data")
   assert.ok(stops > 0)
+  assert.equal(doors.size, 0, "a computer that left the account watches no key")
+  // The sign-in is ended from another client while this computer works: the account server closes the key's door, the
+  // key's renewal is refused, and the computer leaves the workspace at once, not at its next renewal hours later.
+  runtime.catalog = JSON.stringify(JSON.parse(runtime.catalog, (key, value) => key === "live" || key === "voice" ? undefined : value))
+  assert.deepEqual(await desktop.workspace(event), { ok: true })
+  assert.equal(frame.url, "berry://app/index.html")
+  while (doors.size === 0) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(doors.size, 1, "one door per key")
+  // A door that merely closes (a Cloud restart) signs nobody out: the key still renews, and the door is opened again.
+  const stopsBefore = stops
+  for (const door of doors) { doors.delete(door); door.close() }
+  while (doors.size === 0) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(frame.url, "berry://app/index.html")
+  assert.equal(stops, stopsBefore)
+  ended = true
+  for (const door of doors) { doors.delete(door); door.close() }
+  for (let tries = 0; frame.url !== "berry://app/index.html?account"; tries++) {
+    if (tries > 200) throw new Error("a sign-in ended elsewhere did not sign this computer out")
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(healthy, false, "the local runtime stops with the key")
+  assert.equal(existsSync(join(directory, "local-credentials.bin")), false, "the ended key is erased from this computer")
+  assert.equal(readFileSync(join(directory, "machine", "retained.txt"), "utf8"), "local data", "the machine's history and files stay")
 })
 
 test("the dev Cloud switch pairs the same machine with another account server; each server keeps its own credentials", async t => {

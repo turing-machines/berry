@@ -43,14 +43,19 @@ export default function App() {
   }, [])
   useEffect(() => { if (ready) void SecureStore.setItemAsync(`${appScheme}.theme`, ui.theme).catch(() => {}) }, [ready, ui.theme])
   useEffect(() => { if (ready) void SecureStore.setItemAsync(`${appScheme}.notify`, ui.notify ? "on" : "off").catch(() => {}) }, [ready, ui.notify])
+  // A sign-in ended from another client: asked when the app comes back and when the machine's wire closes, which is
+  // the first thing a running app sees of it.
+  const standing = useCallback(() => {
+    void client.session().then(session => { if (!session) navigate("/account") }).catch(() => {})
+  }, [client, navigate])
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => {
-      if (state === "active" && route.pathname !== "/account") void client.session().then(session => { if (!session) navigate("/account") }).catch(() => {})
+      if (state === "active" && route.pathname !== "/account") standing()
       // Back in the app, the same standing is asked for again: a registration that failed without a network is made now.
       if (state === "active") void push.sync()
     })
     return () => subscription.remove()
-  }, [client, navigate, route.pathname, push])
+  }, [standing, route.pathname, push])
   useEffect(() => {
     const receive = ({ url }: { url: string }) => {
       const incoming = new URL(url)
@@ -87,7 +92,7 @@ export default function App() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       {!ready ? <WorkspaceLoading /> : account && connection ? <ConnectionScreen clouds={clouds} current={cloudOrigin} choose={chooseCloud} onDone={() => setConnection(false)} />
         : account ? <><AccountEntry client={client} route={route} navigate={navigate} />{clouds.length > 1 && <ConnectionGear onPress={() => setConnection(true)} />}</>
-        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} place={screen} onPlace={onPlace} {...(profile ? { profile: { client, route, navigate } } : {})} />}
+        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} place={screen} onPlace={onPlace} onOffline={standing} {...(profile ? { profile: { client, route, navigate } } : {})} />}
     </KeyboardAvoidingView>
   </SafeAreaView></SafeAreaProvider>
 }

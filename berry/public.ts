@@ -25,6 +25,9 @@ export { WebRtcPeers, type WebRtcOptions } from "./adapters/media/webrtc-peer.ts
 export { BerryServer, type ServerOptions } from "./server/server.ts"
 export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/access.ts"
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"
+// One log for whatever runs Berry: a host that composes machines (Berry Cloud) writes the same lines they do, so one
+// reader, one threshold table and one rotation serve both.
+export { Logger, LogConfig, StderrSink, LOG_ROTATION, type LogLevel, type LogSink, type LogRotation } from "./utils/log.ts"
 export { ModelFactory, type ModelFactoryOptions } from "./adapters/models/model-factory.ts"
 export type { Model, Generation, GenerationOptions, Context } from "./model.ts"
 export type { InputContent, InputOrigin, InputOptions } from "./world/world.ts"

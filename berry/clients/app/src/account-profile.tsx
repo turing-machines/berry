@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Pressable, ScrollView, Text, View } from "react-native"
-import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountUser, type Balance, type Installation } from "./account-client.ts"
+import { AccountClient, AccountError, billingDestination, planNotice, type AccountMethods, type AccountPlan, type AccountSession, type AccountUser, type Balance } from "./account-client.ts"
 import { openExternal, signOut, type Navigate } from "./account-navigation.ts"
 import { Action, Field, Message, Note, Panel, WorkspaceLoading, accountStyles as styles } from "./account-ui.tsx"
 import { color, themedStyles } from "./theme"
@@ -23,7 +23,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
   const [methods, setMethods] = useState<AccountMethods>()
   const [plan, setPlan] = useState<AccountPlan>()
   const [balance, setBalance] = useState<Balance>()
-  const [installations, setInstallations] = useState<readonly Installation[]>()
+  const [sessions, setSessions] = useState<readonly AccountSession[]>()
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -44,9 +44,9 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
     const [projection, usage] = await Promise.all([client.request<AccountPlan>("/api/account/plan"), client.request<Balance>("/api/usage")])
     if (alive.current) { setPlan(projection); setBalance(usage) }
   }, [client])
-  const readInstallations = async () => {
-    const values = await client.request<readonly Installation[]>("/api/installations")
-    if (alive.current) setInstallations(values.filter(item => !item.revokedAt && new Date(item.expiresAt).getTime() > Date.now()))
+  const readSessions = async () => {
+    const values = await client.request<readonly AccountSession[]>("/api/account/sessions")
+    if (alive.current) setSessions(values)
   }
   useEffect(() => {
     alive.current = true
@@ -65,7 +65,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
   useEffect(() => {
     if (!user) return
     if (section === "plan") void readPlan().catch(fail)
-    if (section === "security") void readInstallations().catch(fail)
+    if (section === "security") void readSessions().catch(fail)
   }, [user, section, client])
   const refreshBilling = async () => {
     if (!plan?.checkout) return
@@ -117,12 +117,12 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
             <View style={styles.row}><Action label="Send password reset email" disabled={busy} onPress={() => void perform(async () => {
               await client.request("/api/auth/request-password-reset", { email: user.email, redirectTo: client.origin + "/reset-password" }); setMessage("Check your email for a password reset link.")
             })} /></View></Panel>}
-          <Panel><Text style={styles.subheading}>Local installations</Text><Note>Revoking access stops an installation from using your account’s AI allowance. Its local files stay on that computer.</Note>
-            {!installations && <View style={styles.row}><Action label="Load installations" disabled={busy} onPress={() => void perform(readInstallations)} /></View>}
-            {installations?.length === 0 && <Note>No active local installations.</Note>}
-            {installations?.map(item => <View key={item.id} style={profile.installation}><Text style={styles.subheading}>{item.label}</Text>
-              <Note>Added {new Date(item.createdAt).toLocaleString()} · expires {date(item.expiresAt)} · ID {item.id.slice(0, 8)}</Note>
-              <View style={styles.row}><Action label="Revoke access" disabled={busy} onPress={() => void perform(async () => { await client.request(`/api/installations/${encodeURIComponent(item.id)}`, undefined, "DELETE"); await readInstallations() })} /></View></View>)}
+          <Panel><Text style={styles.subheading}>Where you’re signed in</Text><Note>Every browser, phone and computer signed in to your account. Signing one out ends its access at once, AI allowance included. Files on that computer stay there.</Note>
+            {!sessions && <View style={styles.row}><Action label="Load sign-ins" disabled={busy} onPress={() => void perform(readSessions)} /></View>}
+            {sessions?.map(item => <View key={item.id} style={profile.session}><Text style={styles.subheading}>{item.installation ?? item.client}</Text>
+              <Note>{item.current ? "This device · " : ""}{item.installation ? `${item.client} · ` : ""}Signed in {date(item.createdAt)} · active {date(item.activeAt)}{item.address ? ` · ${item.address}` : ""}</Note>
+              {!item.current && <View style={styles.row}><Action label="Sign out" disabled={busy} onPress={() => void perform(async () => { await client.request(`/api/account/sessions/${encodeURIComponent(item.id)}`, undefined, "DELETE"); await readSessions() })} /></View>}</View>)}
+            {sessions && sessions.some(item => !item.current) && <View style={[styles.row, profile.session]}><Action label="Sign out everywhere else" disabled={busy} onPress={() => void perform(async () => { await client.request("/api/account/sessions", undefined, "DELETE"); await readSessions() })} /></View>}
           </Panel>
         </>}
         {user && section === "plan" && <>
@@ -177,7 +177,7 @@ const profile = themedStyles(() => ({
   tabs: { flexDirection: "row", gap: 8, paddingVertical: 2 },
   amount: { fontSize: 22, fontWeight: "600", color: color.ink },
   current: { color: color.accent, fontWeight: "600", fontSize: 12 },
-  installation: { gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12 },
+  session: { gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12 },
   leave: { alignItems: "center", paddingTop: 28, paddingBottom: 8 },
   leaveText: { color: color.inkMuted, fontSize: 12 },
 }))

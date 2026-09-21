@@ -63,6 +63,11 @@ export default function App() {
     globalThis.history[replace ? "replaceState" : "pushState"](null, "", url.href)
     setRoute(url)
   }, [])
+  // A sign-in ended from another client closes the machine's wire first: asked then, the person is at the sign-in page
+  // at once instead of watching a workspace reconnect forever.
+  const standing = useCallback(() => {
+    if (client) void client.session().then(session => { if (!session) navigate("/account", true) }).catch(() => {})
+  }, [client, navigate])
   useEffect(() => {
     const changed = () => setRoute(locationURL())
     globalThis.addEventListener?.("popstate", changed)
@@ -119,7 +124,7 @@ export default function App() {
       : page === "billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />
-      </View> : <Workspace ui={ui} setUi={setUi} place={screen} onPlace={onPlace} {...(client && profile ? { profile: { client, route, navigate } } : {})} {...(accountName === undefined ? {} : { account: accountName })} />}
+      </View> : <Workspace ui={ui} setUi={setUi} place={screen} onPlace={onPlace} onOffline={standing} {...(client && profile ? { profile: { client, route, navigate } } : {})} {...(accountName === undefined ? {} : { account: accountName })} />}
     {updating && <View style={{ position: "absolute", inset: 0, backgroundColor: color.ground }}><WorkspaceLoading /></View>}
   </View></PresentationLifecycleContext.Provider>
 }

@@ -6,7 +6,8 @@ const operationKey = (): string => globalThis.crypto?.randomUUID?.() ?? Array.fr
 
 export type AccountUser = Readonly<{ id: string; name: string; email: string; emailVerified: boolean }>
 export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string; data?: boolean }>
-export type Installation = Readonly<{ id: string; label: string; createdAt: string; expiresAt: string; revokedAt: string | null }>
+/** One place the account is signed in: a browser, a phone or a Desktop, which also names the computer it paired. */
+export type AccountSession = Readonly<{ id: string; client: string; installation: string | null; createdAt: string; activeAt: string; address: string | null; current: boolean }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
 /** The account's voice profile as Cloud states it: a revision every change must name, never a vector. */

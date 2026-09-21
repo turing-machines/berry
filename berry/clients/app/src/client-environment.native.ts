@@ -8,7 +8,8 @@ import { parseJson } from "../../../utils/parse-json.cjs"
 import { randomUUID } from "expo-crypto"
 import { File } from "expo-file-system"
 import { saveResponse } from "./save-download.native.ts"
-import { Share } from "react-native"
+import { sessionBearer } from "./session-bearer.ts"
+import { Platform, Share } from "react-native"
 
 const configuration = Constants.expoConfig?.extra
 export const appScheme = String(configuration?.appScheme ?? "berry-stage")
@@ -38,9 +39,16 @@ export async function chooseCloud(origin: string): Promise<void> {
   await reloadAppAsync("The person chose another Cloud")
 }
 
+/** How this phone names itself where a sign-in is made, so the account's list of sign-ins says "Pixel 9; Android 15"
+ * instead of the networking library's name. */
+const device = Platform.OS === "android"
+  ? `${(Platform.constants as { Model?: string }).Model ?? "Phone"}; Android ${(Platform.constants as { Release?: string }).Release ?? ""}`.trim()
+  : `iOS ${Platform.Version}`
+const clientName = `Berry/${Constants.expoConfig?.version ?? "0"} (${device.replace(/[^\x20-\x7e]|[()]/g, "")})`
+
 /** Better Auth owns session persistence; credentials only travel to the chosen cloud origin, each Cloud keeping its own sign-in. */
 class NativeClientEnvironment {
-  readonly auth = createAuthClient({ baseURL: cloudOrigin, plugins: [expoClient({ scheme: appScheme, storagePrefix: cloudOrigin === distribution ? appScheme : `${appScheme}.dev`, storage: SecureStore })] })
+  readonly auth = createAuthClient({ baseURL: cloudOrigin, fetchOptions: { headers: { "user-agent": clientName } }, plugins: [expoClient({ scheme: appScheme, storagePrefix: cloudOrigin === distribution ? appScheme : `${appScheme}.dev`, storage: SecureStore })] })
   identity = randomUUID
   readFile = (uri: string): Promise<ArrayBuffer> => new File(uri).arrayBuffer()
   releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.
@@ -57,11 +65,16 @@ class NativeClientEnvironment {
     await saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024, share)
   }
 
+  /** The sign-in as this app shows it on every road of its own: a signed Bearer, never a cookie. React Native puts the
+   * platform's cookie jar on a WebSocket before any header of ours, and the jar is shared with the web views: a
+   * sign-in ended and made again left the ended session's cookie there, the first of two, and the edge read that
+   * one. Every socket was refused 401 while every fetch worked, and the app said "reconnecting…" for good (Pixel 9,
+   * 2026-09-21; the edge's log counted the two). A Bearer is read alone: the edge never falls back from it. */
   async headers(url: string): Promise<Record<string, string>> {
     const target = new URL(url.replace(/^ws/, "http"))
     if (target.origin !== cloudOrigin) return {}
-    const cookie = await this.auth.getCookie()
-    return { Origin: cloudOrigin, ...(cookie ? { Cookie: cookie } : {}) }
+    const bearer = sessionBearer(await this.auth.getCookie())
+    return { Origin: cloudOrigin, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) }
   }
 
   request: typeof fetch = async (input, init) => {

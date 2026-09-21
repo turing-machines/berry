@@ -59,7 +59,7 @@ export type ProfileRoute = Readonly<{ client: AccountClient; route: URL; navigat
 /** One app, one tree: the rail at the left is always in view, and the place selected there fills the workspace
  * beside it. The chat keeps its dock and floating controls; the settings and the account are screens of the same
  * workspace, so the machine stays connected while the person is there and the chat is where they left it. */
-export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, account }: {
+export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, account, onOffline }: {
   ui: UiState; setUi: Dispatch<SetStateAction<UiState>>
   place: Place
   onPlace(place: Place): void
@@ -67,12 +67,23 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   endpoint?: string
   /** The person's name or address, for the account circle. */
   account?: string
+  /** The machine's wire is down. It is the first thing a client sees of a sign-in ended elsewhere, so whoever holds
+   * the account asks whether its sign-in still stands. */
+  onOffline?: () => void
 }) {
   const [container, setContainer] = useState(0)
   const [rowHeight, setRowHeight] = useState(0)
   const [browserSlot, setBrowserSlot] = useState<Slot>()
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   const machine = useMachine(server)
+  // Asked once an outage: at once when a standing wire closes, and after a few retries when it never opened, since a
+  // sign-in that no longer stands is refused at the wire before anything else says so.
+  const wasLive = useRef(false)
+  useEffect(() => {
+    if (machine.live) { wasLive.current = true; return }
+    const timer = setTimeout(() => onOffline?.(), wasLive.current ? 0 : 5000)
+    return () => clearTimeout(timer)
+  }, [machine.live])
   const lifecycle = useContext(PresentationLifecycleContext)
   const persistent = !!(machine.identity && machine.generation)
   const scope = persistent ? machine.identity : machine.conversation ? server : undefined

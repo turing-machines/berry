@@ -28,6 +28,7 @@ class LocalDesktop {
   #open
   #login
   #renewal
+  #watched
   #watchdog
   #recovering
   #lifetime = new AbortController()
@@ -147,7 +148,7 @@ class LocalDesktop {
       if (this.#closed || origin === this.#accountOrigin) return
       if (this.#updating) throw new Error("Finish the update first.")
       const client = new InstallationClient(origin, this.#fetch)
-      clearTimeout(this.#renewal)
+      this.#release()
       await this.#runtime.stop()
       this.#accountOrigin = origin
       this.#client = client
@@ -160,7 +161,7 @@ class LocalDesktop {
   async stop() {
     this.#closed = true
     clearInterval(this.#watchdog)
-    clearTimeout(this.#renewal)
+    this.#release()
     this.#lifetime.abort()
     await this.#login?.cancel()
     await this.#runtime.stop()
@@ -244,21 +245,62 @@ class LocalDesktop {
       }
     })
   }
-  signOut(event) {
-    return this.#change(event, async () => {
-      const value = this.#read()
-      if (InstallationClient.valid(value)) {
-        try { await this.#client.disconnect(value, this.#lifetime.signal) }
-        catch (error) { if (error.status !== 401) throw error }
+  // The page ended the sign-in at the account server before asking this; the key ended with it there.
+  signOut(event) { return this.#change(event, () => this.#leave()) }
+  /** This computer no longer holds the account: signed out here, or its sign-in ended from any other client. The key
+   * is erased; the machine's history and files stay. */
+  async #leave() {
+    this.#release()
+    await this.#runtime.stop()
+    this.#settings.clear()
+    if (!this.#closed) await this.setup()
+  }
+  #release() {
+    clearTimeout(this.#renewal)
+    this.#watched?.stop.abort()
+    this.#watched = undefined
+  }
+  // The key's lifetime door stays open while this computer works under it, so a sign-in ended elsewhere is known when it
+  // happens, not at the next renewal. A closed door proves nothing by itself (a Cloud restart closes it too, and a Cloud
+  // without the door refuses it): the key's own renewal is the authority. Refused, this computer leaves the workspace
+  // at once; renewed, the door is opened again, or left alone where this Cloud holds none. Ends with the key or the shell.
+  #watch(configuration) {
+    if (this.#watched?.token === configuration.token) return
+    this.#watched?.stop.abort()
+    const stop = new AbortController()
+    this.#watched = { token: configuration.token, stop }
+    const client = this.#client
+    const signal = AbortSignal.any([stop.signal, this.#lifetime.signal])
+    void (async () => {
+      for (let wait = 1000; !signal.aborted; wait = Math.min(wait * 2, 30_000)) {
+        const opened = Date.now()
+        let refused = false
+        try { await client.watch(configuration, signal) }
+        catch (error) { refused = error.status !== undefined && error.status < 500 }
+        if (signal.aborted) return
+        try {
+          await client.renew(configuration, signal)
+          if (refused) return
+        } catch (error) {
+          if (signal.aborted) return
+          if (error.status === 401 || error.status === 403) {
+            const task = this.#changing.then(async () => { if (!this.#closed && this.#read()?.token === configuration.token) await this.#leave() })
+            this.#changing = task.catch(() => {})
+            return
+          }
+        }
+        if (Date.now() - opened > 60_000) wait = 1000
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, wait)
+          signal.addEventListener("abort", () => { clearTimeout(timer); resolve() }, { once: true })
+        })
       }
-      clearTimeout(this.#renewal)
-      await this.#runtime.stop()
-      this.#settings.clear()
-      await this.setup()
-    })
+    })()
   }
   #schedule(configuration) {
     if (this.#closed) return
+    this.#watch(configuration)
+    clearTimeout(this.#renewal)
     this.#renewal = setTimeout(() => {
       const task = this.#changing.then(async () => {
         if (this.#closed || this.#read()?.token !== configuration.token) return
@@ -267,8 +309,10 @@ class LocalDesktop {
           const next = await this.#client.renew(configuration, this.#lifetime.signal)
           this.#settings.write(next)
           this.#schedule(next)
+          // The key lives no longer than the sign-in that paired it: asking for the session is what keeps it fresh.
+          await this.#client.identity(this.#lifetime.signal).catch(() => {})
         } catch (error) {
-          if (error.status === 401 || error.status === 403) { await this.#runtime.stop(); if (!this.#closed) await this.setup() }
+          if (error.status === 401 || error.status === 403) await this.#leave()
           else this.#schedule(configuration)
         }
       })

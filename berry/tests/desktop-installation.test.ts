@@ -21,6 +21,7 @@ test("installation names distinguish OS architecture from platform and an emulat
 test("installed account handoff stores only inference authority, renews without rotating, and refuses origin or identity changes", async () => {
   const requests: { path: string; bearer: string | null; credentials: RequestInit["credentials"] }[] = []
   let revoked = false
+  let door: ReadableStreamDefaultController<Uint8Array> | undefined
   let account = "owner"
   const transport = async (url: string, options: RequestInit) => {
     assert.equal(new URL(url).origin, origin)
@@ -40,8 +41,11 @@ test("installed account handoff stores only inference authority, renews without 
     }
     assert.equal(bearer, `Bearer ${credential}`)
     assert.equal(options.credentials, "omit", "inference renewal does not inherit browser cookies")
-    if (path === "/api/installations/disconnect") { revoked = true; return new Response(null, { status: 204 }) }
     if (revoked) return Response.json({}, { status: 401 })
+    if (path === "/api/installations/lifetime") {
+      assert.equal(options.method, "GET")
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { door = controller; controller.enqueue(Buffer.from(": standing\n\n")) } }), { headers: { "content-type": "text/event-stream" } })
+    }
     assert.equal(JSON.parse(String(options.body)).label, installationLabel(), "renewal refreshes the same installation's observed device label")
     return Response.json({ accountId: account, installation, runtime })
   }
@@ -60,7 +64,16 @@ test("installed account handoff stores only inference authority, renews without 
   account = "other"
   await assert.rejects(client.renew(paired), /identity changed/)
   account = "owner"
-  await client.disconnect(paired)
+  // The key's lifetime door: held open under the key alone, it returns when the account server closes it, and a key
+  // that no longer stands is refused at it as it is at renewal.
+  const watching = client.watch(paired, new AbortController().signal)
+  while (!door) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(requests.at(-1)!.path, "/api/installations/lifetime")
+  assert.equal(requests.at(-1)!.credentials, "omit", "the door is watched under the key, never under browser cookies")
+  revoked = true
+  door.close()
+  await watching
+  await assert.rejects(client.watch(paired, new AbortController().signal), (error: Error & { status?: number }) => error.status === 401)
   await assert.rejects(client.renew(paired), (error: Error & { status?: number }) => error.status === 401)
   assert.throws(() => new InstallationClient("http://accounts.example", transport), /HTTPS/)
 })

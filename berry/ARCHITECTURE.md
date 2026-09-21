@@ -370,8 +370,23 @@ neither location nor credential issuance creates a second budget or merges machi
 Installation labels describe the native computer's hostname, OS and architecture;
 the process platform identifier is never treated as a bitness measurement.
 Credential renewal refreshes descriptive metadata without changing installation
-identity. Equal labels never establish equal installations or justify revocation;
-Glass exposes creation time and a short access identity to distinguish them.
+identity. Equal labels never establish equal installations or justify revocation.
+A browser, a phone and a Desktop are each a sign-in, and the account page lists
+them as one: where the account is signed in, any of which its owner ends from any
+client. An installation credential lives no longer than the sign-in that paired it,
+so there is no separate list of installations and no separate revocation. An ending
+takes effect at once on the client it ends: Glass asks whether its sign-in stands
+when the machine's wire closes and presents sign-in when it does not; the Desktop
+shell holds the credential's lifetime door open at the account service and, when
+the door closes, asks for renewal, which alone is the authority, since a closed door
+is also a restarted or older service. A refused renewal stops the local runtime,
+erases the credential and presents sign-in; the machine's history and files stay.
+Signing out on the Desktop itself takes the same road. The native app shows its sign-in
+as a signed Bearer on every road of its own, sockets included, never as a cookie:
+the platform's cookie jar is shared with web views and is put on a WebSocket before
+the app's own headers, so a cookie of an ended sign-in would shadow the live one,
+while a Bearer is read alone. A host that composes machines writes the machines' own
+log: the public package exports the logger, its thresholds and its rotating sink.
 When a development host composes account services beside a local machine, it
 explicitly excludes its service-secret paths from the default Computer through
 `computerHidden`. This host policy is independent of package layout; service keys

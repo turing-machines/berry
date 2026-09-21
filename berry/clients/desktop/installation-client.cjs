@@ -71,9 +71,25 @@ class InstallationClient {
     return next
   }
 
-  async disconnect(configuration, signal) {
+  /** Holds the key's lifetime door open and returns when it closes; a refusal is thrown with its status. The door
+   * beats every ten seconds, so one that says nothing for three beats is a dead connection, not a standing key. */
+  async watch(configuration, signal) {
     if (configuration.origin !== this.#origin) throw new Error("Installation belongs to another account server.")
-    await this.#request("/api/installations/disconnect", { token: configuration.token, signal })
+    const response = await this.#fetch(this.#origin + "/api/installations/lifetime", { method: "GET", redirect: "error", credentials: "omit",
+      headers: { origin: this.#origin, authorization: `Bearer ${configuration.token}` }, signal })
+    if (!response.ok || !response.body) {
+      await response.body?.cancel().catch(() => {})
+      throw Object.assign(new Error("The installation's lifetime door is closed."), { status: response.status })
+    }
+    const reader = response.body.getReader()
+    try {
+      for (;;) {
+        let timer
+        const quiet = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("The installation's lifetime door went quiet.")), 35_000) })
+        try { if ((await Promise.race([reader.read(), quiet])).done) return }
+        finally { clearTimeout(timer) }
+      }
+    } finally { await reader.cancel().catch(() => {}) }
   }
 
   async fromSession(previous, signal) {
