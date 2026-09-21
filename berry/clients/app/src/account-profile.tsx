@@ -8,16 +8,17 @@ import { shellOf } from "./shell.ts"
 import { AccountDataPanel } from "./account-data.tsx"
 import { VoiceProfilePanel } from "./voice-profile-panel.tsx"
 import { StorePurchases, usesNativePurchases } from "./store-purchases"
+import { SupportPanel, NotificationPreferences, productEvent } from "./customer-panel"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
-type Section = "account" | "plan" | "security" | "voice" | "data"
+type Section = "account" | "plan" | "security" | "voice" | "data" | "support" | "notifications"
 
 /** The account as a screen of the workspace on every client: the person's identity, plan, security and data as
  * section pills over grouped cards. The rail beside it is the way back; the screen's bar belongs to the workspace.
  * What this computer does and how the app looks stand in the settings, not here. */
 export function AccountProfile({ client, route, navigate }: { client: AccountClient; route: URL; navigate: Navigate }) {
-  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["voice", "Voice"], ["data", "Your data"]]
+  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["voice", "Voice"], ["data", "Your data"], ["support", "Support"], ["notifications", "Notifications"]]
   const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
@@ -82,10 +83,12 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
     return () => globalThis.removeEventListener?.("focus", focus)
   }, [section, plan?.checkout, client])
   const billing = (path: string, body: unknown = {}) => void perform(async () => {
+    if (path === "/api/billing/checkout") productEvent(client, "checkout_started")
     const { url } = await client.request<{ url: string }>(path, body)
     await openExternal(billingDestination(url))
   })
   const selected = plan?.plans.find(item => item.id === plan.current)
+  useEffect(() => { if (user && section === "plan") productEvent(client, "paywall_viewed") }, [client, user?.id, section])
   const next = plan?.plans.find(item => item.id === plan.nextPlan)
   if (loading) return <WorkspaceLoading />
   return <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
@@ -95,10 +98,12 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
           <Text style={profile.name}>{user.name || user.email}</Text>
           <Text style={profile.email}>{user.email}</Text>
         </View>}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={profile.tabs}>
+        <View style={[profile.tabs, { flexDirection: "row", flexWrap: "wrap" }]}>
           {sections.filter(([key]) => key !== "data" || methods?.data || shellOf()?.exportData).map(([key, label]) =>
             <Action key={key} label={label} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
-        </ScrollView>
+        </View>
+        {user && section === "support" && <SupportPanel key={user.id} client={client} />}
+        {user && section === "notifications" && <NotificationPreferences key={user.id} client={client} />}
         <Message text={message} />
         {section === "plan" && !message && !plan?.current && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}

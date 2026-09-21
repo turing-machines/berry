@@ -124,7 +124,7 @@ export default function App() {
       : page === "billing-return" ? <View style={[accountStyles.content, { justifyContent: "center", gap: 20 }]}>
         <Note>Your plan updates after Stripe confirms payment. Closing checkout does not activate a subscription.</Note>
         <Action label="Back to your plan" onPress={() => navigate("/profile#plan", true)} />
-      </View> : <Workspace ui={ui} setUi={setUi} place={screen} onPlace={onPlace} onOffline={standing} {...(client && profile ? { profile: { client, route, navigate } } : {})} {...(accountName === undefined ? {} : { account: accountName })} />}
+      </View> : <Workspace {...(client ? { customer: client } : {})} ui={ui} setUi={setUi} place={screen} onPlace={onPlace} onOffline={standing} {...(client && profile ? { profile: { client, route, navigate } } : {})} {...(accountName === undefined ? {} : { account: accountName })} />}
     {updating && <View style={{ position: "absolute", inset: 0, backgroundColor: color.ground }}><WorkspaceLoading /></View>}
   </View></PresentationLifecycleContext.Provider>
 }

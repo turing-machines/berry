@@ -48,8 +48,13 @@ Physical disk retirement is an explicit storage-adapter operation, separate from
 detach. It records an irreversible identity tombstone before removing bytes,
 requires released mounts and locks, and refuses future preparation of that ID.
 
-Glass owns unsent content and view state, outside the machine graph. A single
-file selection is validated before reading: at most eight attachments, eight MiB
+Glass owns unsent content and view state, outside the machine graph.
+The human account boundary owns support requests, notification preferences and
+optional product analytics. Reports attach selected text only after explicit
+consent; reporting never grants support a machine capability. Product events
+contain allowlisted actions and platform labels, never graph content. Client
+events cannot establish payment or entitlement authority.
+A single file selection is validated before reading: at most eight attachments, eight MiB
 per file and sixteen MiB per draft. Unknown sizes require recovery instead of an
 unbounded read. Platform readers enforce the per-file bound; files are read in
 sequence and a failed batch never publishes partial attachments. Reset or disposal

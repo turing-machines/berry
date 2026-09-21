@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Platform, Pressable, ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native"
 import type { MediaEntry } from "./presentation-types.ts"
 import { Composer } from "./composer.tsx"
@@ -19,6 +19,9 @@ import { writeClipboard } from "./clipboard"
 import { ContentLayout } from "./content-layout"
 import { useOutbox } from "./use-outbox"
 import { FirstSession } from "./first-session"
+import { CustomerContext, productEvent } from "./customer-panel"
+import { attentive, subscribeAttention } from "./attention"
+import { isReply } from "../../../server/wire.ts"
 
 const TAIL_GAP = 64
 /** Within this many points of the top, the page of older messages is asked for: the feed reads the line by pages. */
@@ -26,12 +29,13 @@ const TOP_REACH = 320
 /** From Android 13 the system shows what was copied by itself, and asks an app not to say it a second time. */
 const SYSTEM_SAYS_COPIED = Platform.OS === "android" && Number(Platform.Version) >= 33
 
-export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, readOnly = false, stream = false, spoken = false, session = "root", topInset = 0 }: Readonly<{
+export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, onActivity, onReportProblem, readOnly = false, stream = false, spoken = false, session = "root", topInset = 0 }: Readonly<{
   machine: MachineHandle
   /** Room at the top for controls that float over the feed. */
   topInset?: number
   /** A tap on the typing bubble opens what Berry is doing. */
   onActivity?(): void
+  onReportProblem?(text: string): void
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   onSession?(sessid: string): void
@@ -44,6 +48,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   session?: string
 }>) => {
   // A call's transcript shows what is heard and said at once; the record's rows take the captions' place.
+  const customer = useContext(CustomerContext)
   const captions = useSyncExternalStore(callCaptions.subscribe, callCaptions.snapshot)
   const live = captions.sessid === session ? captions : undefined
   const scroll = useRef<ScrollView>(null)
@@ -72,17 +77,29 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
   const copy = useCallback((text: string): void => {
     setMenu(undefined)
     void writeClipboard(text).then(done => {
+      if (done) productEvent(customer, "result_saved_or_shared")
       if (done && SYSTEM_SAYS_COPIED) return
       setFlash(done ? "Copied" : "Couldn't copy")
       clearTimeout(flashed.current)
       flashed.current = setTimeout(() => setFlash(undefined), 1400)
     })
-  }, [])
+  }, [customer])
   useEffect(() => () => clearTimeout(flashed.current), [])
   const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
   const outbox = useOutbox(machine, !readOnly)
   const messages = useMemo(() => [...currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), ...outbox.messages], [machine.conversation?.messages, machine.sessions, machine.recordings, outbox.messages])
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
+  const seenResult = useRef<string>(undefined)
+  const latestReply = messages.findLast(message => isReply(message))?.address
+  useEffect(() => {
+    const seen = () => {
+      if (!attentive() || !latestReply || seenResult.current === latestReply || !atTail) return
+      seenResult.current = latestReply
+      productEvent(customer, "result_seen")
+    }
+    seen()
+    return subscribeAttention(seen)
+  }, [latestReply, atTail, customer])
   useEffect(() => {
     const current = new Set(entries.map(entry => `${entry.kind}:${entry.id}`))
     for (const id of positions.current.keys()) if (!current.has(id)) positions.current.delete(id)
@@ -211,7 +228,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         </Pressable>
       )}
       {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
-      {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }]} />}
+      {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }, ...(onReportProblem ? [{ label: "Report a problem", icon: "flag-outline" as const, run: () => { onReportProblem(menu.text); setMenu(undefined) } }] : []), ...(customer ? [{ label: "This was useful", icon: "thumbs-up-outline" as const, run: () => { productEvent(customer, "useful_result_marked"); setMenu(undefined) } }] : [])]} />}
       {!readOnly && <Composer busy={machine.busy} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View></ContentLayout.Provider>
   )

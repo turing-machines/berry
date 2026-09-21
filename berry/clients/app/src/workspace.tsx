@@ -1,6 +1,8 @@
 import { Ionicons } from "@expo/vector-icons"
 import { createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
-import { Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
+import { Modal, ScrollView, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native"
+import { CustomerContext, SupportPanel } from "./customer-panel"
+import { Action, accountStyles } from "./account-ui.tsx"
 import { AuxDock } from "./aux-dock.tsx"
 import { BrowserLayer, type Slot } from "./browser-layer.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
@@ -59,7 +61,8 @@ export type ProfileRoute = Readonly<{ client: AccountClient; route: URL; navigat
 /** One app, one tree: the rail at the left is always in view, and the place selected there fills the workspace
  * beside it. The chat keeps its dock and floating controls; the settings and the account are screens of the same
  * workspace, so the machine stays connected while the person is there and the chat is where they left it. */
-export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, account, onOffline }: {
+export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, account, onOffline, customer }: {
+  customer?: AccountClient
   ui: UiState; setUi: Dispatch<SetStateAction<UiState>>
   place: Place
   onPlace(place: Place): void
@@ -175,6 +178,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
     else show({ kind: "info", server })
   }
   const [menu, setMenu] = useState(false)
+  const [reportText, setReportText] = useState<string>()
   const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
@@ -215,7 +219,12 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const layerWidth = Math.min(container || dockWidth, dockWidth)
   const chrome = Platform.OS === "web" ? { dataSet: { ...(narrow ? {} : { rail: "" }), ...(dockOpen ? {} : { edge: "" }) } } : {}
   return (
-    <SafeAreaView style={styles.screen}>
+    <CustomerContext.Provider value={customer}><SafeAreaView style={styles.screen}>
+      {customer && reportText !== undefined && <Modal visible animationType="slide" onRequestClose={() => setReportText(undefined)}>
+        <SafeAreaView style={styles.screen}><ScrollView contentContainerStyle={accountStyles.content} keyboardShouldPersistTaps="handled"><View style={accountStyles.frame}>
+          <Action label="Close report" onPress={() => setReportText(undefined)} /><SupportPanel client={customer} excerpt={reportText} />
+        </View></ScrollView></SafeAreaView>
+      </Modal>}
       {Platform.OS === "web" && createElement("style", null, `${SHELL_CHROME_CSS}\n${PROSE_CSS}`)}
       {snapshot.error && <Pressable accessibilityRole="button" accessibilityLabel="Retry saving workspace" onPress={() => void (snapshot.ready ? saved?.flush().catch(() => {}) : saved?.load())}><Text style={{ color: color.noticeText, padding: 12 }}>{snapshot.error}</Text></Pressable>}
       <WorkspacePresentationContext.Provider value={saved}>
@@ -223,7 +232,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
           {chat ? <>
-            <ChatPane machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => { const open = machine.sessions.filter(held => held.kind === "task" && held.status !== "terminal"); show(open.length === 1 ? { kind: "session", sessid: open[0]!.sessid, server } : { kind: "info", server }) }} />
+            <ChatPane {...(customer ? { onReportProblem: setReportText } : {})} machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => { const open = machine.sessions.filter(held => held.kind === "task" && held.status !== "terminal"); show(open.length === 1 ? { kind: "session", sessid: open[0]!.sessid, server } : { kind: "info", server }) }} />
             {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. On a
                 phone the open dock is a screen with a bar of its own, and the chat's controls wait under it. */}
             {!(narrow && dockOpen) && <View id="berry-titlebar" style={styles.controls} {...chrome}>
@@ -300,7 +309,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
         </View>
       </>}
       {viewer && <Viewer entries={viewer.entries} index={viewer.index} onIndex={index => setViewer({ ...viewer, index })} onClose={() => setViewer(undefined)} {...(Platform.OS === "web" && !narrow ? { onDock: () => dockMedia(viewer.entries, viewer.index) } : {})} />}
-    </SafeAreaView>
+    </SafeAreaView></CustomerContext.Provider>
   )
 }
 

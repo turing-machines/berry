@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AppState, Platform, Text, View } from "react-native"
 import { deepLinkToSubscriptions, getAvailablePurchases, isUserCancelledError, restorePurchases, useIAP, type ProductSubscription, type Purchase } from "expo-iap"
+import { productEvent } from "./customer-panel"
 import { Action, Message, Note, Panel, accountStyles as styles } from "./account-ui.tsx"
 import { AccountError, type AccountClient, type AccountPlan, type StoreProduct } from "./account-client.ts"
 import { StorePurchaseFlow, storeResult } from "./store-purchase-flow.ts"
@@ -81,6 +82,7 @@ function ConnectedPurchases({ client, plan, account, refresh, products, sandbox 
     const selected = offer(product, configured)
     if (store === "google" ? !selected : !monthlyApple(product)) throw new Error("This monthly plan is not available for purchase right now.")
     const value = await client.request<{ accountToken: string }>(`/api/store/${store}/prepare`, {})
+    productEvent(client, "checkout_started")
     setAwaitingPurchase(true)
     setMessage("Complete the purchase in the store. If it is interrupted, use Restore purchases.")
     await storeResult(iap.requestPurchase({ type: "subs", request: store === "apple"
@@ -100,6 +102,7 @@ function ConnectedPurchases({ client, plan, account, refresh, products, sandbox 
           // StoreKit sync may ask for authentication, so reserve it for this explicit action.
           if (store === "apple") await storeResult(restorePurchases())
           await restore()
+          productEvent(client, "purchase_restored")
         })} />
         <Action label="Manage store subscription" disabled={busy || settling > 0 || !iap.connected} onPress={() => void run(async () => { await storeResult(deepLinkToSubscriptions()) })} />
         {!iap.connected && <Action label="Reconnect to store" disabled={busy || settling > 0} onPress={() => void run(async () => { await storeResult(iap.reconnect()) })} />}

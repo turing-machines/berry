@@ -92,7 +92,7 @@ export default function App() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
       {!ready ? <WorkspaceLoading /> : account && connection ? <ConnectionScreen clouds={clouds} current={cloudOrigin} choose={chooseCloud} onDone={() => setConnection(false)} />
         : account ? <><AccountEntry client={client} route={route} navigate={navigate} />{clouds.length > 1 && <ConnectionGear onPress={() => setConnection(true)} />}</>
-        : <Workspace ui={ui} setUi={setUi} endpoint={cloudOrigin} place={screen} onPlace={onPlace} onOffline={standing} {...(profile ? { profile: { client, route, navigate } } : {})} />}
+        : <Workspace customer={client} ui={ui} setUi={setUi} endpoint={cloudOrigin} place={screen} onPlace={onPlace} onOffline={standing} {...(profile ? { profile: { client, route, navigate } } : {})} />}
     </KeyboardAvoidingView>
   </SafeAreaView></SafeAreaProvider>
 }

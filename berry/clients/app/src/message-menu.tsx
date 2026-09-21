@@ -8,7 +8,7 @@ import { color, themedStyles } from "./theme"
 export type MenuPoint = Readonly<{ x: number; y: number }>
 export type MenuAction = Readonly<{ label: string; icon: ComponentProps<typeof Ionicons>["name"]; run(): void }>
 
-const WIDTH = 168, ROW = 44, PAD = 5, EDGE = 8, REACH = 12
+const WIDTH = 224, ROW = 44, PAD = 5, EDGE = 8, REACH = 12
 
 /** A message's actions the way a messenger shows them: a small card by the place that was pressed, over a ground that
  * closes it on a tap. It is a Modal because the system closes one by its own back button and by Escape, and nothing

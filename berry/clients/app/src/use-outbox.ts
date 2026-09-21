@@ -1,10 +1,12 @@
-import { useEffect, useRef } from "react"
+import { useContext, useEffect, useRef } from "react"
 import type { WireConversation, WireInputPart } from "../../../server/wire.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context"
+import { CustomerContext, productEvent } from "./customer-panel"
 import type { MachineHandle } from "./use-machine.ts"
 
 /** Local intent becomes a graph message only when its delivery identity is acknowledged. */
 export function useOutbox(machine: MachineHandle, enabled: boolean) {
+  const customer = useContext(CustomerContext)
   const store = useWorkspacePresentation()
   const state = usePresentationSnapshot(store)
   const active = useRef(false)
@@ -32,7 +34,7 @@ export function useOutbox(machine: MachineHandle, enabled: boolean) {
           ...message.draft.attachments.map(file => ({ kind: "data" as const, ...file })),
         ]
         const receipt = await send.current(content, message.id)
-        if (generation === store.snapshot().generation) store.outgoing(message.id, { status: "accepted", receipt })
+        if (generation === store.snapshot().generation) { store.outgoing(message.id, { status: "accepted", receipt }); productEvent(customer, "task_started", message.id) }
       } catch {
         if (generation === store.snapshot().generation) store.outgoing(message.id, { status: "failed" })
       } finally {
