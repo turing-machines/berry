@@ -59,6 +59,8 @@ test("Glass choices and forms submit recorded answers and survive reload on narr
     await page.getByLabel("Topic", { exact: true }).last().waitFor()
     assert.equal(await page.getByLabel("Topic", { exact: true }).last().inputValue(), "Quarterly revenue")
     assert.equal(await page.getByLabel("Pages", { exact: true }).last().inputValue(), "5")
+    assert.equal(await page.getByText("Screen interaction", { exact: true }).count(), 0)
+    assert.equal(await page.getByText(/Screen-authored report/).count(), 0, "the control owns its answer; protocol input has no chat bubble")
     assert.equal(await page.locator("pre").count(), 0, "card JSON never appears as source code")
     await page.close()
   }

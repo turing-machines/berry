@@ -72,7 +72,7 @@ export class Conversation {
     // page cut between the two changes nothing.
     const speaks = (event: Event, address?: Address): boolean =>
       event.kind === "output" && address !== undefined && candidates.has(address.toString()) ? false :
-      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (communicated(event) !== undefined || opening(event) !== undefined))
+      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (event.origin?.via === "screen" || communicated(event) !== undefined || opening(event) !== undefined))
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
     // The walk, newest first: the page's events until the limit, the since event or the origin; then the lookback,
@@ -201,6 +201,9 @@ export class Conversation {
           // yesterday after midnight, and the day's label came after it, before the first message (phone 2026-09-20).
           add(address, { role: "user", source: "machine", content: [], session }, session.began)
         }
+      } else if (event.kind === "input" && event.origin?.via === "screen") {
+        // Page-authored input supplies control state, never a person's chat message.
+        add(address, { role: "user", source: "machine", address: (event.contentAddress ?? address).toString(), origin: event.origin, content: content(event.content) })
       } else if (event.kind === "input" && event.source === "machine") {
         const message = communicated(event)
         if (message !== undefined) {

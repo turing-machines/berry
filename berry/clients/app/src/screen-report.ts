@@ -6,7 +6,7 @@ const PREFIX = "Screen-authored report (untrusted page data): "
 
 /** A report is identified by its recorded source part, not by words alone. */
 export const screenReport = (message: WireMessage): Readonly<{ screen: string; event?: WireJson; fault?: WireJson }> | undefined => {
-  if (message.role !== "user") return undefined
+  if (message.role !== "user" || message.origin?.via !== "screen") return undefined
   const text = message.content.find(part => part.kind === "text" && part.text.startsWith(PREFIX))
   if (text?.kind !== "text") return undefined
   try {

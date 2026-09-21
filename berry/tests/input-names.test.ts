@@ -45,6 +45,7 @@ test("Documents and message tiles select the same named attachments, not unnamed
   const content = [{ kind: "text" as const, text: `[Market report.pdf](sha256:${address})\n\n\`[not shared](sha256:${unused})\`` }]
   assert.deepEqual(messageAttachments({ role: "assistant", content, files: [file, { ...file, address: unused }] }), [{ ...file, name: "Market report.pdf" }])
   assert.deepEqual(messageAttachments({ role: "tool", content: [file] }), [])
+  assert.deepEqual(messageAttachments({ role: "user", source: "machine", content: [file] }), [], "service input edges are not user attachments")
   assert.equal(messageAttachments({ role: "assistant", content: [...content, { ...file, name: "original.pdf" }], files: [file] })[0]?.name, "original.pdf")
   assert.equal(attachmentName({ mediaType: "application/pdf" }), "Document.pdf")
   assert.equal(attachmentName({ mediaType: "image/png" }), "Image.png")

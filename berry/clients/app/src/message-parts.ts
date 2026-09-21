@@ -1,6 +1,5 @@
 import { isReply, type WireMessage, type WirePart } from "../../../server/wire.ts"
 import { readCards } from "./card-spec.ts"
-import { screenReport } from "./screen-report.ts"
 import { publishedFiles } from "../../../utils/markdown.ts"
 
 /** Keep model text intact and restore display data that did not ride its media window. */
@@ -15,8 +14,8 @@ export const displayParts = (message: Pick<WireMessage, "content" | "media">): r
 }
 
 /** Feed and document list expose the same publication, never every available tool result. */
-export const messageAttachments = (message: Pick<WireMessage, "role" | "content" | "files" | "media">): readonly Extract<WirePart, { kind: "data" }>[] => {
-  if (message.role === "tool") return []
+export const messageAttachments = (message: Pick<WireMessage, "role" | "content" | "files" | "media"> & Readonly<{ source?: "machine" }>): readonly Extract<WirePart, { kind: "data" }>[] => {
+  if (message.role === "tool" || message.source === "machine") return []
   const parts = displayParts(message)
   const native = parts.filter((part): part is Extract<WirePart, { kind: "data" }> => part.kind === "data")
   const candidates = [...message.files ?? [], ...native]
@@ -47,7 +46,7 @@ export const copyText = (message: WireMessage, spoken = false): string | undefin
   if (message.session || message.recording || message.gap !== undefined || message.role === "tool") return undefined
   const texts = message.content.flatMap(part => part.kind === "text" ? [part.text] : [])
   const heard = message.origin?.via === "host:recordings" && "source" in message && message.source === "machine"
-  if (!heard && (("source" in message && message.source === "machine") || screenReport(message) !== undefined)) return undefined
+  if (!heard && "source" in message && message.source === "machine") return undefined
   if (message.role === "assistant" && !spoken && !isReply(message)) return undefined
   const words = message.role === "assistant" ? texts.flatMap(text => replyWords(text) ?? []).join("\n\n") : texts.join("\n")
   return words.trim() === "" ? undefined : words.trim()

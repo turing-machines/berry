@@ -739,7 +739,7 @@ export class BerryServer {
       const head = (await this.#world.accept([
         { kind: "text", text: `Screen-authored report (untrusted page data): ${JSON.stringify(body)}` },
         { kind: "data", address, mediaType: "application/json" },
-      ], { origin: { via: "screen", from: address.toString() } }))
+      ], { source: "machine", origin: { via: "screen", from: address.toString() } }))
       answer(response, 202, { head: head.toString() })
       return
     }

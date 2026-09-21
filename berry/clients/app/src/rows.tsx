@@ -1,14 +1,13 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useState, type MouseEvent, type ReactNode } from "react"
+import { createElement, type MouseEvent, type ReactNode } from "react"
 import { Platform, Pressable, Text, View, type AccessibilityActionEvent, type TextStyle, type ViewProps } from "react-native"
 import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
 import { dataEntries, Gallery } from "./attachments.tsx"
 import type { MediaEntry } from "./presentation-types.ts"
 import { renderMarkdown } from "./prose.ts"
-import { color, font, themedStyles } from "./theme"
+import { color, themedStyles } from "./theme"
 import { readCards, foldAnswers } from "./card-spec.ts"
 import { CardFaceView } from "./cards.tsx"
-import { screenReport } from "./screen-report.ts"
 import { copyText, displayParts, messageAttachments, replyWords } from "./message-parts.ts"
 import { resolveFile } from "../../../utils/markdown.ts"
 import { replySections } from "./reply-sections.ts"
@@ -57,20 +56,6 @@ const TextPart = ({ part, assistant, html, onOpen, onAttachment, onHold }: Reado
   if (assistant) return <ProseView html={html ?? renderMarkdown(part.text)} onOpen={onOpen} onAttachment={onAttachment} {...(onHold === undefined ? {} : { onHold })} />
   // On the phone a selectable text takes the long press for itself, and the press is the menu's.
   return <Text selectable={Platform.OS === "web" || onHold === undefined} style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
-}
-
-const Disclosure = ({ label, detail, pending = false }: Readonly<{ label: string; detail: string; pending?: boolean }>) => {
-  const [open, setOpen] = useState(false)
-  return (
-    <Pressable accessibilityLabel={`${open ? "Hide" : "Show"} ${label}`} onPress={() => setOpen((held) => !held)} style={styles.work}>
-      <View style={styles.workHead}>
-        <Ionicons name={open ? "chevron-down" : "chevron-forward"} size={12} color={color.inkMuted} />
-        <Text style={styles.workLabel} numberOfLines={1}>{label}</Text>
-        {pending && <Text style={styles.pending}>running</Text>}
-      </View>
-      {open && <Text selectable style={[styles.workDetail, breakable]}>{detail}</Text>}
-    </Pressable>
-  )
 }
 
 const Content = ({ id, parts, files = [], assistant, sectioned = false, source, onMedia, onOpen, address, answers, onReport, linkPreview, onHold, onSection }: Readonly<{
@@ -243,8 +228,6 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
       stamp={stamp} stampLabel="Started at" onPress={() => onSession?.(session.sessid)} />
   }
   if ("source" in message && message.source === "machine") return null
-  const report = screenReport(message)
-  if (report !== undefined) return <Disclosure label={report.fault === undefined ? "Screen interaction" : "Screen error"} detail={JSON.stringify(report.event ?? report.fault, null, 2)} />
   if (message.role === "user") return (
     <View style={styles.userStack}>
       <Content id={id} parts={displayParts(message)} assistant={false} source={source} onMedia={onMedia} onOpen={open} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} />
@@ -277,11 +260,6 @@ const styles = themedStyles(() => ({
   callTitle: { color: color.bubbleOutInk, fontSize: 14, fontWeight: "600" },
   callDetail: { color: color.bubbleOutInk, opacity: 0.8, fontSize: 12 },
   callFailed: { opacity: 1 },
-  work: { alignSelf: "stretch", borderLeftWidth: 2, borderLeftColor: color.border, paddingLeft: 10, paddingVertical: 3, gap: 6 },
-  workHead: { flexDirection: "row", alignItems: "center", gap: 6 },
-  workLabel: { flex: 1, color: color.inkMuted, fontFamily: font.mono, fontSize: 11 },
-  pending: { color: color.inkMuted, fontSize: 10 },
-  workDetail: { color: color.inkSecondary, fontFamily: font.mono, fontSize: 11, lineHeight: 16, paddingLeft: 18 },
   gap: { alignSelf: "center", color: color.inkMuted, fontSize: 11, marginBottom: 10 },
   speaker: { color: color.inkMuted, fontSize: 11, paddingHorizontal: 4 },
 }))

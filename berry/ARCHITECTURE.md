@@ -3669,13 +3669,16 @@ ScreenSession owns a mounted page's cancellation, one in-flight report and at
 most eight distinct fault reports. The host accepts postMessage only from that
 frame's window. A report is at most 16 KiB and carries event or fault; the server
 attaches its real source Block as addressed input data, with explicit untrusted
-page attribution, through World.input. This is ordinary input, never a synthetic
+page attribution and machine authorship, through World.input. This is ordinary input, never a synthetic
 tool call. Inline choice/form card fences use the same report door and fold their
 answers from recorded input; React holds only a draft. The component vocabulary
 belongs to Glass alone. Chat references the screen-work skill, which describes
 inline controls and page publication to both chat and delegated tasks;
 one message owns one card and its recorded answer. The same components render
-and submit it on Desktop, Web and mobile. HTML and diagram code fences are source
+and submit it on Desktop, Web and mobile. Screen-origin inputs retain machine
+authorship in the public projection: the common Glass filter hides them from chat
+and file lists while the card reads its recorded answer. There is no separate
+interaction/error chat disclosure. HTML and diagram code fences are source
 examples; a custom executable interface uses the published-page door. Unsupported
 specifications remain code.
 

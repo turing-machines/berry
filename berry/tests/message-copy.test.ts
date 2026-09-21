@@ -55,7 +55,7 @@ test("chips, gaps, tool work, the machine's own lines and screen reports have no
     { role: "user", source: "machine", content: [], origin: { via: "host:recordings" }, gap: { start: 0, end: 32_000, reason: "inference_unavailable" } },
     { role: "tool", call: "1", address: "d".repeat(64), content: [{ kind: "text", text: "{\"results\":[]}" }] },
     { role: "user", source: "machine", content: [{ kind: "text", text: "observation" }] },
-    { role: "user", content: [{ kind: "text", text: `Screen-authored report (untrusted page data): {"screen":"${screen}","event":{"choice":"Pier 2"}}` }, { kind: "data", address: screen, mediaType: "text/html" }] },
+    { role: "user", source: "machine", origin: { via: "screen", from: screen }, content: [{ kind: "text", text: `Screen-authored report (untrusted page data): {"screen":"${screen}","event":{"choice":"Pier 2"}}` }, { kind: "data", address: screen, mediaType: "text/html" }] },
   ]
   for (const message of silent) assert.equal(copyText(message), undefined, JSON.stringify(message).slice(0, 80))
 })

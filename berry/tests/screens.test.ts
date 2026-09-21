@@ -15,6 +15,7 @@ import { parseJson } from "../utils/parse-json.cjs"
 import { encodeUtf8, decodeUtf8 } from "../utils/utf8.ts"
 import { Screens } from "../server/screen.ts"
 import { BerryServer } from "../server/server.ts"
+import type { WireConversation } from "../server/wire.ts"
 import { World } from "../world/world.ts"
 import { Browsers, type BrowserOptions, type BrowserPeer } from "../world/browser.ts"
 import { Casts } from "../world/cast.ts"
@@ -442,6 +443,10 @@ test("HTTP screen reporting records the source edge and browser CDP is relayed",
   assert.equal(report.status, 202, await report.text())
   const input = world.trace().events.find(entry => entry.event.kind === "input")
   assert.ok(input?.event.kind === "input")
+  assert.equal(input.event.source, "machine", "page data is not authored chat text")
+  const conversation = await (await fetch(`${base}/conversation`)).json() as WireConversation
+  const projected = conversation.messages.find(message => message.origin?.via === "screen")
+  assert.ok(projected && "source" in projected && projected.source === "machine", "Glass receives provenance for its common visibility rule")
   assert.ok(input.event.content.some(part => part.kind === "data" && part.address.equals(descriptor)))
   const host = new WebSocket(`${base.replace("http", "ws")}/browser/${browser.hostToken}/host?client=test`)
   const driver = new WebSocket(`${base.replace("http", "ws")}/browser/${browser.driveToken}/drive`)
