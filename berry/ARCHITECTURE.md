@@ -328,6 +328,8 @@ Cloud verifies store facts, binds purchases to a stable account token and funds
 the existing allowance ledger once per payment period. Restore never transfers
 a purchase to another account or issues a second grant. Device transactions finish
 only after server acceptance; pending or unknown payments authorize no allowance.
+Cloud owns Google acknowledgement; the client does not acknowledge it again.
+Apple finishes on the device, and a user-requested restore synchronizes StoreKit.
 Store and web purchase attempts share the account billing lock. Signed store
 notifications trigger fresh reconciliation; their arrival order is not authority.
 Store purchase references are encrypted at rest. Remaining funded allowance may

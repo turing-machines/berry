@@ -8,9 +8,9 @@ export async function storeResult<T>(work: Promise<T>): Promise<T> {
 export class StorePurchaseFlow<Purchase> {
   readonly #pending = new Map<string, Promise<void>>()
   readonly #verify: (reference: string) => Promise<void>
-  readonly #finish: (purchase: Purchase) => Promise<void>
+  readonly #finish: ((purchase: Purchase) => Promise<void>) | undefined
   readonly #current: () => boolean
-  constructor(verify: (reference: string) => Promise<void>, finish: (purchase: Purchase) => Promise<void>, current: () => boolean) {
+  constructor(verify: (reference: string) => Promise<void>, finish: ((purchase: Purchase) => Promise<void>) | undefined, current: () => boolean) {
     this.#verify = verify; this.#finish = finish; this.#current = current
   }
   accept(reference: string, purchase: Purchase): Promise<void> {
@@ -20,7 +20,7 @@ export class StorePurchaseFlow<Purchase> {
       if (!this.#current()) throw new Error("Sign in again to restore this purchase.")
       await this.#verify(reference)
       if (!this.#current()) throw new Error("Sign in again to finish restoring this purchase.")
-      await storeResult(this.#finish(purchase))
+      if (this.#finish) await storeResult(this.#finish(purchase))
     })().finally(() => this.#pending.delete(reference))
     this.#pending.set(reference, result)
     return result

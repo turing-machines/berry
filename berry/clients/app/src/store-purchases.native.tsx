@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AppState, Platform, Text, View } from "react-native"
-import { deepLinkToSubscriptions, getAvailablePurchases, isUserCancelledError, useIAP, type ProductSubscription, type Purchase } from "expo-iap"
+import { deepLinkToSubscriptions, getAvailablePurchases, isUserCancelledError, restorePurchases, useIAP, type ProductSubscription, type Purchase } from "expo-iap"
 import { Action, Message, Note, Panel, accountStyles as styles } from "./account-ui.tsx"
-import type { AccountClient, AccountPlan, StoreProduct } from "./account-client.ts"
+import { AccountError, type AccountClient, type AccountPlan, type StoreProduct } from "./account-client.ts"
 import { StorePurchaseFlow, storeResult } from "./store-purchase-flow.ts"
 
 export const usesNativePurchases = true
@@ -27,13 +27,14 @@ function ConnectedPurchases({ client, plan, account, refresh, products, sandbox 
     onPurchaseError: error => { if (alive.current) { setAwaitingPurchase(!isUserCancelledError(error)); setMessage(isUserCancelledError(error) ? "Purchase cancelled. You can choose a plan whenever you’re ready." : "The store could not complete your purchase. Restore purchases before trying to buy again.") } },
     onError: () => showError(new Error("The store could not be reached. Check your connection and reconnect to the store.")),
   })
-  function showError(error: unknown) { if (alive.current) setMessage(error instanceof Error ? error.message : "Your purchase could not be confirmed. Please restore purchases and try again.") }
+  function showError(error: unknown) { if (alive.current) setMessage(error instanceof Error && (error instanceof AccountError || !("code" in error)) ? error.message : "Your purchase could not be confirmed. Please restore purchases and try again.") }
   const finish = useRef(iap.finishTransaction); finish.current = iap.finishTransaction
   const flow = useMemo(() => new StorePurchaseFlow<Purchase>(async reference => {
     const signedIn = await client.session()
     if (signedIn?.user.id !== account) throw new Error("Sign in to the Berry account you used for this purchase.")
     await client.request(`/api/store/${store}/verify`, { reference })
-  }, purchase => finish.current({ purchase, isConsumable: false }), () => alive.current), [client, account])
+  // Cloud already acknowledges Google purchases before returning success.
+  }, store === "apple" ? purchase => finish.current({ purchase, isConsumable: false }) : undefined, () => alive.current), [client, account])
   accept.current = async purchase => {
     if (purchase.purchaseState !== "purchased") { if (alive.current) { setAwaitingPurchase(true); setMessage("Your payment is pending. Access will update after the store confirms it.") }; return }
     if (!products.some(value => value.product === purchase.productId)) throw new Error("This purchase is not a supported Berry subscription.")
@@ -95,7 +96,11 @@ function ConnectedPurchases({ client, plan, account, refresh, products, sandbox 
       {otherSubscription && <Note>You already have a subscription. Manage it where you bought it before starting another.</Note>}
       {plan.stores?.conflict && <Note>More than one subscription needs billing review. Please do not buy another plan.</Note>}
       <View style={styles.row}>
-        <Action label="Restore purchases" disabled={busy || settling > 0 || !iap.connected} onPress={() => void run(restore)} />
+        <Action label="Restore purchases" disabled={busy || settling > 0 || !iap.connected} onPress={() => void run(async () => {
+          // StoreKit sync may ask for authentication, so reserve it for this explicit action.
+          if (store === "apple") await storeResult(restorePurchases())
+          await restore()
+        })} />
         <Action label="Manage store subscription" disabled={busy || settling > 0 || !iap.connected} onPress={() => void run(async () => { await storeResult(deepLinkToSubscriptions()) })} />
         {!iap.connected && <Action label="Reconnect to store" disabled={busy || settling > 0} onPress={() => void run(async () => { await storeResult(iap.reconnect()) })} />}
       </View>
