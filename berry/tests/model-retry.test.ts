@@ -4,7 +4,7 @@ import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { AnthropicModel } from "../adapters/models/anthropic/anthropic-model.ts"
-import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { ClassifierModel } from "../adapters/models/systemone/classifier-model.ts"
 import { ModelUnavailable, classifierQuestions, type Context } from "../model.ts"
 import { LogConfig, Logger } from "../utils/log.ts"
@@ -212,7 +212,7 @@ test("the three roads say a retry in the same words: one overloaded answer, one 
   const context: Context = { request: "r", system: "s", messages: [{ role: "user", content: [{ kind: "text", text: "go" }] }], tools: [], addresses: [] }
   const shared = { key: "fixture", maxRequestBytes: 100_000, maxAttempts: 2, timeoutMs: 5000, patienceMs: 5000, log }
   const message = { type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok" }] }
-  await new ResponsesModel({ ...shared, provider: "openrouter", model: "fixture", maxOutput: 8, fetch: flaky(() => Response.json({ id: "ok", status: "completed", output: [message] })) }).generate(context)
+  await new OpenRouterModel({ ...shared, model: "fixture", maxOutput: 8, fetch: flaky(() => Response.json({ id: "ok", status: "completed", output: [message] })) }).generate(context)
   const events = [{ type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } },
     { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }, { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } }, { type: "content_block_stop", index: 0 },
     { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } }, { type: "message_stop" }]
@@ -249,7 +249,7 @@ test("a provider's fault the gateway names retryable is generated again under a 
   const good = (): Response => sse(created, data({ type: "response.completed", response: { id: "gen-2", status: "completed", output: [message] } }))
   const road = (script: (attempt: number) => Response, maxAttempts = 3) => {
     const keys: string[] = []
-    const model = new ResponsesModel({ provider: "openrouter", model: "fixture", key: "fixture", endpoint: "https://gateway.invalid/v1", maxOutput: 8, maxRequestBytes: 100_000, maxAttempts, timeoutMs: 5000, patienceMs: 10_000, streamIdleMs: 2000, log,
+    const model = new OpenRouterModel({ model: "fixture", key: "fixture", endpoint: "https://gateway.invalid/v1", maxOutput: 8, maxRequestBytes: 100_000, maxAttempts, timeoutMs: 5000, patienceMs: 10_000, streamIdleMs: 2000, log,
       fetch: async (_url, init) => { keys.push(String(new Headers(init?.headers as never).get("idempotency-key"))); return script(keys.length) } })
     return { keys, model }
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -71,7 +71,7 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
     return new Response(JSON.stringify({ id: "response", status: "completed", output: first ? outputItems : [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
   }
   const modelOptions = { provider: "openrouter" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch }
-  const generation = await new ResponsesModel(modelOptions).generate(processor.compile(origin))
+  const generation = await new OpenRouterModel(modelOptions).generate(processor.compile(origin))
   const output = processor.step(processor.state(origin), generation)
   const recorded = readEvent(memory, output)
   assert.ok(recorded.kind === "output" && recorded.continuation !== undefined)
@@ -86,7 +86,7 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.ok(restored.get(stateAddress))
   assert.ok(!context.addresses.includes(stateAddress.toString()))
   assert.ok(!JSON.stringify(context.messages.map(message => message.content)).includes("opaque-signed-payload"))
-  await new ResponsesModel(modelOptions).generate(context)
+  await new OpenRouterModel(modelOptions).generate(context)
   const request = requests.at(-1)!
   assert.equal(request["store"], false)
   assert.equal(request["truncation"], "disabled")
@@ -108,7 +108,7 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   assert.equal(wire.filter((message: any) => message.role === "user").length, 1)
 
   for (const changed of [{ model: "another-model" }, { endpoint: "https://another-provider.invalid/v1" }]) {
-    await new ResponsesModel({ ...modelOptions, ...changed }).generate(context)
+    await new OpenRouterModel({ ...modelOptions, ...changed }).generate(context)
     const switched = requests.at(-1)!["input"]
     assert.equal(switched.some((item: any) => item.type === "reasoning"), false)
     assert.equal(switched.find((item: any) => item.type === "function_call").call_id, "call_0")
@@ -116,7 +116,7 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
   const transformed: Context = { ...context, messages: context.messages.map(message => message.role !== "assistant" ? message : {
     ...message, calls: message.calls!.map(call => ({ ...call, args: { value: "transformed" } })),
   }) }
-  await new ResponsesModel(modelOptions).generate(transformed)
+  await new OpenRouterModel(modelOptions).generate(transformed)
   assert.equal(requests.at(-1)!["input"].some((item: any) => item.type === "reasoning"), false)
 
   const without: Context = { ...context, messages: context.messages.map(message => {
@@ -124,10 +124,10 @@ test("Responses output items and native batch IDs survive fresh adapter and Bund
     const { continuation: _continuation, ...visible } = message
     return visible
   }) }
-  await new ResponsesModel(modelOptions).generate(without)
+  await new OpenRouterModel(modelOptions).generate(without)
   const bound = Buffer.byteLength(JSON.stringify(requests.at(-1)))
   const count = requests.length
-  await assert.rejects(new ResponsesModel({ ...modelOptions, maxRequestBytes: bound }).generate(context), /request exceeds/)
+  await assert.rejects(new OpenRouterModel({ ...modelOptions, maxRequestBytes: bound }).generate(context), /request exceeds/)
   assert.equal(requests.length, count, "continuation is counted before dispatch")
 })
 
@@ -166,14 +166,14 @@ test("a route without endpoints is retried with patience measured in time, not a
     return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
   }
   const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 5, timeoutMs: 1000, fetch }
-  const patient = await new ResponsesModel({ ...base, patienceMs: 10_000 }).generate(processor.compile(origin))
+  const patient = await new OpenRouterModel({ ...base, patienceMs: 10_000 }).generate(processor.compile(origin))
   assert.equal(calls, 3)
   assert.deepEqual(patient.items, [{ kind: "text", text: "back" }])
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, patienceMs: 1 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
+  await assert.rejects(new OpenRouterModel({ ...base, patienceMs: 1 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
   assert.equal(calls, 1, "the wall bound refuses a second attempt")
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 2, patienceMs: 10_000 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
+  await assert.rejects(new OpenRouterModel({ ...base, maxAttempts: 2, patienceMs: 10_000 }).generate(processor.compile(origin)), unavailable(/No endpoints found/))
   assert.equal(calls, 2, "the attempt bound holds under an open wall")
 })
 
@@ -188,12 +188,12 @@ test("a server error inside a 200 response body is retried like a 5xx", async ()
     return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
   }
   const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 1000, patienceMs: 10_000, fetch }
-  const generation = await new ResponsesModel(base).generate(processor.compile(origin))
+  const generation = await new OpenRouterModel(base).generate(processor.compile(origin))
   assert.equal(calls, 2)
   assert.deepEqual(generation.items, [{ kind: "text", text: "back" }])
   calls = 0
   const invalid: typeof globalThis.fetch = async () => { calls += 1; return new Response(JSON.stringify({ id: "response", status: "failed", error: { code: "invalid_prompt", message: "no" }, output: [] }), { headers: { "content-type": "application/json" } }) }
-  await assert.rejects(new ResponsesModel({ ...base, fetch: invalid }).generate(processor.compile(origin)), /Responses error: invalid_prompt/)
+  await assert.rejects(new OpenRouterModel({ ...base, fetch: invalid }).generate(processor.compile(origin)), /Responses error: invalid_prompt/)
   assert.equal(calls, 1, "a refusal of the prompt is not retried")
 })
 
@@ -208,11 +208,11 @@ test("a raw transport failure is retried like the SDK's wrapped one", async () =
     return new Response(JSON.stringify({ id: "response", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "back" }] }] }), { headers: { "content-type": "application/json" } })
   }
   const base = { provider: "openrouter" as const, key: "fixture", model: "fixture/model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 1000, patienceMs: 10_000, fetch }
-  const generation = await new ResponsesModel(base).generate(processor.compile(origin))
+  const generation = await new OpenRouterModel(base).generate(processor.compile(origin))
   assert.equal(calls, 2)
   assert.deepEqual(generation.items, [{ kind: "text", text: "back" }])
   calls = 0
-  await assert.rejects(new ResponsesModel({ ...base, maxAttempts: 1 }).generate(processor.compile(origin)), unavailable(/Connection error|terminated/))
+  await assert.rejects(new OpenRouterModel({ ...base, maxAttempts: 1 }).generate(processor.compile(origin)), unavailable(/Connection error|terminated/))
   assert.equal(calls, 1, "one attempt is one attempt: a fixture that fails stays terminal")
 })
 

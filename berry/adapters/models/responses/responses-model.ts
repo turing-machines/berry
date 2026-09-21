@@ -5,7 +5,6 @@ import type { Logger, WireSink } from "../../../utils/log.ts"
 import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
-import { ResponsesMedia } from "./responses-media.ts"
 import type { ModalityDefinition } from "../../../model.ts"
 import { ResponsesDialect } from "./responses-dialect.ts"
 import { brokenTransport, gatewayFailure, retried, statusReason, type RetryFailure } from "../retry.ts"
@@ -39,7 +38,6 @@ export type ResponsesModelOptions = Readonly<{
   /** The longest silence of the wire a streamed generation may hold: no byte of the body within it, an event, a part
    * of one or a keep-alive comment, and the stream is dead. Default 60 seconds. */
   streamIdleMs?: number
-  upstream?: readonly string[]
   maxAttempts: number
   timeoutMs: number
   /** Wall bound on retrying a route, rate, server or connection failure or a timeout with capped backoff; maxAttempts
@@ -50,39 +48,8 @@ export type ResponsesModelOptions = Readonly<{
   wire?: WireSink
 }>
 
-const TYPES = ["null", "boolean", "number", "string", "array", "object"] as const
 /** The hidden reasoning kept at a wall, at most this many characters: enough to continue from, never the window's size. */
 const HIDDEN_KEPT = 256 * 1024
-const schemaTypes = (schema: Json): readonly string[] => !isJsonObject(schema) ? TYPES
-  : typeof schema["type"] === "string" ? [schema["type"]]
-  : Array.isArray(schema["type"]) ? schema["type"].filter((value): value is string => typeof value === "string") : TYPES
-
-/** An unconstrained array's items, spelled to a bounded depth: Google's host refuses an array node without items
- * (gemini-3.8-flash 2026-09-16: `parameters.properties[value].any_of[3].items: missing field` on every request that
- * offered `store`), and states a type on the items too. The hint ends at arrays of scalars and objects; the record's
- * own schema, not this spelling, admits the value. */
-const anyItems = (depth: number): Json => depth === 0 ? { type: TYPES.filter(type => type !== "array") } : { type: [...TYPES], items: anyItems(depth - 1) }
-
-/** Router upstreams may require explicit types even for unconstrained JSON values, and items on every array. */
-const explicitSchema = (schema: Json): Json => {
-  if (Array.isArray(schema)) return schema.map(explicitSchema)
-  if (!isJsonObject(schema)) return schema
-  const out: Record<string, Json> = { ...schema }
-  if (isJsonObject(out["properties"])) out["properties"] = Object.fromEntries(Object.entries(out["properties"]).map(([key, value]) => [key, explicitSchema(value)]))
-  if (out["items"] !== undefined) out["items"] = explicitSchema(out["items"])
-  for (const key of ["anyOf", "oneOf", "allOf"]) if (Array.isArray(out[key])) out[key] = out[key].map(explicitSchema)
-  if (isJsonObject(out["additionalProperties"])) out["additionalProperties"] = explicitSchema(out["additionalProperties"])
-  if (out["type"] === undefined) {
-    const valueType = (value: Json): string => value === null ? "null" : Array.isArray(value) ? "array" : typeof value === "number" && Number.isInteger(value) ? "integer" : typeof value
-    const types = out["const"] !== undefined ? [valueType(out["const"])] : Array.isArray(out["enum"]) ? out["enum"].map(valueType)
-      : Array.isArray(out["anyOf"]) ? out["anyOf"].flatMap(schemaTypes)
-      : out["properties"] !== undefined || out["additionalProperties"] !== undefined ? ["object"] : out["items"] !== undefined ? ["array"] : TYPES
-    const unique = [...new Set(types)]
-    out["type"] = unique.length === 1 ? unique[0]! : unique
-  }
-  if (out["items"] === undefined && schemaTypes(out).includes("array")) out["items"] = anyItems(1)
-  return out
-}
 
 /** A broken transport, however it surfaces: the SDK's wrapper, or the raw fetch failure undici throws with its cause code. */
 const broken = (error: unknown): boolean => error instanceof OpenAI.APIConnectionError || brokenTransport(error)
@@ -121,16 +88,17 @@ const responsesExchange = (completion: Response): GenerationExchange => ({
  * (`gatewayFailure`); what the gateway calls final is final. A stream is
  * assembled here and handed downstream only whole, so one that broke before its final event has delivered nothing
  * and is generated again; a wall's fall is a result, never a failure, and does not come here. */
-const failure = (error: unknown, provider: ResponsesIdentity["provider"]): RetryFailure | undefined => {
+const failure = (error: unknown, dialect: ResponsesDialect): RetryFailure | undefined => {
   const headers = error instanceof OpenAI.APIError ? error.headers : undefined
   const gateway = error instanceof OpenAI.APIError ? gatewayFailure(error.status, error.error, headers) : undefined
   if (gateway !== undefined) return gateway
   if (error instanceof OpenAI.APIError && isJsonObject(error.error) && error.error["retryable"] === false) return undefined
+  const specialized = dialect.failure(error)
+  if (specialized !== undefined) return specialized
   if (error instanceof OpenAI.APIConnectionTimeoutError) return { reason: "timeout" }
   if (broken(error)) return { reason: "connection" }
   if (error instanceof ResponsesError) return error.code === "server_error" ? { reason: "server" } : error.code === "rate_limit_exceeded" ? { reason: "rate" } : undefined
   if (!(error instanceof OpenAI.APIError) || typeof error.status !== "number") return undefined
-  if (provider === "openrouter" && error.status === 404 && /no endpoints found/i.test(error.message)) return { reason: "route", headers }
   // A denial that names a policy of the provider, not a fault of the request, is a transient of the road (2026-09-09:
   // ten streams refused in one minute with "Access denied by security policy", every run ended at its first ask).
   if (error.status === 403 && /security policy|access denied/i.test(error.message)) return { reason: "rate", headers }
@@ -167,7 +135,7 @@ export class ResponsesModel implements Model {
     if (options.streamIdleMs !== undefined && (!Number.isSafeInteger(options.streamIdleMs) || options.streamIdleMs <= 0)) throw new Error("streamIdleMs must be a positive integer")
     this.#options = options
     this.#dialect = options.dialect ?? new ResponsesDialect()
-    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? (options.provider === "openrouter" ? "https://openrouter.ai/api/v1" : "https://api.openai.com/v1"), modalities: new ResponsesMedia(options).modalities }
+    this.#identity = { provider: options.provider, model: options.model, endpoint: options.endpoint ?? "https://api.openai.com/v1", modalities: this.#dialect.media(options).modalities }
     if (!this.#identity.modalities!.input.includes("text") || !this.#identity.modalities!.output.includes("text")) throw new Error("the Responses machine requires text input and output modalities")
     // The SDK requires a key at construction even for an unauthenticated local
     // endpoint. Explicitly omitting Authorization prevents its sentinel escaping.
@@ -199,23 +167,14 @@ export class ResponsesModel implements Model {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
       const schema = options.structuredOutput === true ? context.responseSchema : undefined
       if (schema !== undefined && !isJsonObject(schema)) throw new Error("native structured output requires an object JSON Schema")
-      const request: ResponseCreateParamsNonStreaming & Readonly<{ provider?: Readonly<{ order?: readonly string[]; allow_fallbacks?: false; require_parameters?: true }> }> = {
+      const request = dialect.request({
         model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, dialect),
-        tools: context.tools.map(tool => responsesTool(tool, options.provider === "openrouter" ? explicitSchema(dialect.parameters(tool)) as Readonly<Record<string, Json>> : dialect.parameters(tool), context.addresses, options.addressFormat)),
-        ...(options.provider === "openrouter" ? { modalities: this.#identity.modalities!.output } : {}),
+        tools: context.tools.map(tool => responsesTool(tool, dialect.parameters(tool), context.addresses, options.addressFormat)),
         store: false, truncation: "disabled", include: ["reasoning.encrypted_content"], max_output_tokens: options.maxOutput,
         ...(context.toolChoice === undefined ? {} : { tool_choice: context.toolChoice }),
         ...(reasoningEffort === undefined ? {} : { reasoning: { effort: reasoningEffort } }),
         ...(schema === undefined ? {} : { text: { format: { type: "json_schema", name: "result", schema, strict: true } } }),
-        ...(options.provider !== "openrouter" || options.upstream === undefined && schema === undefined ? {} : { provider: {
-          ...(options.upstream === undefined ? {} : { order: options.upstream, allow_fallbacks: false }),
-          ...(schema === undefined ? {} : { require_parameters: true }),
-        } }),
-        // A document always reaches the model on the router road: the model's own reader where it has one, the router's free
-        // text extraction otherwise; OCR is never bought silently.
-        ...(options.provider === "openrouter" && context.messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "application/pdf"))
-          ? { plugins: [{ id: "file-parser", pdf: { engine: this.#identity.modalities!.input.includes("file") ? "native" : "pdf-text" } }] } : {}),
-      }
+      }, context, this.#identity.modalities!)
       assertRequestBytes(request, options.maxRequestBytes)
       // The retries stand within the generation's wall, the run's remaining clock less the reserve, whatever the
       // patience says: a provider's outage under a deadline is waited out only while the run has clock (dna-assembly
@@ -233,7 +192,7 @@ export class ResponsesModel implements Model {
         if (wall !== undefined) return await this.#walled(fetch, request, wall, log, signal, admitted, operation, dialect, generation?.progress)
         const completion = await this.#client.withOptions({ fetch }).responses.create(request, { headers: { "Idempotency-Key": operation }, ...(signal === undefined ? {} : { signal }) })
         return { completion, generation: withUsage(responsesGeneration(this.#identity, completion, dialect), completion, options.model) }
-      }, { maxAttempts: options.maxAttempts, patienceMs, failure: error => failure(error, options.provider), signal, log })
+      }, { maxAttempts: options.maxAttempts, patienceMs, failure: error => failure(error, dialect), signal, log })
     }
   }
 

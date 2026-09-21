@@ -17,6 +17,7 @@ import { acceptGame, repairGame } from "../scripts/game-acceptance.ts"
 import { reviewGame, reviewVerdict } from "../scripts/game-review.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { responsesInput } from "../adapters/models/responses/responses-codec.ts"
+import { OpenRouterDialect } from "../adapters/models/openrouter/openrouter-model.ts"
 
 const chromium = process.env["EVAL_CHROMIUM"] ?? globSync(join(homedir(), ".cache/puppeteer/chrome/*/chrome-linux64/chrome")).sort().at(-1)
 
@@ -88,7 +89,7 @@ test("native browser preserves sessions, captures all console levels and actual 
     assert.ok(visual.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "image/png")))
     assert.ok(audio.contexts[0]!.messages.some(m => m.content.some(p => p.kind === "data" && p.mediaType === "audio/wav")))
     assert.match(JSON.stringify(responsesInput(visual.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "image"], output: ["text"] } })), /input_image/)
-    assert.match(JSON.stringify(responsesInput(audio.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "audio"], output: ["text"] } })), /input_audio/)
+    assert.match(JSON.stringify(responsesInput(audio.contexts[0]!, { provider: "openrouter", model: "fixture", endpoint: "fixture", modalities: { input: ["text", "audio"], output: ["text"] } }, "line", new OpenRouterDialect())), /input_audio/)
     assert.match(review.observation, /^sha256:/)
   } finally { await session.close(); await session.close(); rmSync(root, { recursive: true, force: true }) }
 })

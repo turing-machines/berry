@@ -1,9 +1,16 @@
 import { jsonObject, type Json } from "../../../utils/json.ts"
 import type { ToolDefinition } from "../../../model.ts"
+import type { Context, ModalityDefinition } from "../../../model.ts"
+import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
+import type { RetryFailure } from "../retry.ts"
+import { ResponsesMedia } from "./responses-media.ts"
 
-/** Stateless interpretation of visible text in an assembled Responses output.
- * Keys retain native part identity; continuation bytes are never mutated. */
+/** Endpoint-specific request, media and output interpretation over the shared Responses transport.
+ * Output keys retain native part identity; continuation bytes are never mutated. */
 export class ResponsesDialect {
+  request(request: ResponseCreateParamsNonStreaming, _context: Context, _modalities: ModalityDefinition): ResponseCreateParamsNonStreaming { return request }
+  failure(_error: unknown): RetryFailure | undefined { return undefined }
+  media(options: Readonly<{ modalities?: ModalityDefinition }>): ResponsesMedia { return new ResponsesMedia(options) }
   bind(_tools: readonly ToolDefinition[]): ResponsesDialect { return this }
   parameters(tool: ToolDefinition): Readonly<Record<string, Json>> { return tool.parameters }
   decode(_tool: string, value: Json): Json { return value }

@@ -14,7 +14,7 @@ test("native structured output is an explicit boolean capability, false when abs
   assert.throws(() => ModelCatalog.fromText(row("    class: live\n    structured_output: true")), /native JSON Schema output requires a generation row/)
 })
 
-test("the package's example catalog boots the baseline and names a price and a pinned host on every router row", () => {
+test("the package's example catalog boots the baseline and names a price and a preferred host on every router row", () => {
   const catalog = ModelCatalog.fromText(shipped)
   assert.deepEqual(catalog.names(), ["minimax-m3", "claude-opus-5"], "the example holds the baseline and the direct Anthropic road: the business catalog is the Cloud's")
   assert.equal(catalog.entry("claude-opus-5").provider.protocol, "anthropic")
@@ -25,7 +25,7 @@ test("the package's example catalog boots the baseline and names a price and a p
     assert.ok(entry.price.input >= 0 && entry.price.output > 0, `${name} charges for output`)
     assert.ok(entry.price.cached === undefined || entry.price.cached <= entry.price.input, `${name}: a cached prefix costs no more than fresh input`)
     assert.ok(entry.context !== undefined && entry.maxOutput <= entry.context, `${name}: the output ceiling fits the window`)
-    if (entry.provider.protocol === "openrouter") assert.ok(entry.upstream !== undefined && entry.upstream.length > 0, `${name} pins its host`)
+    if (entry.provider.protocol === "openrouter") assert.ok(entry.upstream !== undefined && entry.upstream.length > 0, `${name} names a preferred host`)
   }
 })
 

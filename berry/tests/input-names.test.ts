@@ -10,7 +10,7 @@ import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
 import { inputContent } from "../server/input.ts"
-import { ResponsesMedia } from "../adapters/models/responses/responses-media.ts"
+import { OpenRouterDialect } from "../adapters/models/openrouter/openrouter-model.ts"
 import { attachmentName, fileName } from "../utils/file-name.ts"
 import { mediaParts } from "../server/media.ts"
 import { messageAttachments } from "../clients/app/src/message-parts.ts"
@@ -93,7 +93,7 @@ test("an upload's name rides the wire into the record, the compiled context and 
 })
 
 test("the provider hears the file's name in the label; the file itself is named by its address, which the gateway meters", () => {
-  const media = new ResponsesMedia({ provider: "openrouter", modalities: { input: ["text", "image"], output: ["text"] } })
+  const media = new OpenRouterDialect().media({ modalities: { input: ["text", "image"], output: ["text"] } })
   const parts = media.input([{ kind: "data", address: "a".repeat(64), data: new Uint8Array([1]), mediaType: "application/pdf", name: "Q3 report.pdf" }, { kind: "data", address: "b".repeat(64), data: new Uint8Array([1]), mediaType: "application/pdf" }])
   assert.ok(Array.isArray(parts))
   const labels = parts.filter(part => (part as { type: string }).type === "input_text").map(part => (part as { text: string }).text)

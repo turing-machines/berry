@@ -3,7 +3,7 @@ import { addressLabel } from "../model.ts"
 import { blockPayload } from "../scripts/eval-value.ts"
 import test from "node:test"
 import { responsesInput } from "../adapters/models/responses/responses-codec.ts"
-import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { Block, edgeSet } from "../memory/block.ts"
@@ -186,7 +186,7 @@ test("OpenRouter adapter owns its audio and video extensions", async () => {
       { type: "image_generation_call", result: "data:image/webp;base64,CQg=" },
     ] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new ResponsesModel({ provider: "openrouter", modalities: { input: ["text", "image", "audio", "video"], output: ["text", "image"] }, maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  const model = new OpenRouterModel({ modalities: { input: ["text", "image", "audio", "video"], output: ["text", "image"] }, maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   const generation = await model.generate({
     request: "request",
     system: "SYSTEM",
@@ -222,7 +222,7 @@ test("OpenRouter retries its transient no-endpoints routing failure", async () =
     if (requests === 1) return new Response(JSON.stringify({ error: { message: "No endpoints found for fixture." } }), { status: 404, headers: { "content-type": "application/json" } })
     return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "recovered" }] }] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, patienceMs: 10_000, fetch })
+  const model = new OpenRouterModel({ maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1000, patienceMs: 10_000, fetch })
 
   const generation = await model.generate({
     request: "request",

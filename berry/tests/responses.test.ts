@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import type { Response } from "openai/resources/responses/responses"
 import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
-import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import type { Context } from "../model.ts"
 import { addressLabel } from "../model.ts"
 import { ModelUnavailable } from "../model.ts"
@@ -32,7 +32,7 @@ test("catalog capability enables native Responses output only for a declared sch
     const enabled = capability === true && structured
     await factory.create("m").generate({ request: "structured", system: "Answer", messages: [], tools: [], addresses: [], ...(structured ? { responseSchema: schema } : {}) })
     assert.deepEqual(request["text"], enabled ? { format: { type: "json_schema", name: "result", schema, strict: true } } : undefined)
-    if (protocol === "openrouter") assert.deepEqual(request["provider"], { order: ["TestHost"], allow_fallbacks: false, ...(enabled ? { require_parameters: true } : {}) })
+    if (protocol === "openrouter") assert.deepEqual(request["provider"], { order: ["TestHost"], allow_fallbacks: true, require_parameters: true })
     assert.equal(String(request["instructions"]).includes(JSON.stringify(schema)), structured, "runtime's schema instructions remain on either path")
   }
 })
@@ -40,7 +40,7 @@ test("catalog capability enables native Responses output only for a declared sch
 test("empty gateway failures remain one generation until recovery; exhaustion is safe to display", { timeout: 10000 }, async () => {
   const context: Context = { request: "gateway", system: "instructions", messages: [], tools: [], addresses: [] }
   const keys: string[] = []
-  const create = (maxAttempts: number, patienceMs?: number) => new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8,
+  const create = (maxAttempts: number, patienceMs?: number) => new OpenRouterModel({ ...identity, key: "fixture", maxOutput: 8,
     maxRequestBytes: 100000, maxAttempts, timeoutMs: 1000, ...(patienceMs === undefined ? {} : { patienceMs }),
     fetch: async (_url, options) => {
       keys.push(new Headers(options?.headers).get("idempotency-key")!)
@@ -64,7 +64,7 @@ test("empty gateway failures remain one generation until recovery; exhaustion is
 test("a replay the gateway cannot resolve continues under a fresh operation identity", async () => {
   const context: Context = { request: "unresolved", system: "instructions", messages: [], tools: [], addresses: [] }
   const keys: string[] = []
-  const model = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000, maxAttempts: 4, timeoutMs: 1000, patienceMs: 5000, fetch: async (_url, init) => {
+  const model = new OpenRouterModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000, maxAttempts: 4, timeoutMs: 1000, patienceMs: 5000, fetch: async (_url, init) => {
     keys.push(String(new Headers(init?.headers as never).get("idempotency-key")))
     if (keys.length === 1) return new Response(null, { status: 502 })
     if (keys.length === 2) return new Response(JSON.stringify({ error: { code: "operation_unresolved", type: "inference_error", message: "operation_unresolved", retryable: false } }), { status: 409, headers: { "content-type": "application/json" } })
@@ -80,7 +80,7 @@ test("a replay the gateway cannot resolve continues under a fresh operation iden
 test("retry respects the provider minimum and cancellation interrupts its wait", async () => {
   const context: Context = { request: "retry-after", system: "instructions", messages: [], tools: [], addresses: [] }
   let attempts = 0
-  const model = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
+  const model = new OpenRouterModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
     maxAttempts: 12, timeoutMs: 1000, patienceMs: 1000, fetch: async () => {
       attempts++
       return new Response(null, { status: 503, headers: { "retry-after": "60" } })
@@ -89,7 +89,7 @@ test("retry respects the provider minimum and cancellation interrupts its wait",
   await assert.rejects(model.generate(context), ModelUnavailable)
   assert.equal(attempts, 1, "cannot retry sooner than Retry-After or beyond patience")
   const controller = new AbortController()
-  const waiting = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
+  const waiting = new OpenRouterModel({ ...identity, key: "fixture", maxOutput: 8, maxRequestBytes: 100000,
     maxAttempts: 12, timeoutMs: 1000, patienceMs: 60000, fetch: async () => {
       attempts++
       setTimeout(() => controller.abort(), 20)
@@ -105,7 +105,7 @@ test("a refusal the gateway names retryable is generated again as a new operatio
   for (const streaming of [false, true]) {
     const keys: string[] = []
     let refuse = false
-    const model = new ResponsesModel({ provider: "openrouter", key: "fixture", model: "fixture", maxOutput: 128,
+    const model = new OpenRouterModel({ key: "fixture", model: "fixture", maxOutput: 128,
       maxRequestBytes: 100_000, maxAttempts: 3, timeoutMs: 5000, ...(streaming ? { streamIdleMs: 1000 } : {}),
       fetch: async (_url, options) => {
         keys.push(new Headers(options?.headers).get("idempotency-key")!)
@@ -219,7 +219,7 @@ test("Responses replay drops incompatible content and preserves native phase for
   const altered: Context = { ...context, messages: context.messages.map(item => item.role === "assistant" ? { ...item, content: [{ kind: "text", text: "changed" }] } : item) }
   assert.deepEqual(responsesInput(altered, identity)[0], { type: "message", role: "assistant", content: "changed" })
   let requests = 0
-  const model = new ResponsesModel({ ...identity, key: "fixture", maxOutput: 100, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch: async (url, init) => {
+  const model = new OpenRouterModel({ ...identity, key: "fixture", maxOutput: 100, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch: async (url, init) => {
     requests++
     assert.equal(String(url), `${identity.endpoint}/responses`)
     const body = JSON.parse(String(init?.body))
@@ -244,7 +244,7 @@ test("a provider's denial that names its policy, not the request, is retried wit
     if (id === "key") return new Response(JSON.stringify({ error: { message: "invalid api key" } }), { status: 403, headers: { "content-type": "application/json" } })
     return new Response(JSON.stringify({ id, status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "went on" }] }] }), { headers: { "content-type": "application/json" } })
   }
-  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 8, maxAttempts: 3, timeoutMs: 1_000, fetch })
+  const model = new OpenRouterModel({ maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 8, maxAttempts: 3, timeoutMs: 1_000, fetch })
   const ask = (id: string): Context => ({ request: id, system: "S", messages: [{ role: "user", content: [{ kind: "text", text: id }] }], tools: [], addresses: [] })
   const generation = await model.generate(ask("policy"))
   assert.deepEqual(generation.items, [{ kind: "text", text: "went on" }], "the road's transient is retried and the generation goes on")
@@ -259,7 +259,7 @@ test("the router's schema flavor states a type on every node and items on every 
     body = parseJson(String(init?.body)) as Readonly<Record<string, unknown>>
     return new globalThis.Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
   }) as typeof globalThis.fetch
-  const model = new ResponsesModel({ provider: "openrouter", maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
+  const model = new OpenRouterModel({ maxRequestBytes: 8 * 1024 * 1024, key: "key", model: "fixture", maxOutput: 8, maxAttempts: 1, timeoutMs: 1000, fetch })
   await model.generate({ request: "request", system: "SYSTEM", addresses: [], messages: [{ role: "user", content: [{ kind: "text", text: "go" }] }], tools: [
     { name: "store", description: "any value", parameters: { type: "object", additionalProperties: false, required: ["value"], properties: { value: {}, list: { type: "array" }, names: { type: "array", items: { type: "string" } } } } },
   ] })

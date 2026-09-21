@@ -967,17 +967,17 @@ trial is one fresh machine judged from the record and the workspace against a
 nonce, never from the model's claim; the router's generation ledger names the
 host that served it and what it charged. Name rows to narrow the matrix,
 `--probe` one probe, `--runs` repetitions, `--parallel` the models in flight,
-and `--upstream Host` to measure a host before pinning it in the catalog.
+and `--upstream Host` to measure a host before preferring it in the catalog.
 Artifacts (log, wire, record bundle, workspace) sit under `EVAL_DIR`, with
 `report.md` as the table. `BERRY_CATALOG` names the catalog file the eval and
 the Composition read; the package's own `catalog/models.yaml` is the BYOK
 example holding the baseline `minimax-m3`, and the business catalog, the rows a
-hosted account is offered with their pinned hosts and prices, is the Cloud's
+hosted account is offered with their preferred hosts and prices, is the Cloud's
 (`cloud/catalog/models.yaml`, `npm run eval:catalog` there proves it).
 
 A provider's `protocol` names the road: `openai` is the Responses API, a
 vendor's or a self-hosted server's own `base_url`; `openrouter` the router with
-its `upstream` pins; `anthropic` the Messages API direct, on the person's own
+its `upstream` preferences; `anthropic` the Messages API direct, on the person's own
 `ANTHROPIC_API_KEY`, for those who run the machine on Claude with no router
 between. The direct road streams every generation under the same walls as the
 others, leaves thinking adaptive and sets its depth by the effort the governor

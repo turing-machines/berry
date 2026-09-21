@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { VolatileStorage } from "../adapters/storage/volatile-storage.ts"
@@ -186,7 +187,7 @@ test("provider logs correlate concurrent generations and SDK retries without rec
       if (id === "a" && attempt === 1) return new Response(JSON.stringify({ error: { message: "PRIVATE_KEY PRIVATE_PROMPT" } }), { status: 429, headers: { "content-type": "application/json", "retry-after-ms": "1" } })
       return new Response(JSON.stringify({ id, status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "PRIVATE_RESPONSE" }] }], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12, output_tokens_details: { reasoning_tokens: 1 }, private: "PRIVATE_USAGE" } }), { headers: { "content-type": "application/json", "x-request-id": id } })
     }
-    const model = new ResponsesModel({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1_000, fetch, log })
+    const model = new (provider === "openrouter" ? OpenRouterModel : ResponsesModel)({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxAttempts: 2, timeoutMs: 1_000, fetch, log })
     await Promise.all(["a", "b"].map((id) => model.generate({ ...context(id), messages: [{ role: "user", content: [{ kind: "text", text: id }] }] })))
     const records = lines.map((line) => JSON.parse(line))
     const ends = records.filter((record) => record.event === "model.generate.end")
@@ -229,7 +230,7 @@ test("only an explicit wire sink receives complete provider exchanges; diagnosti
 test("provider tool schemas preserve optional operand omission", async () => {
   for (const provider of ["openai", "openrouter"] as const) {
     const parameters = { type: "object", required: ["path"], additionalProperties: false, properties: { path: { type: "string" }, text: { type: "string" }, from: { type: "string" } } }
-    const model = new ResponsesModel({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 100, maxAttempts: 1, timeoutMs: 1000, fetch: async (_input, init) => {
+    const model = new (provider === "openrouter" ? OpenRouterModel : ResponsesModel)({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 100, maxAttempts: 1, timeoutMs: 1000, fetch: async (_input, init) => {
       const body = JSON.parse(String(init?.body))
       assert.equal(body.tools[0].strict, false)
       assert.deepEqual(body.tools[0].parameters, parameters)
@@ -259,7 +260,7 @@ test("request admission counts the complete native body and refuses excess befor
       size = Buffer.byteLength(String(init?.body))
       return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }] }), { headers: { "content-type": "application/json" } })
     }
-    const create = (maxRequestBytes: number) => new ResponsesModel({ provider, key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxRequestBytes, maxAttempts: 3, timeoutMs: 1000, fetch })
+    const create = (maxRequestBytes: number) => new (provider === "openrouter" ? OpenRouterModel : ResponsesModel)({ provider, key: "PRIVATE_KEY", model: "fixture", maxOutput: 8, maxRequestBytes, maxAttempts: 3, timeoutMs: 1000, fetch })
     await create(1_000_000).generate(input)
     const exact = size
     await create(exact).generate(input)

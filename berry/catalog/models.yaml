@@ -16,12 +16,10 @@
 # structured_output: true declares native JSON Schema output on this endpoint;
 # omission means false. Routine returns remains runtime-validated in either case.
 #
-# upstream pins the hosts a router (openrouter) runs the model on, in order,
-# no fallback beyond the list: one wire id is served by several hosts whose
-# serving stacks differ, and a host whose tool-call parser drops calls on
-# the floor reads as a model that halts mid-task.
+# upstream lists preferred OpenRouter hosts in order. The router may fall back
+# to other hosts of the same model that support every requested parameter.
 #
-# price is what the pinned host charges, USD per million tokens: input, cached
+# price declares USD per million tokens: input, cached
 # input (a prefix the host already holds), output. A fact about the part; the
 # Cloud derives its rate cards from the same field in its own catalog.
 #

@@ -2985,7 +2985,12 @@ Concrete adapters are grouped by resource ownership: `storage`, `computer`
 (including its optional `docker` transport), `browser`, `resources`, `web`,
 `scheduling`, and `models`. The shared Responses protocol lives under
 `models/responses`; vendor dialects live alongside it in vendor directories.
-Only the factory selects concrete dialects. Common protocol code cannot import
+The factory selects concrete adapters. OpenRouter owns provider routing, request
+extensions, media encoding and the model dialects it serves. Its `upstream` list
+is an ordered preference; compatible hosts of the same model may take over on
+failure. Every route must support the requested parameters. The shared Responses
+transport owns streaming and the one bounded retry loop; its dialect supplies
+request, media and failure interpretation. Common protocol code cannot import
 vendor dialects or the catalog. Recursive architecture checks cover every adapter
 and require an explicit dependency law. Public exports remain in `public.ts`;
 local and hosted compositions use the same implementation and packaged assets.

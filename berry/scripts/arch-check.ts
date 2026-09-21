@@ -160,6 +160,8 @@ for (const file of modelAdapters) {
     if (file.startsWith(`${models}remote/`)) return target.startsWith(`${models}remote/`) || target === "ws" || target === "node:crypto"
     if (file === `${models}model-factory.ts`) return modelAdapters.includes(target) || target === `${models}model-catalog.ts`
     if (file.startsWith(`${models}openai/`)) return target.startsWith(`${models}openai/`) || target.startsWith("openai/")
+    if (file.startsWith(`${models}openrouter/`)) return target.startsWith(`${models}openrouter/`) || target.startsWith(`${models}responses/`)
+      || [`${models}minimax/minimax-responses.ts`, `${models}xiaomi/mimo-responses.ts`, retry, "openai"].includes(target) || target.startsWith("openai/")
     if ([`${models}gemini/tool-schema.ts`, `${models}minimax/minimax-responses.ts`, `${models}xiaomi/mimo-responses.ts`].includes(file) && target === `${models}json-tool-values.ts`) return true
     if (file.startsWith(`${models}gemini/`)) return target.startsWith(`${models}gemini/`) || target === "@google/genai"
       || (file.endsWith("live-session.ts") && target === "node:crypto")
@@ -168,7 +170,7 @@ for (const file of modelAdapters) {
       || [`${models}generation-cuts.ts`, `${models}model-diagnostics.ts`].includes(target) || (file.endsWith("anthropic-model.ts") && target === retry)
     if (file.startsWith(`${models}responses/`)) return target.startsWith(`${models}responses/`)
       || target === `${models}model-diagnostics.ts` || target === `${models}generation-cuts.ts` || target === "openai" || target.startsWith("openai/")
-      || (file.endsWith("responses-model.ts") && target === retry)
+      || (["responses-model.ts", "responses-dialect.ts"].some(name => file.endsWith(name)) && target === retry)
     if (file === `${models}minimax/minimax-responses.ts` || file === `${models}xiaomi/mimo-responses.ts`) return target === `${models}responses/responses-dialect.ts`
     // The decisions road: one HTTP exchange under the same transport observation and retry loop as the Responses road.
     if (file.startsWith(`${models}systemone/`)) return target.startsWith(`${models}systemone/`)

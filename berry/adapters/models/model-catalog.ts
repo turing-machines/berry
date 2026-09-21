@@ -8,7 +8,7 @@ import { Modalities, REASONING_EFFORTS, ADDRESS_FORMATS, MODEL_CLASSES, ROLE_NAM
  * configures one wire model behind a catalog name. The catalog never holds a
  * key — it names the environment variable that does. Protocols: openai (the
  * Responses API, a vendor's or a self-hosted server's), openrouter (the router,
- * with its upstream pins), anthropic (the Messages API, direct), gemini and
+ * with ordered upstream preferences), anthropic (the Messages API, direct), gemini and
  * berry (live sessions). A row's class is what it is for, one axis: generation,
  * the default, writes the window's next turn; live hears and speaks in duplex on
  * a direct endpoint; classifier answers typed questions over a state with
@@ -28,7 +28,7 @@ type Provider = Readonly<{
   baseUrl?: string
 }>
 
-/** What the pinned host charges, USD per million tokens: a fact about the part, never a meter. */
+/** Declared prices in USD per million tokens: catalog information, never a meter. */
 type Price = Readonly<{ input: number; cached?: number; output: number }>
 
 type ModelEntry = Readonly<{
@@ -46,10 +46,7 @@ type ModelEntry = Readonly<{
   /** Lowest supported wire effort, verified for this model/endpoint. Unknown
    * capabilities leave provider defaults intact rather than guessing. */
   reasoningFloor?: ReasoningEffort
-  /** The upstream is named: a router (the openrouter protocol) serves one wire id from several hosts whose serving
-   * stacks differ — measured on minimax/minimax-m3: one host's tool-call parser dropped a third of the model's calls
-   * and finished `stop` with the words alone (the machine read an honest halt and the run ended mid-task), the
-   * vendor's own host dropped none in 16 — so an entry may pin the hosts it runs on, in order, no fallback beyond. */
+  /** Preferred OpenRouter hosts in order. The router may fail over to other compatible hosts of this same model. */
   upstream?: readonly string[]
   modalities: Modalities
   /** Presentation is chosen for the model; it does not change graph identity. */

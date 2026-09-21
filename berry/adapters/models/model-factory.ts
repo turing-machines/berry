@@ -4,8 +4,7 @@ import type { Model, ReasoningEffort, LiveOptions, LiveSession, Classifier } fro
 import { ResponsesModel } from "./responses/responses-model.ts"
 import { AnthropicModel } from "./anthropic/anthropic-model.ts"
 import { ModelScheduler } from "./model-scheduler.ts"
-import { MiniMaxResponsesDialect } from "./minimax/minimax-responses.ts"
-import { MiMoResponsesDialect } from "./xiaomi/mimo-responses.ts"
+import { OpenRouterModel } from "./openrouter/openrouter-model.ts"
 import { OpenAIRealtimeSession } from "./openai/realtime-session.ts"
 import { GeminiLiveSession } from "./gemini/live-session.ts"
 import { RemoteLiveSession } from "./remote/live-session.ts"
@@ -78,10 +77,9 @@ export class ModelFactory {
       ...(this.#options.wire === undefined ? {} : { wire: this.#options.wire }),
     }
     const { upstream: _upstream, authentication: _authentication, ...direct } = options
-    const model: Model = entry.provider.protocol === "anthropic" ? new AnthropicModel(direct) : new ResponsesModel({ ...options, provider: entry.provider.protocol,
-      ...(entry.provider.protocol === "openrouter" && entry.wire.startsWith("minimax/") ? { dialect: new MiniMaxResponsesDialect() }
-        : entry.provider.protocol === "openrouter" && entry.wire.startsWith("xiaomi/") ? { dialect: new MiMoResponsesDialect() } : {}),
-    })
+    const model: Model = entry.provider.protocol === "anthropic" ? new AnthropicModel(direct)
+      : entry.provider.protocol === "openrouter" ? new OpenRouterModel(options)
+      : new ResponsesModel({ ...options, provider: entry.provider.protocol })
     const scheduler = this.#scheduler
     return scheduler === undefined ? model : { generate: (context, signal, options) => scheduler.generate(model, context, signal, options) }
   }
