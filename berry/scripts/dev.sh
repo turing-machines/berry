@@ -24,9 +24,10 @@ if [[ ! -d cloud/node_modules ]]; then npm --prefix cloud ci --ignore-scripts; f
 npm --prefix clients/desktop run renderer
 # Saving a Cloud source (or rebuilding the public dist) stops the composition, keeps its data and starts it again in
 # place; the worker image is rebuilt only when its sources changed. Public runtime edits need `npm run build` first.
-# `scripts/dev-audio.sh start` writes cloud/.runtime/audio.env: the local acoustic and ASR workers Cloud composes.
+# The launcher runs the local acoustic and ASR workers once `scripts/dev-audio.sh` has provisioned them, and composes
+# the Cloud's speech routes from the pair it has seen answer; no file carries their addresses.
 # A phone plugged into this computer reaches the Cloud on its own loopback; the link holds that road through replugs
 # and adb restarts, and ends with the supervisor. It lets go of the stack's lock, which is the supervisor's alone.
 # Its second road is the call relay the launcher runs two ports up, since a call's sound is UDP and the road is TCP.
 node scripts/phone-link.ts "${CLOUD_DEV_PORT:-8788}" "$(( ${CLOUD_DEV_PORT:-8788} + 2 ))" 9>&- &
-exec node --env-file-if-exists=../.env --env-file-if-exists=cloud/.runtime/audio.env cloud/scripts/dev-watch.ts "$@"
+exec node --env-file-if-exists=../.env cloud/scripts/dev-watch.ts "$@"
