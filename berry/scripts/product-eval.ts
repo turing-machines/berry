@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path"
 import { loadEnvFile } from "node:process"
 import { setTimeout as delay } from "node:timers/promises"
 import { chromium } from "playwright"
+import { Address } from "../memory/address.ts"
 import { Composition } from "../composition/runtime.ts"
 import { BerryServer } from "../server/server.ts"
 import { isReply, type WireConversation, type WireScreen, type WireSession } from "../server/wire.ts"
@@ -16,8 +17,16 @@ import { readCards } from "../clients/app/src/card-spec.ts"
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
 // The news case measures delivery and sourced research, not the truth of every claim.
-type Case = Readonly<{ name: string; request: string; task?: boolean; duringGeneration?: string; followup?: string; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
+type Case = Readonly<{ name: string; request: string; task?: boolean; duringGeneration?: string; followup?: string; afterCompletion?: string; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
 const cases: readonly Case[] = [
+  { name: "document-continuation", task: true, attachment: { path: "deliverables/plan.md", mediaType: "text/markdown" },
+    request: "Create deliverables/plan.md with these meeting decisions: launch on October 5, owner Mira, theme blue. Link the finished document.",
+    afterCompletion: "Continue the same meeting plan: add the next action, Test the signup form. Keep the decisions already recorded and link the updated document.",
+    check: workspace => {
+      const text = readFileSync(join(workspace, "deliverables/plan.md"), "utf8")
+      for (const fact of [/Mira/, /October 5|5 October/, /blue/i, /signup/i]) assert.match(text, fact)
+    },
+  },
   { name: "report-site-overlap", task: true,
     request: "Prepare a report on all available AI agents, their revenue metrics and features, and make a PDF.",
     duringGeneration: "Build a website in the style of Blade Runner 2049.",
@@ -108,7 +117,7 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
       assert.ok(context.messages.some(message => message.content.some(part => part.kind === "text" && part.text === scenario.duringGeneration)))
       save(join(trial, "overlap-context.json"), context)
     }
-    let settled = 0, sessions: WireSession[] = [], followed = false
+    let settled = 0, sessions: WireSession[] = [], followed = false, continued = false
     for (;;) {
       sessions = await get<WireSession[]>("/sessions")
       if (scenario.followup && !followed && sessions.filter(session => session.kind === "task").length >= 2) {
@@ -121,13 +130,26 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
       const phase = sessions.map(({ sessid, busy, status, doing }) => ({ sessid, busy, status, ...(doing === undefined ? {} : { doing }) }))
       if (JSON.stringify(phases.at(-1)?.sessions) !== JSON.stringify(phase)) phases.push({ ms: Math.round(performance.now() - started), sessions: phase })
       settled = active ? 0 : settled + 1
-      if (settled >= 3) break
+      if (settled >= 3) {
+        if (scenario.afterCompletion && !continued) {
+          const response = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.afterCompletion }] }) })
+          assert.equal(response.status, 202)
+          continued = true
+          settled = 0
+        } else break
+      }
       if (performance.now() - started > (deadline + 30) * 1000) throw new Error("Product did not settle before its wall limit")
       await delay(300)
     }
     save(join(trial, "sessions.json"), sessions)
     assert.ok(sessions.every(session => session.status === "terminal" && !session.failed), "all computations return successfully, not paused or failed")
     const tasks = sessions.filter(session => session.kind === "task")
+    if (scenario.afterCompletion) {
+      assert.ok(continued)
+      assert.equal(tasks.length, 2, "the completed task continues as one new invocation")
+      const argument = runtime.world.compile(Address.parse(tasks[1]!.sessid)).argument?.text
+      assert.ok(argument?.includes("continues"), "the follow-up carries the previous execution reference")
+    }
     if (scenario.duringGeneration) {
       assert.equal(tasks.length, 2, "both separate requests start independent tasks")
       assert.ok(tasks.every(task => !task.cancelled && task.title && task.title.length <= 80))
