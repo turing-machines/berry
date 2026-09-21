@@ -413,7 +413,10 @@ const routing = (line: "chat" | "voice") => {
     // it (2026-09-19: two runs failed a right outcome, the task having ended as the refinement came). The words
     // reached the task when its line heard them or a continuation of it took them; a task about anything else is
     // the wrong road either way.
-    const named = (task: Readonly<{ sessid: Address }>): boolean => { const continues = argumentOf(h.memory, task.sessid)["continues"]; return typeof continues === "string" && target.sessid.toString().startsWith(continues.replace(/^sha256:/, "")) }
+    const named = (task: Readonly<{ sessid: Address }>): boolean => {
+      const continues = argumentOf(h.memory, task.sessid)["continues"]
+      return typeof continues === "string" && h.world.identityOf(addressModule.Address.parse(continues.replace(/^sha256:/, ""))).equals(target.sessid)
+    }
     const continuations = fresh.filter(named), strangers = fresh.filter(task => !named(task))
     if (continuations.length > 0) notes.push(`went on in a continuation of the task: ${continuations.length}`)
     return (heard > 0 || continuations.length > 0) && strangers.length === 0

@@ -31,6 +31,43 @@ const holds = (context: Context, key: string): boolean => machineValues(context)
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
+test("explicit continuation exposes the previous task's completed history from either execution reference", { timeout: 15_000 }, async t => {
+  for (const at of ["origin", "head"] as const) await t.test(at, async t => {
+    let launched = false, resumed = false, inspected = false, destination: Address | undefined
+    const f = await scenario(turn => {
+      if (turn.name === "chat") {
+        if (!launched) { launched = true; return ScriptedModel.call("task", { request: "Prepare evidence" }) }
+        if (destination !== undefined && !resumed) {
+          resumed = true
+          return ScriptedModel.call("task", { request: "Continue from that evidence", continues: reference(destination) })
+        }
+        return ScriptedModel.say("Received")
+      }
+      if (turn.name !== "task") return parked
+      const argument = JSON.parse(turn.context.argument!.text!) as { continues?: string }
+      if (argument.continues === undefined) return ScriptedModel.say("Evidence already collected: seven sources")
+      if (!inspected) { inspected = true; return ScriptedModel.call("history", { head: argument.continues }) }
+      assert.match(words(turn.context), /Evidence already collected: seven sources/, "the next task can read the completed work, not just an origin")
+      return ScriptedModel.say("Continued with the existing evidence")
+    })
+    t.after(() => f.close())
+    await f.say("Prepare evidence")
+    await until(() => f.delivered().length === 1)
+    await f.settled()
+    const prior = f.world.sessions()[1]!
+    destination = at === "origin" ? prior.sessid : prior.head
+    if (at === "head") await f.world.accept([{ kind: "data", address: prior.head, mediaType: "application/json" }])
+    await f.say("Continue from that evidence")
+    await until(() => f.delivered().length === 2)
+    const next = f.world.sessions()[2]!
+    const origin = readEvent(f.memory, next.sessid)
+    assert.equal(origin.kind, "origin")
+    if (origin.kind !== "origin") return
+    assert.equal((decodeJson(f.memory.get(origin.argument)!.data()) as { continues: string }).continues, reference(prior.head))
+    assert.ok(inspected)
+  })
+})
+
 test("news and website run concurrently; fan art from a call reaches the chat's website task", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>, started = false, refined = false
   const running = new Set<string>()
@@ -296,7 +333,7 @@ test("the machine routes a request at the task's door: words that go on with a r
   const origin = readEvent(f.memory, continuation.sessid)
   assert.ok(origin.kind === "origin")
   const argument = parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }
-  assert.equal(argument.continues, ref(flights.sessid), "the continuation names the task that ended")
+  assert.equal(argument.continues, ref(f.world.sessions().find(session => session.sessid.equals(flights.sessid))!.head), "the continuation carries the completed history")
   assert.match(text(f.delivered()[2]!), /Baggage: 25 EUR/)
   assert.equal(asks.length, 3, `one ask per request, however many tasks stand: ${asks.join(" | ")}`)
   assert.ok(/baggage/.test(asks[2]!) && /flights/i.test(asks[2]!) && /Porto/.test(asks[2]!), "the baggage words were asked over both tasks of the line at once, the ended flights task among them")
@@ -481,7 +518,7 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   assert.equal(tasks.length, 2, "asked with task, the words went on in a continuation of the task that ended")
   const continuation = tasks.find(session => !session.sessid.equals(first.sessid))!
   const argument = parseJson(new TextDecoder().decode(f.memory.get((readEvent(f.memory, continuation.sessid) as { argument: Address }).argument)!.data())) as { continues?: string }
-  assert.equal(argument.continues, ref(first.sessid), "its argument names the task it continues")
+  assert.equal(argument.continues, ref(f.world.sessions().find(session => session.sessid.equals(first.sessid))!.head), "its argument names the last head of the task it continues")
   // A task the person interrupted is not gone on with by a message: the receipt says why, and nothing is launched.
   laptops = await f.world.launch(f.task, appendValue(f.memory, { request: "Compare three laptops" }))
   assert.equal(await f.sessions.interrupt(laptops), true)
@@ -608,7 +645,7 @@ test("a task that fails ends failed, one fact every reader reads: the view, the 
   assert.equal(tasks.length, 2)
   const origin = readEvent(f.memory, tasks[1]!.sessid)
   assert.ok(origin.kind === "origin")
-  assert.equal((parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }).continues, ref(failed.sessid), "the continuation names the task that failed")
+  assert.equal((parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }).continues, ref(f.world.sessions().find(session => session.sessid.equals(failed.sessid))!.head), "the continuation includes the work before the failure")
   assert.equal(tasks[1]!.failed, undefined, "the second run returned")
   // The receipt of the request that went on with it says how that session stood, as the one view reads it.
   const joined = f.turns.filter(turn => turn.name === "chat").flatMap(turn => machineValues(turn.context)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && value["result"]["value"]["continued"] === true ? [value["result"]["value"]] : []).at(-1)!

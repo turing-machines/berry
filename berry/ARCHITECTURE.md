@@ -2692,6 +2692,9 @@ launch. It does not interpret `request` or `continues` argument fields. The assi
 composition uses those fields to select related work and to construct a new invocation
 of an ended routine; the original session remains terminal. Without this policy,
 arguments with these names have no special execution semantics.
+The continuation argument references the ended execution's last head, not its
+origin: history follows predecessors and cannot read later work from an origin.
+Explicit continuations and classified ones use this same relaunch policy.
 Routing considers the same routine's work across the machine, including work
 launched by the chat and refined during a call. Client or caller identity does
 not partition related work. A task's `title` is a short model-supplied invocation

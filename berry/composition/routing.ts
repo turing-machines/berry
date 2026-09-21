@@ -1,4 +1,4 @@
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { InvocationRoute, SessionView } from "../machine.ts"
 import type { World } from "../world/world.ts"
@@ -102,9 +102,12 @@ export class Routing {
       // The request names the session it goes on with: a running one takes the words at once, no classifier asked
       // (a model told of `continues` for an ended task names a running one too); an ended one goes on as the launch
       // with `continues` always did, its new session reading the old line.
-      const spelled = continues.replace(/^sha256:/, "")
+      let spelled = continues.replace(/^sha256:/, "")
+      if (spelled.length === 64) {
+        try { spelled = this.#world().identityOf(Address.parse(spelled)).toString() } catch { /* A non-execution reference cannot select a session. */ }
+      }
       const named = spelled.length >= 12 ? own.find(session => session.sessid.toString().startsWith(spelled)) : undefined
-      if (named !== undefined) return named.status === "terminal" ? { how: "continues_ended" } : { how: "continues_running", continued: { session: named.sessid, content: [{ kind: "text", text: request }] } }
+      if (named !== undefined) return { how: named.status === "terminal" ? "continues_ended" : "continues_running", continued: { session: named.sessid, content: [{ kind: "text", text: request }] } }
       // An unknown continuation does not determine a destination: ask the classifier.
     }
     if (this.#target === undefined) return { how: "no_routing" }
@@ -138,7 +141,9 @@ export class Routing {
     if (origin.kind !== "origin") return undefined
     const descriptor = contextDescriptorAt(this.#memory, origin.target)
     if (descriptor === undefined || !continuable(descriptor.parameters)) return undefined
-    return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(sessid) })
+    const head = this.#world().sessions().find(session => session.sessid.equals(sessid))?.head
+    if (head === undefined) return undefined
+    return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(head) })
   }
 
   /** A route is a decision. Missing classifier evidence cannot authorize a new task. */

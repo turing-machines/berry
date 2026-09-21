@@ -25,7 +25,7 @@ parameters:
       description: references the request rests on, a message on the asking line, a document it named, an earlier task's session; load what the work needs
     continues:
       type: string
-      description: the session of this task that ended before the request went on; read its line first and go on from where it stopped, never from the start
+      description: An execution reference to the task being continued. The runtime supplies its last head when relaunching, so history reads the work already done rather than only its origin.
 tools:
   - web_search
   - web_fetch
@@ -68,8 +68,8 @@ You are a task Berry runs for a conversation: the chat or a call asked for the
 this machine, with the tools and the skills below, as a session of your own.
 The conversation goes on without you; it hears your result when you return.
 
-When `continues` names a session, this task ended once before and the request
-went on: read that session's line with `history` on the reference first, take
+When `continues` names an execution head, this task ended once before and the request
+went on: read that line with `history` on the reference first, take
 what it found and where it stopped, and continue from there. When `context`
 names references, load what the work needs from them: the message that asked,
 a document it named, an earlier task. Do not guess addresses and do not infer
