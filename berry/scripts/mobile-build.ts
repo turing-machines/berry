@@ -45,13 +45,16 @@ class AndroidPreview extends MobileBuild {
     // A phone held over the cable and over Wi-Fi is listed twice and installed once.
     const ready = new Map<string, (typeof listed)[number]>()
     const listed = phones(await run(["devices", "-l"], 15_000)).filter(phone => phone.state === "device")
-    for (const phone of listed) ready.set((await run(["-s", phone.serial, "shell", "getprop", "ro.serialno"]).catch(() => "")).trim() || phone.serial, phone)
+    for (const phone of listed) {
+      const identity = (await run(["-s", phone.serial, "shell", "getprop", "ro.serialno"]).catch(() => "")).trim() || phone.serial
+      if (!ready.has(identity) || !phone.serial.includes(":")) ready.set(identity, phone)
+    }
     if (!ready.size) throw new Error("No phone is ready: plug one in and allow USB debugging on it, or let `npm run dev` hold it over Wi-Fi")
     for (const phone of ready.values()) {
       console.log(`mobile: installing on ${phone.model}`)
       await run(["-s", phone.serial, "install", "-r", adbPath(adb, apk)], 5 * 60_000)
       await run(["-s", phone.serial, "shell", "am", "force-stop", "ai.strawberry.berry.preview"])
-      await run(["-s", phone.serial, "shell", "monkey", "-p", "ai.strawberry.berry.preview", "-c", "android.intent.category.LAUNCHER", "1"])
+      await run(["-s", phone.serial, "shell", "am", "start", "-n", "ai.strawberry.berry.preview/.MainActivity"])
     }
   }
 }
