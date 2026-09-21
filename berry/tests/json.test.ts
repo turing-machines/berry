@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { compileSeed } from "../composition/seed.ts"
@@ -43,7 +44,7 @@ test("both provider adapters execute the captured GLM store call after repairing
   for (const provider of ["openai", "openrouter"] as const) {
     const memory = volatileMemory()
     let responses = 0
-    const model = new ResponsesModel({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
+    const model = new (provider === "openrouter" ? OpenRouterModel : ResponsesModel)({ provider, maxRequestBytes: 8 * 1024 * 1024, key: "fixture", model: "fixture", maxOutput: 128, maxAttempts: 1, timeoutMs: 1_000,
       fetch: async () => {
         const first = responses++ === 0
         return new Response(JSON.stringify({ id: "repaired", status: "completed", output: first

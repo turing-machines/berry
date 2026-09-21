@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { ResponsesModel } from "../adapters/models/responses/responses-model.ts"
+import { OpenRouterModel } from "../adapters/models/openrouter/openrouter-model.ts"
 import { responsesGeneration, responsesInput } from "../adapters/models/responses/responses-codec.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { edgeSet } from "../memory/block.ts"
@@ -140,7 +140,7 @@ test("the generation wall keeps the items that completed before it: a call done 
     cancel() { closed = true },
   }), { headers: { "content-type": "text/event-stream" } })
   const context: Context = { request: "r", system: "S", messages: [{ role: "user", content: [{ kind: "text", text: "hi" }] }], tools: [], addresses: [] }
-  const generation = await new ResponsesModel({ provider: "openrouter", key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch }).generate(context, undefined, { reasoningWallMs: 10_000, generationWallMs: 120 })
+  const generation = await new OpenRouterModel({ key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, fetch }).generate(context, undefined, { reasoningWallMs: 10_000, generationWallMs: 120 })
   assert.equal(generation.finishReason, "tool")
   assert.deepEqual(generation.items, [{ kind: "call", tool: "store", arguments: { value: 1 } }], "the completed call rides")
   assert.match(generation.limit ?? "", /^the clock's reserve cut this generation whole, hidden reasoning, words and arguments alike, so the return still fits before the deadline after 1 complete call, which is made; the call to write_file at \d+ characters of its argument was not executed; its received argument text is retained as a bounded draft; reuse the retained draft where useful and make the next call shorter with the tools this frame holds$/)

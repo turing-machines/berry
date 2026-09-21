@@ -12,7 +12,7 @@ const created = frame({ type: "response.created", sequence_number: 0, response: 
 const reasoningAdded = frame({ type: "response.output_item.added", output_index: 0, sequence_number: 1, item: { id: "rs_1", type: "reasoning", status: "in_progress", summary: [] } })
 const delta = (n: number): string => frame({ type: "response.reasoning_text.delta", output_index: 0, item_id: "rs_1", content_index: 0, sequence_number: n, delta: "x".repeat(100) })
 const modelOptions = (fetch: typeof globalThis.fetch, reasoningWall: number) =>
-  ({ provider: "openrouter" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, reasoningWall, fetch })
+  ({ provider: "openai" as const, key: "fixture", model: "fixture-model", maxOutput: 4096, maxRequestBytes: 100_000, maxAttempts: 1, timeoutMs: 1000, reasoningWall, fetch })
 
 test("streaming preserves HTTP refusals and retries only transient statuses", async () => {
   for (const status of [400, 401, 403, 422, 429, 503]) {
