@@ -334,6 +334,10 @@ Store purchase references are encrypted at rest. Remaining funded allowance may
 follow a verified grace extension without a new grant; stale store verification
 cannot authorize continued paid work. Account deletion revokes Berry access;
 the user separately cancels subscriptions owned by mobile stores.
+Receipt submission is durably recorded before contacting the store. A failed
+first verification remains recoverable after the client disappears, without
+being treated as payment evidence. Automatic retries are bounded and unresolved
+submissions remain visible for review; only fresh provider facts can settle them.
 An empty writable conversation offers ordinary example tasks. Choosing one fills
 the existing draft for review, never sends a message, overwrites unsent work or
 grants permission for outside actions.
