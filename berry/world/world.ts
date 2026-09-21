@@ -278,12 +278,13 @@ export class World {
     this.#notifyActivity(true)
     let operation: Promise<T> | undefined
     try {
+      const before = this.head
       operation = action()
       this.#accepting.add(operation)
       const result = await operation
       // Execution admission precedes the idle notification. A quiescence observer
       // cannot park accepted input in the gap between persistence and scheduling.
-      const mode = typeof wake === "function" ? wake(result) : wake
+      const mode = this.head.equals(before) ? false : typeof wake === "function" ? wake(result) : wake
       if (mode === "sessions") void this.resumeSessions().catch(() => undefined)
       else if (mode) void this.resume().catch(() => undefined)
       return result

@@ -143,6 +143,24 @@ test("input retry acknowledges one graph event across concurrent delivery and ho
   assert.equal(String(restored.head), String(head))
 })
 
+test("retrying an input receipt cannot restart a failed generation", async t => {
+  const { memory, target, argument } = setup()
+  let generations = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 8192,
+    model: () => ({ generate: async () => { generations++; throw new Error("fixture generation failed") } }) })
+  await machine.start(exportBundle(memory, target), argument)
+  const world = new World(machine, { maxSteps: 10 })
+  t.after(() => world.shutdown())
+  const content = [{ kind: "text" as const, text: "Deliver once" }]
+  const receipt = await world.accept(content, { inputId: "lost-receipt" })
+  await assert.rejects(world.resume(), /fixture generation failed/)
+  assert.equal(generations, 1)
+  assert.equal(String(await world.accept(content, { inputId: "lost-receipt" })), String(receipt))
+  assert.equal(world.busy, false)
+  assert.equal(generations, 1)
+  assert.match(world.failure!, /fixture generation failed/)
+})
+
 test("a typed input carries the person's clock, admitted at the door, and the observation states their local time beside utc", async t => {
   // Phone tape 2026-09-19T22:54–23:11Z: the observation carried `utc` alone, and a person at UTC+3 was told "the
   // timer is set for 23:08:52 UTC".
