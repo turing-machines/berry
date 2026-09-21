@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: acceptance
 description: >-
   Reconstruct success criteria from the original task in a separate frame.

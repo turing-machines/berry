@@ -1,6 +1,5 @@
 ---
-model:
-  class: classifier
+model: classifier
 name: attention
 description: Classify how loudly a reply to the person should reach them when they are not looking. Call with the reply, what kind of ending it reports and the recent exchange; the answers score its urgency and say whether it should interrupt them now.
 parameters:

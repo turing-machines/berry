@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: workflow
 description: >-
   Run one part of the work as its own computation with its own window. Give it

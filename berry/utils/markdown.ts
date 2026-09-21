@@ -4,6 +4,11 @@ import MarkdownIt from "markdown-it"
 export const createMarkdown = () => new MarkdownIt({ linkify: true })
 export const markdownReader = createMarkdown()
 
+/** References belong in link destinations, not in the words of an answer. */
+export const proseReferences = (text: string): readonly string[] => markdownReader.parse(text, {}).flatMap(token =>
+  (token.children ?? []).filter(child => child.type === "text" || child.type === "code_inline")
+    .flatMap(child => [...child.content.matchAll(/\b(?:sha256:[a-f0-9]{12,64}|[a-f0-9]{64})\b/g)].map(match => match[0])))
+
 type FileReference = Readonly<{ address: string; name?: string; path?: string }>
 
 /** A path selects only an observed version; ambiguous basenames never pick a file by luck. */

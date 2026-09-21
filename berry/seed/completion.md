@@ -1,6 +1,5 @@
 ---
-model:
-  class: classifier
+model: classifier
 name: completion
 description: Check whether an execution's proposed answer is supported by its recorded work.
 parameters:

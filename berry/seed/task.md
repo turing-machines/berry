@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: task
 description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. A request that goes on with a task the same line already launched, the page it opened, the file it makes, the search it runs, is continued into that task by the machine and never starts a new one.
 session: true

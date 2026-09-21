@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: voice-summary
 description: Summarize one finished voice call with Berry from its execution history.
 tools:

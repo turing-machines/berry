@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: computer-work
 description: Load before running commands, editing files, searching the web or building artifacts on the attached computer.
 tools:

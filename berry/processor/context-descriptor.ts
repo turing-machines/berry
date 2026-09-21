@@ -43,7 +43,7 @@ export const contextPolicy = (value: Readonly<Record<string, unknown>>): Context
   const on_stop = value.on_stop === undefined ? undefined : continuationDefinition(value.on_stop)
   const cls = model?.class ?? "generation"
   if (cls === "classifier" && questions === undefined) throw new Error("a routine of the classifier class asks questions: name them under questions")
-  if (cls !== "classifier" && questions !== undefined) throw new Error("a routine with questions is of the classifier class: say model: {class: classifier}")
+  if (cls !== "classifier" && questions !== undefined) throw new Error("a routine with questions is of the classifier class: say model: classifier")
   return { ...(on_stop === undefined ? {} : { on_stop }), ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
 }
 

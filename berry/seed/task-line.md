@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: task-line
 description: The line a conversation draws between what it answers at once and what is a task, written once for the chat and the call.
 ---

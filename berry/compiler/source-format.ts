@@ -83,8 +83,13 @@ const definition = (text: string, origin: string): ContextDescriptorSource => {
   if (unknown !== undefined) throw new Error(`${origin}: unknown frontmatter field ${unknown}`)
   const missing = required.find((field) => fields[field] === undefined)
   if (missing !== undefined) throw new Error(`${origin}: missing frontmatter field ${missing}`)
+  // `model: generation` is the class alone, the short way to write `model: {class: generation}`: a routine that asks
+  // nothing else of its model says one word, and one that names a role or a parameter writes the mapping. Only a
+  // string is a class (YAML reads `true`, `null` and `12` as other things). This is source syntax: the descriptor
+  // that stands holds the mapping, whichever way it was written.
+  if (typeof fields["model"] === "string") fields["model"] = { class: fields["model"] }
   const model = fields["model"]
-  if (typeof model !== "object" || model === null || Array.isArray(model) || (model as Record<string, unknown>)["class"] === undefined) throw new Error(`${origin}: model.class is required: generation, live or classifier`)
+  if (typeof model !== "object" || model === null || Array.isArray(model) || (model as Record<string, unknown>)["class"] === undefined) throw new Error(`${origin}: model is a class (generation, live or classifier) or a mapping that names its class`)
 
   const name = fields["name"]
   const description = fields["description"]

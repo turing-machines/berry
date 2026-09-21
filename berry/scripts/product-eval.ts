@@ -11,12 +11,25 @@ import { BerryServer } from "../server/server.ts"
 import type { WireConversation, WireScreen, WireSession } from "../server/wire.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
+import { readCards } from "../clients/app/src/card-spec.ts"
 
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
 // The news case measures delivery and sourced research, not the truth of every claim.
 type Case = Readonly<{ name: string; request: string; task?: boolean; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
 const cases: readonly Case[] = [
+  { name: "gen-ui", request: "Покажи что-нибудь интерактивное прямо в чате, чтобы я мог нажать и выбрать. Без исходного кода.", check: (_workspace, text) => {
+    const cards = readCards(text).filter(segment => segment.kind === "card")
+    assert.equal(cards.length, 1, "a request for generative UI delivers one usable card")
+    assert.equal(cards[0]!.spec.card, "choice")
+    assert.doesNotMatch(text, /```(?:html|jsx|mermaid)/)
+  } },
+  { name: "gen-ui-form", request: "Покажи прямо в чате интерактивную форму: тема отчёта и количество страниц, с кнопкой отправки. Пока ничего не создавай.", check: (_workspace, text) => {
+    const cards = readCards(text).filter(segment => segment.kind === "card")
+    assert.equal(cards.length, 1)
+    assert.equal(cards[0]!.spec.card, "form")
+    if (cards[0]!.spec.card === "form") assert.ok(cards[0]!.spec.fields.some(field => field.kind === "number"))
+  } },
   { name: "answer", request: "Explain in two short sentences how a rainbow forms.", check: (_workspace, text) => assert.match(text, /light|sun|water|rain/i) },
   { name: "document", task: true, attachment: { path: "deliverables/meeting.md", mediaType: "text/markdown" }, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },
   { name: "pdf", task: true, attachment: { path: "deliverables/report.pdf", mediaType: "application/pdf" }, request: "Run a task: create deliverables/report.pdf in Russian, titled 'Отчёт по ИИ', with a small table and a bar chart. Use these fictional figures: Альфа — 12, Бета — 25, Гамма — 18. Label them as sample data; no web research is needed. Verify Cyrillic readability and the chart. Deliver the PDF attachment in chat, without source files or build scripts." },

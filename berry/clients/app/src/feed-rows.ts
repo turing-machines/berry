@@ -141,8 +141,9 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
   let day: string | undefined
   for (const message of messages) {
     const shown = stands(message)
+    const update = message.origin?.via === "computation" && message.role === "user" && "source" in message && message.source === "machine"
     const calls = message.role === "assistant" && !message.session ? message.calls ?? [] : []
-    if (!shown && calls.length === 0) continue
+    if (!shown && !update && calls.length === 0) continue
     const time = entryTime(message)
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)
@@ -151,7 +152,7 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
     if (shown) rows.push({ kind: "message", id: message.id, message, ...(time === undefined ? {} : { time }) })
     else {
       const note = message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("").replace(/\s+/g, " ").trim()
-      if (note !== "") rows.push({ kind: "note", id: `${message.at ?? message.id}:note`, text: note.length > 600 ? `${note.slice(0, 599)}…` : note })
+      if (note !== "") rows.push({ kind: "note", id: `${message.at ?? message.id}:note`, text: update ? `Update: ${note}` : note.length > 600 ? `${note.slice(0, 599)}…` : note })
     }
     for (const [slot, call] of calls.entries()) {
       const result = results.get(call.id)

@@ -1,6 +1,5 @@
 ---
-model:
-  class: classifier
+model: classifier
 name: routing
 description: Classify where a request for work goes, into one of the tasks the same line already launched or into a task of its own. Call with the request, the line's tasks as they stand, each under its slot, and the recent exchange; the answer names a slot or new.
 parameters:

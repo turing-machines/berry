@@ -37,6 +37,21 @@ const limits = { bytes: 1_000_000, entries: 64, depth: 8 }
 const said = (text: string): Generation => ({ items: [{ kind: "text", text }], finishReason: "stop" })
 const words = (generation: Generation): string => generation.items.flatMap(item => item.kind === "text" ? [item.text] : []).join("")
 
+test("public prose refuses naked internal addresses while named links and structured results retain them", async () => {
+  const memory = volatileMemory(), pages = new Pages(new TreeFiles({}), memory, limits)
+  const address = appendValue(memory, "a session or file")
+  for (const text of [`Working in ${reference(address)}.`, `Session \`${reference(address)}\` is running.`, `Saved ${address}.`, `[${reference(address)}](${reference(address)})`]) {
+    const refused = await pages.publish(said(text))
+    assert.equal(refused.finishReason, "limit")
+    assert.equal(refused.cause, "unpublished_reference")
+    assert.match(refused.limit!, /human-readable title/)
+  }
+  for (const text of [`[Your report](${reference(address)})`, `[Current task](session:${reference(address)})`, "The work is underway.", `\`\`\`js\nconst address = '${reference(address)}'\n\`\`\``]) assert.equal((await pages.publish(said(text))).finishReason, "stop")
+  assert.equal((await pages.published(said(JSON.stringify({ value: reference(address) })), false)).generation.finishReason, "stop")
+  const calling: Generation = { ...said(reference(address)), finishReason: "tool", items: [{ kind: "call", tool: "load", arguments: { from: reference(address) } }] }
+  assert.equal((await pages.publish(calling)).finishReason, "tool", "tool arguments remain machine references")
+})
+
 test("a page is published by the link that names its path: the machine stores the screen, titled by the link, and the link names it", async () => {
   const memory = volatileMemory()
   const files = new TreeFiles({ "lighthouse-tour/index.html": "<!doctype html><h1>Lighthouse tour</h1><a href=\"https://example.com/map\">Map</a>" })

@@ -512,7 +512,7 @@ class Runtime {
           // Publication admits artifact links. Routine control and completion checks execute in Processor.
           if (live !== undefined) return guardGeneration(redactor, generation)
           const arrived = performance.now()
-          const pages = await this.pages.published(guardGeneration(redactor, generation))
+          const pages = await this.pages.published(guardGeneration(redactor, generation), registers.frame === undefined && context.responseSchema === undefined)
           const admitted = pages.generation
           // Artifact publication is admission of this generation, before any declared continuation.
           if (!generation.items.some(item => item.kind === "call")) this.logger.channel("door").info("door.generation", () => {

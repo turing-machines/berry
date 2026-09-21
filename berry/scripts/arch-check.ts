@@ -229,14 +229,14 @@ for (const file of absent) if (existsSync(resolve(root, file))) violations.push(
 if (existsSync(resolve(root, "model"))) violations.push("model/ is retired; the shared contract is model.ts")
 if (existsSync(resolve(root, "spec"))) violations.push("spec is retired")
 
-// Every program of the seed says the class of model it runs on, and says it first: `model:` with `class:` opens the
+// Every program of the seed says the class of model it runs on, and says it first: `model:` opens the
 // frontmatter, before the name. A program that said nothing ran on generation by default, so which of the three
 // classes a file belongs to was read from an absence; the descriptor parser keeps that default only for programs
 // already in a machine's record, which no check can rewrite.
 const seedPrograms = (directory: string): readonly string[] => readdirSync(resolve(root, directory), { withFileTypes: true })
   .flatMap(entry => entry.isDirectory() ? seedPrograms(`${directory}/${entry.name}`) : entry.isFile() && entry.name.endsWith(".md") ? [`${directory}/${entry.name}`] : [])
 for (const file of seedPrograms("seed")) {
-  if (!/^---\nmodel:\n  class: (generation|live|classifier)\n/.test(source(file))) violations.push(`${file} does not open with model: class: generation, live or classifier`)
+  if (!/^---\nmodel:(?: |\n  class: )(generation|live|classifier)\n/.test(source(file))) violations.push(`${file} does not open with an explicit model class: generation, live or classifier`)
 }
 
 // A program that sends work out does none of it: where a program's tools hold a session program (`task`), its tools

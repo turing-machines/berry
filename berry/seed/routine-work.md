@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: routine-work
 description: Selecting focused routines and using their reports during extended work.
 tools:

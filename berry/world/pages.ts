@@ -1,4 +1,4 @@
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Generation } from "../model.ts"
 import { appendValue } from "../processor/invocation.ts"
@@ -6,6 +6,7 @@ import { reference } from "../processor/references.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { fileMediaType } from "../utils/media.ts"
+import { proseReferences } from "../utils/markdown.ts"
 import { absent, admit, manifest, type FileLimits, type Files, type FileValue } from "./files.ts"
 
 /** The refusal's code beside its words, as a cut's: the record keeps why the words were not admitted as data. */
@@ -120,8 +121,11 @@ export class Pages {
   /** `publish`, with what the door did beside it, for the log: every workspace link it found and what became of it,
    * or why it read nothing. A door that says nothing of a return leaves "published" unexplained afterwards
    * (2026-09-20: a site task's ending could not be told from the log to have passed here at all). */
-  async published(generation: Generation): Promise<PagesReport> {
+  async published(generation: Generation, prose = true): Promise<PagesReport> {
     if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return { generation, skipped: generation.items.some(item => item.kind === "call") ? "words_beside_a_call" : "not_an_ending", links: [] }
+    if (prose && generation.items.some(item => item.kind === "text" && proseReferences(item.text).some(ref => ref.startsWith("sha256:") || this.#memory.get(Address.parse(ref)) !== undefined))) {
+      return { generation: { ...generation, finishReason: "limit", cause: "unpublished_reference", limit: "The reply contains an internal address in its visible text. Remove internal addresses from prose and inline code. When a reference is useful, put it only in the destination of a Markdown link with a human-readable title. Do not invent a screen descriptor for a file. Return the corrected answer." }, links: [] }
+    }
     const made = new Map<string, Address>(), links: PageLink[] = []
     try {
       const items: Generation["items"][number][] = []

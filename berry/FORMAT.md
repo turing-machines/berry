@@ -28,15 +28,14 @@ delivery to an unrelated live session is a separate operation.
 ## Implemented source contract
 
 Each Markdown definition starts with YAML frontmatter whose first field is
-`model`, with an explicit `class`. Its remaining text is the model's instructions.
+`model`, which names its class. Its remaining text is the model's instructions.
 One file may contain several definitions. A subsequent top-level `---` followed
 by `model:` starts another definition; fenced examples remain literal text.
 CRLF and LF are equivalent. One terminal newline belongs to the source container.
 
 ```markdown
 ---
-model:
-  class: generation
+model: generation
 name: summarize
 description: Summarize one supplied text.
 parameters:
@@ -59,7 +58,7 @@ Summarize argument.text accurately and concisely.
 
 | Field | Meaning |
 | --- | --- |
-| `model` | Required model class and optional catalog role; provider credentials and transport stay outside source. |
+| `model` | Required model class, alone or as a mapping with an optional catalog role and the class's parameters; provider credentials and transport stay outside source. |
 | `name` | Required callable name, 1–64 ASCII letters, digits, `_` or `-`. |
 | `description` | Required nonempty description of when to call the routine. |
 | `parameters` | Input object JSON Schema. Omission means an empty-object argument with no additional properties. |
@@ -74,7 +73,11 @@ Summarize argument.text accurately and concisely.
 Unknown fields and explicit invalid values are errors. There are no aliases for
 these fields. Writing an omitted field's default adds no behavior.
 
-The model classes are `generation`, `live` and `classifier`. `role` defaults to
+The model classes are `generation`, `live` and `classifier`. `model: generation` is
+the class alone, the short way to write `model: {class: generation}`; a routine that
+names a `role` or a parameter writes the mapping, which names its `class` itself. Only
+a string is a class. The shorthand is source syntax: a compiled descriptor holds the
+mapping, whichever way it was written. `role` defaults to
 the class name and selects a host catalog binding. Generation admits `effort`
 and `window`; live admits `voice`. Classifiers declare questions. Their inference protocol has no native tool calls;
 their declared continuations can invoke routines and tools like any other continuation. `session: true` is independent of the model protocol.

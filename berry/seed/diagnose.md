@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: diagnose
 description: >-
   Break a repeated-failure loop in a separate frame. Supply original task,

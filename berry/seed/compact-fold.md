@@ -1,6 +1,5 @@
 ---
-model:
-  class: classifier
+model: classifier
 name: compact-fold
 description: Classify an older tool result, whether it still needs to stand in the window. The machine supplies the candidate with the goal and the recent exchange; the answers fold the result to its head and address, or keep it whole.
 parameters:

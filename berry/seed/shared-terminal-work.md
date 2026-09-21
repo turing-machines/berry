@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: shared-terminal-work
 description: Open and operate a live terminal shared with the user in Glass, including interactive shells, editors and full-screen TUI applications.
 tools:

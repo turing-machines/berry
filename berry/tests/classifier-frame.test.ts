@@ -54,7 +54,7 @@ test("a classifier routine declares its questions and can run independently; the
   assert.throws(() => parseSourceBlock(triage.replace("questions:", "tools: [load]\nquestions:"), "triage.md"), /the classifier class and tools exclude each other/)
   assert.equal(parseSourceBlock(triage.replace("questions:", "session: true\nquestions:"), "triage.md")[0]!.session, true)
   assert.throws(() => parseSourceBlock(triage.replace("type: noul", "type: guess"), "triage.md"), /noul, choice or score/)
-  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /say model: \{class: classifier\}/, "the class is declared, never inferred from the questions")
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /say model: classifier/, "the class is declared, never inferred from the questions")
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /is of the classifier class/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: bad role\n"), "triage.md"), /model\.role/)

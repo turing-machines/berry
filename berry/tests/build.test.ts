@@ -68,6 +68,11 @@ test("omitted source parameters and tools link identically to an explicit zero-p
   const compile = (definition: typeof short) => link(memory, compileSource(new Map([["main", definition]]), "main"))
   const root = compile(short)
   assert.ok(root.equals(compile(explicit)))
+  const scalar = parseSourceBlock(`${header.replace("model:\n  class: generation", "model: generation")}---\nTeaching`, "source")[0]!
+  assert.ok(root.equals(compile(scalar)), "the class-only spelling compiles to the same descriptor")
+  for (const value of ["true", "null", "12", "[]", "unknown"]) {
+    assert.throws(() => parseSourceBlock(`${header.replace("model:\n  class: generation", `model: ${value}`)}---\nTeaching`, "source"), /model/)
+  }
   assert.deepEqual(readContextDescriptor(memory, root).parameters, { type: "object", additionalProperties: false })
   assert.deepEqual(read("parameters: {type: object, additionalProperties: true}\n").tools, [])
   assert.deepEqual(read("tools: [load]\n").parameters, explicit.parameters)
@@ -76,7 +81,7 @@ test("omitted source parameters and tools link identically to an explicit zero-p
   }
   assert.throws(() => parseSourceBlock("---\nmodel:\n  class: generation\nname: main\n---\nTeaching", "source"), /missing frontmatter field description/)
   assert.throws(() => parseSourceBlock("---\nname: main\ndescription: A teaching\n---\nTeaching", "source"), /first field is model/, "a definition says its model's class before its name")
-  assert.throws(() => parseSourceBlock("---\nmodel:\n  role: main\nname: main\ndescription: A teaching\n---\nTeaching", "source"), /model\.class is required/, "and the class is said, never read from an absence")
+  assert.throws(() => parseSourceBlock("---\nmodel:\n  role: main\nname: main\ndescription: A teaching\n---\nTeaching", "source"), /mapping that names its class/, "and the class is said, never read from an absence")
 })
 
 test("source line endings do not change definition boundaries or compiled graph identity", () => {

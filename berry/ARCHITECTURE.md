@@ -2690,6 +2690,9 @@ Historical calls retain their addressed identity when their code is unsupported;
 only executable bindings and new invocations require a valid target descriptor.
 Frame-return projection follows recorded selection events, never the target's
 edge count or the currently connected handler set.
+Computation messages appear in activity as delivered updates: their value is
+projected from the recorded input without its model instructions or origin envelope.
+The chat feed leaves these inputs to the caller's response, avoiding duplicate replies.
 Historical feed rows retain their occurrence and position; current session and
 recording projections supply their status, count and ending. Incremental pagination
 cannot freeze a recording at its opening state. Standalone document attachments
@@ -3501,8 +3504,11 @@ arbitrary bytes are never promoted to executable HTML.
 
 Storage, inter-computation delivery and user-facing publication are distinct acts.
 Saving a Block does not publish it. A named Markdown link to a standing content
-edge publishes that exact value through the existing attachment reader; a bare
-address remains technical prose. Request/session/receipt identities are never
+edge publishes that exact value through the existing attachment reader. Public,
+unstructured model replies cannot publish bare internal references in prose or
+inline code: the admission door returns a correction through the ordinary bounded
+generation retry. Human-labelled link destinations and fenced source code remain
+intact, as do structured routine results. Request/session/receipt identities are never
 silently substituted with reachable documents. The shared result instructions
 require useful answers and named deliverable links for written results, including
 delegated work, independently of the source of the request or model provider.
@@ -3534,7 +3540,12 @@ and quoted examples publish nothing; unrelated
 reachable files are never inferred. This reading survives pagination, compaction
 and replay, without rewriting Memory or consulting the mutable workspace.
 Chat consumes returned results and writes a short answer; it does not inherit
-the producer's instructions to publish a deliverable again. A file address is
+the producer's instructions to publish a deliverable again. Returned files wait
+for that next model reply and appear once as its attachments, never as a separate
+delivery bubble. Multiple returns accumulate until the reply; intervening tool
+calls do not consume their attachments. Pagination reconstructs this association
+from the previous reply boundary, and later replies do not repeat those files.
+A file address is
 not a screen descriptor; a copied link retains its original kind.
 File bytes have no intrinsic filename. The existing `Content.data.name` carries
 the name at a use site and survives generation admission, return, compilation and
@@ -3661,7 +3672,12 @@ attaches its real source Block as addressed input data, with explicit untrusted
 page attribution, through World.input. This is ordinary input, never a synthetic
 tool call. Inline choice/form card fences use the same report door and fold their
 answers from recorded input; React holds only a draft. The component vocabulary
-belongs to Glass alone. Unsupported specifications remain code.
+belongs to Glass alone. Chat references the screen-work skill, which describes
+inline controls and page publication to both chat and delegated tasks;
+one message owns one card and its recorded answer. The same components render
+and submit it on Desktop, Web and mobile. HTML and diagram code fences are source
+examples; a custom executable interface uses the published-page door. Unsupported
+specifications remain code.
 
 Browsers and Casts own ephemeral outside display connections, composed explicitly
 beside World. Their tokens, monotonic clock, timers and capacity are constructor

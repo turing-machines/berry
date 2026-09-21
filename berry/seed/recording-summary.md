@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: recording-summary
 description: Summarize one captured recording from its transcript, keeping who said what and what was not heard.
 tools:

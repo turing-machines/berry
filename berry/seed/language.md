@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: language
 description: Create, test, and iterate Berry context definitions when the operator explicitly asks to develop this machine's instructions. Not a code generator for other languages; write ordinary files with write_file.
 parameters:
@@ -34,8 +33,7 @@ This source library uses two definitions in one source Block:
 
 ```markdown
 ---
-model:
-  class: generation
+model: generation
 name: main
 description: Analyze text with a focused child context.
 parameters:
@@ -51,8 +49,7 @@ You are the root context. Call `analyze` with the argument text,
 then explain its exact result.
 
 ---
-model:
-  class: generation
+model: generation
 name: analyze
 description: Analyze one piece of text.
 parameters:

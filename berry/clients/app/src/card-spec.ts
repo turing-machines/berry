@@ -15,13 +15,6 @@ export type CardAnswers = Readonly<{ choice?: JsonValue; form?: Readonly<{ [name
 
 export type CardFace = Readonly<{ block: string; spec: CardSpec; answers: CardAnswers }>
 
-export const CARD_STATEMENT =
-  'a fenced ```card block in an assistant message draws as a live control at its place (the fence lifts into the card): ' +
-  '{"card":"choice","ask":"…","options":["…" | {"label":"…","value":"…"}]} or ' +
-  '{"card":"form","ask":"…","fields":["name" | {"name":"…","label":"…","kind":"text|number|secret","value":"…","lines":1}],"submit":"…"}; ' +
-  "the answer returns as a {page, event} act naming the message block — {\"choice\": value} or {\"form\": {name: value, …}} — and the landed answer stands on the card; " +
-  "an unreadable spec stays visible as code"
-
 const askOf = (value: { readonly [key: string]: JsonValue }): string => (typeof value["ask"] === "string" ? value["ask"] : "")
 
 const optionOf = (member: JsonValue): ChoiceOption | undefined => {

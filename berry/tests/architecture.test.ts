@@ -74,7 +74,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   assert.equal(seeded.status, 0, seeded.stderr)
   const delegating = [
     { file: "seed/chat.md", edit: (text: string) => `${text}\n[[computer-work]]\n`, reached: "chat sends work out and reaches computer-work, which offers exec" },
-    { file: "seed/chat.md", edit: (text: string) => `${text}\n[[screen-work]]\n`, reached: "chat sends work out and reaches computer-work" },
+    { file: "seed/screen-work.md", edit: (text: string) => `${text}\n[[computer-work]]\n`, reached: "chat sends work out and reaches computer-work" },
     { file: "seed/chat.md", edit: (text: string) => text.replace("\n  - task\n", "\n  - task\n  - language\n"), reached: "chat sends work out and reaches language, which offers build" },
     { file: "seed/voice/voice.md", edit: (text: string) => `${text}\n{{browser/browser-work}}\n`, reached: "voice sends work out and reaches browser-work, which offers browser" },
   ] as const

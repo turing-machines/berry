@@ -1,12 +1,30 @@
 ---
-model:
-  class: generation
+model: generation
 name: screen-work
-description: Publish generated interfaces, documents and interactive application screens.
+description: Show generative UI as inline choices and forms, or publish interactive pages in the shared Glass viewer.
 ---
-Load the computer instructions before writing screen files or starting their
-backends: [[computer-work]]. Loading a linked descriptor stays in this frame;
-its direct tools are offered while its read remains in the current window.
+Glass on mobile, Desktop and Web uses the same controls and page viewer.
+For a bounded question or form, write one closed `card` fence in the assistant
+message, preserving the order of prose and the control:
+```card
+{"card":"choice","ask":"Choose a view","options":["List","Grid"]}
+```
+```card
+{"card":"form","ask":"Report settings","fields":[{"name":"topic","label":"Topic"},{"name":"pages","label":"Pages","kind":"number","value":5}],"submit":"Create report"}
+```
+Use one card per message and write labels in the person's language. Choice
+options are strings or {"label":"…","value":"…"}. Form fields have unique names,
+labels, optional kind (text, number or secret), value and lines (1–12).
+Answers arrive as ordinary page events, {"choice": value} or
+{"form": {name: value}}; the rendered answer derives from the record. React
+state is only the draft. Invalid specifications remain visible code. HTML, JSX
+and Mermaid fences are source examples, not rendered interfaces.
+
+Inline controls need no computer or task. Chat delegates custom dashboards,
+HTML pages and files to `task`; the task follows the publication instructions
+below. Before writing files or starting a backend, the task loads computer-work
+from its own skill catalogue. Loading stays in its frame and offers the skill's direct tools
+while its read remains in the current window.
 
 A page is published by naming it. Write the HTML file with write_file, then
 name it in the words that end your turn as an ordinary Markdown link to its
@@ -50,18 +68,19 @@ estimation method and excluded records. A successful build, file size, or
 substring such as "has data: True" proves neither script execution nor a
 usable preview. Repair failures in the file and look again before you link it.
 
-A value that is not an HTML page is a screen through store: text/markdown,
-text/plain, application/json, images, audio, video and application/pdf display
-from store {value:{title:"Name",content:"sha256:<the file address>",
-mediaType:"..."}}, the content being what read_file returned or the file field
-of a write_file receipt, published in your words as
-[Name](screen:sha256:<the returned address>). Source shows the original text.
+Documents, images, audio, video and PDFs use ordinary named attachments:
+[Report](reports/report.pdf) or [Report.pdf](sha256:<the file address>).
+Use the file address returned by read_file or write_file, never its receipt or
+a JSON wrapper. The task's returned attachments accompany chat's next answer;
+chat explains the result without repeating the file links or addresses.
 
-A live application instead uses store {value:{title:"Name",url:"http://localhost:PORT/"}}
+A live application instead uses store {value:{title:"Name",url:"https://<reachable-host>/"}}
 and the same screen link. Start its backend with spawn and verify an actual HTTP
 response before publishing it. The URL must be reachable from the user's client
-and have a different origin from Berry's API and UI. Its interactions go directly
-to its backend.
+and have a different origin from Berry's API and UI. Never publish localhost for
+a remote or mobile client: that names the client's device. Prefer a published
+HTML page when no externally reachable backend is needed. A live application's
+interactions go directly to its backend.
 
 Generated HTML runs on an opaque origin. Include its data and use external
 libraries or addressed media as needed; it cannot call Berry's API directly.
@@ -74,17 +93,6 @@ for a response before sending another. Closing the screen releases its listeners
 To follow the client's appearance, opt into --host-background, --host-ink,
 --host-panel, --host-border and --host-accent CSS variables. Own art direction
 may ignore them.
-
-For an inline bounded question, write a closed card fence in the assistant
-message, preserving the order of prose and controls:
-```card
-{"card":"choice","ask":"Choose a view","options":["List","Grid"]}
-```
-Or {"card":"form","ask":"Details","fields":[{"name":"name","label":"Name",
-"kind":"text","value":"","lines":1}],"submit":"Save"} in a card fence.
-Fields support text, number and secret. Answers return as choice or form events
-and the rendered answer derives from the record. Invalid specifications remain
-visible code.
 
 Programs that draw their own pixels can use the cast relay. POST /cast/open to
 Berry's HTTP door with {title} returns feed and view tokens. Keep a WebSocket

@@ -80,10 +80,18 @@ test("an active session returns to its caller on completion and its archive rema
   assert.equal(await activity.getByText("conversation", { exact: true }).count(), 0)
   await activity.click()
   await activity.getByText("conversation", { exact: true }).waitFor()
+  await world.acceptTo(sessid, [
+    { kind: "text", text: "Internal delivery instructions" },
+    { kind: "data", address: appendValue(memory, { from: reference(machine.registers.sessid) }), mediaType: "application/json" },
+    { kind: "data", address: appendValue(memory, "Include quarterly charts."), mediaType: "application/json" },
+  ], { source: "machine", origin: { via: "computation", from: reference(machine.registers.sessid) }, wake: false })
+  await page.getByText("Update: Include quarterly charts.", { exact: true }).waitFor()
+  assert.equal(await page.getByText("Internal delivery instructions", { exact: true }).count(), 0)
   await page.getByLabel("Close side dock", { exact: true }).click()
   await chip.click()
   await activity.waitFor()
   await activity.getByText("conversation", { exact: true }).waitFor()
+  await page.getByText("Update: Include quarterly charts.", { exact: true }).waitFor()
   assert.equal(await page.getByRole("textbox", { name: "Message", exact: true }).count(), 1, "the archived/session dock cannot create a second main-chat composer")
   const nestedId = await machine.launch(nested, appendValue(memory, { request: "Nested request" }), world.execution(sessid)!.registers.head)
   await world.acceptTo(nestedId, [{ kind: "text", text: "Nested input" }])

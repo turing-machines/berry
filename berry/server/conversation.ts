@@ -40,6 +40,13 @@ export class Conversation {
     const reader = { get: (address: Address) => this.#world.read(address) }
     const media = new MessageMedia(this.#world)
     const returned = (event: Extract<Event, { kind: "input" }>, address: Address): readonly WirePart[] => media.returned(event.content, event.contentAddress ?? address)
+    // Machine.send records instructions, an origin envelope, then the delivered
+    // value. Activity shows the value, never the model's protocol instructions.
+    const communicated = (event: Event): Address | undefined => {
+      if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "computation") return undefined
+      const part = event.content[2]
+      return part?.kind === "data" ? part.address : undefined
+    }
     // The publication that opened a listed recording: a machine input on the root line whose manifest has no chunk yet.
     const opening = (event: Event): WireRecording | undefined => {
       if (event.kind !== "input" || event.source !== "machine" || event.origin?.via !== "host:recordings" || event.content.length !== 1 || event.content[0]!.kind !== "data") return undefined
@@ -65,7 +72,7 @@ export class Conversation {
     // page cut between the two changes nothing.
     const speaks = (event: Event, address?: Address): boolean =>
       event.kind === "output" && address !== undefined && candidates.has(address.toString()) ? false :
-      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (opening(event) !== undefined || event.origin?.via === RETURN_VIA && address !== undefined && returned(event, address).length > 0))
+      (event.kind === "input" || event.kind === "output" || event.kind === "return") ? event.source !== "machine" || (event.kind === "input" && (communicated(event) !== undefined || opening(event) !== undefined))
       : event.kind === "result" ? ((held) => held.kind === "output" && held.source !== "machine")(request(event.request))
       : event.kind === "session" ? sessions.some(session => session.sessid === event.head.toString()) : false
     // The walk, newest first: the page's events until the limit, the since event or the origin; then the lookback,
@@ -97,11 +104,14 @@ export class Conversation {
     if (!met) return { ...this.page(head, sessions, { ...(window.limit === undefined ? {} : { limit: window.limit }) }, recordings), stale: true }
     // Beyond the page: whether anything older still speaks, so the older cursor is named only where a page waits.
     const prior: Entry[] = []
-    let beyond = false
-    while (cursor !== undefined && prior.length < LOOKBACK) {
+    let beyond = false, priorReply = false
+    // Returned attachments belong to the next reply. A page must look through
+    // its preceding work to the previous reply, even across a long tool batch.
+    while (cursor !== undefined && (prior.length < LOOKBACK || !priorReply)) {
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
       if (event.kind === "control") candidates.add(event.at.toString())
+      if ((event.kind === "return" || event.kind === "output" && !candidates.has(cursor.toString()) && !event.items.some(item => item.kind === "invoke")) && event.source !== "machine") priorReply = true
       prior.push({ address: cursor, event })
       if (speaks(event, cursor)) beyond = true
       cursor = event.kind === "origin" ? undefined : event.predecessor
@@ -124,6 +134,7 @@ export class Conversation {
     const messages: (WireMessage & Readonly<{ id: string; time?: string }>)[] = []
     const owned = new Map<string, Set<string>>()
     const launches = new Set<string>()
+    const attachments = new Map<string, Extract<WirePart, { kind: "data" }>>()
     let visible: Set<string> = new Set()
     const content = (parts: Content): readonly WirePart[] => parts.map(part => {
       if (part.kind === "text") return part
@@ -140,6 +151,14 @@ export class Conversation {
       return [{ kind: "text", text: /[\u0000-\u0008\u000e-\u001f\ufffd]/.test(text)
         ? JSON.stringify({ address: `sha256:${address}`, bytes: block.data().length })
         : text + (block.data().length > 16_384 ? `\n[Read the complete value at sha256:${address}]` : "") }]
+    }
+    const reply = (parts: readonly WirePart[]): readonly WirePart[] => {
+      if (attachments.size === 0) return parts
+      for (const part of parts) if (part.kind === "data") attachments.set(part.address, { ...attachments.get(part.address), ...part })
+      const files = [...attachments.values()]
+      for (const part of files) { visible.add(part.address); if (part.screen !== undefined) visible.add(part.screen) }
+      attachments.clear()
+      return [...parts.filter(part => part.kind === "text"), ...files]
     }
     // The record has no clock of its own; each admission's observation carries the wall time the machine saw.
     // A person's message takes the admission that followed it, the machine's words the admission that made them.
@@ -183,10 +202,15 @@ export class Conversation {
           add(address, { role: "user", source: "machine", content: [], session }, session.began)
         }
       } else if (event.kind === "input" && event.source === "machine") {
+        const message = communicated(event)
+        if (message !== undefined) {
+          let text: unknown
+          try { text = decodeJson(this.#world.read(message)!.data()) } catch { /* Content or media bytes. */ }
+          add(address, { role: "user", source: "machine", address: message.toString(), origin: event.origin!, content: typeof text === "string" ? [{ kind: "text", text }] : value(message) })
+          continue
+        }
         if (event.origin?.via === RETURN_VIA) {
-          const artifacts = returned(event, address)
-          for (const part of artifacts) if (part.kind === "data") { visible.add(part.address); if (part.screen !== undefined) visible.add(part.screen) }
-          if (artifacts.length > 0) add(address, { role: "assistant", content: artifacts, origin: event.origin })
+          for (const part of returned(event, address)) if (part.kind === "data") attachments.set(part.address, part)
           continue
         }
         const recording = opening(event)
@@ -209,8 +233,9 @@ export class Conversation {
           try { args = decodeJson(argument.data()) } catch { args = { from: `sha256:${item.argument}` } }
           return { id: requestId(address, slot), tool, args, request: address.toString(), target: item.tool.toString(), argument: item.argument.toString() }
         })
-        add(address, { role: "assistant", ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: content(event.items.filter(item => item.kind !== "invoke")), ...(invocations.length ? { calls: invocations } : {}) })
-      } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: value(event.value) })
+        const parts = content(event.items.filter(item => item.kind !== "invoke"))
+        add(address, { role: "assistant", ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: invocations.length ? parts : reply(parts), ...(invocations.length ? { calls: invocations } : {}) })
+      } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: reply(value(event.value)) })
       else if (event.kind === "result" && speaks(event)) {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })
       }

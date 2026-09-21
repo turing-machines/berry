@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: document-work
 description: Create and verify documents, or extract selected pages, tables and text when native document input is unavailable.
 tools:

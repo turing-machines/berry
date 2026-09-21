@@ -1,6 +1,5 @@
 ---
-model:
-  class: generation
+model: generation
 name: replan
 description: >-
   Reconsider an approach after repeated failure, a new constraint or excessive
