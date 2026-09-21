@@ -117,7 +117,8 @@ export function AccountEntry({ client, route, navigate }: { client: AccountClien
   }, [methods, busy, opening])
   const submit = () => void perform(async () => {
     if (mode !== "reset" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error("Enter a valid email address.")
-    if (mode !== "forgot" && (password.length < 12 || password.length > 128)) throw new Error("Use a password with 12 to 128 characters.")
+    if ((mode === "signup" || mode === "reset") && (password.length < 12 || password.length > 128)) throw new Error("Use a password with 12 to 128 characters.")
+    if (mode === "signin" && !password) throw new Error("Enter your password.")
     if (mode === "signup" && !name.trim()) throw new Error("Enter your name.")
     if (mode === "signin") {
       await client.request("/api/auth/sign-in/email", { email: email.trim(), password })
