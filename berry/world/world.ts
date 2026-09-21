@@ -262,6 +262,7 @@ export class World {
     if (!this.#machine.sessions().slice(1).some(session => session.status !== "terminal")) {
       run.controller.abort(new DOMException("interrupted", "AbortError"))
       await run.result.catch(() => undefined)
+      await this.#machine.interrupt()
       this.#observe?.({ kind: "world.interrupt", active: true, cause: "operator" })
       return true
     }

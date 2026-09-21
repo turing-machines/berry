@@ -2702,9 +2702,12 @@ other sessions remain active, and send can wake that resting chat. A returned
 independent session cannot be revived by a late message. Session failure closes
 its own invocations without cancelling another space. Chat interruption stops its
 own execution tree; machine shutdown cancels all active spaces and awaits cleanup.
-On host restoration Composition resumes unfinished independent sessions after
-recovering their external resources. Closing a client neither stops nor restarts
-them. The root conversation remains at rest until input or a routine return wakes it.
+On host restoration Composition resumes unfinished work after recovering its
+external resources, including accepted root input and interrupted generation.
+Closing a client neither stops nor restarts work. A fresh, answered or yielded
+root stays at rest. A person's Stop records an empty lifecycle return after
+settling the root's owned calls, so restart cannot undo it; independent sessions
+continue. Host shutdown leaves unfinished work eligible for recovery.
 The interrupt tool accepts only a turn driven by current person input; a machine
 report or summary cannot authorize cancellation from remembered conversation.
 

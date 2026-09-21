@@ -256,7 +256,7 @@ test("mixed native batches defer completion messages until connected tools resol
   assert.equal(resultMessages(context).filter(message => message.role === "user").length, 1)
 })
 
-test("interrupt drains open generations and cold restart resumes only unresolved children", { timeout: 5000 }, async () => {
+test("host shutdown drains open generations and cold restart resumes only unresolved children", { timeout: 5000 }, async () => {
   const memory = volatileMemory()
   const worker = descriptor(memory, "worker")
   const root = descriptor(memory, "root", [worker])
@@ -272,20 +272,21 @@ test("interrupt drains open generations and cold restart resumes only unresolved
     parentStarted.resolve()
     return hold(signal!)
   } }
-  const machine = new Machine({ memory, heads: new VolatileHead(), ...options, model: () => model })
+  const stored = new VolatileHead()
+  const machine = new Machine({ memory, heads: stored, ...options, model: () => model })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 20 })
   const running = world.resume()
   assert.equal(world.resume(), running, "resume shares the active run instead of queuing another")
-  const rejected = assert.rejects(running, /interrupted/)
+  const rejected = assert.rejects(running, /machine shutdown/)
   await parentStarted.promise
-  assert.equal(await world.interrupt(), true)
+  await world.shutdown()
   await rejected
   assert.equal(drained, 2)
-  const before = machine.compile()
+  const before = new Processor(memory, options).compile(stored.read()!)
   assert.equal(resultMessages(before).length, 1)
   const cold = volatileMemory()
-  const head = importBundle(cold, machine.export())
+  const head = importBundle(cold, exportBundle(memory, stored.read()!))
   const heads = new VolatileHead()
   heads.compareExchange(undefined, head)
   let resumedChildren = 0
@@ -315,6 +316,9 @@ test("an interrupt immediately after resume cancels admission without leaving a 
   await rejected
   assert.equal(model.contexts.length, 0)
   assert.equal(world.busy, false)
+  await world.resume()
+  assert.equal(model.contexts.length, 0, "an explicit stop survives another scheduler run")
+  await world.accept([{ kind: "text", text: "Continue" }])
   await world.resume()
   assert.equal(model.contexts.length, 1)
   await world.shutdown()

@@ -19,6 +19,7 @@ import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { FileHead, FileStorage } from "../adapters/storage/file-storage.ts"
 import { FilePersistence } from "../adapters/storage/file-persistence.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { resultMessages } from "../scripts/eval-value.ts"
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (reason: unknown) => void
@@ -281,4 +282,88 @@ test("abrupt process exit restores only a complete published head, including bef
     if (phase === "working") assert.ok(restored.head.equals(before))
     else assert.match(JSON.stringify(restored.compile()), /durable before receipt/)
   }
+})
+
+for (const scenario of ["chat", "parallel", "stopped"] as const) test(`SIGKILL recovery preserves accepted input and execution intent: ${scenario}`, { timeout: 15_000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-execution-crash-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const disk = new FilePersistence(directory)
+  const memory = new Memory(disk.storage)
+  const descriptor = (name: string, tools: readonly Address[] = []) => {
+    const body = memory.append(Buffer.from(name), [])
+    const edges = edgeSet([body, ...tools])
+    return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" }, ...(name === "worker" ? { session: true as const } : {}) }, edges.findIndex(edge => edge.equals(body))), edges)
+  }
+  const worker = descriptor("worker"), root = descriptor("root", [worker])
+  const initial = new Machine({ memory, heads: disk.heads, resultBytes: 16_000, model: () => new ScriptedModel([]) })
+  await initial.start(exportBundle(memory, root), appendValue(memory, {}))
+  await initial.stop()
+  const module = (path: string) => JSON.stringify(new URL(path, import.meta.url).href)
+  const source = `
+    import { FilePersistence } from ${module("../adapters/storage/file-persistence.ts")}
+    import { Memory } from ${module("../memory/memory.ts")}
+    import { Address } from ${module("../memory/address.ts")}
+    import { Machine } from ${module("../machine.ts")}
+    import { World } from ${module("../world/world.ts")}
+    import { appendValue } from ${module("../processor/invocation.ts")}
+    const disk = new FilePersistence(process.argv[1])
+    const memory = new Memory(disk.storage)
+    const parallel = process.argv[2] === 'parallel'
+    let started = 0, ready
+    const admitted = new Promise(resolve => { ready = resolve })
+    const machine = new Machine({ memory, heads: disk.heads, resultBytes: 16000, model: () => ({ generate: async (_context, signal) => {
+      if (++started === (parallel ? 3 : 1)) ready()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    } }) })
+    await machine.start()
+    const world = new World(machine, { maxSteps: 20 })
+    await world.accept([{ kind: 'text', text: 'First accepted request' }], { inputId: 'first-request' })
+    if (parallel) {
+      await world.launch(Address.parse(process.argv[3]), appendValue(memory, { id: 1 }))
+      await world.launch(Address.parse(process.argv[3]), appendValue(memory, { id: 2 }))
+    }
+    await admitted
+    await world.accept([{ kind: 'text', text: 'Second accepted request' }], { inputId: 'second-request' })
+    if (process.argv[2] === 'stopped') await world.interrupt()
+    process.send({ head: world.head.toString(), started })
+    setInterval(() => {}, 1000)
+  `
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source, directory, scenario, worker.toString()], { stdio: ["ignore", "pipe", "pipe", "ipc"] })
+  let stderr = ""
+  child.stderr!.on("data", bytes => { stderr += bytes.toString() })
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL") })
+  const exited = new Promise<NodeJS.Signals | null>(resolve => child.once("exit", (_code, signal) => resolve(signal)))
+  const accepted = await new Promise<{ head: string; started: number }>((resolve, reject) => {
+    child.once("message", value => resolve(value as { head: string; started: number }))
+    child.once("error", reject)
+    child.once("exit", () => reject(new Error(`worker exited before acceptance: ${stderr}`)))
+  })
+  assert.equal(accepted.started, scenario === "parallel" ? 3 : 1)
+  child.kill("SIGKILL")
+  assert.equal(await exited, "SIGKILL")
+  const restoredDisk = new FilePersistence(directory)
+  const restoredMemory = new Memory(restoredDisk.storage)
+  let rootTurns = 0, workers = 0
+  const restored = new Machine({ memory: restoredMemory, heads: restoredDisk.heads, resultBytes: 16_000, model: target => ({ generate: async context => {
+    if (target.equals(worker)) { workers++; return ScriptedModel.say(`Finished ${context.argument!.text}`) }
+    rootTurns++
+    assert.match(JSON.stringify(context), /First accepted request/)
+    assert.match(JSON.stringify(context), /Second accepted request/)
+    return ScriptedModel.say("Recovered reply")
+  } }) })
+  await restored.start()
+  assert.equal(restored.head.toString(), accepted.head, "recovery starts from the acknowledged physical head")
+  const world = new World(restored, { maxSteps: 20 })
+  t.after(() => world.shutdown())
+  await world.resumeSessions()
+  assert.equal(workers, scenario === "parallel" ? 2 : 0)
+  assert.equal(rootTurns > 0, scenario !== "stopped", "Stop survives restart; host failure resumes unanswered input")
+  assert.equal(world.sessions().filter(session => session.status !== "terminal").length, 0)
+  assert.equal(resultMessages(world.compile()).filter(message => message.role === "user").length, scenario === "parallel" ? 2 : 0)
+  const head = world.head.toString(), turns = rootTurns
+  await world.accept([{ kind: "text", text: "Second accepted request" }], { inputId: "second-request" })
+  assert.equal(world.head.toString(), head, "retrying a lost receipt does not append or wake")
+  await world.resumeSessions()
+  assert.equal(rootTurns, turns, "repeated recovery does not repeat completed replies")
+  assert.equal(world.trace().events.filter(({ event }) => event.kind === "input" && event.inputId === "second-request").length, 1)
 })

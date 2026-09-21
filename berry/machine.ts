@@ -609,16 +609,10 @@ export class Machine {
     if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw Object.assign(new Error("machine concurrent computation limit reached"), { code: "effect_busy" })
   }
 
-  /** The root's reply is cut and the line rests until the next words: the root never ends. Any other session is
-   * stopped by `cancel`, which ends it; there is no pausing a session that can end. */
-  async interrupt(): Promise<boolean> {
-    const identity = this.registers.sessid
-    const executor = this.#executors.get(identity.toString())
-    if (executor === undefined) return false
-    this.#paused.add(identity.toString())
-    executor.controller.abort(new DOMException("interrupted", "AbortError"))
-    await executor.ended
-    return true
+  /** Stop this exchange durably. The empty lifecycle return closes owned calls;
+   * independent sessions continue, and new input can open the root again. */
+  interrupt(): Promise<boolean> {
+    return this.finish(this.registers.sessid, appendContent(this.#memory, []))
   }
 
   /** The address of a tool this machine offers by name: the record's own, the composition's and a standing connection's. */
@@ -971,12 +965,12 @@ export class Machine {
     this.#driving = true
     this.#paused.clear()
     const root = this.#processor.execution(this.head)
-    let returnedInput = false
+    let requested = false
     for (const { event } of line(this.#memory, this.head).slice().reverse()) {
-      if ((event.kind === "output" || event.kind === "return") && event.source !== "machine") break
-      if (event.kind === "input" && event.origin?.via === RETURN_VIA && event.wake !== false) { returnedInput = true; break }
+      if (event.kind === "return" || (event.kind === "output" && event.awaitInput)) break
+      if ((event.kind === "input" && event.wake !== false) || event.kind === "observation" || (event.kind === "output" && event.source !== "machine")) { requested = true; break }
     }
-    this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0 && !returnedInput
+    this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0 && !requested
     this.#observe?.({ kind: "machine.run.begin", head: initial.toString(), maxSteps })
     try {
       await this.#schedule(maxSteps, budgets, signal)
