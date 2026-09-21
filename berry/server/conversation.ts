@@ -111,7 +111,7 @@ export class Conversation {
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
       if (event.kind === "control") candidates.add(event.at.toString())
-      if ((event.kind === "return" || event.kind === "output" && !candidates.has(cursor.toString()) && !event.items.some(item => item.kind === "invoke")) && event.source !== "machine") priorReply = true
+      if ((event.kind === "return" || event.kind === "output" && event.awaitInput === true && !event.items.some(item => item.kind === "invoke")) && event.source !== "machine") priorReply = true
       prior.push({ address: cursor, event })
       if (speaks(event, cursor)) beyond = true
       cursor = event.kind === "origin" ? undefined : event.predecessor
@@ -237,7 +237,7 @@ export class Conversation {
           return { id: requestId(address, slot), tool, args, request: address.toString(), target: item.tool.toString(), argument: item.argument.toString() }
         })
         const parts = content(event.items.filter(item => item.kind !== "invoke"))
-        add(address, { role: "assistant", ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: invocations.length ? parts : reply(parts), ...(invocations.length ? { calls: invocations } : {}) })
+        add(address, { role: "assistant", ...(event.awaitInput === true ? {} : { working: true as const }), ...(generation === undefined ? {} : { at: generation }), address: (event.contentAddress ?? address).toString(), content: event.awaitInput === true && !invocations.length ? reply(parts) : parts, ...(invocations.length ? { calls: invocations } : {}) })
       } else if (event.kind === "return" && event.source !== "machine") add(address, { role: "assistant", address: event.value.toString(), content: reply(value(event.value)) })
       else if (event.kind === "result" && speaks(event)) {
         add(address, { role: "tool", call: requestId(event.request, event.slot), address: event.value.toString(), content: value(event.value) })

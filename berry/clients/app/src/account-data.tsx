@@ -45,7 +45,7 @@ export function AccountDataPanel({ client, email, enabled }: { client: AccountCl
         const value = await client.request<Export>("/api/account/data/exports", {}); setExports(previous => [value, ...previous.filter(item => item.id !== value.id)])
       })} />
       {exports.filter(value => value.state !== "expired").slice(0, 3).map(value => <Panel key={value.id}>
-        <Note>{value.state === "queued" ? "Waiting for your cloud machine to finish work…" : value.state === "creating" ? "Preparing your download…" : value.state === "failed" ? "The export could not finish. Please prepare another export." : `Ready until ${new Date(value.expires_at).toLocaleString()}`}</Note>
+        <Note>{value.state === "queued" ? "Waiting for your cloud agent to finish work…" : value.state === "creating" ? "Preparing your download…" : value.state === "failed" ? "The export could not finish. Please prepare another export." : `Ready until ${new Date(value.expires_at).toLocaleString()}`}</Note>
         {value.state === "ready" && <>
           <Action label="Save export" disabled={busy} onPress={() => void perform(async () => {
             await saveDownload(client, `/api/account/data/exports/${value.id}/archive`, `berry-${value.receipt!.filename}`, value.receipt!.filename.endsWith(".json") ? "application/json" : "application/gzip")

@@ -44,7 +44,7 @@ export const ScreenContent = ({ server, address }: Readonly<{ server: string; ad
     void api.screen(address, AbortSignal.any([session.signal, AbortSignal.timeout(30_000)])).then(screen => {
       if (session.signal.aborted) return
       if (screen.kind !== "page" && screen.kind !== "site" && screen.kind !== "app") throw new Error("This is not a web page")
-      if (screen.kind === "app" && new URL(screen.url).origin === new URL(server).origin) throw new Error("An application must have a separate origin from the machine API")
+      if (screen.kind === "app" && new URL(screen.url).origin === new URL(server).origin) throw new Error("This screen cannot open because its security configuration is invalid.")
       setHeld({ screen, session })
     }).catch(error => { if (!session.signal.aborted) setError(errorMessage(error)) })
     return () => session.dispose()

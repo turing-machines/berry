@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { decodeContent, readEvent, type Event } from "../processor/record.ts"
-import { sessionAsked, titled } from "../processor/session-view.ts"
+import { sessionTitle } from "../processor/session-view.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { World } from "../world/world.ts"
@@ -133,12 +133,10 @@ export const argumentOf = (memory: Pick<Memory, "get">, sessid: Address): Record
   } catch { return {} }
 }
 
-/** A session's title as every reader of the record spells it, a chip, an ending's link, a log line: the one view's
- * rule, the person's own words where the launch binds them, else the request its argument carries; nothing when
- * neither stands, and the reader names the routine. */
+/** The invocation owns its display name. An unnamed invocation displays its routine's name. */
 export const titleOf = (memory: Pick<Memory, "get">, sessid: Address): string | undefined => {
-  const request = argumentOf(memory, sessid)["request"]
-  return titled({ asked: sessionAsked(memory, sessid), request: typeof request === "string" ? request : undefined })
+  const origin = readEvent(memory, sessid)
+  return origin.kind === "origin" ? sessionTitle(memory, origin.argument) : undefined
 }
 
 /** The routine a session runs, by name, from its origin. */

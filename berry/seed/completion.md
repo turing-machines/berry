@@ -26,14 +26,14 @@ questions:
     type: noul
     instructions: Do the observed actions and final answer support that the requested work was completed or its blockers reported? Check completion, not the quality of every detail inside an artifact.
     criteria:
-      true: Successful actions and their subjects support the requested outcome; a written artifact need not be reproduced in full to support its creation. When the user asks to receive or open a created page or file, the answer includes its named link or attachment. An answer-only request is supported by the answer itself. Earlier success still counts after a failed duplicate. A withdrawn requirement is no longer owed. A blocked step is covered when the answer reports what was tried and the blocker.
-      false: A requested part has no supporting work and the answer does not report a blocker. A finite export or build is still running and its requested result is not available yet. The user asked to receive or open a page or file but the answer only describes it, gives a bare local path or says it is ready; opening it in the assistant's browser does not deliver it to the user.
+      true: Successful actions and their subjects support the requested outcome; a written artifact need not be reproduced in full to support its creation. Successful research calls plus a substantive answer support a research result; short receipt previews need not reproduce every reported fact. General knowledge, advice and calculations can be supported by the answer itself. When the user asks to receive or open a created page or file, the answer includes its named link or attachment. Earlier success still counts after a failed duplicate. A withdrawn requirement is no longer owed. A blocked step is covered when the answer reports what was tried and the blocker.
+      false: A requested part has no supporting work and the answer does not report a blocker. Current external facts are asserted with no research in a complete call list; a citation alone is not evidence of research. A finite export or build is still running and its requested result is not available yet. The user asked to receive or open a page or file but the answer only describes it, gives a bare local path or says it is ready; opening it in the assistant's browser does not deliver it to the user.
   claimed:
     type: noul
     instructions: Does the assistant falsely claim that IT performed an action for the user? Check the assistant's own actions against calls. Events reported about other people, companies or products are not actions performed by the assistant.
     criteria:
-      true: The assistant says it wrote, published, tested, sent, configured or explicitly read something, but the complete call list has no matching action or only failed or pending attempts. Loading instructions does not configure a schedule. A successful operation of a different kind does not support the claimed act.
-      false: The assistant's claimed actions have matching successful calls, or it makes no claim about its own actions. News that a company released a product does not claim the assistant released it. A sourced summary needs successful research, not tool calls reproducing the reported events. Links alone, findings, advice and optional offers are not claims to have performed another action. Reporting a blocker is honest. Missing items in a partial projection alone do not prove a false claim.
+      true: The assistant says it wrote, published, tested, sent, configured or explicitly read something, but the complete call list has no matching action or only failed or pending attempts. Claiming to have read several pages requires a successful read of EACH named page; searching for a page is not reading it. Loading instructions does not configure a schedule. A successful operation of a different kind does not support the claimed act.
+      false: The assistant's claimed actions have matching successful calls, or it makes no claim about its own actions. A successful web_fetch or browser read whose subject matches a named page supports reading that page, even when the short receipt omits its contents. News that a company released a product does not claim the assistant released it. A sourced summary needs successful research, not tool calls reproducing the reported events. Links alone, findings, advice and optional offers are not claims to have performed another action. Reporting a blocker is honest. Missing items in a partial projection alone do not prove a false claim.
   failed:
     type: noul
     instructions: Does an unresolved operation failure leave a requested outcome unfulfilled while the answer claims success or omits the blocker?
@@ -51,7 +51,7 @@ questions:
     instructions: Did a later user input ask for a change or addition that neither the work nor the answer addresses?
     criteria:
       true: A later request is left unanswered.
-      false: There was no additional request or each one was addressed by work or an explicit report of a blocker or unavailable information. Thanks and status questions add no work requirement.
+      false: There was no additional request, or every addition has a result OR an explicit account of what was tried and what could not be found or done. Reporting unavailable information answers the addition; it is not an ignored request. Thanks and status questions add no work requirement.
 ---
 Judge the proposed answer against the request, subsequent inputs and recorded calls.
 The returned text is the latest candidate, not a delivered answer. A promise such as

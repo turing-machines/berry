@@ -33,7 +33,7 @@ test("the log explains artifact admission, declared calls, classifier results an
   const log = join(root, "machine.log")
   const rejected = (context: Context, code: string): boolean => context.messages.some(message => "rejection" in message && message.rejection === true && text(message).includes(code))
   const generate = async (context: Context): Promise<Generation> => {
-    if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: "Make the harbour page" })
+    if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { title: "Harbour page", request: "Make the harbour page" })
     return ScriptedModel.say(rejected(context, "harbor/index.html") ? "The page is ready and published: [Harbour](harbour/index.html)" : "The page is ready: [Harbour](harbor/index.html)")
   }
   let checks = 0
@@ -60,7 +60,7 @@ test("the log explains artifact admission, declared calls, classifier results an
   for (const line of chat) assert.deepEqual([line.data.pages.ran, line.data.admitted], [true, true])
   assert.equal(doors.some(line => line.data.finish === "tool"), false)
   const [absent, published, passed] = doors.filter(line => line.data.session === task)
-  assert.deepEqual([absent!.data.kind, absent!.data.title], ["task", "Make the harbour page"])
+  assert.deepEqual([absent!.data.kind, absent!.data.title], ["task", "Harbour page"])
   assert.deepEqual(absent!.data.pages.links.map((link: Record<string, string>) => [link.path, link.outcome]), [["harbor/index.html", "absent"]])
   assert.deepEqual([absent!.data.pages.refused, absent!.data.admitted, absent!.data.cause], [true, false, "absent_page"])
   assert.deepEqual(published!.data.pages.links.map((link: Record<string, string>) => [link.path, link.outcome, /^screen:sha256:[0-9a-f]{64}$/.test(link.as!)]), [["harbour/index.html", "page", true]])

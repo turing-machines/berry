@@ -239,7 +239,7 @@ app.whenReady().then(() => {
   }
   for (const event of ["show", "hide", "minimize", "restore", "focus"]) win.on(event, tellAttention)
   ipcMain.handle("attention:get", event => event.sender === win.webContents ? attention() : true)
-  // Flipping the Cloud re-pairs the same local machine with the other account server; the tray and the settings page share this.
+  // Flipping the Cloud in the developer tray re-pairs the same local machine with the other account server.
   const applyCloud = () => { resident.refresh(); return localRuntime.retarget(preferences.cloud(DISTRIBUTION.accountOrigin)) }
   {
     const icon = nativeImage.createFromPath(path.join(__dirname, "assets", "strawberry.png")).resize({ width: process.platform === "darwin" ? 18 : 32 })

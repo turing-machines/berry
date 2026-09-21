@@ -65,8 +65,8 @@ export default function App() {
   }, [])
   // A sign-in ended from another client closes the machine's wire first: asked then, the person is at the sign-in page
   // at once instead of watching a workspace reconnect forever.
-  const standing = useCallback(() => {
-    if (client) void client.session().then(session => { if (!session) navigate("/account", true) }).catch(() => {})
+  const standing = useCallback((code?: string) => {
+    if (client) void client.recoveryRoute(code).then(path => { if (path) navigate(path, true) }).catch(() => {})
   }, [client, navigate])
   useEffect(() => {
     const changed = () => setRoute(locationURL())

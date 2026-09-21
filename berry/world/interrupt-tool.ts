@@ -3,6 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { argumentEdge, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
+import { readEvent, wakesInput } from "../processor/record.ts"
 
 export const INTERRUPT_DEFINITION: ToolDefinition = Object.freeze({
   name: "interrupt",
@@ -25,6 +26,19 @@ export class InterruptTool implements Tool {
 
   async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
     signal?.throwIfAborted()
+    // A returned report cannot turn an old instruction into a fresh cancellation.
+    let cursor: Address | undefined = invocation.request
+    let person = false
+    for (let steps = 0; cursor !== undefined && steps < 256; steps++) {
+      const event = readEvent(memory, cursor)
+      if (event.kind === "origin" || event.kind === "frame") break
+      if (event.kind === "input" && wakesInput(event)) {
+        person = event.source !== "machine" && (event.origin === undefined || event.origin.via === "call")
+        break
+      }
+      cursor = event.predecessor
+    }
+    if (!person) throw new Error("Cancellation requires the person's current instruction. Returned reports and summaries do not authorize stopping a task.")
     const args = argumentObject(memory, invocation.argument, this.definition)
     const session = argumentEdge(memory, invocation.argument, args["session"], "interrupt.session")
     const reason = typeof args["reason"] === "string" && args["reason"].trim() !== "" ? args["reason"].trim() : undefined

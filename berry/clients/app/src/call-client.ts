@@ -25,7 +25,7 @@ export class CallClient extends MediaSessionClient<CallState> {
   protected snapshot(state: MediaSessionState): CallState { return { ...state, ...(this.#model === undefined ? {} : { model: this.#model }) } }
 
   protected async start(offer: Record<string, any>): Promise<void> {
-    if (!Array.isArray(offer.models) || !offer.models.length) throw new Error("Voice calls are not available on this machine yet.")
+    if (!Array.isArray(offer.models) || !offer.models.length) throw new Error("Voice calls are not available for this agent yet.")
     const model = String(offer.models[0])
     const media = await this.capture(offer.iceServers ?? [])
     this.#model = model
@@ -53,7 +53,7 @@ export class CallClient extends MediaSessionClient<CallState> {
     if (code === "live_admission_failed") return "The voice service couldn't start this call. Please try again."
     if (code === "live_access_ended") return "Your account access to this call ended. Sign in again if needed."
     if (code === "live_usage_stalled") return "The voice service stopped responding reliably. Your conversation is saved. Please call again."
-    if (code === "call_host_closed") return "The machine closed this call."
+    if (code === "call_host_closed") return "Your agent ended this call."
     if (code === "call_start_failed") return "The voice model could not start. Check your connection and AI allowance, then call again."
     if (code === "call_model_failed") return "The voice model ended the call. Check your AI allowance and try again."
     return "The call connection was interrupted. Please call again."

@@ -170,8 +170,8 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         onTouchStart={() => { restoring.current = false }}
         scrollEventThrottle={32}
       >
-        {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to the machine…</Text>}
-        {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>The machine is ready.</Text>}
+        {machine.conversation === undefined && machine.error === undefined && <Text style={styles.empty}>Connecting to your agent…</Text>}
+        {machine.conversation !== undefined && messages.length === 0 && <Text style={styles.empty}>Your agent is ready.</Text>}
         {entries.map(entry => <View key={`${entry.kind}:${entry.id}`} onLayout={event => {
           positions.current.set(`${entry.kind}:${entry.id}`, event.nativeEvent.layout.y)
           if (restoring.current) pin()

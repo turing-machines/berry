@@ -10,4 +10,4 @@ export type MediaEntry = Readonly<{
   screen?: string
 }>
 
-export type DockContent = Readonly<{ kind: "state" }> | Readonly<{ kind: "session"; sessid: string; server: string }> | Readonly<{ kind: "recording"; id: string; server: string }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "info"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>
+export type DockContent = Readonly<{ kind: "session"; sessid: string; server: string }> | Readonly<{ kind: "recording"; id: string; server: string }> | Readonly<{ kind: "screens"; server: string }> | Readonly<{ kind: "info"; server: string }> | Readonly<{ kind: "browser"; server: string }> | Readonly<{ kind: "screen"; address: string; server: string }> | Readonly<{ kind: "media"; entries: readonly MediaEntry[]; index: number }>

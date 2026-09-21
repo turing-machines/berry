@@ -17,8 +17,10 @@ options are strings or {"label":"…","value":"…"}. Form fields have unique na
 labels, optional kind (text, number or secret), value and lines (1–12).
 Answers arrive as ordinary page events, {"choice": value} or
 {"form": {name: value}}; the rendered answer derives from the record. React
-state is only the draft. Invalid specifications remain visible code. HTML, JSX
-and Mermaid fences are source examples, not rendered interfaces.
+state is only the draft. Invalid specifications remain visible code. HTML and JSX
+fences are source examples, not rendered interfaces. A `mermaid` fence renders a
+diagram locally: the person can open it, pan, pinch or wheel to zoom, and fit it
+to the screen. Use Mermaid for diagrams; it needs no file, server or task.
 
 Inline controls need no computer or task. Chat delegates custom dashboards,
 HTML pages and files to `task`; the task follows the publication instructions

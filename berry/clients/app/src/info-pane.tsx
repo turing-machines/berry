@@ -47,7 +47,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
       <View style={styles.identity}>
         <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
         <Text style={styles.name}>Berry</Text>
-        <Text style={styles.subtitle}>{machine.live ? "Your machine, online" : "Your machine, reconnecting…"}</Text>
+        <Text style={styles.subtitle}>{machine.live ? "Your agent, online" : "Your agent, reconnecting…"}</Text>
       </View>
       <View style={styles.group}>
         <Row icon="desktop-outline" label="Screens" detail="Pages Berry made for you" onPress={() => onContent({ kind: "screens", server })} />
@@ -91,10 +91,6 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
         : <View style={styles.group}>
           {documents.map((entry, index) => <Row key={entry.address} icon="document-outline" label={attachmentName(entry)} detail={entry.mediaType} onPress={() => onMedia(documents, index)} />)}
         </View>}
-      <Text style={styles.section}>ADVANCED</Text>
-      <View style={styles.group}>
-        <Row icon="hardware-chip-outline" label="Machine details" detail="For support and power users" onPress={() => onContent({ kind: "state" })} />
-      </View>
     </ScrollView>
   )
 }

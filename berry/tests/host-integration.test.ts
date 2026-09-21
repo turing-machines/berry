@@ -15,6 +15,8 @@ import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { importBundle } from "../memory/bundle.ts"
 import { readContextDescriptor, toolDefinitionAt } from "../processor/context-descriptor.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { setTimeout as delay } from "node:timers/promises"
 
 const catalog = ModelCatalog.fromText(`providers:
   fixture:
@@ -26,6 +28,48 @@ models:
     wire: fixture
     max_output: 128
 `)
+
+test("host restoration resumes unfinished work without any connected client or new person input", { timeout: 15_000 }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-host-restore-"))
+  const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", BERRY_MODEL_CLASSIFIER: "check", UNUSED_FIXTURE_KEY: "fixture", LOG: "off" }
+  let launches = 0, taskTurns = 0
+  const waitForTurn = async (count: number) => {
+    for (let attempt = 0; attempt < 1000 && taskTurns < count; attempt++) await delay(10)
+    assert.equal(taskTurns, count)
+  }
+  const options: CompositionOptions = { environment, catalog: ModelCatalog.fromText(`providers:
+  fixture: {protocol: openrouter, auth_env: UNUSED_FIXTURE_KEY}
+models:
+  fixture: {provider: fixture, wire: fixture, max_output: 128}
+  check: {provider: fixture, wire: check, class: classifier, context: 32000, modalities: {input: [text], output: []}}
+`),
+    files: new FileSystem({ root: environment.BERRY_WORKSPACE, create: true }), computer: { spawn: async () => { throw new Error("unused") } },
+    models: { classify: () => ({ classify: async () => ({ answers: {} }) }), create: () => ({ generate: async (context, signal) => {
+      if (context.argument?.text?.includes('"request"')) {
+        taskTurns++
+        await new Promise<void>((_resolve, reject) => {
+          if (signal?.aborted) reject(signal.reason)
+          else signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+        })
+      }
+      if (launches++ === 0) return ScriptedModel.call("task", { title: "Website", request: "Build a website" })
+      return ScriptedModel.say("The task is running")
+    } }) },
+  }
+  let runtime = new Composition(options)
+  t.after(async () => { await runtime.shutdown(); rmSync(directory, { recursive: true, force: true }) })
+  await runtime.ready
+  await runtime.world.accept([{ kind: "text", text: "Build a website" }])
+  void runtime.world.resume().catch(() => undefined)
+  await waitForTurn(1)
+  const task = runtime.world.sessions()[1]!.sessid
+  await runtime.shutdown()
+  runtime = new Composition(options)
+  await runtime.ready
+  await waitForTurn(2)
+  assert.ok(runtime.world.sessions().find(session => session.sessid.equals(task))?.busy)
+  assert.equal(runtime.world.sessions().length, 2, "restoration does not launch another task")
+})
 
 const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}, extra: Readonly<{ returns?: Json; answer?: string }> = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-"))

@@ -88,9 +88,11 @@ export const sessionAsked = (memory: Pick<Memory, "get">, sessid: Address, read:
 
 /** How long a session's title runs. */
 export const TITLE_CHARS = 80
-/** A session's title, one rule for the chip, an ending's link and the log: what the person asked, in their words,
- * where the record binds them, else the request its argument carries. */
-export const titled = (session: Readonly<{ asked?: string | undefined; request?: string | undefined }>): string | undefined => (session.asked ?? session.request)?.trim().slice(0, TITLE_CHARS) || undefined
+/** Presentation comes from the invocation argument, never from neighboring messages. */
+export const sessionTitle = (memory: Pick<Memory, "get">, argument: Address): string | undefined => {
+  const value = argumentOf(memory, argument)
+  return isJsonObject(value) && typeof value["title"] === "string" ? value["title"].trim().slice(0, TITLE_CHARS) || undefined : undefined
+}
 
 /** The ending of a session the person, or a line on their word, interrupted: the machine's own value, so every reader
  * of the record tells a cancelled session from one that ended with a result. */
@@ -144,7 +146,7 @@ export const HEARD_ITEMS = 3
 const HOLDS_REACH = 256
 /** The arguments that name outright what a call was about: the search, the page, the file, the command, the ask of a
  * skill. New keys go last, so a call that had a subject keeps it. */
-const SUBJECT_KEYS = ["query", "url", "path", "file", "title", "command", "request", "site", "name", "task"] as const
+const SUBJECT_KEYS = ["query", "url", "path", "file", "request", "title", "command", "site", "name", "task"] as const
 /** What leads a subject composed of a call's own values: its verb and its time. The record keeps an argument's keys
  * sorted, so without them `timer` would read "input ... 09:00 set". */
 const LEAD_KEYS = ["op", "action", "kind", "at"] as const

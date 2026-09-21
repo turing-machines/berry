@@ -14,8 +14,8 @@ export const displayParts = (message: Pick<WireMessage, "content" | "media">): r
 }
 
 /** Feed and document list expose the same publication, never every available tool result. */
-export const messageAttachments = (message: Pick<WireMessage, "role" | "content" | "files" | "media"> & Readonly<{ source?: "machine" }>): readonly Extract<WirePart, { kind: "data" }>[] => {
-  if (message.role === "tool" || message.source === "machine") return []
+export const messageAttachments = (message: Pick<WireMessage, "role" | "content" | "files" | "media"> & Readonly<{ source?: "machine"; working?: true }>): readonly Extract<WirePart, { kind: "data" }>[] => {
+  if (message.role === "tool" || message.source === "machine" || message.working) return []
   const parts = displayParts(message)
   const native = parts.filter((part): part is Extract<WirePart, { kind: "data" }> => part.kind === "data")
   const candidates = [...message.files ?? [], ...native]

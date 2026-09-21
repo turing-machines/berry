@@ -1,17 +1,23 @@
 ---
 model: generation
 name: task
-description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. A request that goes on with a task the same line already launched, the page it opened, the file it makes, the search it runs, is continued into that task by the machine and never starts a new one.
+description: One piece of work a conversation asked for, done on this machine as a session of its own, ending in a short result the machine delivers back. A request that refines an existing task on this machine, its page, file or search, continues that task even when the request comes from another conversation.
 session: true
 parameters:
   type: object
   additionalProperties: false
   required:
     - request
+    - title
   properties:
+    title:
+      type: string
+      minLength: 1
+      maxLength: 80
+      description: A short name for this specific task, in the person's language, usually 3–7 words. Summarize its purpose; do not copy a message or include unrelated requests or transcription noise.
     request:
       type: string
-      description: the request in the person's own words, as the conversation heard it
+      description: Copy the person's words for this task, including their constraints. Do not expand them into your own specification, add requirements, choose an implementation or prohibit tools and media they did not prohibit. Referenced background belongs in context.
     context:
       type: array
       items:

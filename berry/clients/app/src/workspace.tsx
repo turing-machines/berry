@@ -69,21 +69,22 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   account?: string
   /** The machine's wire is down. It is the first thing a client sees of a sign-in ended elsewhere, so whoever holds
    * the account asks whether its sign-in still stands. */
-  onOffline?: () => void
+  onOffline?: (code?: string) => void
 }) {
   const [container, setContainer] = useState(0)
   const [rowHeight, setRowHeight] = useState(0)
   const [browserSlot, setBrowserSlot] = useState<Slot>()
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
-  const machine = useMachine(server)
+  const machine = useMachine(server, undefined, undefined, place !== "account")
   // Asked once an outage: at once when a standing wire closes, and after a few retries when it never opened, since a
   // sign-in that no longer stands is refused at the wire before anything else says so.
   const wasLive = useRef(false)
   useEffect(() => {
     if (machine.live) { wasLive.current = true; return }
-    const timer = setTimeout(() => onOffline?.(), wasLive.current ? 0 : 5000)
+    if (place === "account") return
+    const timer = setTimeout(() => onOffline?.(machine.error?.code), wasLive.current || machine.error?.code ? 0 : 5000)
     return () => clearTimeout(timer)
-  }, [machine.live])
+  }, [machine.live, machine.error?.code, place, onOffline])
   const lifecycle = useContext(PresentationLifecycleContext)
   const persistent = !!(machine.identity && machine.generation)
   const scope = persistent ? machine.identity : machine.conversation ? server : undefined
@@ -109,7 +110,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
       uiStore.save(defaults)
       uiStore.flush()
       setUi(defaults)
-      setDockContent({ kind: "state" })
+      setDockContent({ kind: "info", server })
       setPresentation(held => held + 1)
       seenBrowsers.current.clear()
       void shellOf()?.resetPresentation?.().catch(() => {})
@@ -123,7 +124,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
     const initialized = seenBrowsers.current.size > 0
     const fresh = machine.browsers.some(browser => !seenBrowsers.current.has(`${server}/${browser.id}`))
     for (const browser of machine.browsers) seenBrowsers.current.add(`${server}/${browser.id}`)
-    if (!fresh || (!initialized && snapshot.dock.kind !== "state")) return
+    if (!fresh || (!initialized && snapshot.dock.kind !== "info")) return
     setDockContent({ kind: "browser", server })
     setUi(held => ({ ...held, dock: { ...held.dock, open: true } }))
   }, [server, machine.browsers, snapshot.ready])
@@ -262,12 +263,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                   onNotify: (notify) => setUi((held) => ({ ...held, notify })),
                 }}
                 machine={{
-                  server, models: machine.models, currentModel: machine.currentModel,
-                  onSelectModel: (name) => void machine.selectModel(name),
-                  onDetails: () => show({ kind: "state" }),
-                  usage: machine.usage,
                   ...(!machine.busy && machine.status !== "terminal" ? { onResume: () => void machine.resume() } : {}),
-                  ...(!HOST_ENDPOINT && !endpoint ? { onServer: (value: string) => setUi((held) => ({ ...held, server: value === DEFAULT_URL ? "" : value })) } : {}),
                   ...(machine.generation ? { onReset: machine.reset } : {}),
                 }}
                 onDone={() => onPlace("chat")}

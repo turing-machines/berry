@@ -6,7 +6,6 @@ import type { Slot } from "./browser-layer.tsx"
 import { AttachmentActions, MediaSurface } from "./attachments.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
 import { InfoPane } from "./info-pane.tsx"
-import { StatePanel } from "./state-panel.tsx"
 import { ScreenPane } from "./screen-pane"
 import { BrowserPane } from "./browser-pane.tsx"
 import { ScreensPane } from "./screens-pane.tsx"
@@ -31,7 +30,7 @@ const BrowserSlot = ({ container, onSlot }: Readonly<{ container: number; onSlot
 }
 
 /** The dock's pages that the Berry card leads to; each keeps the way back to the card, the way a details page does. */
-const FROM_INFO = new Set<DockContent["kind"]>(["state", "screens", "browser", "session", "recording", "screen"])
+const FROM_INFO = new Set<DockContent["kind"]>(["screens", "browser", "session", "recording", "screen"])
 
 export const AuxDock = ({ content, machine, server, container, narrow = false, onClose, onContent, onMedia, onBrowserSlot }: Readonly<{
   content: DockContent
@@ -46,7 +45,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
   onContent(content: DockContent): void
   onMedia(entries: readonly MediaEntry[], index: number): void
 }>) => {
-  const label = content.kind === "state" ? "Machine details" : content.kind === "info" ? "Berry" : content.kind === "session" ? "Session" : content.kind === "recording" ? "Recording" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index] ? attachmentName(content.entries[content.index]!) : "File"
+  const label = content.kind === "info" ? "Berry" : content.kind === "session" ? "Session" : content.kind === "recording" ? "Recording" : content.kind === "screen" || content.kind === "screens" ? "Screens" : content.kind === "browser" ? "Browser" : content.entries[content.index] ? attachmentName(content.entries[content.index]!) : "File"
   // A phone's page opened from the Berry card goes back to the card, and anything else goes back to the chat, by the
   // bar's arrow and by the system's back alike; the dock is mounted while it is open, so the memory ends with it.
   const [viaCard, setViaCard] = useState(false)
@@ -84,7 +83,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
   // a page that got a different top was a strip on some pages and none on others (2026-09-19).
   if (narrow) return (
     <View style={styles.phone}>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={fromCard} onMedia={onMedia} onChat={onClose} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "recording" ? <RecordingPane key={`${content.server}/${content.id}`} server={content.server} id={content.id} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
+    {content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={fromCard} onMedia={onMedia} onChat={onClose} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "recording" ? <RecordingPane key={`${content.server}/${content.id}`} server={content.server} id={content.id} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <MediaSurface entries={content.entries} index={content.index} onIndex={index => onContent({ ...content, index })} onClose={onClose} tone="panel" label="Dismiss media" />
     )}
       <Pressable role="button" accessibilityLabel={toCard ? "Back to Berry" : "Back to chat"} onPress={back} hitSlop={8} style={({ pressed }) => [styles.float, styles.back, pressed && { opacity: 0.7 }]}>
@@ -100,7 +99,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
         <Ionicons name="chevron-back" size={16} color={color.inkSecondary} />
       </Pressable>}
       <View style={styles.tab}>
-        <Ionicons name={content.kind === "state" ? "options-outline" : content.kind === "info" ? "information-circle-outline" : content.kind === "recording" ? "recording-outline" : "document-outline"} size={13} color={color.inkSecondary} />
+        <Ionicons name={content.kind === "info" ? "information-circle-outline" : content.kind === "recording" ? "recording-outline" : "document-outline"} size={13} color={color.inkSecondary} />
         <Text numberOfLines={1} style={styles.tabText}>{label}</Text>
       </View>
       {actions}
@@ -108,7 +107,7 @@ export const AuxDock = ({ content, machine, server, container, narrow = false, o
         <Ionicons name={narrow ? "chevron-back" : "chevron-forward"} size={16} color={color.inkSecondary} />
       </Pressable>
     </View>
-    {content.kind === "state" ? <StatePanel machine={machine} /> : content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} onChat={onClose} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "recording" ? <RecordingPane key={`${content.server}/${content.id}`} server={content.server} id={content.id} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
+    {content.kind === "info" ? <InfoPane machine={machine} server={content.server} onContent={onContent} onMedia={onMedia} onChat={onClose} /> : content.kind === "session" ? <SessionPane key={`${content.server}/${content.sessid}`} server={content.server} sessid={content.sessid} onContent={onContent} /> : content.kind === "recording" ? <RecordingPane key={`${content.server}/${content.id}`} server={content.server} id={content.id} onContent={onContent} /> : content.kind === "screens" ? <ScreensPane server={content.server} head={machine.head} /> : content.kind === "browser" ? (Platform.OS === "web" ? <BrowserSlot container={container} onSlot={onBrowserSlot} /> : <BrowserPane server={content.server} />) : content.kind === "screen" ? <ScreenPane key={`${content.server}/${content.address}`} server={content.server} address={content.address} /> : (
       <MediaSurface entries={content.entries} index={content.index} onIndex={index => onContent({ ...content, index })} onClose={onClose} tone="panel" label="Dismiss media" />
     )}
   </View>

@@ -16,7 +16,7 @@ export type ScrollPosition = Readonly<{ entry: string; offset: number }> | null
 type Saved = Readonly<{ version: 1; generation: string; draft: Draft; dock: DockContent; scroll: Readonly<Record<string, ScrollPosition>> }>
 type Snapshot = Saved & Readonly<{ ready: boolean; locked: boolean; error?: string | undefined }>
 const emptyDraft: Draft = Object.freeze({ text: "", attachments: [] })
-const empty = (generation: string): Saved => ({ version: 1, generation, draft: emptyDraft, dock: { kind: "state" }, scroll: {} })
+const empty = (generation: string): Saved => ({ version: 1, generation, draft: emptyDraft, dock: { kind: "info", server: "" }, scroll: {} })
 export const UNREADY_PRESENTATION: Snapshot = Object.freeze({ ...empty(""), ready: false, locked: true })
 
 function decode(text: string | null, generation: string): Saved {
@@ -29,7 +29,7 @@ function decode(text: string | null, generation: string): Saved {
     || draft.attachments.some(file => !file || typeof file.name !== "string" || typeof file.mediaType !== "string" || typeof file.data !== "string")) throw new Error("Invalid saved draft")
   // Viewer corruption must not discard an otherwise valid unsent draft.
   const dock = value.dock
-  const validDock = dock && (["state", "screens", "browser"].includes(dock.kind)
+  const validDock = dock && (["info", "screens", "browser"].includes(dock.kind)
     || (dock.kind === "session" && typeof dock.sessid === "string")
     || (dock.kind === "screen" && typeof dock.address === "string")
     || (dock.kind === "media" && Array.isArray(dock.entries) && Number.isInteger(dock.index) && dock.index >= 0 && dock.index < dock.entries.length
@@ -38,7 +38,7 @@ function decode(text: string | null, generation: string): Saved {
   for (const [key, position] of Object.entries(value.scroll ?? {}).slice(-32)) {
     if (position === null || (position && typeof position.entry === "string" && Number.isFinite(position.offset))) scroll[key] = position
   }
-  return { version: 1, generation, draft, dock: validDock ? dock : { kind: "state" }, scroll }
+  return { version: 1, generation, draft, dock: validDock ? dock : { kind: "info", server: "" }, scroll }
 }
 
 /** One owner for unsent content and view selection; neither is machine input. */

@@ -42,7 +42,7 @@ class ResidentDesktop {
       { type: "separator" },
       { label: "Keep running in background", type: "checkbox", checked: background,
         click: item => { preferences.write({ background: item.checked }); this.refresh() } },
-      // The switch pairs this same machine with the Cloud a developer runs on this computer; Settings → Desktop holds the address.
+      // The switch pairs this same machine with the developer Cloud configured by the host.
       { label: `Dev cloud (${new URL(devCloudOrigin).host})`, type: "checkbox", checked: devCloud,
         click: item => { preferences.write({ devCloud: item.checked }); this.refresh(); void retarget?.().catch(() => {}) } },
       ...(devCloud && diagnostics ? [{ label: "Dev cloud diagnostics", click: () => diagnostics() }] : []),

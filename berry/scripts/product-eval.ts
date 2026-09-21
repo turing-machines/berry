@@ -16,8 +16,13 @@ import { readCards } from "../clients/app/src/card-spec.ts"
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
 // The news case measures delivery and sourced research, not the truth of every claim.
-type Case = Readonly<{ name: string; request: string; task?: boolean; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
+type Case = Readonly<{ name: string; request: string; task?: boolean; followup?: string; files?: Readonly<Record<string, string>>; check?(workspace: string, text: string): void; attachment?: Readonly<{ path: string; mediaType: string }>; page?: "single" | "directory"; research?: boolean }>
 const cases: readonly Case[] = [
+  { name: "news-site-fanart", task: true, research: true,
+    request: "Найди три свежие новости по ИИ-агентам с датами и ссылками на прочитанные источники. И собери небольшой красивый сайт по Blade Runner 2049 в blade-runner-2049/index.html, проверь его в браузере и дай открыть готовую страницу. Это две независимые задачи.",
+    followup: "Кстати, на сайт ещё добавь фан-арты — отдельную секцию с тремя оригинальными иллюстрациями. Новости продолжай искать.",
+    check: workspace => assert.match(readFileSync(join(workspace, "blade-runner-2049/index.html"), "utf8"), /fan.?art|фан.?арт/i),
+  },
   { name: "gen-ui", request: "Покажи что-нибудь интерактивное прямо в чате, чтобы я мог нажать и выбрать. Без исходного кода.", check: (_workspace, text) => {
     const cards = readCards(text).filter(segment => segment.kind === "card")
     assert.equal(cards.length, 1, "a request for generative UI delivers one usable card")
@@ -82,9 +87,15 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
     save(join(trial, "initial-context.json"), runtime.world.compile())
     const sent = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.request }] }) })
     assert.equal(sent.status, 202)
-    let settled = 0, sessions: WireSession[] = []
+    let settled = 0, sessions: WireSession[] = [], followed = false
     for (;;) {
       sessions = await get<WireSession[]>("/sessions")
+      if (scenario.followup && !followed && sessions.filter(session => session.kind === "task").length >= 2) {
+        assert.equal(sessions.filter(session => session.kind === "task" && session.busy).length, 2, "both independent tasks execute concurrently")
+        const response = await fetch(base + "/send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: scenario.followup }] }) })
+        assert.equal(response.status, 202)
+        followed = true
+      }
       const active = sessions.some(session => session.busy)
       const phase = sessions.map(({ sessid, busy, status, doing }) => ({ sessid, busy, status, ...(doing === undefined ? {} : { doing }) }))
       if (JSON.stringify(phases.at(-1)?.sessions) !== JSON.stringify(phase)) phases.push({ ms: Math.round(performance.now() - started), sessions: phase })
@@ -96,6 +107,12 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
     save(join(trial, "sessions.json"), sessions)
     assert.ok(sessions.every(session => session.status === "terminal" && !session.failed), "all computations return successfully, not paused or failed")
     const tasks = sessions.filter(session => session.kind === "task")
+    if (scenario.followup) {
+      assert.ok(followed)
+      assert.equal(tasks.length, 2, "the refinement stays in the existing website task")
+      assert.ok(tasks.every(task => !task.cancelled && task.title && task.title.length <= 80))
+      assert.equal(new Set(tasks.map(task => task.title)).size, 2, "independent tasks have distinct meaningful names")
+    }
     if (scenario.task) assert.ok(tasks.length > 0, "the ordinary chat really delegated to the task routine")
     const conversation = await get<WireConversation>("/conversation")
     save(join(trial, "conversation.json"), conversation)
@@ -132,19 +149,24 @@ for (let run = 1; run <= runs; run++) for (const scenario of selected) {
         } finally { await loading.destroy() }
       }
     }
-    if (scenario.page) {
+    if (scenario.page || scenario.followup) {
       const part = conversation.messages.flatMap(message => message.content).find(part => part.kind === "data" && part.screen !== undefined)
       assert.ok(part?.kind === "data" && part.screen, "the delivered card retains its executable screen")
       const screen = await get<WireScreen>(`/screen?address=${part.screen}`)
-      assert.equal(screen.kind, scenario.page === "single" ? "page" : "site")
+      if (scenario.page) assert.equal(screen.kind, scenario.page === "single" ? "page" : "site")
       const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] })
       try {
         const page = await browser.newPage({ viewport: { width: 393, height: 850 } })
         await page.goto(base + (screen.kind === "site" ? `/site/${screen.address}/` : `/screen/frame?address=${screen.address}`))
-        await page.getByRole("heading", { name: "Counter demo", exact: true }).waitFor()
-        assert.equal((await page.locator("#count").innerText()).trim(), "0")
-        await page.getByRole("button", { name: "Add", exact: true }).click()
-        assert.equal((await page.locator("#count").innerText()).trim(), "1")
+        if (scenario.followup) {
+          await page.getByRole("heading", { name: /fan.?art|фан.?арт/i }).first().waitFor()
+          assert.ok(await page.locator("svg, img, canvas").count() >= 3, "the delivered website includes the requested illustrations")
+        } else {
+          await page.getByRole("heading", { name: "Counter demo", exact: true }).waitFor()
+          assert.equal((await page.locator("#count").innerText()).trim(), "0")
+          await page.getByRole("button", { name: "Add", exact: true }).click()
+          assert.equal((await page.locator("#count").innerText()).trim(), "1")
+        }
         await page.screenshot({ path: join(trial, "page.png") })
       } finally { await browser.close() }
     }

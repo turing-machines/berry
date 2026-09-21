@@ -65,7 +65,7 @@ process.on("message", message => {
   else if (message?.kind === "update" && typeof message.nonce === "string" && runtime && !closing) {
     const reply = result => { if (process.connected) process.send({ kind: "update", nonce: message.nonce, ...result }) }
     if (message.action === "cancel") { runtime.cancelUpdate(); reply({ ready: false }) }
-    else if (message.action === "prepare") void runtime.prepareUpdate().then(result => reply({ ...result, ...(result.ready ? { head: runtime.world.head.toString() } : {}) })).catch(() => reply({ ready: false, reason: "The machine could not prepare to restart." }))
+    else if (message.action === "prepare") void runtime.prepareUpdate().then(result => reply({ ...result, ...(result.ready ? { head: runtime.world.head.toString() } : {}) })).catch(() => reply({ ready: false, reason: "Your agent could not prepare to restart." }))
   }
   else if (message?.kind === "boot" && !starting && !closing) {
     starting = boot(message.configuration)

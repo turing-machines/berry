@@ -7,6 +7,11 @@ import { DeviceStorage } from "./device-storage"
 
 const previews = new PreviewCache(new DeviceStorage("previews"), Date.now)
 
+export class ApiError extends Error {
+  readonly code: string
+  constructor(code: string, hint?: string) { super(hint === undefined ? code : `${code} — ${hint}`); this.code = code }
+}
+
 export class Api {
   readonly #base: string
   readonly #scope: string
@@ -80,7 +85,7 @@ export class Api {
     if (!response.ok) {
       const fault = (value as WireFault).fault
       const code = fault?.code ?? `http_${response.status}`
-      throw new Error(fault?.hint === undefined ? code : `${code} — ${fault.hint}`)
+      throw new ApiError(code, fault?.hint)
     }
     return value
   }

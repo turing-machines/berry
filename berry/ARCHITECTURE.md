@@ -293,6 +293,11 @@ admission that completes after cancellation. Account sessions, tenant
 membership, subscriptions and monetary grants remain outside the machine.
 
 Desktop, hosted web, Android and iOS use the same Glass application in `clients/app`.
+Consumer-facing Glass calls the assistant an agent. Runtime configuration and
+diagnostics (endpoint, model selection, graph head, compiled context and tool
+inventory) are not Glass settings or dock pages. They remain host/operator
+interfaces. Glass retains account usage, appearance, notifications and explicit
+agent reset/resume actions; the underlying Machine and wire names do not change.
 Mobile connects to the build's fixed HTTPS account origin and the same hosted
 machine as web; it never creates an installation or owns a local runtime. Native
 transport supplies the account's vendor-managed SecureStore session to that origin
@@ -305,8 +310,8 @@ Backgrounding releases native live viewers and foregrounding reconnects them;
 the machine lifecycle remains server-owned.
 A host
 may supply its default machine URL through the `berry-server` HTML meta element;
-that composed endpoint overrides saved UI addresses and removes the endpoint
-editor. Without it Glass retains its standalone loopback default. Browser requests keep
+that composed endpoint overrides saved UI addresses. Glass has no endpoint editor;
+without a supplied endpoint it retains its standalone loopback default. Browser requests keep
 same-origin credentials, including browser-managed cookies on media and sockets.
 Account entry, profile categories, plan presentation and security are React Native
 screens in that same Expo application, sharing its theme tokens and appearance
@@ -1319,6 +1324,10 @@ continue; otherwise ending the assistant turn without calls waits for a child
 result or new input to resume it. This is Processor-owned presentation of the
 standing execution laws, shared by named and addressed routine calls and all
 Models. It adds neither a scheduling operation nor a task-success claim.
+Machine-initiated calls identify their argument Block without copying its value
+into the caller's window. The child receives that value normally; the caller can
+load it by address. Repeated deterministic checks cannot duplicate their evidence
+in the caller's context merely by running again.
 The receipt's addressed provenance is the initial frame; it is not
 the child's output or a new value Block. Its later result projects a user-role message with `source:"machine"`,
 the same `call` identifier, and the result Address. This is a machine execution
@@ -2660,6 +2669,12 @@ launch. It does not interpret `request` or `continues` argument fields. The assi
 composition uses those fields to select related work and to construct a new invocation
 of an ended routine; the original session remains terminal. Without this policy,
 arguments with these names have no special execution semantics.
+Routing considers the same routine's work across the machine, including work
+launched by the chat and refined during a call. Client or caller identity does
+not partition related work. A task's `title` is a short model-supplied invocation
+argument. A routing failure or an ambiguous classification refuses the call without starting duplicate work or
+acknowledging delivery. Every projection reads the title field. User input remains
+evidence of the request, never a display title assembled from adjacent messages.
 
 One scheduler runs every selected nonterminal space through the same frame/tool
 executor. Each independently admitted space has its own step budget; frames share
@@ -2675,6 +2690,11 @@ other sessions remain active, and send can wake that resting chat. A returned
 independent session cannot be revived by a late message. Session failure closes
 its own invocations without cancelling another space. Chat interruption stops its
 own execution tree; machine shutdown cancels all active spaces and awaits cleanup.
+On host restoration Composition resumes unfinished independent sessions after
+recovering their external resources. Closing a client neither stops nor restarts
+them. The root conversation remains at rest until input or a routine return wakes it.
+The interrupt tool accepts only a turn driven by current person input; a machine
+report or summary cannot authorize cancellation from remembered conversation.
 
 Conversation endpoints select a session by `sessid` and derive its feed from the same
 event projection used for the chat. A launch chip has the first selection's
@@ -2695,6 +2715,10 @@ edge count or the currently connected handler set.
 Computation messages appear in activity as delivered updates: their value is
 projected from the recorded input without its model instructions or origin envelope.
 The chat feed leaves these inputs to the caller's response, avoiding duplicate replies.
+An output that leaves execution open is working material, even when it contains
+only prose and files. The projection marks it as working; activity keeps a compact
+note and the chat publishes only the return (or an explicit live await-input turn).
+An intermediate output cannot consume a pending returned attachment or emit a reply notice.
 Historical feed rows retain their occurrence and position; current session and
 recording projections supply their status, count and ending. Incremental pagination
 cannot freeze a recording at its opening state. Standalone document attachments
@@ -3457,6 +3481,11 @@ The public wire contains plain JSON and imports no runtime type. It exposes no
 source symbols, internal source paths, namespace, payload type, process registry,
 or mutable copy of a register. Observed workspace file names are display metadata.
 
+Glass preserves transport refusal codes separately from human-readable messages.
+When a socket closes, HTTP reveals the authority's reason; an expired sign-in
+leads to sign-in and a plan refusal leads to account billing. The account page
+does not depend on a running machine or retry its refused connection.
+
 Reading a file is evidence, not publication to the operator. Tool results stay
 in their disclosures. Glass publishes assistant images at their Markdown position
 with `![caption](sha256:<file>)`, and other files with `[filename](sha256:<file>)`.
@@ -3680,7 +3709,10 @@ one message owns one card and its recorded answer. The same components render
 and submit it on Desktop, Web and mobile. Screen-origin inputs retain machine
 authorship in the public projection: the common Glass filter hides them from chat
 and file lists while the card reads its recorded answer. There is no separate
-interaction/error chat disclosure. HTML and diagram code fences are source
+interaction/error chat disclosure. Mermaid fences render locally with bundled
+Mermaid and Panzoom in the same network-free document frame on every platform.
+A preview opens in the common content viewer with pan, pinch, wheel zoom and fit
+controls. Diagram text has no script, navigation or machine authority. HTML fences remain source
 examples; a custom executable interface uses the published-page door. Unsupported
 specifications remain code.
 

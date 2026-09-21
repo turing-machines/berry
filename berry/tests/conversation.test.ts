@@ -169,8 +169,8 @@ test("a session's span is the first and last admission clock its own record show
 test("a session's title is the request it was asked with, in the person's words, or nothing", () => {
   const memory = volatileMemory()
   const read = { get: (address: Address) => memory.get(address) }
-  assert.equal(sessionTitle(read, appendValue(memory, { request: "  Find the three latest quotes  ", context: [] })), "Find the three latest quotes")
-  assert.equal(sessionTitle(read, appendValue(memory, { request: "x".repeat(200) })), "x".repeat(80), "cut to the width a row shows")
+  assert.equal(sessionTitle(read, appendValue(memory, { title: "Latest quotes", request: "Find the three latest quotes", context: [] })), "Latest quotes")
+  assert.equal(sessionTitle(read, appendValue(memory, { title: "x".repeat(200) })), "x".repeat(80), "cut to the width a row shows")
   assert.equal(sessionTitle(read, appendValue(memory, {})), undefined, "a session launched without a request keeps its routine's name")
   assert.equal(sessionTitle(read, appendValue(memory, { request: "   " })), undefined)
   assert.equal(sessionTitle(read, appendValue(memory, "not an object")), undefined)

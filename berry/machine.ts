@@ -16,7 +16,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, readContextDescriptor, toolLabelAt } from "./processor/context-descriptor.ts"
-import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, type Cancellation, type Failure } from "./processor/session-view.ts"
+import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 import { validateSchema } from "./utils/schema.ts"
@@ -93,6 +93,7 @@ export type SessionView = Readonly<{ sessid: Address; head: Address; name: strin
   /** What the person asked, in their own words, where the record binds them to the launch: the input the asking
    * generation answered. `request` stays what the asking line passed the session, its own elaboration of them. */
   asked?: string
+  title?: string
   /** What the session's calls were about, newest first, each `tool: subject`: its searches, pages, files, asks. */
   holds?: readonly string[]
   /** What it made, newest first: the files it wrote, each by its path, and the screens it stored. */
@@ -485,6 +486,7 @@ export class Machine {
         } catch { launcher = undefined; caller = undefined }
       }
       const request = sessionRequest(this.#memory, origin.argument)
+      const title = sessionTitle(this.#memory, origin.argument)
       const asked = sessionAsked(this.#memory, session.sessid, read)
       // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
       // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
@@ -497,6 +499,7 @@ export class Machine {
       const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
       const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
       views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
+        ...(title === undefined ? {} : { title }),
         ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
         ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) })
       if (views.length >= 33) break

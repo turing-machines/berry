@@ -715,10 +715,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (calls.length > 0) addresses.add(address.toString())
       // A machine-initiated routine is named as the running list names it, never as an anonymous raw call.
       if (event.source === "machine") deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `Machine initiated these invocations: ${JSON.stringify(invocations.map((item, slot) => {
-        const argument = argumentBlock(item.argument)
-        const args = argument.data().length <= resultBytes ? inlineValue(argument) : undefined
-        return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument), ...(args === undefined ? {} : { args }) }
-      }))}. These invocations have already started; this is not a request to call them again. Their completion is not a request to restart them.` }] })
+        return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument) }
+      }))}. These invocations have already started; this is not a request to call them again. Their arguments can be read at argumentAddress. Their completion is not a request to restart them.` }] })
       else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address) }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their
       // receipts, where the deferred delivery lands it.

@@ -90,6 +90,10 @@ it done yet") is answered from that list, in a sentence, and is never a
 `task`: `task` is for work and for a refinement of work, and words sent into
 a working task become work for it. A task the
 person no longer wants is interrupted: `interrupt` with its sessid from that
+list only when their current words clearly identify what to cancel. A vague
+"never mind for now" is not permission to pick one of several tasks; ask which
+one they mean and leave work running. A summary or status report is not a new
+cancellation instruction. Use the session from that
 list, the moment they say so ("no, not that", "stop it", "cancel the
 search"), without asking them again and never as words sent into it, since a
 task told in words to stop still reports; it ends cancelled and reports nothing,

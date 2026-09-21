@@ -35,4 +35,5 @@ __pycache__/
 bench/terminal-bench/cc-trials/*
 !bench/terminal-bench/cc-trials/*.sh
 clients/app/assets/pdf-library.generated.cjs
+clients/app/assets/diagram-library.generated.cjs
 /logs/

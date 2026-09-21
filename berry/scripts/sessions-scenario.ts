@@ -60,7 +60,7 @@ export const messages = (context: Context): number =>
 
 /** The task program's parameters as the seed declares them: a request, references it rests on, a session it continues. */
 export const TASK_PARAMETERS: Readonly<Record<string, Json>> = { type: "object", additionalProperties: false, required: ["request"],
-  properties: { request: { type: "string" }, context: { type: "array", items: { type: "string" } }, continues: { type: "string" } } }
+  properties: { title: { type: "string" }, request: { type: "string" }, context: { type: "array", items: { type: "string" } }, continues: { type: "string" } } }
 
 export type Scenario = Awaited<ReturnType<typeof scenario>>
 

@@ -10,7 +10,7 @@ import { reference } from "../processor/references.ts"
 import { PROCESSOR_TOOL_NAMES } from "../processor/tools.ts"
 import { CALL_NAME } from "../processor/invocation.ts"
 import { readSource } from "../composition/source.ts"
-import { callSubject, HOLDS_GLIMPSE, HOLDS_ITEMS, sessionAsked, sessionCalls, sessionEnd, sessionHeard, sessionHolds, sessionMade, titled } from "../processor/session-view.ts"
+import { callSubject, HOLDS_GLIMPSE, HOLDS_ITEMS, sessionAsked, sessionCalls, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionTitle } from "../processor/session-view.ts"
 import { appendContent, appendEvent, type Content, type InputOptions } from "../processor/record.ts"
 import type { Address } from "../memory/address.ts"
 
@@ -164,9 +164,9 @@ test("what the person asked is read from the origin's own binding, the input the
   const typed = output(appendEvent(memory, { kind: "observation", predecessor: input(line(), "make a site  in the style of an old film"), value: empty }), [[task, elaborate]])
   const site = launchedAt(typed, elaborate)
   assert.equal(sessionAsked(memory, site), "make a site in the style of an old film")
-  assert.equal(titled({ asked: sessionAsked(memory, site), request: "Create a self-contained HTML file" }), "make a site in the style of an old film", "the title is the person's words")
-  assert.equal(titled({ request: `  ${"x".repeat(200)}` }), "x".repeat(80), "with none bound, the request, cut to a title")
-  assert.equal(titled({}), undefined)
+  assert.equal(sessionTitle(memory, appendValue(memory, { title: "Film website", request: "Create a self-contained HTML file" })), "Film website")
+  assert.equal(sessionTitle(memory, elaborate), undefined, "a request is not a display name")
+  assert.equal(sessionTitle(memory, appendValue(memory, { title: `  ${"x".repeat(200)}` })), "x".repeat(80))
   assert.ok(sessionAsked(memory, launchedAt(output(input(line(), "w ".repeat(900)), [[task, elaborate]]), elaborate))!.length <= 300, "bounded as the view's request is")
   assert.equal(sessionAsked(memory, launchedAt(output(input(line(), "w ".repeat(900)), [[task, elaborate]]), elaborate), undefined, 1200)!.length, 1200, "and as far as its reader asks: the completion reads the words whole")
   // A turn of several steps: the search and its receipt are walked past to the words that opened the turn.

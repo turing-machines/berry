@@ -91,7 +91,7 @@ test("a delayed initial read cannot restore content after reset", async t => {
   t.after(() => store.close())
   const loading = store.load()
   store.reset("new")
-  read(JSON.stringify({ version: 1, generation: "old", draft: { text: "Private old content", attachments: [] }, dock: { kind: "state" }, scroll: {} }))
+  read(JSON.stringify({ version: 1, generation: "old", draft: { text: "Private old content", attachments: [] }, dock: { kind: "info", server: "" }, scroll: {} }))
   await loading
   assert.equal(store.snapshot().draft.text, "")
   assert.equal(store.snapshot().generation, "new")

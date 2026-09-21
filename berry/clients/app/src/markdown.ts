@@ -33,6 +33,13 @@ export const buildMarkdown = (color: FenceColorer) => {
   markdown.set({ highlight: (source, language): string => {
     try { return color(source, language) } catch { return "" }
   } })
+  const fence = markdown.renderer.rules.fence!
+  markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
+    const token = tokens[index]!
+    return token.info.trim().toLowerCase() === "mermaid"
+      ? `<figure data-diagram="${encodeURIComponent(token.content)}"></figure>`
+      : fence(tokens, index, options, env, self)
+  }
   markdown.core.ruler.after("inline", "berry-link-policy", (state) => {
     const media = state.env as MarkdownMedia | undefined
     for (const token of state.tokens) {

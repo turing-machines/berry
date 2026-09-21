@@ -229,7 +229,7 @@ export class World {
     this.#notifyActivity(true)
     try {
       const finished = await end()
-      if (finished && options.resume !== false) void this.#sessions().catch(() => undefined)
+      if (finished && options.resume !== false) void this.resumeSessions().catch(() => undefined)
       return finished
     } finally { this.#settling--; this.#notifyActivity(this.busy) }
   }
@@ -243,7 +243,7 @@ export class World {
   }
 
   /** The run a session's own launch or ending asks for: the sessions', with the root left as it stands. */
-  #sessions(): Promise<RunResult> {
+  resumeSessions(): Promise<RunResult> {
     this.#admit()
     return this.#active?.result ?? this.#run(true)
   }
@@ -284,7 +284,7 @@ export class World {
       // Execution admission precedes the idle notification. A quiescence observer
       // cannot park accepted input in the gap between persistence and scheduling.
       const mode = typeof wake === "function" ? wake(result) : wake
-      if (mode === "sessions") void this.#sessions().catch(() => undefined)
+      if (mode === "sessions") void this.resumeSessions().catch(() => undefined)
       else if (mode) void this.resume().catch(() => undefined)
       return result
     }

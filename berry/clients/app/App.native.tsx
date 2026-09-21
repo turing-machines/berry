@@ -45,8 +45,8 @@ export default function App() {
   useEffect(() => { if (ready) void SecureStore.setItemAsync(`${appScheme}.notify`, ui.notify ? "on" : "off").catch(() => {}) }, [ready, ui.notify])
   // A sign-in ended from another client: asked when the app comes back and when the machine's wire closes, which is
   // the first thing a running app sees of it.
-  const standing = useCallback(() => {
-    void client.session().then(session => { if (!session) navigate("/account") }).catch(() => {})
+  const standing = useCallback((code?: string) => {
+    void client.recoveryRoute(code).then(path => { if (path) navigate(path) }).catch(() => {})
   }, [client, navigate])
   useEffect(() => {
     const subscription = AppState.addEventListener("change", state => {

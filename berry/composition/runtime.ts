@@ -642,6 +642,7 @@ class Runtime {
         log: { info: (message, data) => this.logger.debug(`recall.${message}`, data), fault: (message, data) => this.logger.fault(`recall.${message}`, data) },
       })
       this.timers.start()
+      if (restored) void this.world.resumeSessions().catch(error => this.logger.fault("machine.recovery", error))
     })
   }
 

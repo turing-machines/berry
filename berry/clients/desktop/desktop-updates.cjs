@@ -53,7 +53,7 @@ class DesktopUpdates {
   #set(value) { this.#state = { ...this.#state, ...value, revision: this.#state.revision + 1 }; this.#notify(this.state) }
   #fail(error) {
     const unpublished = ["ERR_UPDATER_LATEST_VERSION_NOT_FOUND", "ERR_UPDATER_NO_PUBLISHED_VERSIONS"].includes(error?.code)
-    this.#set({ phase: "error", message: unpublished ? "No update has been published yet. Your installed version is ready to use." : error?.code === "update_incompatible" ? "This update cannot safely open your machine yet. You can keep using Berry and check for another update later." : "The update could not complete. Your files and history are safe. Please try again." })
+    this.#set({ phase: "error", message: unpublished ? "No update has been published yet. Your installed version is ready to use." : error?.code === "update_incompatible" ? "This update cannot safely open your agent yet. You can keep using Berry and check for another update later." : "The update could not complete. Your files and history are safe. Please try again." })
   }
   start() {
     if (this.#state.phase === "unavailable" || this.#closed || this.#timer) return
@@ -140,7 +140,7 @@ class DesktopUpdates {
       if (!result.ready) { this.#set({ message: result.reason ?? "Waiting for your work to finish." }); return }
       this.#activation = new AbortController()
       const signal = AbortSignal.any([this.#activation.signal, AbortSignal.timeout(180_000)])
-      this.#set({ message: "Checking the update against your saved machine…" })
+      this.#set({ message: "Checking the update against your saved agent…" })
       await this.#candidate.inspect(result, signal)
       signal.throwIfAborted()
       if (this.#closed || epoch !== this.#epoch) { await this.#runtime.cancelUpdate(); return }

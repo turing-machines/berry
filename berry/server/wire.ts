@@ -25,6 +25,8 @@ export type WireMessage = (
   | Readonly<{ role: "user"; source: "machine"; call: string; address: string; content: readonly WirePart[] }>
   | Readonly<{
       role: "assistant"
+      /** An admitted execution step, not a returned answer. */
+      working?: true
       content: readonly WirePart[]
       continuation?: Readonly<{ address: string; mediaType: string }>
       /** `forming` stands on a call a client shows while its generation still writes it: the characters of its
@@ -51,10 +53,10 @@ export type WireMessage = (
   files?: readonly Extract<WirePart, { kind: "data" }>[]
 }>
 
-/** What the person reads. Words that stand beside invocations are the step's own working notes, part of the
- * machine's record and never a reply; a computation rests only on an output without invocations, so the reply
- * always stands alone. Data beside invocations shows regardless: a picture is a picture wherever it stands. */
+/** A returned answer or a live utterance to the person, shared by every projection.
+ * Working outputs remain activity even when they contain prose or files. */
 export const isReply = (message: WireMessage): boolean => message.role === "assistant"
+  && message.working !== true
   && (!message.calls?.length || message.content.some(part => part.kind === "data") || (message.media?.length ?? 0) > 0)
 
 export type WireContext = Readonly<{

@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
-import { Alert, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
-import { SafeAreaInsetsContext } from "react-native-safe-area-context"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ContentViewer } from "./content-viewer"
 import { ImageView as Image, imageSize } from "./image-view"
 import { clientEnvironment } from "./client-environment"
 import type { WirePart } from "../../../server/wire.ts"
@@ -267,37 +267,17 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   onDock?(): void
 }>) => {
   useKeydown(useCallback((event: KeyboardEvent) => {
-    if (event.key === "Escape") onClose()
     const gallery = galleryIndices(entries, index), at = gallery.indexOf(index)
     if (event.key === "ArrowLeft" && at > 0) onIndex(gallery[at - 1]!)
     if (event.key === "ArrowRight" && at >= 0 && at < gallery.length - 1) onIndex(gallery[at + 1]!)
-  }, [entries, index, onClose, onIndex]))
-  // The overlay runs edge to edge, so its header stands below the status bar and its pager above the gesture bar: the
-  // close button sat under the clock, where no tap reached it (Android 2026-09-19).
-  const insets = useContext(SafeAreaInsetsContext)
+  }, [entries, index, onIndex]))
   const entry = entries[index]
   if (entry === undefined) return null
   const ink = Platform.OS === "web" ? color.overlayInk : color.ink
-  return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={[styles.viewer, { paddingTop: insets?.top ?? 0, paddingBottom: insets?.bottom ?? 0 }]}>
-        <View style={styles.viewerHeader}>
-          <View style={styles.viewerTitle}>
-            <Text style={styles.viewerName} numberOfLines={1}>{attachmentName(entry)}</Text>
-            <Text style={styles.viewerMeta} numberOfLines={1}>{[entry.bytes === undefined ? undefined : size(entry.bytes), entry.mediaType].filter(Boolean).join(" · ")}</Text>
-          </View>
-          <AttachmentActions entry={entry} ink={ink} />
-          {onDock && <Pressable accessibilityLabel="Open in side dock" onPress={onDock} hitSlop={8}>
-            <Ionicons name="albums-outline" size={19} color={ink} />
-          </Pressable>}
-          <Pressable accessibilityLabel="Close viewer" onPress={onClose} hitSlop={8}>
-            <Ionicons name="close" size={20} color={ink} />
-          </Pressable>
-        </View>
-        <MediaSurface entries={entries} index={index} onIndex={onIndex} onClose={onClose} label="Dismiss viewer" />
-      </View>
-    </Modal>
-  )
+  return <ContentViewer title={attachmentName(entry)} detail={[entry.bytes === undefined ? undefined : size(entry.bytes), entry.mediaType].filter(Boolean).join(" · ")} onClose={onClose}
+    actions={<><AttachmentActions entry={entry} ink={ink} />{onDock && <Pressable accessibilityLabel="Open in side dock" onPress={onDock} hitSlop={8}><Ionicons name="albums-outline" size={19} color={ink} /></Pressable>}</>}>
+    <MediaSurface entries={entries} index={index} onIndex={onIndex} onClose={onClose} label="Dismiss viewer" />
+  </ContentViewer>
 }
 
 export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
@@ -336,12 +316,7 @@ const styles = themedStyles(() => ({
   chipMeta: { color: color.inkMuted, fontSize: 11 },
   viewerPlayer: { width: "100%", maxWidth: 960, padding: 12, borderRadius: 12, backgroundColor: color.surface },
   viewerType: { color: color.overlayInk, fontSize: 14 },
-  viewer: { flex: 1, backgroundColor: Platform.OS === "web" ? color.overlayBackdrop : color.surface },
   surface: { flex: 1, minHeight: 0, alignSelf: "stretch" },
-  viewerHeader: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 18, paddingVertical: 14 },
-  viewerTitle: { flex: 1, minWidth: 0, gap: 2 },
-  viewerName: { color: Platform.OS === "web" ? color.overlayInk : color.ink, fontSize: 14, fontWeight: "600" },
-  viewerMeta: { color: Platform.OS === "web" ? color.overlayMuted : color.inkMuted, fontSize: 11 },
   viewerBody: { flex: 1, minHeight: 0, alignItems: "center", justifyContent: "center", padding: Platform.OS === "web" ? 20 : 0 },
   fitBox: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
   document: { flex: 1, alignSelf: "center", width: "100%", ...(Platform.OS === "web" ? { maxWidth: 1100 } : {}) },

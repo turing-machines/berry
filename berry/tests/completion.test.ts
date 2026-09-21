@@ -154,6 +154,11 @@ test("a probability of unfinished=0.55 prevents return", { timeout: 10_000 }, as
   await until(() => f.delivered().length === 1)
   assert.equal(checks, 2)
   assert.match(text(f.delivered()[0]!), /^Checked/)
+  const resumed = f.turns.filter(turn => turn.name === "task").at(-1)!.context
+  const receipt = resumed.messages.map(text).find(text => text.startsWith("Machine initiated these invocations:"))!
+  assert.match(receipt, /argumentAddress/)
+  assert.doesNotMatch(receipt, /"args":/, "the caller does not receive another copy of the check's evidence")
+  assert.equal(asked(f.turns.find(turn => turn.name === "completion")!).request, "Finish this", "the child still receives its declared input")
 })
 
 test("input arriving during a positive check must be consumed before the task returns", { timeout: 10_000 }, async t => {
@@ -208,7 +213,7 @@ models:
   const rejected = (context: Context, code: string): boolean => context.messages.some(message => "rejection" in message && message.rejection === true && text(message).includes(code))
   // One model plays the chat and the task: the task is the line whose argument holds a request.
   const generate = async (context: Context): Promise<Generation> => {
-    if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: "Make the harbour page" })
+    if (!/"request"/.test(context.argument?.text ?? "")) return JSON.stringify(context.messages).includes("sessid") ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { title: "Harbour page", request: "Make the harbour page" })
     return ScriptedModel.say(rejected(context, "harbor/index.html") ? "The page is ready and published: [Harbour](harbour/index.html)" : "The page is ready: [Harbour](harbor/index.html)")
   }
   let asks = 0

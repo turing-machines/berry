@@ -34,7 +34,7 @@ export const ROUTE_NEW = "new"
 /** The routing's answer: the option chosen and the probability of each. */
 export type RouteAnswer = Readonly<{ route: string; probabilities: Readonly<Record<string, number>> }>
 
-/** The routing classification: which of the line's tasks a request for work goes on with, or none. */
+/** Which of this machine's tasks a request continues, or none. */
 const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => {
   const held = answers["route"]
   if (!isJsonObject(held) || typeof held["choice"] !== "string" || !isJsonObject(held["probabilities"])) return undefined
@@ -67,8 +67,7 @@ export class Routing {
     this.#logger = logger
     this.#timeoutMs = options.timeoutMs ?? 20_000
     // On a call the task's receipt waits for this classification, and the voice that has said "on it" says it again
-    // when the receipt is late (live probe 2026-09-19: no repeat at 0 and 2.5 s, a repeat every time at 7 s, the
-    // road's own spike that day). A classification that runs past the bound leaves the request a task of its own.
+    // when the receipt is late. Expiry refuses the invocation; it never means "new task".
     this.#liveTimeoutMs = options.liveTimeoutMs ?? 2500
     this.#live = options.live
     this.#threshold = options.threshold ?? 0.7
@@ -77,9 +76,8 @@ export class Routing {
   /** Whether this machine classifies at all: the seed offers the routine and the catalog binds a classifier row to it. */
   get offered(): boolean { return this.#target !== undefined }
 
-  /** Whether a request at a session routine's door goes on with a session the asking line launched: the candidates
-   * are that routine's sessions of the line, running first, then the two newest ended; none asks nothing, and neither does a
-   * request that names the session of the line it continues; a name that is no session of the line is asked about. A classification that fails leaves the request a session of its own. */
+  /** Match work across the machine. An explicit continuation needs no classifier;
+   * otherwise compare running sessions and the two newest completed ones. */
   async plan(invocation: ToolInvocation): Promise<InvocationRoute> {
     const { tool: target, argument } = invocation
     let request: string, continues: string | undefined
@@ -97,7 +95,7 @@ export class Routing {
     const interrupted = this.#interruptedBy(invocation.request)
     const own = this.#world().sessionsView({ ended: true }).filter(session => {
       const origin = readEvent(this.#memory, session.sessid)
-      return origin.kind === "origin" && origin.target.equals(target) && session.launcher?.equals(line) === true
+      return origin.kind === "origin" && origin.target.equals(target) && !session.sessid.equals(line)
       && !interrupted.some(spelled => session.sessid.toString().startsWith(spelled))
     })
     if (continues !== undefined) {
@@ -107,17 +105,15 @@ export class Routing {
       const spelled = continues.replace(/^sha256:/, "")
       const named = spelled.length >= 12 ? own.find(session => session.sessid.toString().startsWith(spelled)) : undefined
       if (named !== undefined) return named.status === "terminal" ? { how: "continues_ended" } : { how: "continues_running", continued: { session: named.sessid, content: [{ kind: "text", text: request }] } }
-      // A `continues` that names no session of the line is no answer to where the request goes: the classifier is asked.
+      // An unknown continuation does not determine a destination: ask the classifier.
     }
     if (this.#target === undefined) return { how: "no_routing" }
     // A task the person interrupted is no place for a request to go on: they turned it down. A task that failed
     // stays one: "run it again" goes on from what it made and read, as with a task that returned.
     const candidates = [...own.filter(session => session.status !== "terminal"), ...own.filter(session => session.status === "terminal" && session.cancelled === undefined).slice(-2).reverse()]
     if (candidates.length === 0) return { how: "no_candidates" }
-    try {
-      const session = await this.choose({ line, request, candidates })
-      return session === undefined ? { how: "classified_new" } : { how: "classified_continue", continued: { session, content: [{ kind: "text", text: request }] } }
-    } catch { return { how: "routing_failed" } }
+    const session = await this.choose({ line, request, candidates })
+    return session === undefined ? { how: "classified_new" } : { how: "classified_continue", continued: { session, content: [{ kind: "text", text: request }] } }
   }
 
   /** The sessions a generation's own batch interrupts, as it spelled them: read from the batch's `interrupt` calls. */
@@ -145,18 +141,19 @@ export class Routing {
     return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(sessid) })
   }
 
-  /** The session the request goes on with, or nothing: a classification that fails, names no standing slot or stays
-   * under the threshold leaves the request a session of its own. */
+  /** A route is a decision. Missing classifier evidence cannot authorize a new task. */
   async choose(ask: RoutingAsk): Promise<Address | undefined> {
     if (this.#target === undefined) return undefined
     const candidates = ask.candidates.slice(0, ROUTE_SLOTS.length)
     if (candidates.length === 0) return undefined
     const answer = await this.classify(ask)
-    if (answer === undefined) return undefined
+    if (answer === undefined) throw new Error("Task routing is temporarily unavailable. No task was started and no update was delivered. Retry the call before acknowledging it.")
     const standing = candidates.map((candidate, index) => ({ candidate, share: answer.probabilities[ROUTE_SLOTS[index]!] ?? 0 }))
     const total = standing.reduce((sum, held) => sum + held.share, answer.probabilities[ROUTE_NEW] ?? 0)
     const best = standing.reduce((held, next) => next.share > held.share ? next : held)
     const share = total > 0 ? best.share / total : 0
+    const newShare = total > 0 ? (answer.probabilities[ROUTE_NEW] ?? 0) / total : 0
+    if (share < this.#threshold && newShare < this.#threshold) throw new Error("Task destination is ambiguous. No task was started and no update was delivered. Clarify which existing task the request refines or whether it is independent work before acknowledging it.")
     const chosen = share >= this.#threshold ? best.candidate.sessid : undefined
     this.#logger?.info("routing.chosen", { line: ask.line.toString(), request: ask.request.slice(0, 80), candidates: candidates.length, route: answer.route, share, ...(chosen === undefined ? { continued: false } : { continued: true, session: chosen.toString() }) })
     return chosen

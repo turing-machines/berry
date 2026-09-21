@@ -143,7 +143,7 @@ export function streamRows(messages: WireConversation["messages"], busy: boolean
     const shown = stands(message)
     const update = message.origin?.via === "computation" && message.role === "user" && "source" in message && message.source === "machine"
     const calls = message.role === "assistant" && !message.session ? message.calls ?? [] : []
-    if (!shown && !update && calls.length === 0) continue
+    if (!shown && !update && calls.length === 0 && !(message.role === "assistant" && message.working)) continue
     const time = entryTime(message)
     if (time !== undefined) {
       const date = new Date(time), key = dayKey(date)

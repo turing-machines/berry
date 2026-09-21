@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireGenerating, WireRecording, WireSession } from "../../../server/wire.ts"
-import { Api } from "./api.ts"
+import { Api, ApiError } from "./api.ts"
 import { attentive, subscribeAttention } from "./attention"
 import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
@@ -47,7 +47,7 @@ export type MachineHandle = Readonly<{
   sessions: readonly WireSession[]
   /** The pages Berry made, as the machine lists them now: what a screen link may open. */
   screens(): Promise<readonly Readonly<{ address: string; title: string }>[]>
-  error: Readonly<{ kind: "refresh" | "request"; message: string }> | undefined
+  error: Readonly<{ kind: "refresh" | "request"; message: string; code?: string }> | undefined
   failure: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
@@ -70,7 +70,7 @@ const generatingOf = (data: unknown): WireGenerating | undefined => {
   } catch { return undefined }
 }
 
-export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
+export const useMachine = (url: string, sessid?: string, recording?: string, enabled = true): MachineHandle => {
   const active = useActive()
   const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
   const presentation = useWorkspacePresentation()
@@ -125,7 +125,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
           setGenerating(held => replaced ? new Map() : new Map([...held].filter(([at, progress]) => !page.settled?.includes(at) && (!page.stale || progress.done !== true))))
           setError(held => held?.kind === "refresh" ? undefined : held)
         } catch (fault) {
-          if (number === refreshNumber.current) setError({ kind: "refresh", message: errorMessage(fault) })
+          if (number === refreshNumber.current) setError({ kind: "refresh", message: errorMessage(fault), ...(fault instanceof ApiError ? { code: fault.code } : {}) })
         }
       }
     })().finally(() => { if (refreshEpoch.current === number) refreshing.current = undefined })
@@ -133,7 +133,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
   }, [api, view])
 
   useEffect(() => {
-    if (!active) { setLive(false); return }
+    if (!active || !enabled) { setLive(false); return }
     let disposed = false
     let retry = 250
     let reconnect: ReturnType<typeof setTimeout> | undefined
@@ -193,6 +193,8 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
         unwatch?.()
         if (disposed) return
         setLive(false)
+        // Browsers hide a refused WebSocket handshake. HTTP carries the authority's actual reason.
+        void refresh()
         reconnect = setTimeout(connect, retry)
         retry = Math.min(retry * 2, 5000)
       }
@@ -205,7 +207,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
       clearTimeout(heartbeat)
       socket?.close()
     }
-  }, [api, refresh, active])
+  }, [api, refresh, active, enabled])
 
   const older = useCallback(async (): Promise<void> => {
     const window = held.current.feed
@@ -241,7 +243,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string): Ma
     identity: state.identity,
     generation: state.generation,
     reset: async () => {
-      if (!state.generation) throw new Error("This machine does not offer reset. Update its runtime first.")
+      if (!state.generation) throw new Error("This agent cannot be reset yet. Update Berry first.")
       const next = await api.reset(state.generation)
       refreshNumber.current++
       hold({ state: next, browsers: [], recordings: [], sessions: [] })

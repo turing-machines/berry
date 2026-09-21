@@ -6,6 +6,16 @@ import { isReply, type WireConversation } from "../server/wire.ts"
 const call = (id: string, tool = "load"): ToolCall => ({ id, tool, args: {}, request: "a".repeat(64), target: "b".repeat(64), argument: "c".repeat(64) })
 const result = (id: string, text = "done"): ToolResult & { id: string } => ({ role: "tool", id: `receipt-${id}`, call: id, address: "d".repeat(64), content: [{ kind: "text", text }] })
 
+test("an intermediate website answer stays a work note even when it has attachments and no calls", () => {
+  const messages: WireConversation["messages"] = [
+    { id: "step", role: "assistant", working: true, content: [{ kind: "text", text: "The website is ready" }, { kind: "data", address: "e".repeat(64), mediaType: "image/png" }] },
+    { id: "return", role: "assistant", content: [{ kind: "text", text: "Your website is ready" }] },
+  ]
+  assert.deepEqual(feedRows(messages).map(row => row.id), ["return"])
+  assert.deepEqual(streamRows(messages, false).map(row => row.kind), ["note", "message"])
+  assert.deepEqual(streamRows(messages, false), streamRows(messages, true), "settlement does not change presentation")
+})
+
 test("delivered computation messages appear immediately in activity without duplicating the chat's reply", () => {
   const messages: WireConversation["messages"] = [{ id: "delivery", role: "user", source: "machine", origin: { via: "computation", from: "sender" }, content: [{ kind: "text", text: "Include quarterly charts." }] }]
   assert.deepEqual(streamRows(messages, true), [{ kind: "note", id: "delivery:note", text: "Update: Include quarterly charts." }])

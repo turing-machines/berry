@@ -31,6 +31,42 @@ const holds = (context: Context, key: string): boolean => machineValues(context)
 
 const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("")
 
+test("news and website run concurrently; fan art from a call reaches the chat's website task", { timeout: 15_000 }, async t => {
+  let f!: Awaited<ReturnType<typeof scenario>>, started = false, refined = false
+  const running = new Set<string>()
+  const release: (() => void)[] = []
+  f = await scenario(turn => {
+    if (turn.name === "chat") {
+      if (started) return ScriptedModel.say("Both tasks are running")
+      started = true
+      return ScriptedModel.bundle({ tool: "task", args: { title: "AI news", request: "Find AI agent news" } }, { tool: "task", args: { title: "Blade Runner website", request: "Build the Blade Runner 2049 website" } })
+    }
+    if (turn.name === "voice") {
+      if (!words(turn.context).includes("fan art") || refined) return parked
+      refined = true
+      return f.launch("Add fan art to the website")
+    }
+    if (turn.name === "routing") {
+      const tasks = JSON.parse(turn.context.argument!.text!).tasks as { slot: string; request?: string }[]
+      const site = tasks.find(task => task.request?.includes("Blade Runner"))!
+      assert.ok(site, "the voice's routing candidates include the chat's website")
+      return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: site.slot, probabilities: { [site.slot]: .99, new: .01 } } }))
+    }
+    running.add(turn.sessid.toString())
+    return new Promise(resolve => { const done = () => resolve(ScriptedModel.say("Done")); release.push(done); turn.signal?.addEventListener("abort", done, { once: true }) })
+  }, { routing: { timeoutMs: 3000 } })
+  t.after(async () => { release.forEach(done => done()); await f.close() })
+  await f.say("Find AI agent news and build a Blade Runner 2049 website")
+  await until(() => running.size === 2)
+  const site = f.world.sessionsView().find(session => session.title === "Blade Runner website")!
+  const call = await f.startCall()
+  await f.world.acceptTo(call, [{ kind: "text", text: "Add fan art to the website" }], { origin: { via: "call" } })
+  await until(() => f.trace.some(event => event.kind === "machine.routing"))
+  assert.equal(f.world.sessionsView().filter(session => session.name === "task").length, 2, "no third task competes for the same website")
+  assert.ok(f.world.sessionsView().find(session => session.sessid.equals(site.sessid))!.heard?.some(text => /fan art/.test(text)))
+  await f.hangUp(call)
+})
+
 test("a task returns once to the chat that launched it; the chat consumes its result", { timeout: 10_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
@@ -483,7 +519,7 @@ test("a root that sends to caller before anyone messaged it is told what would w
   assert.match(refusal()!, /invoke the routine that owns it/, "and says the road a refinement takes")
 })
 
-test("on a call the routing classification has a bound of its own: a classifier that runs past it leaves the request a task of its own, and the receipt is not held for it", { timeout: 15_000 }, async t => {
+for (const missing of ["timeout", "ambiguous"] as const) test(`a ${missing} route refuses the invocation without launching a duplicate task or claiming delivery`, { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat")
@@ -494,7 +530,10 @@ test("on a call the routing classification has a bound of its own: a classifier 
       return parked
     }
     // A classifier that would route the words into the task, but answers after the call's bound has run out.
-    if (turn.name === "routing") return new Promise(resolve => setTimeout(() => resolve(ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 }, confidence: 0.95 } }))), 1500)) as never
+    if (turn.name === "routing") {
+      if (missing === "ambiguous") return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.66, new: 0.34 } } }))
+      return new Promise(resolve => setTimeout(() => resolve(ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 } } }))), 1500)) as never
+    }
     return parked
   }, { routing: { timeoutMs: 10_000, liveTimeoutMs: 150, live: () => true } })
   t.after(() => f.close())
@@ -503,9 +542,12 @@ test("on a call the routing classification has a bound of its own: a classifier 
   await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
   const began = performance.now()
   await f.world.acceptTo(call, [{ kind: "text", text: "Only morning departures, please." }])
-  await until(() => f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length === 2, 6000)
+  const refused = () => f.trace.some(event => event.kind === "machine.tool.end" && event.name === "task" && event.outcome === "failure" && event.reason?.includes("No task was started"))
+  for (let attempt = 0; attempt < 100 && !refused(); attempt++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(refused(), "the tool returns an explicit routing refusal")
+  assert.equal(f.world.sessionsView({ ended: true }).filter(session => session.name === "task").length, 1)
   assert.ok(performance.now() - began < 1200, `the receipt came within the call's bound, not the classifier's time: ${Math.round(performance.now() - began)} ms`)
-  assert.equal(f.trace.filter(event => event.kind === "machine.routing").length, 0, "nothing was routed: the request is a task of its own")
+  assert.equal(f.trace.filter(event => event.kind === "machine.routing").length, 0, "missing routing evidence is not delivery")
   await f.hangUp(call)
 })
 
@@ -601,7 +643,7 @@ test("a call's task that fails wakes the call, which asked, with the machine's w
   assert.equal(f.turns.filter(turn => turn.name === "chat").length, 0, "the chat never generated: the call asked and told the person")
 })
 
-test("a task is titled by the person\'s words; deterministic calls receive their explicitly mapped arguments", { timeout: 15_000 }, async t => {
+test("a task title comes from its argument; deterministic calls receive their explicitly mapped arguments", { timeout: 15_000 }, async t => {
   // Phone tape 2026-09-20T00:22-00:25Z: seven typed words, a 1 353-byte specification the chat invented, and both the
   // chip's title and the completion's `request` read the specification.
   const elaboration = "Create a self-contained HTML file with inline CSS and JS: a hero, three sections with invented texts, a footer"
@@ -611,7 +653,7 @@ test("a task is titled by the person\'s words; deterministic calls receive their
       const heard = words(turn.context)
       if (/two things/.test(heard) && !/asked-two/.test(heard)) return ScriptedModel.bundle({ tool: "task", args: { request: "The weather in Porto. asked-two" } }, { tool: "task", args: { request: "The flights to Porto. asked-two" } })
       if (/routine is due/.test(heard) && !/asked-routine/.test(heard)) return ScriptedModel.call("task", { request: "Run the morning digest. asked-routine" })
-      return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { request: elaboration })
+      return launched(turn.context).length ? ScriptedModel.say("Underway") : ScriptedModel.call("task", { title: "Old film website", request: elaboration })
     }
     if (turn.name === "completion") return ScriptedModel.say(JSON.stringify({ covered: { noul: 0.95 }, claimed: { noul: 0.05 }, unfinished: { noul: 0.05 } }))
     return /self-contained HTML/.test(turn.context.argument?.text ?? "") ? ScriptedModel.say("The site stands") : ScriptedModel.say("Done")
@@ -622,7 +664,8 @@ test("a task is titled by the person\'s words; deterministic calls receive their
   const site = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
   assert.equal(site.asked, "make a site in the style of an old film", "the view binds the input the asking generation answered")
   assert.equal(site.request, elaboration, "and keeps what the line passed the task beside it")
-  assert.match(text(f.delivered()[0]!), /^The site stands$/, "the ending's link is titled by the person's words")
+  assert.equal(site.title, "Old film website", "the model supplies the display title independently of both requests")
+  assert.match(text(f.delivered()[0]!), /^The site stands$/)
   assert.match(f.turns.find(turn => turn.name === "task")!.context.argument?.text ?? "", /self-contained HTML/, "the task still receives the elaboration as its argument")
   const checked = JSON.parse(f.turns.find(turn => turn.name === "completion")!.context.argument!.text)
   assert.equal(checked.request, elaboration, "the declaration maps the invocation argument without a hidden task-specific rewrite")

@@ -97,7 +97,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
             <Action key={key} label={label} selected={section === key} onPress={() => { setMessage(""); navigate(`/profile#${key}`) }} />)}
         </ScrollView>
         <Message text={message} />
-        {section === "plan" && !message && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
+        {section === "plan" && !message && !plan?.current && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
         {user && section === "voice" && <VoiceProfilePanel client={client} />}
@@ -110,7 +110,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
               await client.request("/api/auth/update-user", { name: name.trim() }); setMessage("Profile saved.")
             })} /></View>
           </Panel>
-          <Note>Your identity across Berry. Your local and cloud machines keep their own files.</Note>
+          <Note>Your identity across Berry. Your local and cloud agents keep their own files.</Note>
         </>}
         {user && section === "security" && <>
           {methods?.emailDelivery && <Panel><Text style={styles.subheading}>Password</Text><Note>We’ll email you a secure link to set or reset your password.</Note>
@@ -127,10 +127,10 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
         </>}
         {user && section === "plan" && <>
           {!plan || !balance ? <View style={styles.row}><Action label="Load plans" disabled={busy} onPress={() => void perform(readPlan)} /></View> : <>
-            <Panel><Text style={styles.subheading}>{selected?.name ?? "No active subscription"}{plan.development ? " · Development" : ""}</Text>
+            <Panel><Text style={styles.subheading}>{plan.current === "staff" ? "Berry staff" : selected?.name ?? "No active subscription"}{plan.development ? " · Development" : ""}</Text>
               {plan.expires && <Note>Credit expires {date(plan.expires)}</Note>}
-              <View style={[styles.row, { gap: 24 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{dollars(balance[key])}</Text></View>)}</View>
-              <Note>AI usage credit, shown in USD. Your subscription price includes the service as well.</Note>
+              <View style={[styles.row, { gap: 24 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{key === "available" && balance.unlimited ? "Unlimited" : dollars(balance[key])}</Text></View>)}</View>
+              <Note>{balance.unlimited ? "Company-funded access for Berry staff. Usage is recorded without a subscription or credit limit." : "AI usage credit, shown in USD. Your subscription price includes the service as well."}</Note>
               {plan.limits && <Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>}
               {plan.cancelsAt ? <Note>Subscription ends {date(plan.cancelsAt)}. Your paid period remains available until then, subject to refunds or payment disputes.</Note>
                 : next && plan.renewsAt ? <Note>Next renewal: {next.name}, ${next.price} on {date(plan.renewsAt)}. New allowances start after payment.</Note> : null}
@@ -142,7 +142,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
                 {plan.checkout && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
               </View>
             </Panel>
-            <Text style={styles.subheading}>Plans</Text>
+            {!balance.unlimited && <><Text style={styles.subheading}>Plans</Text>
             {plan.plans.filter(item => item.price > 0).map(item => <Panel key={item.id}>
               <View style={styles.row}><Text style={styles.subheading}>{item.name}</Text>{item.id === plan.current && <Text style={profile.current}>Current plan</Text>}</View>
               <Text style={profile.amount}>${item.price}<Text style={styles.note}> / month</Text></Text>
@@ -157,12 +157,12 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
             </Panel>)}
             <Note>{plan.sandbox ? "Stripe sandbox: use test payment details. No real payment is collected. Plan changes apply at the next renewal, with no charge today. Confirmed refunds reduce allowance; payment disputes can suspend it."
               : plan.development ? "Development account: usage is metered against test credit. Billing is not connected; no payment is collected."
-              : plan.checkout ? "Manage your subscription and payment details securely through Stripe." : "Subscriptions are not available for purchase yet."}</Note>
+              : plan.checkout ? "Manage your subscription and payment details securely through Stripe." : "Subscriptions are not available for purchase yet."}</Note></>}
           </>}
         </>}
         {user && section === "account" && <View style={profile.leave}>
           <Pressable accessibilityRole="button" accessibilityLabel="Sign out" disabled={busy} onPress={() => void perform(() => signOut(client, navigate))} hitSlop={6}>
-            <Text style={profile.leaveText}>Sign out of this computer</Text>
+            <Text style={profile.leaveText}>Sign out of this account</Text>
           </Pressable>
         </View>}
       </View>

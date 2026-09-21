@@ -8,7 +8,7 @@ export async function openWorkspace(client: AccountClient, navigate: Navigate): 
   const shell = shellOf()
   if (shell?.accountWorkspace) {
     const result = await shell.accountWorkspace()
-    if (result.handled) { if (!result.ok) throw new Error(result.error || "Unable to open your local machine."); return }
+    if (result.handled) { if (!result.ok) throw new Error(result.error || "Unable to open your local agent."); return }
   }
   await client.activate()
   await client.request("/api/machine", {})

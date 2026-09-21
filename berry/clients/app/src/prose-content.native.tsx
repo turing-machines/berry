@@ -17,7 +17,7 @@ import { ContentLayout } from "./content-layout"
  * unwrapped, and a frame takes that width, bounded by the room the bubble has, and the page's height. The frame holds
  * the size because the web view cannot: its `style` reaches an inner view under a container of its own that flexes,
  * which stood 400 points tall around one line of 26. */
-export function ProseView({ html, onOpen, onAttachment, onHold }: ProseProps) {
+export function ProseContent({ html, onOpen, onAttachment, onHold }: ProseProps) {
   const presentation = useWorkspacePresentation()
   const viewport = useWindowDimensions()
   const measurement = `${viewport.width}/${viewport.fontScale}/${html}`

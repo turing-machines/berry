@@ -20,7 +20,7 @@ test("Glass choices and forms submit recorded answers and survive reload on narr
   const replies = [
     '```card\n{"card":"choice","ask":"Choose a report","options":["Overview","Details"]}\n```',
     '```card\n{"card":"form","ask":"Report settings","fields":[{"name":"topic","label":"Topic"},{"name":"pages","label":"Pages","kind":"number"}],"submit":"Create report"}\n```',
-    "Your report settings are saved.",
+    "Your report settings are saved.\n\n```mermaid\nflowchart LR\n A[Request] --> B[Task] --> C[Result]\n```",
   ]
   let turn = 0
   const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000,
@@ -62,6 +62,13 @@ test("Glass choices and forms submit recorded answers and survive reload on narr
     assert.equal(await page.getByText("Screen interaction", { exact: true }).count(), 0)
     assert.equal(await page.getByText(/Screen-authored report/).count(), 0, "the control owns its answer; protocol input has no chat bubble")
     assert.equal(await page.locator("pre").count(), 0, "card JSON never appears as source code")
+    await page.getByLabel("Open diagram", { exact: true }).last().click()
+    const diagram = page.frameLocator('iframe[title="Diagram"]')
+    await diagram.locator("svg").waitFor()
+    await diagram.getByRole("button", { name: "Zoom in", exact: true }).click()
+    await diagram.getByRole("button", { name: "Fit", exact: true }).click()
+    await page.getByLabel("Close viewer", { exact: true }).last().click()
+    assert.equal(await page.locator('iframe[title="Diagram"]').count(), 0)
     await page.close()
   }
 })

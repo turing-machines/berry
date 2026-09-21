@@ -8,7 +8,7 @@ export type AccountUser = Readonly<{ id: string; name: string; email: string; em
 export type AccountMethods = Readonly<{ providers: readonly string[]; emailDelivery: boolean; workspace?: string; data?: boolean }>
 /** One place the account is signed in: a browser, a phone or a Desktop, which also names the computer it paired. */
 export type AccountSession = Readonly<{ id: string; client: string; installation: string | null; createdAt: string; activeAt: string; address: string | null; current: boolean }>
-export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string }>
+export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string; unlimited?: boolean }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
 /** The account's voice profile as Cloud states it: a revision every change must name, never a vector. */
 export type VoiceProfileStatus = Readonly<{ revision: string; enrolled: boolean; model: string | null }>
@@ -103,6 +103,12 @@ export class AccountClient {
     return value as T
   }
   session(): Promise<{ user: AccountUser } | null> { return this.request("/api/auth/get-session") }
+  /** A disconnected machine does not mean a disconnected account. Recover from the authority's refusal. */
+  async recoveryRoute(code?: string): Promise<string | undefined> {
+    if (!await this.session()) return "/account"
+    if (planNotice(code)) return `/profile?notice=${encodeURIComponent(code!)}#plan`
+    return undefined
+  }
   downloadAddress(path: string): string {
     if (!/^\/api\/account\/data\/exports\/[a-f0-9-]{36}\/(archive|account)$/.test(path)) throw new Error("Invalid data download")
     return this.origin + path

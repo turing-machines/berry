@@ -477,5 +477,5 @@ test("a path of the machine's own opens at the machine's door: a page made with 
   assert.equal(prefixed.open("own", `/screen/frame?address=${address}`, "My page").url, `http://localhost:8787/berry/screen/frame?address=${address}`, "a door under a prefix keeps it")
   assert.throws(() => browsers.open("other", "//evil.example/screen", "X"), /absolute HTTP\(S\) URL/, "a scheme-relative URL is no path of the machine's")
   assert.throws(() => browsers.open("file", "file:///etc/passwd", "X"), /absolute HTTP\(S\) URL/)
-  assert.throws(() => browsers.open("bare", "screen/frame", "X"), /a path of this machine's own beginning with \//, "and the refusal says the road")
+  assert.throws(() => browsers.open("bare", "screen/frame", "X"), /\/workspace\/<workspace-relative path>/, "the refusal explains how to inspect a created file")
 })

@@ -210,7 +210,7 @@ test("the sessions list says which of the three ways a session ended, failed tol
     const quotes = /latest quotes/.test(JSON.stringify(context.messages))
     if (launches >= (quotes ? 2 : 1)) return ScriptedModel.say("Underway")
     launches++
-    return ScriptedModel.call("worker", { request: quotes ? "Find the three latest quotes" : "An invented specification of one self-contained file with sections and texts" })
+    return ScriptedModel.call("worker", { title: quotes ? "Latest quotes" : "Film website", request: quotes ? "Find the three latest quotes" : "An invented specification of one self-contained file with sections and texts" })
   })
   const server = new BerryServer({ world: f.world })
   await server.listen(0, "127.0.0.1")
@@ -223,7 +223,7 @@ test("the sessions list says which of the three ways a session ended, failed tol
     assert.equal(failed!.status, "terminal")
     assert.equal(failed!.failed, true, "the list says the session failed")
     assert.equal(failed!.cancelled, undefined, "exactly one of the three")
-    assert.equal(failed!.title, "make a site like an old film", "titled by the person's words")
+    assert.equal(failed!.title, "Film website", "the invocation supplies the title")
     const chip = (await (await fetch(`${base}/conversation`)).json() as WireConversation).messages.find(message => message.session)!
     assert.equal(chip.session!.failed, true, "the feed's chip carries the same fact")
     await f.world.input([{ kind: "text", text: "and the three latest quotes" }])
@@ -232,7 +232,7 @@ test("the sessions list says which of the three ways a session ended, failed tol
     assert.equal(returned.status, "terminal")
     assert.equal(returned.failed, undefined, "a session that returned reads as before")
     assert.equal(returned.cancelled, undefined)
-    assert.equal(returned.title, "and the three latest quotes")
+    assert.equal(returned.title, "Latest quotes")
   } finally { await server.close(); await f.world.shutdown() }
 })
 

@@ -7,7 +7,7 @@ import { playbackType } from "../utils/media.ts"
 import { byteRange } from "./byte-range.ts"
 import type { LinkPreviews } from "./link-preview.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import { sessionRequest, titled } from "../processor/session-view.ts"
+export { sessionTitle } from "../processor/session-view.ts"
 import type { SessionKind } from "../world/session.ts"
 import { createServer } from "node:http"
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from "node:http"
@@ -107,11 +107,6 @@ type RuntimePort = Readonly<{
 
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
  * clock of its own; each admission's observation carries the time the machine saw. */
-/** A session's title where no person's words are bound to its launch: the request its argument carries, by the one view's rule, cut to a row. */
-export function sessionTitle(memory: Readonly<{ get(address: Address): Block | undefined }>, argument: Address): string | undefined {
-  return titled({ request: sessionRequest(memory, argument) })
-}
-
 export function sessionSpan(memory: Readonly<{ get(address: Address): Block | undefined }>, head: Address): Readonly<{ began?: string; ended?: string }> {
   let began: string | undefined, ended: string | undefined
   let cursor: Address | undefined = head
@@ -861,7 +856,7 @@ export class BerryServer {
       const kind = this.#options.runtime?.sessionKind?.(origin.target) ?? (index === 0 ? "chat" : callName !== undefined && session.name === callName ? "voice" : "task")
       // The machine's own sessions, summaries and classifications, are no session of the person's: their words reach the feed as the host's publication.
       if (kind === "summary" || kind === "classification") return []
-      const title = titled(session)
+      const title = session.title
       const caller = session.caller?.toString()
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
         ...(caller === undefined ? {} : { caller }),

@@ -209,7 +209,7 @@ export class Browsers implements Tool {
   readonly definition = {
     name: "browser",
     description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open returns once the page stands at its host, Glass or the machine's own browser, so the tools that follow find it; a page nobody hosts within 15 seconds fails and leaves no session. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
-    parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string" }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
+    parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string", description: "An absolute HTTP(S) URL, or this machine's /workspace/<workspace-relative path> for a file you created, e.g. /workspace/site/index.html. Use that path directly to inspect the published rendering; no file:// URL, guessed host, port or temporary server." }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
   constructor(options: BrowserOptions) {
@@ -244,7 +244,7 @@ export class Browsers implements Tool {
     const path = /^\/(?!\/)/.test(url)
     const at = (token: string): string | undefined => externalHttpUrl(path ? `${this.#options.door}${this.#options.relayed === true ? `/browser/${token}/own` : ""}${url}` : url)
     const normalized = at("token")
-    if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be an absolute HTTP(S) URL without credentials, or a path of this machine's own beginning with / (a page made with store opens as /screen/frame?address=sha256:…)")
+    if (normalized === undefined || new URL(normalized).username !== "" || new URL(normalized).password !== "") throw new Error("browser url must be an absolute HTTP(S) URL without credentials, or this machine's path. Inspect a workspace file with /workspace/<workspace-relative path>, e.g. /workspace/site/index.html. Do not use file:// or start a temporary server.")
     if (title.trim() === "" || title.length > 200) throw new Error("browser title must contain 1 to 200 characters")
     if (this.#sessions.size >= this.#options.limit) throw new Error("browser session limit reached; close a browser first")
     const session = new BrowserSession(id, title, token => at(token)!, { ...this.#options, changed: () => this.#changed() })
