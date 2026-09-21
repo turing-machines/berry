@@ -34,7 +34,7 @@ export function AccountDataPanel({ client, email, enabled }: { client: AccountCl
     try { await work() } catch (error) { setMessage(error instanceof Error ? error.message : "This operation could not finish.") }
     finally { pending.current = false; setBusy(false) }
   }
-  if (deletion) return <Panel><Text style={styles.heading}>Deletion requested</Text><Note>Account access is disabled. Berry will remove your cloud files and account details and cancel your subscription. Backup copies expire within 30 days and cannot reactivate this account. Local files on your computers stay there.</Note></Panel>
+  if (deletion) return <Panel><Text style={styles.heading}>Deletion requested</Text><Note>Account access is disabled. Berry will remove your cloud files and account details and cancel subscriptions billed directly by Berry. App Store and Google Play subscriptions must be cancelled in your store account. Backup copies expire within 30 days and cannot reactivate this account. Local files on your computers stay there.</Note></Panel>
   return <Panel>
     <Text style={styles.heading}>Your data</Text>
     <Note>Exports include saved history and workspace files. Browser sign-ins and Berry service credentials are excluded. Finish calls and running commands before preparing an export.</Note>
@@ -56,7 +56,7 @@ export function AccountDataPanel({ client, email, enabled }: { client: AccountCl
         </>}
       </Panel>)}
       <Text style={styles.heading}>Delete account</Text>
-      <Note>This permanently removes your cloud data, disables all installations and cancels your subscription. Local files stay on your computers. Required financial records remain; backup copies expire within 30 days. Export what you need first.</Note>
+      <Note>This permanently removes your cloud data, disables all installations and cancels subscriptions billed directly by Berry. If you subscribed through the App Store or Google Play, cancel in your store account first; account deletion does not stop store billing. Local files stay on your computers. Required financial records remain; backup copies expire within 30 days. Export what you need first.</Note>
       <Field label="Type your account email to confirm" value={confirmation} onChange={setConfirmation} email />
       <Action label="Delete account and cloud data" disabled={busy || confirmation.trim().toLowerCase() !== email.toLowerCase()} onPress={() => void perform(async () => {
         await client.request("/api/account/data/delete", { email: confirmation }); setDeletion(true)

@@ -10,12 +10,15 @@ export type AccountMethods = Readonly<{ providers: readonly string[]; emailDeliv
 export type AccountSession = Readonly<{ id: string; client: string; installation: string | null; createdAt: string; activeAt: string; address: string | null; current: boolean }>
 export type Balance = Readonly<{ available: string; charged: string; held: string; deficit: string; unlimited?: boolean }>
 export type Plan = Readonly<{ id: string; name: string; price: number; allowance: string }>
+export type StoreName = "apple" | "google"
+export type StoreProduct = Readonly<{ plan: string; product: string; basePlan?: string }>
 /** The account's voice profile as Cloud states it: a revision every change must name, never a vector. */
 export type VoiceProfileStatus = Readonly<{ revision: string; enrolled: boolean; model: string | null }>
 export type AccountPlan = Readonly<{
   plans: readonly Plan[]; current: string | null; nextPlan?: string; expires?: string; renewsAt?: string; cancelsAt?: string
   checkout: boolean; portal?: boolean; sandbox?: boolean; development?: boolean; canChange?: boolean
   subscriptionStatus?: string; changePending?: boolean; limits: { concurrentInference: number } | null
+  stores?: Readonly<{ available: readonly Readonly<{ store: StoreName; sandbox: boolean; products: readonly StoreProduct[] }>[]; managedBy: StoreName | null; state: string | null; expires: string | null; renews: boolean; conflict: boolean }>
 }>
 
 type Fault = { code?: string; error?: { code?: string }; fault?: { code?: string } }
@@ -78,6 +81,16 @@ export class AccountClient {
     if (!response.ok) {
       const code = (value as Fault | null)?.code || (value as Fault | null)?.error?.code || (value as Fault | null)?.fault?.code
       const messages: Record<string, string> = {
+        store_unavailable: "Purchases are not available right now. Please try again later.",
+        store_provider_unavailable: "We could not confirm your purchase yet. Use Restore purchases to try again; do not buy it again.",
+        store_receipt_unavailable: "We could not confirm this purchase. Check that you’re using the store account that bought it, then restore again.",
+        purchase_owned_by_another_account: "This purchase belongs to another Berry account. Sign in to the Berry account you used to buy it.",
+        subscription_exists_manage_billing: "You already have a subscription or a purchase in progress. Manage it where you bought it before starting another.",
+        purchase_in_progress: "A purchase is already in progress on another device. Finish it there before trying again.",
+        purchase_pending: "Your store payment is still pending. Access will update after the store confirms it.",
+        overlapping_purchase_requires_review: "This purchase overlaps another paid period. Billing support needs to review it; please do not buy again.",
+        store_replacement_requires_review: "This subscription change needs billing review. Please do not buy again.",
+        store_refund_requires_review: "The store is updating a refund. Please try restoring again later.",
         machine_unavailable: "Your cloud workspace could not start. Please try again shortly. You are still signed in.",
         subscription_change_unavailable: "This subscription cannot change right now. Check its payment and cancellation status in Manage subscription.",
         subscription_change_requires_review: "A previous plan change needs billing review. Your paid allowance has not been reset.",

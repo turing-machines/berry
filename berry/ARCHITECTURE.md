@@ -323,6 +323,17 @@ Account entry, profile categories, plan presentation and security are React Nati
 screens in that same Expo application, sharing its theme tokens and appearance
 preference. Light and dark remain supported. Cloud owns authentication and billing
 authority; Glass consumes their HTTP projections, never prices or grant rules.
+Native subscriptions use the platform store and its localized product price.
+Cloud verifies store facts, binds purchases to a stable account token and funds
+the existing allowance ledger once per payment period. Restore never transfers
+a purchase to another account or issues a second grant. Device transactions finish
+only after server acceptance; pending or unknown payments authorize no allowance.
+Store and web purchase attempts share the account billing lock. Signed store
+notifications trigger fresh reconciliation; their arrival order is not authority.
+Store purchase references are encrypted at rest. Remaining funded allowance may
+follow a verified grace extension without a new grant; stale store verification
+cannot authorize continued paid work. Account deletion revokes Berry access;
+the user separately cancels subscriptions owned by mobile stores.
 An empty writable conversation offers ordinary example tasks. Choosing one fills
 the existing draft for review, never sends a message, overwrites unsent work or
 grants permission for outside actions.

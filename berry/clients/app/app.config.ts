@@ -57,7 +57,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     orientation: "default",
     userInterfaceStyle: "automatic",
     icon: "./assets/strawberry.png",
-    plugins: [...(config.plugins ?? []), ["expo-audio", { microphonePermission: "Allow Berry to use your microphone during voice calls.", recordAudioAndroid: true, enableBackgroundPlayback: false }], "expo-video",
+    plugins: [...(config.plugins ?? []), "expo-iap", ["expo-audio", { microphonePermission: "Allow Berry to use your microphone during voice calls.", recordAudioAndroid: true, enableBackgroundPlayback: false }], "expo-video",
       ["@config-plugins/react-native-webrtc", { microphonePermission: "Allow Berry to use your microphone during voice calls.", cameraPermission: false }]],
     ios: { ...config.ios, bundleIdentifier: identifier, supportsTablet: true, infoPlist: { ITSAppUsesNonExemptEncryption: false } },
     android: { ...config.android, package: identifier, versionCode: 1, softwareKeyboardLayoutMode: "resize", ...(googleServicesFile ? { googleServicesFile } : {}),

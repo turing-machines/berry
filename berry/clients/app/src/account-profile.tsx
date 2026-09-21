@@ -7,6 +7,7 @@ import { color, themedStyles } from "./theme"
 import { shellOf } from "./shell.ts"
 import { AccountDataPanel } from "./account-data.tsx"
 import { VoiceProfilePanel } from "./voice-profile-panel.tsx"
+import { StorePurchases, usesNativePurchases } from "./store-purchases"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
@@ -68,6 +69,8 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
     if (section === "security") void readSessions().catch(fail)
   }, [user, section, client])
   const refreshBilling = async () => {
+    if (plan?.stores?.managedBy) { await client.request("/api/store/sync", {}); await readPlan(); return }
+    if (usesNativePurchases) { await readPlan(); return }
     if (!plan?.checkout) return
     await client.request("/api/billing/sync", {}); await readPlan()
   }
@@ -133,16 +136,18 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
               <Note>{balance.unlimited ? "Company-funded access for Berry staff. Usage is recorded without a subscription or credit limit." : "AI usage credit, shown in USD. Your subscription price includes the service as well."}</Note>
               {plan.limits && <Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>}
               {plan.cancelsAt ? <Note>Subscription ends {date(plan.cancelsAt)}. Your paid period remains available until then, subject to refunds or payment disputes.</Note>
-                : next && plan.renewsAt ? <Note>Next renewal: {next.name}, ${next.price} on {date(plan.renewsAt)}. New allowances start after payment.</Note> : null}
+                : next && plan.renewsAt && !usesNativePurchases ? <Note>Next renewal: {next.name}, ${next.price} on {date(plan.renewsAt)}. New allowances start after payment.</Note> : null}
               {plan.changePending ? <Note>A plan change is being reconciled. Your paid allowance is unchanged; refresh billing before choosing another plan.</Note>
                 : ["past_due", "unpaid", "incomplete"].includes(plan.subscriptionStatus ?? "") ? <Note>Payment needs attention. Open Manage subscription to update your payment method. An unpaid renewal does not add allowance.</Note>
                 : Number(balance.deficit) > 0 ? <Note>Your allowance needs a billing review. Existing usage is preserved; contact support before continuing paid AI work.</Note> : null}
               <View style={styles.row}>
-                {plan.portal && <Action label="Manage subscription" disabled={busy} onPress={() => billing("/api/billing/portal")} />}
-                {plan.checkout && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
+                {plan.portal && !usesNativePurchases && <Action label="Manage subscription" disabled={busy} onPress={() => billing("/api/billing/portal")} />}
+                {(plan.checkout || plan.stores?.managedBy) && !usesNativePurchases && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
               </View>
             </Panel>
-            {!balance.unlimited && <><Text style={styles.subheading}>Plans</Text>
+            {!balance.unlimited && usesNativePurchases && <StorePurchases client={client} plan={plan} account={user.id} refresh={readPlan} />}
+            {plan.stores?.managedBy && !usesNativePurchases && <Note>Your subscription is managed through {plan.stores.managedBy === "apple" ? "the App Store" : "Google Play"}. Open that store account to manage it.</Note>}
+            {!balance.unlimited && !usesNativePurchases && !plan.stores?.managedBy && <><Text style={styles.subheading}>Plans</Text>
             {plan.plans.filter(item => item.price > 0).map(item => <Panel key={item.id}>
               <View style={styles.row}><Text style={styles.subheading}>{item.name}</Text>{item.id === plan.current && <Text style={profile.current}>Current plan</Text>}</View>
               <Text style={profile.amount}>${item.price}<Text style={styles.note}> / month</Text></Text>
