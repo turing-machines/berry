@@ -150,7 +150,7 @@ test("a rejected candidate never stops the installed runtime and releases admiss
   assert.equal(inspected, 1)
   assert.equal(released, 1)
   assert.equal(vendor.installed, 0)
-  assert.match(updates.state.message, /cannot safely open your machine/)
+  assert.match(updates.state.message, /cannot safely open your agent/)
 })
 
 test("cancellation during candidate staging or inspection cannot authorize a late installation", async t => {
