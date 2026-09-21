@@ -73,7 +73,7 @@ export class Conversation {
     // still has to accept it. Tool-call notes remain working text.
     const uncontracted = new Map<string, boolean>()
     const outputReply = (event: Event): boolean => {
-      if (event.kind !== "output" || event.source === "machine" || event.items.some(item => item.kind === "invoke") || event.limit !== undefined || event.draft !== undefined) return false
+      if (event.kind !== "output" || event.source === "machine" || !event.items.some(item => item.kind === "data" || item.kind === "text" && item.text.trim() !== "") || event.items.some(item => item.kind === "invoke") || event.limit !== undefined || event.draft !== undefined) return false
       if (event.awaitInput === true) return true
       let cursor = event.predecessor
       const path: string[] = []

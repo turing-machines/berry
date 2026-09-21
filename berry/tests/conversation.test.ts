@@ -145,6 +145,16 @@ test("routine returns publish ordinary files and native attachments through boun
   const replay = volatileMemory(), restored = importBundle(replay, exportBundle(memory, head))
   assert.deepEqual(new Conversation({ head: restored, read: address => replay.get(address) }).page(), page)
 
+  for (const items of [[], [{ kind: "text" as const, text: " \n " }]]) {
+    const silent = appendEvent(memory, { kind: "output", predecessor: pending, items })
+    const ended = appendEvent(memory, { kind: "return", predecessor: silent, value: reply })
+    const feed = new Conversation({ ...reader, head: ended }).page()
+    assert.deepEqual(feed.messages[0]!.content, items, "an empty stop cannot publish pending files as a separate chip")
+    assert.ok(feed.messages[0]!.role === "assistant" && feed.messages[0]!.working)
+    assert.deepEqual(feed.messages[1]!.content, page.messages[0]!.content, "the files still belong to the next actual reply")
+    assert.deepEqual(new Conversation({ ...reader, head: ended }).page(ended, [], { limit: 1 }).messages.at(-1)!.content, page.messages[0]!.content)
+  }
+
   const unbound = contentBlock([{ kind: "text", text: `[Not authorized](sha256:${hidden})` }], false)
   const unboundAddress = memory.append(unbound.data(), unbound.edges)
   const unboundDelivery = appendEvent(memory, { kind: "input", predecessor: origin, source: "machine", origin: { via: "runtime:return" }, contentAddress: unboundAddress, content: decodeContent(unbound) })
