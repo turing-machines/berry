@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
+import { ActivityIndicator, Modal, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ContentViewer } from "./content-viewer"
 import { ImageView as Image, imageSize } from "./image-view"
 import { clientEnvironment } from "./client-environment"
@@ -18,6 +18,7 @@ import { MediaPlayer } from "./media-player"
 import { VideoTile } from "./video-tile"
 import { ScreenContent } from "./screen-content"
 import { Api } from "./api.ts"
+import { transferWords, type TransferResult } from "./transfer-result.ts"
 import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
@@ -246,17 +247,43 @@ export const MediaSurface = ({ entries, index, onIndex, onClose, tone = "overlay
   )
 }
 
-export const AttachmentActions = ({ entry, downloadable = true, ink = color.inkSecondary, size = 20 }: Readonly<{ entry: MediaEntry; downloadable?: boolean; ink?: string; size?: number }>) => <>
-  {downloadable && <Pressable accessibilityRole="button" accessibilityLabel="Download file" onPress={() => void clientEnvironment.download(downloadUri(entry)).catch(error => Alert.alert("Download failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+export const AttachmentActions = ({ entry, downloadable = true, ink = color.inkSecondary, size = 20 }: Readonly<{ entry: MediaEntry; downloadable?: boolean; ink?: string; size?: number }>) => {
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<string>()
+  const pending = useRef(false), alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  const perform = async (operation: () => Promise<TransferResult | undefined>) => {
+    if (pending.current) return
+    pending.current = true; setBusy(true); setFeedback(undefined)
+    try {
+      const result = await operation()
+      if (alive.current && result !== undefined) setFeedback(transferWords(result))
+    } catch {
+      if (alive.current) setFeedback("This file could not be saved or shared. Check your connection and available storage, then try again. Your file is still available in Berry.")
+    } finally { pending.current = false; if (alive.current) setBusy(false) }
+  }
+  const actionStyle = { minWidth: 44, minHeight: 44, alignItems: "center" as const, justifyContent: "center" as const, opacity: busy ? 0.5 : 1 }
+  return <>
+  {busy && <ActivityIndicator accessibilityLabel="Preparing file" size="small" color={ink} />}
+  {downloadable && <Pressable accessibilityRole="button" accessibilityLabel="Download file" disabled={busy} accessibilityState={{ disabled: busy, busy }} style={actionStyle} onPress={() => void perform(() => clientEnvironment.download(downloadUri(entry)))}>
     <Ionicons name="download-outline" size={size} color={ink} />
   </Pressable>}
-  {(entry.screen !== undefined || clientEnvironment.share) && <Pressable accessibilityRole="button" accessibilityLabel={entry.screen === undefined ? "Share file" : "Share page"} onPress={() => void (entry.screen === undefined ? clientEnvironment.share!(downloadUri(entry)) : new Api(new URL(entry.uri).origin).screenLink(entry.screen).then(uri => clientEnvironment.shareLink(uri))).catch(error => Alert.alert("Sharing failed", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+  {(entry.screen !== undefined || clientEnvironment.share) && <Pressable accessibilityRole="button" accessibilityLabel={entry.screen === undefined ? "Share file" : "Share page"} disabled={busy} accessibilityState={{ disabled: busy }} style={actionStyle} onPress={() => void perform(() => entry.screen === undefined ? clientEnvironment.share!(downloadUri(entry)) : new Api(new URL(entry.uri).origin).screenLink(entry.screen).then(uri => clientEnvironment.shareLink(uri)))}>
     <Ionicons name={Platform.OS === "android" ? "share-social-outline" : "share-outline"} size={size} color={ink} />
   </Pressable>}
-  {entry.screen !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Open in browser" onPress={() => void new Api(new URL(entry.uri).origin).screenLink(entry.screen!).then(uri => Linking.openURL(uri)).catch(error => Alert.alert("Could not open page", error instanceof Error ? error.message : "Please try again."))} hitSlop={8}>
+  {entry.screen !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Open in browser" disabled={busy} style={actionStyle} onPress={() => void perform(async () => { await Linking.openURL(await new Api(new URL(entry.uri).origin).screenLink(entry.screen!)); return undefined })}>
     <Ionicons name="open-outline" size={size} color={ink} />
   </Pressable>}
-</>
+  <Modal transparent visible={feedback !== undefined} animationType="fade" onRequestClose={() => setFeedback(undefined)}>
+    <View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: color.shadowSoft }}>
+      <View accessibilityViewIsModal style={{ maxWidth: 380, width: "100%", padding: 24, gap: 16, borderRadius: 16, backgroundColor: color.surface }}>
+        <Text accessibilityRole="alert" style={{ color: color.ink, fontSize: 15, lineHeight: 22 }}>{feedback}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close file message" onPress={() => setFeedback(undefined)} style={{ minHeight: 44, justifyContent: "center", alignItems: "center" }}><Text style={{ color: color.accent, fontWeight: "600" }}>OK</Text></Pressable>
+      </View>
+    </View>
+  </Modal>
+  </>
+}
 
 export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   entries: readonly MediaEntry[]

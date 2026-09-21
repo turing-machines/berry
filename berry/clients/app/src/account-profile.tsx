@@ -9,6 +9,8 @@ import { AccountDataPanel } from "./account-data.tsx"
 import { VoiceProfilePanel } from "./voice-profile-panel.tsx"
 import { StorePurchases, usesNativePurchases } from "./store-purchases"
 import { SupportPanel, NotificationPreferences, productEvent } from "./customer-panel"
+import { remainingUsage, usageNotice } from "./account-usage.ts"
+import { useActive } from "./use-active.ts"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
@@ -25,6 +27,10 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
   const [methods, setMethods] = useState<AccountMethods>()
   const [plan, setPlan] = useState<AccountPlan>()
   const [balance, setBalance] = useState<Balance>()
+  const [usageDetails, setUsageDetails] = useState(false)
+  const [planLoading, setPlanLoading] = useState(false)
+  const readingPlan = useRef<Promise<void> | undefined>(undefined)
+  const active = useActive()
   const [sessions, setSessions] = useState<readonly AccountSession[]>()
   const [message, setMessage] = useState("")
   const [busy, setBusy] = useState(false)
@@ -43,8 +49,14 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
     finally { lock.current = false; if (alive.current) setBusy(false) }
   }
   const readPlan = useCallback(async () => {
-    const [projection, usage] = await Promise.all([client.request<AccountPlan>("/api/account/plan"), client.request<Balance>("/api/usage")])
-    if (alive.current) { setPlan(projection); setBalance(usage) }
+    if (readingPlan.current) return readingPlan.current
+    setPlanLoading(true)
+    const reading = (async () => {
+      const [projection, usage] = await Promise.all([client.request<AccountPlan>("/api/account/plan"), client.request<Balance>("/api/usage")])
+      if (alive.current) { setPlan(projection); setBalance(usage) }
+    })().finally(() => { readingPlan.current = undefined; if (alive.current) setPlanLoading(false) })
+    readingPlan.current = reading
+    return reading
   }, [client])
   const readSessions = async () => {
     const values = await client.request<readonly AccountSession[]>("/api/account/sessions")
@@ -65,10 +77,17 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
     return () => { cancelled = true; alive.current = false }
   }, [client])
   useEffect(() => {
-    if (!user) return
+    if (!user || !active) return
     if (section === "plan") void readPlan().catch(fail)
     if (section === "security") void readSessions().catch(fail)
-  }, [user, section, client])
+  }, [user, section, client, active])
+  useEffect(() => {
+    if (!user || section !== "plan" || !active) return
+    const refresh = () => { if (globalThis.document?.visibilityState !== "hidden") void readPlan().catch(fail) }
+    const timer = setInterval(refresh, 60_000)
+    globalThis.addEventListener?.("focus", refresh)
+    return () => { clearInterval(timer); globalThis.removeEventListener?.("focus", refresh) }
+  }, [user, section, active, readPlan])
   const refreshBilling = async () => {
     if (plan?.stores?.managedBy) { await client.request("/api/store/sync", {}); await readPlan(); return }
     if (usesNativePurchases) { await readPlan(); return }
@@ -105,7 +124,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
         {user && section === "support" && <SupportPanel key={user.id} client={client} />}
         {user && section === "notifications" && <NotificationPreferences key={user.id} client={client} />}
         <Message text={message} />
-        {section === "plan" && !message && !plan?.current && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
+        {section === "plan" && !message && (!plan?.current || route.searchParams.get("notice") === "budget_exhausted" || route.searchParams.get("notice") === "budget_reconciliation_required") && <Message text={planNotice(route.searchParams.get("notice")) ?? ""} />}
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
         {user && section === "voice" && <VoiceProfilePanel client={client} />}
@@ -134,18 +153,24 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
           </Panel>
         </>}
         {user && section === "plan" && <>
-          {!plan || !balance ? <View style={styles.row}><Action label="Load plans" disabled={busy} onPress={() => void perform(readPlan)} /></View> : <>
-            <Panel><Text style={styles.subheading}>{plan.current === "staff" ? "Berry staff" : selected?.name ?? "No active subscription"}{plan.development ? " · Development" : ""}</Text>
-              {plan.expires && <Note>Credit expires {date(plan.expires)}</Note>}
-              <View style={[styles.row, { gap: 24 }]}>{([['available', 'Available'], ['charged', 'Used'], ['held', 'In progress']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{key === "available" && balance.unlimited ? "Unlimited" : dollars(balance[key])}</Text></View>)}</View>
-              <Note>{balance.unlimited ? "Company-funded access for Berry staff. Usage is recorded without a subscription or credit limit." : "AI usage credit, shown in USD. Your subscription price includes the service as well."}</Note>
-              {plan.limits && <Note>Up to {plan.limits.concurrentInference} AI requests at once across Desktop and Cloud.</Note>}
+          {!plan || !balance ? <View style={styles.row}><Action label={planLoading ? "Loading plans…" : "Load plans"} disabled={busy || planLoading} onPress={() => void perform(readPlan)} /></View> : <>
+            <Panel><Text style={styles.subheading}>{plan.current === "staff" ? "Berry staff" : plan.current === "trial" ? "Free trial" : selected?.name ?? "No active subscription"}{plan.development ? " · Development" : ""}</Text>
+              <Note>{usageNotice(plan, balance)}</Note>
+              {plan.current && plan.expires && <Note>{plan.current === "trial" ? "Trial ends" : "Current allowance expires"} {new Date(plan.expires).toLocaleString()}</Note>}
+              <Note>Usage remaining</Note><Text style={profile.amount}>{balance.unlimited ? "Unlimited" : remainingUsage(balance.available)}</Text>
+              {!balance.unlimited && <Note>This is included usage, shown in USD, not an extra bill. Different tasks use different amounts.</Note>}
+              <View style={styles.row}><Action label={planLoading ? "Refreshing usage…" : "Refresh usage"} disabled={busy || planLoading} onPress={() => void perform(readPlan)} />
+                <Action label={usageDetails ? "Hide usage details" : "Usage details"} onPress={() => setUsageDetails(value => !value)} /></View>
+              {usageDetails && <><View style={[styles.row, { gap: 24 }]}>{([['charged', 'Used since joining'], ['held', 'Reserved for work']] as const).map(([key, label]) => <View key={key}><Note>{label}</Note><Text style={profile.amount}>{dollars(balance[key])}</Text></View>)}</View>
+                <Note>Reserved usage is set aside while a task finishes or its final cost is confirmed. Any unused part becomes available again.</Note></>}
               {plan.cancelsAt ? <Note>Subscription ends {date(plan.cancelsAt)}. Your paid period remains available until then, subject to refunds or payment disputes.</Note>
                 : next && plan.renewsAt && !usesNativePurchases ? <Note>Next renewal: {next.name}, ${next.price} on {date(plan.renewsAt)}. New allowances start after payment.</Note> : null}
-              {plan.changePending ? <Note>A plan change is being reconciled. Your paid allowance is unchanged; refresh billing before choosing another plan.</Note>
+              {plan.changePending ? <Note>A plan change is being confirmed. Your current allowance has not changed. Refresh billing before choosing another plan.</Note>
                 : ["past_due", "unpaid", "incomplete"].includes(plan.subscriptionStatus ?? "") ? <Note>Payment needs attention. Open Manage subscription to update your payment method. An unpaid renewal does not add allowance.</Note>
                 : Number(balance.deficit) > 0 ? <Note>Your allowance needs a billing review. Existing usage is preserved; contact support before continuing paid AI work.</Note> : null}
               <View style={styles.row}>
+                <Action label="Get billing help" onPress={() => navigate("/profile#support")} />
+                {methods?.data && <Action label="Export your data" onPress={() => navigate("/profile#data")} />}
                 {plan.portal && !usesNativePurchases && <Action label="Manage subscription" disabled={busy} onPress={() => billing("/api/billing/portal")} />}
                 {(plan.checkout || plan.stores?.managedBy) && !usesNativePurchases && <Action label="Refresh billing" disabled={busy} onPress={() => void perform(refreshBilling)} />}
               </View>

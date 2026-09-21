@@ -22,9 +22,9 @@ export function SessionPane({ server, sessid, onContent }: Readonly<{ server: st
           <Text numberOfLines={1} style={styles.standing}>{sessionStanding(session)}</Text>
         </View>
         {open && (session.kind === "task" || session.busy) && <Pressable accessibilityRole="button" accessibilityLabel={session.kind === "task" ? "Stop this task" : "Stop"}
-          onPress={() => { void machine.interrupt(session.kind === "chat" ? undefined : session.sessid) }} style={styles.stop}>
+          disabled={machine.control !== undefined} accessibilityState={{ disabled: machine.control !== undefined }} onPress={() => { void machine.interrupt(session.kind === "chat" ? undefined : session.sessid) }} style={styles.stop}>
           <Ionicons name="stop" size={13} color={color.danger} />
-          <Text style={styles.stopText}>Stop</Text>
+          <Text style={styles.stopText}>{machine.control === "stop" ? "Stopping…" : "Stop"}</Text>
         </Pressable>}
       </View>}
       <ChatPane machine={machine} readOnly stream={works} spoken={session?.kind === "voice"} session={sessid}

@@ -25,6 +25,8 @@ type Fault = { code?: string; error?: { code?: string }; fault?: { code?: string
 export const planNotice = (code: string | null | undefined): string | undefined => ({
   plan_required: "Your trial or subscription has ended. Choose a plan to continue.",
   plan_period_ending: "Your trial or subscription period is ending. Refresh billing or choose a plan to continue.",
+  budget_exhausted: "There is not enough usage remaining for this request. Check your allowance or manage your plan.",
+  budget_reconciliation_required: "Your usage needs a billing review. Contact support to get help.",
 } as Readonly<Record<string, string>>)[code ?? ""]
 export function authError(status: number, value?: unknown): string {
   const fault = value as Fault | null

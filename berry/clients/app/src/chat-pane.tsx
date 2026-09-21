@@ -208,12 +208,13 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         {working !== undefined && (stream ? <View style={styles.typing} accessibilityLiveRegion="polite"><Text style={styles.progress}>{doingWords({ busy: machine.busy, doing: machine.sessions.find(held => held.sessid === session)?.doing })}</Text></View> : onActivity === undefined ? <Typing />
           : <Pressable accessibilityRole="button" accessibilityLabel="What Berry is doing" onPress={onActivity} style={styles.typing}><Typing /></Pressable>)}
         {machine.error?.kind === "request" && <View style={styles.trouble} accessibilityRole="alert">
-          <Text style={styles.troubleText}>That request didn't go through. Please try again.</Text>
+          <Text style={styles.troubleText}>{machine.error.message}</Text>
         </View>}
         {machine.failure !== undefined && <View style={styles.trouble} accessibilityRole="alert">
           <Text style={styles.troubleText}>{troubleWords(machine.failure)}</Text>
-          {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>Try again</Text></Pressable>}
+          {!readOnly && <Pressable accessibilityRole="button" accessibilityLabel="Try again" disabled={machine.control !== undefined || machine.busy} accessibilityState={{ disabled: machine.control !== undefined || machine.busy }} onPress={() => void machine.resume()} style={styles.troubleAction}><Text style={styles.troubleActionText}>{machine.control === "resume" ? "Continuing…" : "Try again"}</Text></Pressable>}
         </View>}
+        {machine.controlNotice && <Text accessibilityLiveRegion="polite" style={styles.progress}>{machine.controlNotice}</Text>}
       </ScrollView>
       {machine.loadingOlder && <View style={[styles.loading, { top: topInset + 8 }]} pointerEvents="none"><Text style={styles.loadingText}>Loading earlier messages…</Text></View>}
       {!atTail && (
@@ -229,7 +230,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
       )}
       {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
       {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }, ...(onReportProblem ? [{ label: "Report a problem", icon: "flag-outline" as const, run: () => { onReportProblem(menu.text); setMenu(undefined) } }] : []), ...(customer ? [{ label: "This was useful", icon: "thumbs-up-outline" as const, run: () => { productEvent(customer, "useful_result_marked"); setMenu(undefined) } }] : [])]} />}
-      {!readOnly && <Composer busy={machine.busy} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
+      {!readOnly && <Composer busy={machine.busy} stopping={machine.control === "stop"} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View></ContentLayout.Provider>
   )
 }

@@ -130,12 +130,12 @@ export class Api {
   }
 
   async resume(): Promise<void> {
-    await this.#request("/resume", {})
+    await this.#request("/resume", {}, AbortSignal.timeout(15_000))
   }
 
   /** The one Stop: no session named is the chat's reply, a session named is that session's work. */
   async interrupt(session?: string): Promise<void> {
-    await this.#request("/interrupt", session === undefined ? {} : { session })
+    await this.#request("/interrupt", session === undefined ? {} : { session }, AbortSignal.timeout(10_000))
   }
 
   async reset(generation: string): Promise<StatePage> {

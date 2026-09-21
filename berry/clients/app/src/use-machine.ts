@@ -49,6 +49,8 @@ export type MachineHandle = Readonly<{
   screens(): Promise<readonly Readonly<{ address: string; title: string }>[]>
   error: Readonly<{ kind: "refresh" | "request"; message: string; code?: string }> | undefined
   failure: string | undefined
+  control: "stop" | "resume" | undefined
+  controlNotice: string | undefined
   data(address: string): string
   linkPreview: Api["linkPreview"]
   send(content: readonly WireInputPart[], inputId: string): Promise<string>
@@ -84,6 +86,9 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
   const [generating, setGenerating] = useState<ReadonlyMap<string, WireGenerating>>(new Map())
   const [live, setLive] = useState(false)
   const [error, setError] = useState<MachineHandle["error"]>()
+  const [control, setControl] = useState<MachineHandle["control"]>()
+  const [controlNotice, setControlNotice] = useState<string>()
+  const controlling = useRef(false)
   const refreshNumber = useRef(0)
   const refreshing = useRef<Promise<void> | undefined>(undefined)
   const refreshEpoch = useRef(-1)
@@ -229,7 +234,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
       await operation()
       return true
     } catch (fault) {
-      setError({ kind: "request", message: errorMessage(fault) })
+      setError({ kind: "request", message: "That request could not be confirmed. Check your connection and try again.", ...(fault instanceof ApiError ? { code: fault.code } : {}) })
       return false
     } finally {
       void refresh()
@@ -237,6 +242,22 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
   }, [refresh])
 
   const compile = useCallback(() => api.compile(), [api])
+  const command = async (kind: "stop" | "resume", operation: () => Promise<void>) => {
+    if (controlling.current || (kind === "resume" && held.current.state.busy)) return
+    controlling.current = true
+    setControl(kind); setControlNotice(undefined)
+    try {
+      const accepted = await perform(operation)
+      if (accepted && kind === "stop") setControlNotice("Stop requested. Actions already completed will not be undone.")
+      if (!accepted) setError(previous => ({ ...previous, kind: "request", message: kind === "stop"
+        ? "Could not confirm the stop. Berry may still be working. Check your connection and try Stop again."
+        : "Could not continue the reply. Check your connection and try again." }))
+      // Refresh may be waiting for a sleeping host. It must not lock the person's controls indefinitely.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try { await Promise.race([refresh(), new Promise<void>(resolve => { timer = setTimeout(resolve, 5000) })]) }
+      finally { clearTimeout(timer) }
+    } finally { controlling.current = false; setControl(undefined) }
+  }
   const own = [...generating.values()].filter(told => sessid === undefined ? told.root : told.session === sessid)
   return {
     ...(view === undefined ? {} : { view }),
@@ -278,15 +299,18 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
     screens: () => api.screens(AbortSignal.timeout(10_000)),
     error,
     failure: state.failure,
+    control,
+    controlNotice,
     data: (address) => api.data(address),
     linkPreview: api.linkPreview,
     send: async (content, inputId) => {
+      setControlNotice(undefined)
       try { return await api.send(content, inputId, state.generation) }
       finally { void refresh() }
     },
     report: (address, event) => perform(() => api.screenInput(address, { event }, AbortSignal.timeout(300_000))),
-    resume: async () => { await perform(() => api.resume()) },
-    interrupt: async (session?: string) => { await perform(() => api.interrupt(session)) },
+    resume: () => command("resume", () => api.resume()),
+    interrupt: (session?: string) => command("stop", () => api.interrupt(session)),
     selectModel: async (name) => { await perform(() => api.selectModel(name)) },
   }
 }

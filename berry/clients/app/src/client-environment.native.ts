@@ -8,6 +8,7 @@ import { parseJson } from "../../../utils/parse-json.cjs"
 import { randomUUID } from "expo-crypto"
 import { File } from "expo-file-system"
 import { saveResponse } from "./save-download.native.ts"
+import type { TransferResult } from "./transfer-result.ts"
 import { sessionBearer } from "./session-bearer.ts"
 import { Platform, Share } from "react-native"
 
@@ -59,16 +60,16 @@ class NativeClientEnvironment {
   }
   releaseFile = (_uri: string): void => {} // The system picker owns native cache lifetime.
 
-  download = (uri: string): Promise<void> => this.#attachment(uri, false)
-  share = (uri: string): Promise<void> => this.#attachment(uri, true)
-  shareLink = async (url: string): Promise<void> => { await Share.share({ message: url }) }
+  download = (uri: string): Promise<TransferResult> => this.#attachment(uri, false)
+  share = (uri: string): Promise<TransferResult> => this.#attachment(uri, true)
+  shareLink = async (url: string): Promise<TransferResult> => (await Share.share({ message: url })).action === Share.dismissedAction ? "cancelled" : "opened"
 
-  async #attachment(uri: string, share: boolean): Promise<void> {
+  async #attachment(uri: string, share: boolean): Promise<TransferResult> {
     const url = new URL(uri)
     if (url.origin !== cloudOrigin) throw new Error("The attachment must belong to this cloud workspace")
     const name = (url.searchParams.get("filename") ?? "attachment").replace(/[\x00-\x1f\x7f/\\]/g, "_").slice(0, 200)
     const response = await this.request(uri, { signal: AbortSignal.timeout(60_000) })
-    await saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024, share)
+    return saveResponse(name, response, response.headers.get("content-type") ?? "application/octet-stream", 64 * 1024 * 1024, share)
   }
 
   /** The sign-in as this app shows it on every road of its own: a signed Bearer, never a cookie. React Native puts the

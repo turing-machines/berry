@@ -4,6 +4,7 @@ import { AccountClient } from "./account-client.ts"
 import { Action, Field, Message, Note, Panel, accountStyles as styles } from "./account-ui.tsx"
 import { shellOf } from "./shell.ts"
 import { saveDownload } from "./save-download"
+import { transferWords } from "./transfer-result.ts"
 
 type Export = Readonly<{ id: string; state: string; expires_at: string; receipt?: { filename: string; bytes: number; sha256: string; checkpoint?: { manifestHash: string } } }>
 
@@ -48,10 +49,10 @@ export function AccountDataPanel({ client, email, enabled }: { client: AccountCl
         <Note>{value.state === "queued" ? "Waiting for your cloud agent to finish work…" : value.state === "creating" ? "Preparing your download…" : value.state === "failed" ? "The export could not finish. Please prepare another export." : `Ready until ${new Date(value.expires_at).toLocaleString()}`}</Note>
         {value.state === "ready" && <>
           <Action label="Save export" disabled={busy} onPress={() => void perform(async () => {
-            await saveDownload(client, `/api/account/data/exports/${value.id}/archive`, `berry-${value.receipt!.filename}`, value.receipt!.filename.endsWith(".json") ? "application/json" : "application/gzip")
+            setMessage(transferWords(await saveDownload(client, `/api/account/data/exports/${value.id}/archive`, `berry-${value.receipt!.filename}`, value.receipt!.filename.endsWith(".json") ? "application/json" : "application/gzip")))
           })} />
           {value.receipt?.checkpoint && <Action label="Save account details" disabled={busy} onPress={() => void perform(async () => {
-            await saveDownload(client, `/api/account/data/exports/${value.id}/account`, "berry-account.json", "application/json")
+            setMessage(transferWords(await saveDownload(client, `/api/account/data/exports/${value.id}/account`, "berry-account.json", "application/json")))
           })} />}
         </>}
       </Panel>)}

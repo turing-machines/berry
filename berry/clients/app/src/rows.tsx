@@ -157,7 +157,7 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
 }
 
 export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold, delivery }: Readonly<{
-  delivery?: Readonly<{ status: "queued" | "sending" | "failed" | "accepted"; retry(): void; cancel(): void }> | undefined
+  delivery?: Readonly<{ status: "queued" | "sending" | "failed" | "accepted"; retry(): void; discard(): void }> | undefined
   linkPreview: PreviewLoader
   /** The message's id in the feed. */
   id: string
@@ -237,7 +237,7 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
           <Text style={styles.time}>{delivery.status === "failed" ? "Couldn't confirm delivery" : delivery.status === "accepted" ? "Sent" : "Sending…"}</Text>
           {delivery.status === "failed" && <>
             <Pressable accessibilityRole="button" accessibilityLabel="Retry sending message" onPress={delivery.retry}><Text style={styles.deliveryAction}>Retry</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityLabel="Cancel sending message" onPress={delivery.cancel}><Text style={styles.deliveryAction}>Cancel</Text></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Remove local message copy" accessibilityHint="Removes this pending copy only. A message already received by Berry may reappear." onPress={delivery.discard}><Text style={styles.deliveryAction}>Remove local copy</Text></Pressable>
           </>}
         </View>}
     </View>
@@ -247,12 +247,15 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
     <View style={styles.assistantStack}>
       <Content id={id} parts={displayParts(message)} files={message.files} assistant sectioned={!spoken} source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} onSection={onHold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`} {...copyAction(hold)}>{stamp}</Text>}
+      {hold && message.address !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Copy reply" onPress={() => hold()} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
+        <Ionicons name="copy-outline" size={15} color={color.inkMuted} /><Text style={styles.deliveryAction}>Copy</Text>
+      </Pressable>}
     </View>
   )
 }
 
 const styles = themedStyles(() => ({
-  delivery: { flexDirection: "row", alignItems: "center", gap: 12 },
+  delivery: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 12 },
   deliveryAction: { color: color.inkSecondary, fontSize: 12, paddingVertical: 5 },
   userStack: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   assistantStack: { maxWidth: "92%", minWidth: 0, gap: 6, alignSelf: "flex-start", alignItems: "flex-start", marginBottom: 10 },

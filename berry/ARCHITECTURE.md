@@ -3545,6 +3545,16 @@ When a socket closes, HTTP reveals the authority's reason; an expired sign-in
 leads to sign-in and a plan refusal leads to account billing. The account page
 does not depend on a running machine or retry its refused connection.
 
+Stop remains available while composing a correction. Stop and resume controls
+serialize their pending requests and distinguish an acknowledged request from an
+unconfirmed outcome; a stop never promises to undo completed external actions.
+Removing an unconfirmed outbox copy is explicitly local, not cancellation of an
+input the server may already have accepted. Account usage describes the server's
+allowance and expiry without estimating task counts; cumulative spending is never
+labelled as monthly spending. Download/share feedback distinguishes a saved file,
+a browser handoff, an opened share sheet and cancellation. Only a completed file
+copy establishes a saved-file result.
+
 Reading a file is evidence, not publication to the operator. Tool results stay
 in their disclosures. Glass publishes assistant images at their Markdown position
 with `![caption](sha256:<file>)`, and other files with `[filename](sha256:<file>)`.

@@ -58,7 +58,7 @@ export function useOutbox(machine: MachineHandle, enabled: boolean) {
       return message === undefined ? undefined : {
         status: message.status,
         retry: () => store?.outgoing(id, { status: "queued" }),
-        cancel: () => store?.outgoing(id, undefined),
+        discard: () => store?.outgoing(id, undefined),
       }
     },
     source: (address: string) => {

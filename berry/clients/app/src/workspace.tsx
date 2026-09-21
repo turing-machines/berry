@@ -183,7 +183,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
   const recording = machine.conversation?.messages.some(message => message.recording?.status === "open") === true
-  const presence = !machine.live ? "reconnecting…" : working !== undefined ? working.charAt(0).toLowerCase() + working.slice(1) : recording ? "recording" : "online"
+  const presence = !machine.live ? "reconnecting…" : machine.control === "stop" ? "stopping…" : machine.failure && !machine.busy ? "needs attention" : working !== undefined ? working.charAt(0).toLowerCase() + working.slice(1) : recording ? "recording" : "online"
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
   // A reply that lands while the person is away reaches them as the platform's own notification.
   const markSeen = useCallback((head: string) => setUi((held) => withSeen(held, server, head)), [server, setUi])

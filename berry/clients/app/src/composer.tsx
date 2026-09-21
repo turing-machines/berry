@@ -11,8 +11,9 @@ import { clientEnvironment } from "./client-environment"
 const INPUT_MIN_HEIGHT = 44
 const INPUT_MAX_HEIGHT = 148
 
-export const Composer = ({ busy, onStop, onHeight }: Readonly<{
+export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<{
   busy: boolean
+  stopping?: boolean
   onStop(): Promise<void>
   onHeight(height: number): void
 }>) => {
@@ -59,14 +60,13 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
   }, [store])
 
   const submit = useCallback(() => {
-    if (pickerActive.current) return
+    if (pickerActive.current || stopping) return
     if (store?.enqueue(clientEnvironment.identity(), new Date().toISOString())) setInputHeight(INPUT_MIN_HEIGHT)
-  }, [store])
+  }, [store, stopping])
 
   const editable = state.ready && !state.locked
   const canSend = editable && !picking && state.outbox.length < 64 && (draft.trim() !== "" || attachments.length > 0)
-  // While the machine works the one action is Stop; a draft turns it into Send, clearing the draft turns it back.
-  const stopping = busy && draft.trim() === "" && attachments.length === 0
+  // A correction must never hide the person's way to stop ongoing work.
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
       <View style={styles.card}>
@@ -93,11 +93,10 @@ export const Composer = ({ busy, onStop, onHeight }: Readonly<{
             style={[styles.input, { height: inputHeight }]}
             value={draft}
           />
-          {stopping
-            ? <Pressable accessibilityRole="button" accessibilityLabel="Stop" onPress={() => void onStop()} style={[styles.action, styles.stop]}>
-              <Ionicons name="stop" size={18} color={color.accentGroundInk} />
-            </Pressable>
-            : <Pressable accessibilityRole="button" accessibilityLabel="Send" disabled={!canSend} onPress={() => void submit()} style={[styles.action, !canSend && styles.disabled]}>
+          {(busy || stopping) && <Pressable accessibilityRole="button" accessibilityLabel={stopping ? "Stopping" : "Stop"} accessibilityState={{ disabled: stopping, busy: stopping }} disabled={stopping} onPress={() => void onStop()} style={[styles.action, styles.stop, stopping && styles.disabled]}>
+              {stopping ? <ActivityIndicator size="small" color={color.accentGroundInk} /> : <Ionicons name="stop" size={18} color={color.accentGroundInk} />}
+            </Pressable>}
+          {(!busy || draft.trim() !== "" || attachments.length > 0) && <Pressable accessibilityRole="button" accessibilityLabel="Send" disabled={!canSend || stopping} onPress={() => void submit()} style={[styles.action, (!canSend || stopping) && styles.disabled]}>
               <Ionicons name="arrow-up" size={20} color={color.onAccent} />
             </Pressable>}
         </View>
@@ -113,8 +112,8 @@ const styles = themedStyles(() => ({
   card: { width: "100%", maxWidth: layout.contentMaxWidth, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadowSoft}` },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
   input: { flex: 1, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: "transparent" },
-  attach: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.fill, alignItems: "center", justifyContent: "center", marginBottom: 4 },
-  action: { width: 36, height: 36, borderRadius: 18, backgroundColor: color.accent, alignItems: "center", justifyContent: "center", marginBottom: 4 },
+  attach: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.fill, alignItems: "center", justifyContent: "center" },
+  action: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.accent, alignItems: "center", justifyContent: "center" },
   stop: { backgroundColor: color.danger },
   disabled: { opacity: 0.4 },
   hint: { color: color.inkMuted, fontSize: 12, paddingHorizontal: 8, paddingBottom: 3 },
