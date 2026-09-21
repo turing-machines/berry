@@ -100,7 +100,11 @@ export class RemoteLiveSession implements LiveSession {
           this.#occurrences.set(address, message.id)
         } else if (message.type === "event") {
           const event = message.event as LiveEvent
-          if (event.kind === "end") this.#recover(new Error(typeof message.error === "string" ? message.error : "live session ended remotely"))
+          if (event.kind === "end") {
+            // A reviewed code travels as the fault it names, so a final one ends this session instead of redialing it.
+            const code = typeof message.error === "string" ? message.error : undefined
+            this.#recover(code !== undefined && /^[a-z][a-z0-9_]{0,79}$/.test(code) ? new LiveFault(code) : new Error(code ?? "live session ended remotely"))
+          }
           else this.#options.onEvent(event)
         } else if (message.type === "generation") {
           // A reply for a generation no longer pending, or for an earlier one, is stale.

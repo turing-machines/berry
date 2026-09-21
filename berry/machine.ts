@@ -568,7 +568,11 @@ export class Machine {
         let head = this.head, sessid = continued.session
         let route = this.#tree.locate(head, sessid)
         if (route !== undefined && route.state.status === "terminal") {
-          const continued = this.#continued(head, sessid)
+          // A session that ended goes on in a new one of the same routine, invoked on the line asking now, so its
+          // ending returns to that line. Invoked on the line that first asked, it woke a call that had ended twenty
+          // minutes earlier: the call spoke to no one, failed after a minute, and the ending went to that call's
+          // parent instead of the call that asked (phone, 2026-09-21).
+          const continued = this.#continued(head, sessid, identity)
           if (continued !== undefined) { head = continued.head; sessid = continued.sessid; route = this.#tree.locate(head, sessid) }
         }
         if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
@@ -832,14 +836,16 @@ export class Machine {
   }
 
   /** Relaunch uses the same invocation path; only the composed policy constructs its argument. */
-  #continued(head: Address, sessid: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
+  /** A new invocation of an ended session's routine, on the line asking now, or else on the line that first asked
+   * while it stands and its nearest standing ancestor when it ended: the new session's ending returns there. */
+  #continued(head: Address, sessid: Address, asker?: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
     let origin
     try { origin = readEvent(this.#memory, sessid) } catch { return undefined }
     if (origin.kind !== "origin") return undefined
     const argument = this.#relaunchArgument?.(sessid)
     if (argument === undefined) return undefined
     this.#admitSession()
-    const owner = origin.parent === undefined ? this.#processor.registers(head).sessid : this.#processor.registers(origin.parent).sessid
+    const owner = asker ?? this.#standing(head, origin.parent === undefined ? this.#processor.registers(head).sessid : this.#processor.registers(origin.parent).sessid)
     const route = this.#tree.locate(head, owner)
     if (route === undefined) throw new Error("continued invocation has no initiating session")
     const request = this.#processor.invoke(route.state.registers.head, origin.target, argument)
@@ -1484,14 +1490,7 @@ export class Machine {
       if (origin.kind !== "origin" || origin.parent === undefined || end.kind !== "return") continue
       const request = read(origin.parent)
       if (request.kind !== "output" || !request.items.some(item => isInvocation(item) && item.tool.equals(origin.target) && item.argument.equals(origin.argument))) continue
-      let to = this.#processor.registers(origin.parent).sessid
-      for (;;) {
-        const owner = this.#tree.locate(head, to)
-        if (owner !== undefined && (owner.state.status !== "terminal" || to.equals(state.registers.sessid))) break
-        const parent = read(to)
-        if (parent.kind !== "origin" || parent.parent === undefined) break
-        to = this.#processor.registers(parent.parent).sessid
-      }
+      const to = this.#standing(head, this.#processor.registers(origin.parent).sessid)
       const content = decodeContent(this.#memory.get(end.value)!)
       if (content.every(part => part.kind === "text" && part.text.trim() === "")) continue
       const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
@@ -1502,6 +1501,20 @@ export class Machine {
       delivered.add(from)
     }
     return { head, deliveries }
+  }
+
+  /** The line a session's ending, or a person's words to it once it ended, belong to: its initiating line while that
+   * stands, else the nearest standing ancestor, and the root last. An ended call is no place for either: woken, it
+   * speaks to no one, fails after a minute, and asks the phone for a call nobody placed (2026-09-21). */
+  #standing(head: Address, to: Address): Address {
+    const state = this.#processor.execution(head), read = eventReader(this.#memory)
+    for (;;) {
+      const owner = this.#tree.locate(head, to)
+      if (owner !== undefined && (owner.state.status !== "terminal" || to.equals(state.registers.sessid))) return to
+      const parent = read(to)
+      if (parent.kind !== "origin" || parent.parent === undefined) return to
+      to = this.#processor.registers(parent.parent).sessid
+    }
   }
 
   #isCompaction(target: Address): boolean {

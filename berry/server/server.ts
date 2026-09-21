@@ -292,9 +292,11 @@ export class BerryServer {
     }
   }
 
-  #guard(wire: WebSocket, access: Extract<AccessDecision, { allowed: true }>): boolean {
+  #guard(wire: WebSocket, access: Extract<AccessDecision, { allowed: true }>, route: string): boolean {
     const lifetime = access.lifetime
-    const revoke = (): void => { wire.terminate() }
+    // A revoked grant is the one way this machine ends a client's socket; a phone that reconnected every few seconds
+    // through an evening had nothing in any log to say so (2026-09-21).
+    const revoke = (): void => { this.#logger?.warn("socket.revoked", { route }); wire.terminate() }
     if (lifetime?.aborted) { revoke(); return false }
     lifetime?.addEventListener("abort", revoke, { once: true })
     wire.once("close", () => lifetime?.removeEventListener("abort", revoke))
@@ -332,7 +334,7 @@ export class BerryServer {
         return
       }
       this.#callSockets.handleUpgrade(request, socket, head, wire => {
-        if (!this.#guard(wire, access)) return
+        if (!this.#guard(wire, access, url.pathname)) return
         this.#track(new VoiceCallSocket(wire, host, media, this.#logger))
       })
       return
@@ -349,7 +351,7 @@ export class BerryServer {
         return
       }
       this.#callSockets.handleUpgrade(request, socket, head, wire => {
-        if (!this.#guard(wire, access)) return
+        if (!this.#guard(wire, access, url.pathname)) return
         this.#track(new RecordingSocket(wire, host, media, this.#logger))
       })
       return
@@ -360,7 +362,7 @@ export class BerryServer {
       const session = this.#casts?.find(cast[1]!, side)
       if (session === undefined) { socket.destroy(); return }
       this.#browserSockets.handleUpgrade(request, socket, head, wire => {
-        if (!this.#guard(wire, access)) return
+        if (!this.#guard(wire, access, url.pathname)) return
         try {
           let heldFrame: string | undefined
           const send = (message: string): void => {
@@ -410,7 +412,7 @@ export class BerryServer {
       const client = url.searchParams.get("client") ?? ""
       if (session === undefined || (side === "host" && (session.managed || client.length < 1 || client.length > 128))) { socket.destroy(); return }
       this.#browserSockets.handleUpgrade(request, socket, head, wire => {
-        if (!this.#guard(wire, access)) return
+        if (!this.#guard(wire, access, url.pathname)) return
         const peer: BrowserPeer = {
           send: message => {
             if (wire.bufferedAmount > 64 * 1024 * 1024) wire.close(1009, "browser consumer is too slow")
@@ -437,7 +439,7 @@ export class BerryServer {
       return
     }
     this.#webSockets.handleUpgrade(request, socket, head, (webSocket) => {
-      if (!this.#guard(webSocket, access)) return
+      if (!this.#guard(webSocket, access, url.pathname)) return
       webSocket.send(JSON.stringify(this.#state()))
       for (const progress of this.#options.runtime?.generations?.current() ?? []) webSocket.send(JSON.stringify(this.#generating(progress)))
       // The one word a client says on this wakeup channel: whether the person is looking. Anything else ends it.

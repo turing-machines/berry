@@ -5,6 +5,7 @@ import { createServer } from "node:https"
 import { getCACertificates, setDefaultCACertificates } from "node:tls"
 import { WebSocketServer, type WebSocket } from "ws"
 import type { Context, LiveEvent, LiveOptions, LiveSession } from "../model.ts"
+import { LiveFault } from "../model.ts"
 import { cert, key } from "./fixtures/realtime-tls.ts"
 import { ModelCatalog, ModelFactory } from "./fixtures/live-models.ts"
 import { realtimeGeneration } from "../adapters/models/openai/realtime-context.ts"
@@ -283,7 +284,7 @@ test("observer failure and abort release a pending generation and the socket", {
 test("oversized context is rejected before send and overlapping admission cannot duplicate a response", { timeout: 5000 }, async t => {
   const f = await fixture(t, { maxRequestBytes: 1024 })
   const session = await f.opening
-  await assert.rejects(session.generate(context([user("long", "a".repeat(2048))])), /request byte bound/)
+  await assert.rejects(session.generate(context([user("long", "a".repeat(2048))])), error => error instanceof LiveFault && error.code === "model_request_too_large")
   const generating = session.generate(context())
   await assert.rejects(session.generate(context()), /already has an admitted/)
   const turn = await f.begin()

@@ -54,6 +54,7 @@ export class CallClient extends MediaSessionClient<CallState> {
     if (code === "live_access_ended") return "Your account access to this call ended. Sign in again if needed."
     if (code === "live_usage_stalled") return "The voice service stopped responding reliably. Your conversation is saved. Please call again."
     if (code === "call_host_closed") return "Your agent ended this call."
+    if (code === "model_request_too_large") return "This conversation has grown too long for a call. Your conversation is saved; start a new call to continue."
     if (code === "call_start_failed") return "The voice model could not start. Check your connection and AI allowance, then call again."
     if (code === "call_model_failed") return "The voice model ended the call. Check your AI allowance and try again."
     return "The call connection was interrupted. Please call again."

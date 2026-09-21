@@ -1,6 +1,7 @@
 import { OpenAIRealtimeWS } from "openai/realtime/ws"
 import type { RealtimeClientEvent, RealtimeServerEvent, RealtimeResponseUsage } from "openai/resources/realtime/realtime"
 import type { AddressFormat, Context, Generation, GenerationOptions, LiveEvent, LiveOptions, LiveSession, Modality, ModalityDefinition } from "../../../model.ts"
+import { LiveFault } from "../../../model.ts"
 import { realtimeContext, realtimeGeneration } from "./realtime-context.ts"
 import { LiveIngress } from "../live-ingress.ts"
 
@@ -127,7 +128,7 @@ export class OpenAIRealtimeSession implements LiveSession {
     const response = realtimeContext(context, audio, this.#options.addressFormat, this.#options.modalities)
     const turn = String(++this.#turn)
     const event: RealtimeClientEvent = { type: "response.create", response: { ...response, max_output_tokens: this.#options.maxOutput, metadata: { berry_turn: turn } } }
-    if (Buffer.byteLength(JSON.stringify(event)) > this.#options.maxRequestBytes) throw new Error("Realtime context exceeds request byte bound")
+    if (Buffer.byteLength(JSON.stringify(event)) > this.#options.maxRequestBytes) throw new LiveFault("model_request_too_large")
     return new Promise<Generation>((resolve, reject) => {
       const timer = setTimeout(() => this.#end(new Error("Realtime response timed out")), wall)
       const abort = () => this.#end(new Error("Realtime generation cancelled", { cause: signal?.reason }))

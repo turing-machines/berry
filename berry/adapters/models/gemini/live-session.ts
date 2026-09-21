@@ -123,7 +123,9 @@ export class GeminiLiveSession implements LiveSession {
     this.#assertOpen()
     signal?.throwIfAborted()
     if (this.#generating) throw new Error("Gemini live session already has an admitted response")
-    if (Buffer.byteLength(JSON.stringify(context)) > this.#options.maxRequestBytes) throw new Error("Gemini live context exceeds request byte bound")
+    // A reviewed code, final for this context: the remote road ends the call with it instead of redialing every
+    // second with the same context for a minute (a call's line of 36 messages, phone 2026-09-21).
+    if (Buffer.byteLength(JSON.stringify(context)) > this.#options.maxRequestBytes) throw new LiveFault("model_request_too_large")
     const wallMs = options?.generationWallMs === undefined ? undefined : bound(options.generationWallMs, "response wall")
     this.#generating = true
     this.#lastContext = context
