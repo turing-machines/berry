@@ -136,7 +136,7 @@ export class ExecutionIndex {
     }
   }
 
-  #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>, strict: boolean): void {
+  #verify(projection: Projection, read: EventReader, targets: Map<string, ContextDescriptor | undefined>, strict = true): void {
     if (projection.control !== undefined) read.verify(projection.control)
     if (projection.current.context !== undefined) readContextDescriptor(this.#memory, projection.current.context)
     // Verify a reused prefix before a result can remove its request from the

@@ -55,6 +55,8 @@ export type FinishReason = "stop" | "tool" | "limit" | "yield"
 /** Opaque model protocol state, associated with exactly one assistant generation. */
 export type Continuation = Readonly<{ data: Uint8Array; mediaType: string }>
 
+/** The provider's own count of one generation's prompt and output tokens: the fill of the model's window, as the
+ * model itself measured it. */
 /** The provider's own count of a generation: input and output tokens; of the input, the tokens the provider served
  * from its cache, and of the output, the tokens of hidden reasoning, each when the provider says so. */
 export type Usage = Readonly<{ input: number; output: number; cached?: number; reasoning?: number
@@ -194,6 +196,13 @@ export const toolDescription = (tool: Context["tools"][number], visible: readonl
 
 export const REASONING_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
+/** An omitted effort leaves the configured model default. An adapter resolves
+ * a requested effort against the endpoint's capabilities. */
+/** reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit: milliseconds from the request's
+ * first byte out with nothing visible yet, hidden tokens streaming or nothing at all, beside the adapter's character
+ * wall; whichever is crossed first ends it. The walls are clocks: they fall at their time whether the stream speaks. */
+/** generationWallMs bounds the whole generation, hidden and visible alike, at the clock's reserve, so a return
+ * still fits before the deadline whatever channel the model spent the clock in. */
 /** Disposable progress names calls and their forming arguments. Prose is shown
  * only after admission, so raw source notation and rejected words cannot flash
  * in the activity feed. No generation depends on progress being heard. */
@@ -202,12 +211,6 @@ export type GenerationProgress = Readonly<{
   thinking: number
   calls: readonly Readonly<{ tool: string; chars: number; head: string }>[]
 }>
-/** An omitted effort leaves the configured model default. An adapter resolves a requested effort against the
- * endpoint's capabilities. reasoningWallMs bounds one generation's hidden reasoning in the budget's own unit:
- * milliseconds from the request's first byte out with nothing visible yet, hidden tokens streaming or nothing at all,
- * beside the adapter's character wall; whichever is crossed first ends it. The walls are clocks: they fall at their
- * time whether the stream speaks. generationWallMs bounds the whole generation, hidden and visible alike, at the
- * clock's reserve, so a return still fits before the deadline whatever channel the model spent the clock in. */
 export type GenerationOptions = Readonly<{ reasoningEffort?: ReasoningEffort; reasoningWallMs?: number; generationWallMs?: number; progress?: (progress: GenerationProgress) => void }>
 
 export interface Model {
@@ -270,7 +273,7 @@ export type LiveOptions = Readonly<{
 }>
 
 /** What a language hint may be: a few well-formed BCP-47 codes. */
-const LANGUAGE_CODE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/
+export const LANGUAGE_CODE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/
 export const languageCodes = (value: unknown): readonly string[] | undefined => {
   if (!Array.isArray(value)) return undefined
   const codes = [...new Set(value.filter((code): code is string => typeof code === "string" && LANGUAGE_CODE.test(code)))].slice(0, 4)
@@ -286,13 +289,13 @@ export interface LiveSession extends Model {
   close(): void
 }
 
+/** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
+ * names it, the processor rejects with it and the governor reads it back, one spelling. The words carry the fact and
+ * the road: the working goes into words, a note or one cheap observation, so a wall loses nothing. */
 /** The cause codes the record keeps beside a rejection's words: the wall, and an empty stop, which is the wall's fact. */
 export const REASONING_WALL_CAUSE = "reasoning_wall"
 export const EMPTY_STOP_CAUSE = "empty"
 export const CUT_WORDS_CAUSE = "cut"
-/** The limit a generation carries when the wall fell with nothing visible, hidden reasoning or silence: the adapter
- * names it, the processor rejects with it and the governor reads it back, one spelling. The words carry the fact and
- * the road: the working goes into words, a note or one cheap observation, so a wall loses nothing. */
 export const REASONING_WALL_REASON = "nothing visible arrived within the wall, hidden reasoning or silence ran past it; reply with the next tool call or the answer directly: put the working into words, a store note or one cheap observation and decide from what it shows, so a wall loses nothing"
 
 /** The classes of the compute organ, one axis in the catalog and in the seed, named by what a frame does on them:

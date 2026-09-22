@@ -772,21 +772,6 @@ utilities depend only on each other and the admitted JSON repair library.
 Memory's utility grants remain limited to byte/hex operations and diagnostics.
 `scripts/arch-check.ts` enforces these dependency directions.
 
-`llmjson/` is an independent application library, not a machine layer. It reduces
-an explicit JSON state and observation under a caller-supplied schema and
-instructions. Preparation captures immutable input; generation is an injected
-capability returning decoded JSON; admission applies ordered set/remove/splice
-operations on a private candidate and validates the whole final state. Invalid
-output, paths or final state reject the entire proposal. An empty operation list
-with an explanation is an explicit no-change decision, never an error fallback.
-Changed status derives from value equality, not a model claim. The library
-imports only itself; schema validation and generation are explicit ports, and
-provider parsing remains outside. It owns no persistence, clock, retry, eviction,
-user model or execution authority. Its prepare/apply stages allow a host to
-record generation through ordinary routines. Publication and stale-snapshot
-admission belong to the existing writer; a candidate is not a receipt. Reflection
-composes this library through recorded execution and the understanding writer.
-
 External files require no Memory species either. A file admitted by a connected
 tool is the exact byte data of an ordinary leaf Block. A directory is an
 application graph protocol: its ordinary Block data is canonical JSON
@@ -1036,47 +1021,15 @@ subscriptions, timers, authorization or proof that an act happened. Schema and
 edge validation establish shape and provenance only. No score promotes an
 inference into fact, and repeated summaries supply no independent evidence.
 
-Chat and voice offer `reflect` as a connected host tool; `understanding` is a
-read-only model interface. Reflection prepares the current snapshot, its schema
-and bounded original passages before launching the seed's private
-`reflection-update` routine. Content references resolve through their actual
-conversation events; role, source, speaker uncertainty and excerpt completeness
-are explicit. Stored paraphrases do not acquire user attribution. The routine
-returns llmjson operations and a reason, never a self-reported persistence result.
-The host applies the whole candidate, checks its schema and evidence membership,
-and publishes a `host:reflection` receipt and any `host:understanding` snapshot in
-one writer commit, together with the pending tool result when invoked. No-change
-checks the exact revision too and does not mint another understanding snapshot.
-An invalid candidate or stale snapshot permits one reconsidered execution, with
-the refusal supplied as feedback; failure cannot become a successful no-op.
-Executions of identical prepared inputs are reused after restart. Each wait is
-bounded to sixty seconds and interrupts its execution when abandoned.
-
-Composition's reflection observer reviews new chat episodes after the answer and
-voice episodes while parked or ended. Both generation and classifier must be
-available for automatic review. Up to sixteen recent conversational passages
-include actual assistant responses for outcome learning; passive room audio is
-heard evidence, not an attributed user statement. The cheap reflection classifier
-routes at 0.35, a relevance threshold, never a truth probability. Every fourth
-new input since a successful review bypasses the filter so weak observations get
-considered together. This cadence counts episodes, not elapsed time. Durable
-`host:reflection-observer` cursors record deferred, reviewed and failed work;
-unchanged evidence cannot retrigger a cycle, including after restart. Newer input
-defeats a late automatic publication. Review itself never wakes a conversation.
-Explicit reflect calls bypass the filter. Model instructions preserve scoped
-hypotheses, alternative explanations and observed outcomes; no score promotes a
-hypothesis to fact and silence is not an outcome. These are semantic policies,
-not guarantees supplied by JSON validation.
-
-Before each chat or voice generation, Composition supplies a compact portrait
-derived from the selected understanding snapshot. Machine's generic background
-observation port takes an addressed JSON value and records its contents and edge
-with the observation; it assigns no application meaning. The ordinary context
-projection includes that value, so the model does not need to choose a memory
-read first. The portrait selects complete active entries within an 8000-byte
-entry budget, prioritizing stated claims, and states its revision and omitted
-count. The full snapshot remains readable. No separate portrait file or mutable
-user-profile store exists; reflection receives the complete bounded snapshot.
+Chat and voice offer the seed's ordinary `reflect` routine and optional
+`reflection-signal` classifier. Reflection reads original evidence and the current
+snapshot, uses the same tool to publish a grounded revision, and returns structured
+changed/revision/unresolved data. A stale write permits at most one reconsidered
+retry. The classifier receives actual passages and relevant current entries and
+only selects whether reflection is worthwhile. Explicit corrections bypass it.
+Their policy lives in seed. This foundation does not automatically extract every
+input or execute prospective actions. The ordinary conversation uses the current
+view when relevant and owns its answer to the person.
 
 Composition's prospection observer checks active intentions against the last eight
 outside inputs on the root line, after the conversation has finished. New inputs

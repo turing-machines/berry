@@ -69,7 +69,7 @@ type Ready = Extract<ProcessorState, { status: "ready" }>
 
 /** Whether a delivered compactor result may move the base: the result of a compactor started from this base, with
  * words, and a window that shrinks by more than the result's own message. */
-const adoption = ({ memory, processor, state, history, recent, beforeBytes, read }: View, targets: readonly Address[]): Compaction | undefined => {
+const adoption = (memory: Memory, processor: Processor, state: Pick<Ready, "registers"> & { compiled: Pick<Ready["compiled"], "context"> }, targets: readonly Address[], history: Line, recent: Line, beforeBytes: number, read: EventReader): Compaction | undefined => {
   for (const { event } of recent.toReversed()) {
     if (event.kind !== "result" || !targets.some(target => invocationAt(memory, event.request, event.slot, read).tool.equals(target))) continue
     const request = read(event.request)
@@ -159,20 +159,10 @@ export type View = Readonly<{
   admission: Admission
 }>
 
-const viewOf = (memory: Memory, processor: Processor, read: EventReader, state: Standing, policy: WindowPolicy, admission: Admission): View => {
+export const viewAt = (memory: Memory, processor: Processor, state: Ready, policy: WindowPolicy, admission: Admission, read: EventReader = eventReader(memory)): View => {
   const history = line(memory, state.registers.head, read, "computation")
   const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
   return { memory, processor, read, state, history, recent: history.slice(lastBase + 1), lastBase, beforeBytes: contextBytes(state.compiled.context), policy, admission }
-}
-
-export const viewAt = (memory: Memory, processor: Processor, state: Ready, policy: WindowPolicy, admission: Admission, read: EventReader = eventReader(memory)): View =>
-  viewOf(memory, processor, read, state, policy, admission)
-
-/** The results since the base a fold already named. */
-const foldedSince = (view: View): ReadonlySet<string> => {
-  const folded = new Set<string>()
-  for (const { event } of view.recent) if (event.kind === "fold") for (const entry of event.entries) folded.add(requestId(entry.request, entry.slot))
-  return folded
 }
 
 const isWork = ({ event }: Line[number], targets: readonly Address[]): boolean => event.kind === "input"
@@ -205,9 +195,12 @@ export const compact = (view: View, compactors: readonly Compactor[]): Compactio
 
 /** A delivered outcome at a head, for the maintenance path: the frame returned, its compactors' results land. */
 export const adoptions = (memory: Memory, processor: Processor, head: Address, compactors: readonly Compactor[], read: EventReader = eventReader(memory)): Compaction | undefined => {
+  const history = line(memory, head, read, "computation")
+  const lastBase = history.findLastIndex(({ event }) => event.kind === "base")
+  const context = processor.compile(head, read)
   const registers = processor.registers(head, read)
-  const state: Standing = { registers, compiled: { context: processor.compile(head, read), target: contextInvocation(memory, registers, read).target }, children: [] }
-  const view = viewOf(memory, processor, read, state, { contextBytes: Infinity, contextPressure: 1 }, { atWall: false, covered: true })
+  const state: Standing = { registers, compiled: { context, target: contextInvocation(memory, registers, read).target }, children: [] }
+  const view: View = { memory, processor, read, state, history, recent: history.slice(lastBase + 1), lastBase, beforeBytes: contextBytes(context), policy: { contextBytes: Infinity, contextPressure: 1 }, admission: { atWall: false, covered: true } }
   for (const compactor of compactors) {
     const adopted = compactor.adopt(view)
     if (adopted !== undefined) return adopted
@@ -221,17 +214,18 @@ export const adoptions = (memory: Memory, processor: Processor, head: Address, c
 export class SummaryCompaction implements Compactor {
   readonly name = "summary"
   readonly targets: readonly Address[]
+  readonly #target: Address
   readonly #onlyAtWall: boolean
-  constructor(target: Address, options: Readonly<{ onlyAtWall?: boolean }> = {}) { this.targets = Object.freeze([target]); this.#onlyAtWall = options.onlyAtWall === true }
+  constructor(target: Address, options: Readonly<{ onlyAtWall?: boolean }> = {}) { this.#target = target; this.targets = Object.freeze([target]); this.#onlyAtWall = options.onlyAtWall === true }
   adopt(view: View): Compaction | undefined {
-    return adoption(view, this.targets)
+    return adoption(view.memory, view.processor, view.state, this.targets, view.history, view.recent, view.beforeBytes, view.read)
   }
   attempted(view: View): number {
-    return view.recent.findLastIndex(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(this.targets[0]!)))
+    return view.recent.findLastIndex(({ event }) => event.kind === "output" && event.items.some(item => isInvocation(item) && item.tool.equals(this.#target)))
   }
   propose(view: View, pressing: Pressure): Compaction | undefined {
     if (this.#onlyAtWall && pressing !== "wall") return undefined
-    return { kind: "start", request: view.processor.invoke(view.state.registers.head, this.targets[0]!, appendValue(view.memory, {})), pressure: pressing, by: this.name }
+    return { kind: "start", request: view.processor.invoke(view.state.registers.head, this.#target, appendValue(view.memory, {})), pressure: pressing, by: this.name }
   }
 }
 
@@ -244,7 +238,8 @@ type Candidate = Readonly<{ request: Address; slot: number; value: Address; byte
 /** The results a fold may name: those since the base that are not folded, not a compactor's own, old enough and big
  * enough, the biggest first. */
 const candidates = (view: View, rule: FoldRule, exclude: readonly Address[]): readonly Candidate[] => {
-  const folded = foldedSince(view)
+  const folded = new Set<string>()
+  for (const { event } of view.recent) if (event.kind === "fold") for (const entry of event.entries) folded.add(requestId(entry.request, entry.slot))
   const found: Candidate[] = []
   view.recent.forEach(({ event }, at) => {
     if (event.kind !== "result" || folded.has(requestId(event.request, event.slot))) return
@@ -315,12 +310,13 @@ const textOf = (memory: Memory, address: Address, length: number): string => cli
 export class ClassifierCompaction implements Compactor {
   readonly name = "classifier"
   readonly targets: readonly Address[]
+  readonly #target: Address
   readonly #rule: ClassifierRule
   readonly #exclude: readonly Address[]
-  constructor(target: Address, rule: ClassifierRule, exclude: readonly Address[] = []) { this.#rule = rule; this.targets = Object.freeze([target]); this.#exclude = exclude }
+  constructor(target: Address, rule: ClassifierRule, exclude: readonly Address[] = []) { this.#target = target; this.#rule = rule; this.targets = Object.freeze([target]); this.#exclude = exclude }
 
   attempted(view: View): number {
-    return sinceResults(view, view.recent.findLastIndex(({ event }) => (event.kind === "fold" && event.by === this.name) || (event.kind === "output" && event.source === "machine" && event.items.some(item => isInvocation(item) && item.tool.equals(this.targets[0]!)))))
+    return sinceResults(view, view.recent.findLastIndex(({ event }) => (event.kind === "fold" && event.by === this.name) || (event.kind === "output" && event.source === "machine" && event.items.some(item => isInvocation(item) && item.tool.equals(this.#target)))))
   }
 
   propose(view: View, pressing: Pressure): Compaction | undefined {
@@ -334,7 +330,7 @@ export class ClassifierCompaction implements Compactor {
     // so they are short: a classifier reads a glimpse, the record holds the whole.
     const recent = messages.slice(-Math.max(1, Math.min(this.#rule.keepRecent, 4))).map(message => ({ role: message.role, text: clip(message.content.map(part => part.kind === "text" ? part.text : `[${part.mediaType}]`).join("\n"), 160) }))
     const goal = clip(view.state.compiled.task ?? "", 300)
-    const calls = found.map(candidate => ({ tool: this.targets[0]!, argument: appendValue(memory, {
+    const calls = found.map(candidate => ({ tool: this.#target, argument: appendValue(memory, {
       goal, recent,
       candidate: { request: candidate.request.toString(), slot: candidate.slot, call: requestId(candidate.request, candidate.slot), tool: toolLabelAt(memory, candidate.tool), argument: textOf(memory, candidate.argument, 240),
         result: { head: textOf(memory, candidate.value, 240), bytes: candidate.bytes }, age: candidate.age },
@@ -343,12 +339,13 @@ export class ClassifierCompaction implements Compactor {
   }
 
   adopt(view: View): Compaction | undefined {
-    const folded = foldedSince(view)
+    const folded = new Set<string>()
+    for (const { event } of view.recent) if (event.kind === "fold") for (const entry of event.entries) folded.add(requestId(entry.request, entry.slot))
     const entries: FoldEntry[] = []
     for (const { event } of view.recent) {
       if (event.kind !== "result" || folded.has(requestId(event.request, event.slot))) continue
       const invocation = invocationAt(view.memory, event.request, event.slot, view.read)
-      if (!invocation.tool.equals(this.targets[0]!)) continue
+      if (!invocation.tool.equals(this.#target)) continue
       // The answer folds itself whatever it says: the bookkeeping never stands in the window.
       entries.push({ request: event.request, slot: event.slot, head: 0 })
       const decided = this.#decided(view, event.value, invocation.argument)

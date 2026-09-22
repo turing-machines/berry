@@ -15,12 +15,13 @@ import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./
 import { appendContent, appendEvent, decodeContent, eventReader, readEvent, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
 import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
+export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
 import { historyEvents } from "./history.ts"
 import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, parseReference, reference, spokenReferences } from "./references.ts"
 import { continuationAt, continuationJson, continuationMatches, continuationValue, type ContinuationValue } from "./continuation.ts"
-import { processorTools, toolName, PROCESSOR_TOOL_NAMES } from "./tools.ts"
+import { processorTools, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
 import { sessionCalls } from "./session-view.ts"
 
@@ -30,6 +31,9 @@ export const EMPTY_GENERATION_REASON = "the generation ended before any text or 
 /** The cut words: a generation the output limit ended before any call is incomplete by construction whatever words it
  * carried; the words are not a decision either, and they never enter the window. The same spiral at a higher price. */
 export const CUT_WORDS_REASON = "the output limit cut the words before any tool call, so nothing was delivered; an answer is short, an artifact is a file written with write_file in parts; reply with the next tool call or the answer directly"
+/** The wall's word: the limit text a model adapter gives a generation the reasoning wall cut, spelled letter for letter
+ * as adapters/models/responses/responses-model.ts spells it (an adapter cannot import the processor). */
+
 /** A rejection that carries what the record keeps of the refused generation: the words that streamed before a cut,
  * as a content Block, and the usage the provider counted, so a cut is a fact in the record and never a loss. */
 class Rejected extends Error {
@@ -54,7 +58,7 @@ export const WORDS_WITHOUT_VALUE_REASON = `${RESULT_SCHEMA_REASON}; these words 
  * words the record can set aside (WebArena 2026-09-16: 22 of 693 generations were refused for the words before a
  * valid value, each refusal a generation more). Undefined when no tail parses. */
 const CANDIDATES = 512
-const trailingJson = (text: string): Readonly<{ value: Json; text: string; notes?: string }> | undefined => {
+export const trailingJson = (text: string): Readonly<{ value: Json; text: string; notes?: string }> | undefined => {
   const parse = (candidate: string): Json | undefined => { try { return parseJson(candidate, { repair: false }) as Json } catch { return undefined } }
   const whole = parse(text)
   if (whole !== undefined) return { value: whole, text }
@@ -183,6 +187,17 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
     validateSchema(argumentObject(memory, held.argument, connected.definition) as Json, connected.definition.parameters, `${connected.definition.name} arguments`)
   }
   return held
+}
+
+/** The name a call goes by: the binding's, the descriptor's, or the definition block's when nothing offers the tool any
+ * more (a connection's tool after the connection ended), so a trace or an answer never fails on naming. */
+const invocationName = (memory: Memory, tools: ToolSet, held: Pick<Invocation, "tool">): string => {
+  const bound = tools.addressed(held.tool)?.definition.name
+  if (bound !== undefined) return bound
+  const descriptor = contextDescriptorAt(memory, held.tool)
+  if (descriptor !== undefined) return descriptor.name
+  try { const value = decodeJson(memory.get(held.tool)!.data()); if (isJsonObject(value) && typeof value["name"] === "string") return value["name"] } catch { /* not a definition block */ }
+  return `tool ${reference(held.tool)}`
 }
 
 /** The deterministic control unit over Memory. Model is its replaceable execution unit. */
@@ -371,7 +386,7 @@ export class Processor {
     return this.#execution.observe(head, eventReader(this.#memory)).status
   }
 
-  #controlValue(value: Address, structured: boolean, memory: Pick<Memory, "get"> = this.#memory): Json {
+  #controlValue(value: Address, structured = false, memory: Pick<Memory, "get"> = this.#memory): Json {
     const block = memory.get(value)!
     let content: Content
     try { content = decodeContent(block) } catch { return decodeJson(block.data()) }
@@ -438,6 +453,12 @@ export class Processor {
       }
       return { items: selected, omitted: items.length - selected.length }
     }
+    const plain = (item: unknown): Json => {
+      if (item instanceof Address) { retain(item); return reference(item) }
+      if (Array.isArray(item)) return item.map(plain)
+      if (item !== null && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined).map(([key, value]) => [key, plain(value)]))
+      return item as Json
+    }
     let pending: { target: string; args: Json; path: readonly string[] } | undefined
     const suspended = Symbol("pending call")
     const evaluate = (expression: Json, path: readonly string[]): ContinuationValue => continuationValue(expression, {
@@ -471,7 +492,7 @@ export class Processor {
         }
         return projection(inputs, 8192)
       },
-      history: (value, from) => historyEvents(bounded, addressOf(value), from === undefined ? undefined : addressOf(from), { retain, toolName: tool => toolName(this.#memory, this.#tools, tool) }),
+      history: (value, from) => historyEvents(bounded, addressOf(value), from === undefined ? undefined : addressOf(from), { retain, toolName: tool => this.#tools.addressed(tool)?.definition.name ?? contextDescriptorAt(this.#memory, tool)?.name }),
       call: (target, args, at) => {
         const recorded = since.find(({ event }) => event.kind === "control" && event.request !== undefined && key(event.path ?? []) === key(at))
         if (recorded?.event.kind === "control") {
@@ -681,7 +702,7 @@ export class Processor {
       kind: "processor.output",
       address: output.toString(),
       kinds: items.map((item) => item.kind),
-      invocations: items.filter(isInvocation).map((held) => ({ tool: held.tool.toString(), argument: held.argument.toString(), name: toolName(this.#memory, this.#tools, held.tool) })),
+      invocations: items.filter(isInvocation).map((held) => ({ tool: held.tool.toString(), argument: held.argument.toString(), name: invocationName(this.#memory, this.#tools, held) })),
     })
     head = output
     items.filter(isInvocation).forEach((item, slot) => {
@@ -706,7 +727,7 @@ export class Processor {
    * ExecutionIndex.orphans. */
   orphans(head: Address): readonly Readonly<{ invocation: ToolInvocation; name: string }>[] {
     // The tool's definition stands in the record though no binding offers it: its name is read off the block.
-    return this.#execution.orphans(head, eventReader(this.#memory)).map(invocation => ({ invocation, name: toolName(this.#memory, this.#tools, invocation.tool) }))
+    return this.#execution.orphans(head, eventReader(this.#memory)).map(invocation => ({ invocation, name: invocationName(this.#memory, this.#tools, invocation) }))
   }
 
   /** The machine's own answer to such a call: a result on the record that says the call was not made, so the line
@@ -723,7 +744,7 @@ export class Processor {
     const { request, slot } = invocation
     if (this.#memory.get(value) === undefined) throw new Error(`result value does not stand: ${value}`)
     const result = appendEvent(this.#memory, { kind: "result", predecessor: caller, request, slot, value })
-    this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: toolName(this.#memory, this.#tools, invocation.tool), value: value.toString() })
+    this.#observe?.({ kind: "processor.result", request: request.toString(), slot, tool: invocation.tool.toString(), name: invocationName(this.#memory, this.#tools, invocation), value: value.toString() })
     return result
   }
 

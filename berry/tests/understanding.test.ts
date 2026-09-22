@@ -6,9 +6,7 @@ import { Understanding } from "../world/understanding.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
-import { compileSeed, seedOffer, withReturns } from "../composition/seed.ts"
-import { Reflection } from "../composition/reflection.ts"
-import { responseSchema } from "../llmjson/index.ts"
+import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -35,13 +33,10 @@ async function fixture(options: {
   const memory = options.memory ?? volatileMemory(), heads = options.heads ?? new VolatileHead()
   let world!: World
   const understanding = new Understanding(memory, () => world, { entries: options.entries ?? 256, valueBytes: options.valueBytes ?? 65536 })
-  const source = withReturns(readSource(new URL("../seed", import.meta.url).pathname), "reflection-update", responseSchema)
-  const reflection = new Reflection(memory, () => world, understanding, () => target, 2000)
-  const offered = seedOffer(source, [understanding, reflection])
-  const target = importBundle(memory, compileSeed(source, "reflection-update", offered))
-  const bundle = compileSeed(source, "chat", offered)
+  const source = readSource(new URL("../seed", import.meta.url).pathname)
+  const bundle = compileSeed(source, "chat", seedOffer(source, [understanding]))
   const turns = new Map<string, number>()
-  const machine = new Machine({ memory, heads, resultBytes: 16000, tools: [understanding, reflection], own: address => address.equals(target), model: target => {
+  const machine = new Machine({ memory, heads, resultBytes: 16000, tools: [understanding], model: target => {
     const program = readContextDescriptor(memory, target)
     if (program.questions && options.classifier) return classifierFrame(options.classifier, program.questions)
     return { generate: async context => {
@@ -123,7 +118,7 @@ test("understanding enforces evidence, intention shape, batch identity and host 
   assert.equal(f.turns.size, 0, "an intention starts no model")
 })
 
-test("reflection loads sources and commits a structured proposal without model-selected reads or writes", async t => {
+test("the shipped classifier and reflection execute ordinary frames, validate structured returns and commit through the real tool", async t => {
   const memory = volatileMemory(), source = reference(appendValue(memory, "For status updates, give me only the essentials."))
   let f: Awaited<ReturnType<typeof fixture>>
   let classified = 0
@@ -135,22 +130,23 @@ test("reflection loads sources and commits a structured proposal without model-s
     if (name === "chat") {
       if (turn === 0) return ScriptedModel.call("reflection-signal", { observations: [{ source, text: "For status updates, give me only the essentials." }], current: "" })
       if (turn === 1) return ScriptedModel.call("reflect", { evidence: [source] })
-      assert.doesNotMatch(JSON.stringify(context.messages), /"error"/)
       return ScriptedModel.say("I will keep status updates concise.")
     }
-    assert.equal(name, "reflection-update")
+    assert.equal(name, "reflect")
     assert.ok(!context.tools.some(tool => ["timer", "send", "exec", "task"].includes(tool.name)), "reflection offers only understanding and graph operations")
-    assert.match(JSON.stringify(context), /only the essentials/)
-    if (turn === 0) return ScriptedModel.say("Saved")
+    if (turn === 0) return ScriptedModel.call("understanding", { op: "read" })
+    if (turn === 1) return ScriptedModel.call("load", { from: source })
+    if (turn === 2) return ScriptedModel.call("understanding", { op: "revise", expected: null, evidence: [source], changes: [{ key: "status-detail", entry: entry(source) }] })
+    if (turn === 3) return ScriptedModel.say("Saved")
     assert.match(JSON.stringify(context.messages), /rejection|schema|JSON/)
-    return ScriptedModel.say(JSON.stringify({ operations: [{ op: "set", path: ["status-detail"], value: entry(source) }], reason: "Retain the preference from the supplied evidence." }))
+    return ScriptedModel.say(JSON.stringify({ changed: true, revision: f.understanding.read().revision, unresolved: [] }))
   } }); t.after(f.close)
   await f.world.resume()
   assert.equal(f.world.status, "terminal")
   assert.equal(classified, 1)
   assert.deepEqual(f.understanding.read().entries, { "status-detail": entry(source) })
-  assert.equal(f.turns.get("reflection-update"), 2, "malformed final text is corrected inside the recorded routine")
-  assert.equal(f.world.sessions().length, 2, "the host runs one private recorded reflection")
+  assert.equal(f.turns.get("reflect"), 5, "malformed final text is corrected inside the same routine")
+  assert.equal(f.world.sessions().length, 1, "both routines used ordinary child frames")
   const current = parseReference(f.understanding.read().revision!, "snapshot")
   let cursor = f.world.head, publications = 0
   for (;;) {

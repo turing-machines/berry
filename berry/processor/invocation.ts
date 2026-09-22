@@ -156,7 +156,14 @@ export interface Tool {
   window?(args: Json | undefined, resultBytes: number): Window | undefined
 }
 
-type ToolBinding = Readonly<{ address: Address } & Pick<Tool, "definition" | "connection" | "connects" | "execute" | "window">>
+type ToolBinding = Readonly<{
+  address: Address
+  definition: ToolDefinition
+  connection?: string
+  connects?: true
+  execute: Tool["execute"]
+  window?: Tool["window"]
+}>
 
 const bindTool = (memory: Memory, tool: Tool): ToolBinding => {
   const definition = toolDefinition({

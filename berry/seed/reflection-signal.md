@@ -27,7 +27,7 @@ questions:
     type: noul
     instructions: A focused reflection could materially update a preference, active situation, intention or lesson from these observations.
     criteria:
-      true: New or contradictory evidence changes a reusable preference, a stated interest, a goal or obstacle, an observable future cue, a cancellation or the outcome of an earlier action. Several weak observations together may support revisiting a working hypothesis. Uncertainty about a potentially important change warrants review. Useful explicit statements deserve review even with an empty current snapshot.
+      true: New or contradictory evidence changes a reusable preference, a goal or obstacle, an observable future cue, a cancellation or the outcome of an earlier action. Uncertainty about a potentially important change warrants review.
       false: The passage repeats known material, is routine chatter with no durable consequence, or contains only the agent's own repeated speculation.
 ---
 Judge the new evidence against the supplied current entries. This is a broad

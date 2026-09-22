@@ -9,8 +9,6 @@ type Relocation = Readonly<{
   value: "address" | "index" | "reference"
 }>
 
-
-// The linker imports Memory alone (scripts/arch-check.ts), so it spells the reference notation itself.
 const REFERENCE_PREFIX = "sha256:"
 const encoder = new TextEncoder()
 

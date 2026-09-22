@@ -186,7 +186,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const main = readContextDescriptor(memory, root)
   const tools = routinesOf(memory, main).map((address) => readContextDescriptor(memory, address))
   assert.equal(main.name, "chat", "the chat, the language program's entry point, in seed/chat.md")
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["reflection-signal", "task"], "reflect is a connected host tool; the reducer and other maintenance programs are private")
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["reflect", "reflection-signal", "task"], "chat can revise understanding; external work remains the task's and maintenance programs are private")
   const task = tools.find(tool => tool.name === "task")!
   const language = routinesOf(memory, task).map((address) => readContextDescriptor(memory, address)).find(tool => tool.name === "language")
   assert.ok(language !== undefined)

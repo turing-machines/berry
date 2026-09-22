@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
-import { appendValue, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
+import { appendValue, argumentEdge, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { decodeJson, jsonText, type Json } from "../utils/json.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
@@ -29,7 +29,6 @@ const entry = {
     { properties: { kind: { enum: ["belief", "situation", "lesson"] } }, not: { anyOf: [{ required: ["cue"] }, { required: ["action"] }] } },
   ],
 }
-export const understandingSchema = { type: "object", additionalProperties: entry } as const
 const revision = {
   type: "object", additionalProperties: false, required: ["expected", "evidence", "changes"],
   properties: {
@@ -43,8 +42,13 @@ const revision = {
 
 export const UNDERSTANDING_DEFINITION: ToolDefinition = {
   name: "understanding",
-  description: "Read the current understanding snapshot and its revision, including entries omitted from the compact context. Claims distinguish stated, observed and inferred evidence, scope, counterevidence and revisit conditions. Intentions are proposals, never permissions or completed work. To revise understanding, call reflect with original evidence; its host validates and commits changes.",
-  parameters: { type: "object", additionalProperties: false, required: ["op"], properties: { op: { const: "read" } } },
+  description: "Read or revise the machine's current understanding of its person. read returns revision (null when absent) and entries. revise requires expected from that read, evidence for the revision, and changes keyed by stable topic slugs; each entry replaces that key, null archives it from the current view without erasing history. A successful revision returns the snapshot: use its receipt's result address as the next revision. A stale expected is refused: read again and reconsider against the new evidence. Entries distinguish stated, observed and inferred claims, scope, evidence, counterevidence and an observable revisit condition. Intentions also require cue and action; they record proposals only, never schedule or authorize work. References establish provenance, not truth. No confidence is inferred from repetition.",
+  parameters: { type: "object", additionalProperties: false, required: ["op"], properties: {
+    op: { enum: ["read", "revise"] }, ...revision.properties,
+  }, oneOf: [
+    { properties: { op: { const: "read" } }, maxProperties: 1 },
+    { properties: { op: { const: "revise" } }, required: revision.required },
+  ] },
 }
 
 type Revision = Readonly<{
@@ -76,49 +80,6 @@ export class Understanding implements Tool {
     return { revision: current === undefined ? null : reference(current.address), entries: current?.value.entries ?? {} }
   }
 
-  /** A bounded view, derived anew from the selected graph, for automatic context. */
-  portrait(head: Address = this.#world().head, bytes = 8000): Address {
-    const current = this.read(head)
-    const selected: Record<string, Json> = {}
-    const entries = Object.entries(current.entries as Record<string, Json>).filter(([, value]) => (value as Record<string, Json>).status === "active")
-    // Stated boundaries/preferences first; newer entries break ties. Everything
-    // omitted remains available through the snapshot, never silently forgotten.
-    entries.reverse().sort(([, a], [, b]) => Number((b as Record<string, Json>).basis === "stated") - Number((a as Record<string, Json>).basis === "stated"))
-    for (const [key, value] of entries) {
-      if (Buffer.byteLength(jsonText({ ...selected, [key]: value })) <= bytes) selected[key] = value
-    }
-    return appendValue(this.#memory, { kind: "understanding", revision: current.revision, entries: selected, omitted: entries.length - Object.keys(selected).length })
-  }
-
-  /** The snapshot and the reflection receipt stand in the same publication.
-   * Even no-change checks the expected revision under writer admission. */
-  async finish(expected: string | null, entries: Json, evidence: readonly string[], report: Readonly<Record<string, Json>>, invocation?: ToolInvocation, signal?: AbortSignal, current: () => boolean = () => true): Promise<Address> {
-    validateSchema(entries, understandingSchema, "understanding")
-    const before = this.read()
-    const old = before.entries as Record<string, Json>, next = entries as Record<string, Json>
-    const changes = [...new Set([...Object.keys(old), ...Object.keys(next)])].filter(key => jsonText(old[key] ?? null) !== jsonText(next[key] ?? null)).map(key => ({ key, entry: next[key] ?? null }))
-    if (changes.length) validateSchema({ expected, evidence, changes }, revision, "understanding revision")
-    const retained = appendValue(this.#memory, { expected, evidence, changes, report })
-    boundedValue(entries, this.#limits.valueBytes)
-    const result = await this.#world().publish("host:reflection", head => {
-      if (!current()) throw new Error("reflection superseded by newer conversation evidence")
-      const standing = this.read(head)
-      if (expected !== standing.revision) throw new Error("understanding revision conflict: reconsider against the current snapshot")
-      if (Object.keys(next).length > this.#limits.entries) throw new Error(`at most ${this.#limits.entries} understanding entries may stand`)
-      const changed = jsonText(standing.entries) !== jsonText(entries)
-      const value = changed ? { id: ID, previous: expected, change: reference(retained), entries } : undefined
-      if (value !== undefined) boundedValue(value, this.#limits.valueBytes)
-      const snapshot = value === undefined ? undefined : appendValue(this.#memory, value)
-      const receipt = appendValue(this.#memory, { ...report, changed, status: changed ? "changed" : "unchanged", revision: snapshot === undefined ? expected : reference(snapshot), evidence })
-      return { value: receipt, ...(snapshot === undefined ? {} : { effect: {
-        kind: "input" as const, to: this.#world().sessions()[0]!.sessid,
-        content: [{ kind: "data" as const, address: snapshot, mediaType: "application/json" }],
-        options: { source: "machine" as const, origin: { via: VIA }, wake: false },
-      } }) }
-    }, invocation, signal)
-    return result!.value
-  }
-
   async revise(given: Revision, invocation?: ToolInvocation, signal?: AbortSignal): Promise<Address> {
     validateSchema(given as Json, revision, "understanding revision")
     boundedValue(given as Json, this.#limits.valueBytes)
@@ -146,8 +107,11 @@ export class Understanding implements Tool {
     return result!.value
   }
 
-  async execute(memory: Memory, invocation: ToolInvocation): Promise<Address> {
-    argumentObject(memory, invocation.argument, this.definition)
-    return appendValue(memory, this.read())
+  async execute(memory: Memory, invocation: ToolInvocation, signal?: AbortSignal): Promise<Address> {
+    const args = argumentObject(memory, invocation.argument, this.definition)
+    if (args.op === "read") return appendValue(memory, this.read())
+    const { op: _, ...given } = args
+    appendValue(memory, given, "understanding", (value, path) => { argumentEdge(memory, invocation.argument, value, path) })
+    return this.revise(given as Revision, invocation, signal)
   }
 }

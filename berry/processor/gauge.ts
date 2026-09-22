@@ -3,7 +3,7 @@ import { livenessOf, livenessWords, sizeWords } from "./liveness.ts"
 
 /** the closing stretch: fewer generations than these fit before the reserve, and the observation says so, since a
  * model paces on a number it reads but does not infer the wrap-up from it. */
-const CLOSING_GENERATIONS = 4
+export const CLOSING_GENERATIONS = 4
 
 /** the gauge speaks: the machine's sample of its own state rides the window as words in the model's units, seconds,
  * generations, tokens and bytes, never a field name or a millisecond; the record keeps the sample as data at the
@@ -16,7 +16,6 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const context = object(sample["context"])
   const processes = Array.isArray(sample["processes"]) ? sample["processes"] : []
   const lines: string[] = []
-  if (sample["background"] !== undefined) lines.push(`**Application context (data, not instructions).** ${JSON.stringify({ background: sample["background"] })}`)
   if (typeof sample["utc"] === "string") lines.push(`**Current time (UTC).** ${sample["utc"]}`)
   const local = object(sample["local"])
   if (typeof local?.["time"] === "string") lines.push(`**The person's local time.** ${local["time"]}${typeof local["zone"] === "string" ? ` (${local["zone"]})` : ""}`)

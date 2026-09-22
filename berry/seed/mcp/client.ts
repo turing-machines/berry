@@ -26,6 +26,7 @@ const ARTIFACT_HEAD_BYTES = 12 * 1024
 /** The browser server's refusal of an element reference the page no longer has. The model answers it with a snapshot
  * and a second try (WebArena 2026-09-16: eight of the thirteen tool errors over 26 tasks); the reply carries the
  * page as it stands instead, so the second try is the next call. */
+const STALE_REFERENCE = /Ref \S+ not found in the current page snapshot/
 const replyText = (value: Json): string => isJsonObject(value) && Array.isArray(value["content"])
   ? value["content"].map(part => isJsonObject(part) && typeof part["text"] === "string" ? part["text"] : "").join("\n") : ""
 
@@ -123,7 +124,7 @@ const originOf = (url: string | undefined): string | undefined => { try { return
 type PageView = Readonly<{ url?: string; title?: string; snapshot?: string }>
 const pageView = (text: string, artifactText: Readonly<Record<string, string>>, root: string): PageView | undefined => {
   if (!/^### (?:Page|Snapshot)$/m.test(text)) return undefined
-  const url = finalUrl(text)
+  const url = /^- Page URL: (.+)$/m.exec(text)?.[1]?.trim()
   const title = /^- Page Title: (.+)$/m.exec(text)?.[1]?.trim()
   const inline = /^### Snapshot\n```yaml\n([\s\S]*?)\n```/m.exec(text)?.[1]
   const linked = /^### Snapshot\n- \[[^\]]*\]\(((?:\.{1,2}\/)?[^)\s:]+)\)/m.exec(text)?.[1]
@@ -213,7 +214,7 @@ export const foldSnapshot = (snapshot: string): string => {
  * of a page's bytes on median (660 WebArena pages, 2026-09-16), every reference the model acts on kept: 3 of 234
  * targets in the traces named a bare wrapper, and the child in its place answers the same click. */
 const BARE_WRAPPER = /^- generic \[ref=[a-z0-9]+\]:\s*$/
-const compactSnapshot = (snapshot: string): string => {
+export const compactSnapshot = (snapshot: string): string => {
   const out: string[] = []
   const dropped: number[] = []
   for (const line of snapshot.split("\n")) {
@@ -253,7 +254,7 @@ export async function* lines(input: AsyncIterable<Uint8Array>, limit: number): A
  * from a remembered version of it (WebArena, 2026-09-15: 13 calls over 24 attempts named element references ref, a
  * selector or a snapshot line where the pinned Playwright MCP wants the snapshot's reference as target; a name alone
  * did not settle what target takes). */
-function requiredArguments(tool: Record<string, Json>): Readonly<Record<string, string>> {
+export function requiredArguments(tool: Record<string, Json>): Readonly<Record<string, string>> {
   const schema = tool["inputSchema"]
   if (!isJsonObject(schema) || !Array.isArray(schema["required"])) return {}
   const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
@@ -506,9 +507,9 @@ export class McpClient {
         return { id, ok: true, result: { tools: page, ...(cursor + page.length < tools.length ? { nextCursor: cursor + page.length } : {}) } }
       }
       const name = tool ?? describe
-      const found = typeof name === "string" ? tools.find(item => item["name"] === name) : undefined
-      if (typeof name !== "string" || found === undefined) throw new Error("Unknown MCP tool; list the catalog before calling it")
-      if (describe !== undefined) return { id, ok: true, ...await this.#project(found) }
+      if (typeof name !== "string") throw new Error("Unknown MCP tool; list the catalog before calling it")
+      if (!tools.some(item => item["name"] === name)) throw new Error("Unknown MCP tool; list the catalog before calling it")
+      if (describe !== undefined) return { id, ok: true, ...await this.#project(tools.find(item => item["name"] === name)!) }
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true
       if (name === READ_PAGES) return { id, ...await this.#readPages(input["args"] ?? {}, deadline) }
@@ -543,7 +544,7 @@ export class McpClient {
       }
       const page = failed && !performed ? undefined : this.#observePage(name, view)
       const links = failed && !performed ? undefined : await this.#links(view, tools, deadline)
-      if (failed && name !== "browser_snapshot" && STALE_REF.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
+      if (failed && name !== "browser_snapshot" && STALE_REFERENCE.test(replyText(result)) && tools.some(item => item["name"] === "browser_snapshot") && Date.now() < deadline) {
         try {
           const text = replyText(await this.#request("tools/call", { name: "browser_snapshot", arguments: {} }, deadline))
           // A reference spelled without its frame's prefix, or with the prefix's letter wrong, names the one element

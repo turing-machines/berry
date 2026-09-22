@@ -18,9 +18,6 @@ const permit = (file: string, allowed: (specifier: string) => boolean): void => 
 }
 
 const hostUtilities = new Set(["cli.ts", "env.ts", "log.ts"])
-// llmjson is an extractable library. Even generic Berry utilities enter through
-// its explicit validator/generator ports, never an import back into the host.
-for (const file of files("llmjson")) permit(file, specifier => specifier.startsWith("./") && !specifier.includes(".."))
 const pureUtility = (specifier: string): boolean => /^\.\.?\/utils\//.test(specifier) && !hostUtilities.has(specifier.split("/").at(-1)!)
 for (const file of [...files("seed/browser"), ...files("seed/mcp")]) {
   permit(file, specifier => specifier.startsWith("node:") || specifier.startsWith("../../utils/"))
@@ -120,7 +117,7 @@ for (const file of files("composition")) permit(file, specifier => !specifier.st
   || ["../adapters/models/model-factory.ts", "../adapters/models/model-catalog.ts"].includes(specifier))
 if (/reasoningFloor|reasoning_floor|\.provider\.protocol/.test(source("composition/runtime.ts"))) violations.push("composition/runtime.ts lowers model effort to endpoint capabilities; this belongs to adapters")
 
-for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["llmjson", "adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
+for (const file of ["machine.ts", "model.ts", "clients/desktop/main.cjs", "clients/desktop/browser-host.cjs", ...["adapters", "compiler", "processor", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"].flatMap(files)].filter((file) => file !== "utils/parse-json.cjs")) {
   if (/\bJSON\s*\.\s*parse\s*\(/.test(source(file)) || /\bresponse\s*\.\s*json\s*\(/.test(source(file))) violations.push(`${file} bypasses the shared JSON parser`)
   if (imports(file).some((specifier) => specifier === "jsonrepair" || specifier.startsWith("jsonrepair/"))) violations.push(`${file} bypasses the shared JSON repair owner`)
 }
