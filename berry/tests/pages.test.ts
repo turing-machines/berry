@@ -52,6 +52,15 @@ test("public prose refuses naked internal addresses while named links and struct
   assert.equal((await pages.publish(calling)).finishReason, "tool", "tool arguments remain machine references")
 })
 
+test("the window's label the model echoes around its words is notation, never an address of its own: the door reads the words as the record will hold them", async () => {
+  const memory = volatileMemory(), pages = new Pages(new TreeFiles({}), memory, limits)
+  const address = appendValue(memory, "the task")
+  for (const text of [`Passed on to the task. [address=${reference(address)}]`, `Passed on to the task.[${reference(address)}]`, `[${reference(address)}]\nPassed on to the task.`, `[address=${reference(address)}]\nPassed on to the task.`]) {
+    assert.equal((await pages.publish(said(text))).finishReason, "stop", text)
+  }
+  assert.equal((await pages.publish(said(`Passed on to the task ${reference(address)}, as asked.`))).finishReason, "limit", "an address inside the words stays the model's own")
+})
+
 test("a page is published by the link that names its path: the machine stores the screen, titled by the link, and the link names it", async () => {
   const memory = volatileMemory()
   const files = new TreeFiles({ "lighthouse-tour/index.html": "<!doctype html><h1>Lighthouse tour</h1><a href=\"https://example.com/map\">Map</a>" })

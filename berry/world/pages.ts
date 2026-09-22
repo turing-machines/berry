@@ -1,16 +1,19 @@
 import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Generation } from "../model.ts"
+import { bareContent, type Generation } from "../model.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { fileMediaType } from "../utils/media.ts"
 import { proseReferences } from "../utils/markdown.ts"
+import { drawnCards } from "../utils/cards.ts"
 import { absent, admit, manifest, type FileLimits, type Files, type FileValue } from "./files.ts"
 
 /** The refusal's code beside its words, as a cut's: the record keeps why the words were not admitted as data. */
 export const ABSENT_PAGE_CAUSE = "absent_page"
+/** The refusal's code when the words draw a card that does not read, or more cards than a reply owns. */
+export const INVALID_CARD_CAUSE = "invalid_card"
 
 // Code is quoted, never said: a link inside a fence or a code span names nothing.
 const CODE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g
@@ -123,8 +126,20 @@ export class Pages {
    * (2026-09-20: a site task's ending could not be told from the log to have passed here at all). */
   async published(generation: Generation, prose = true): Promise<PagesReport> {
     if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return { generation, skipped: generation.items.some(item => item.kind === "call") ? "words_beside_a_call" : "not_an_ending", links: [] }
-    if (prose && generation.items.some(item => item.kind === "text" && proseReferences(item.text).some(ref => ref.startsWith("sha256:") || this.#memory.get(Address.parse(ref)) !== undefined))) {
+    // The words are judged as the record will hold them: the window's label the model echoes around them is notation
+    // the processor strips, not an address it wrote. Judged raw, a reply that ended on that label was refused and
+    // generated again, twenty times in a day (2026-09-21), for words the record would have kept as they were.
+    if (prose && generation.items.some(item => item.kind === "text" && proseReferences(bareContent(item.text)).some(ref => ref.startsWith("sha256:") || this.#memory.get(Address.parse(ref)) !== undefined))) {
       return { generation: { ...generation, finishReason: "limit", cause: "unpublished_reference", limit: "The reply contains an internal address in its visible text. Remove internal addresses from prose and inline code. When a reference is useful, put it only in the destination of a Markdown link with a human-readable title. Do not invent a screen descriptor for a file. Return the corrected answer." }, links: [] }
+    }
+    // The cards the words draw are read here by the reading Glass draws by (utils/cards.ts): a fence that does not
+    // read, or a second card in one reply, whose answers the record folds by the message, refuses the words as an
+    // absent page does, so a person sees a control or nothing, never its JSON.
+    const drawn = generation.items.flatMap(item => item.kind === "text" ? [drawnCards(item.text)] : [])
+    const faults = drawn.flatMap(text => text.faults), cards = drawn.reduce((count, text) => count + text.cards, 0)
+    if (faults.length > 0 || cards > 1) {
+      const reason = faults.length > 0 ? `draws a card that does not read, so nothing of these words was said and the person would see no control: ${faults.join("; ")}` : `draws ${cards} cards, and a reply owns one card and its recorded answer: keep the one that asks and say the rest in words`
+      return { generation: { ...generation, finishReason: "limit", cause: INVALID_CARD_CAUSE, limit: `The reply ${reason}. A card fence holds one JSON object, {"card":"choice","ask":"…","options":[…]} or {"card":"form","ask":"…","fields":[…],"submit":"…"}, one card to a reply. Correct it and answer again.` }, links: [] }
     }
     const made = new Map<string, Address>(), links: PageLink[] = []
     try {
