@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./llmjson": {
+      "types": "./dist/llmjson/index.d.ts",
+      "import": "./dist/llmjson/index.js"
+    },
     "./probe": "./dist/composition/runtime-probe.js",
     ".": {
       "types": "./dist/public.d.ts",
@@ -44,6 +48,7 @@
     "eval:game": "node scripts/game-eval.ts",
     "eval:catalog": "node scripts/catalog-eval.ts",
     "eval:classifiers": "node scripts/classifiers-eval.ts",
+    "eval:reflection": "node scripts/reflection-eval.ts",
     "eval:product": "node scripts/product-eval.ts",
     "eval:sessions": "node scripts/sessions-eval.ts",
     "eval:sessions:models": "node scripts/sessions-model-eval.ts",

@@ -12,15 +12,18 @@ import { reference } from "./references.ts"
  * carries its address; an origin's or a frame's argument; an input's content; an output's items, with invocations
  * named; a result's, return's or rejection's value. `retain` sees every address the reading touched, for a
  * continuation's bindings; `toolName` names an invocation's tool, or its address stands. */
+/** A record value lowered to JSON: every Address spelled as a reference and seen by `retain`, undefined fields dropped. */
+export const plainJson = (item: unknown, retain: (address: Address) => void): Json => {
+  if (item instanceof Address) { retain(item); return reference(item) }
+  if (Array.isArray(item)) return item.map(held => plainJson(held, retain))
+  if (item !== null && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined).map(([key, value]) => [key, plainJson(value, retain)]))
+  return item as Json
+}
+
 export function historyEvents(memory: Pick<Memory, "get">, end: Address, begin: Address | undefined,
   options: Readonly<{ retain?: (address: Address) => void; toolName?: (tool: Address) => string | undefined }> = {}): Json[] {
   const retain = options.retain ?? (() => {})
-  const plain = (item: unknown): Json => {
-    if (item instanceof Address) { retain(item); return reference(item) }
-    if (Array.isArray(item)) return item.map(plain)
-    if (item !== null && typeof item === "object") return Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined).map(([key, value]) => [key, plain(value)]))
-    return item as Json
-  }
+  const plain = (item: unknown): Json => plainJson(item, retain)
   const content = (items: Content): Json => items.map(item => item.kind === "text" ? { kind: "text", text: item.text } : {
     kind: "data", address: plain(item.address), mediaType: item.mediaType,
     ...(item.mediaType === "application/json" ? { value: decodeJson(memory.get(item.address)!.data()) } : {}),

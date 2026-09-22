@@ -8,12 +8,12 @@ import { REFERENCE_PREFIX, SHORT_HEX, SPOKEN_REFERENCE } from "../utils/referenc
  * window, never transcribed digit by digit. */
 export const reference = (address: Address): string => `${REFERENCE_PREFIX}${address}`
 
-/** Every reference the model spelled, short or whole, standalone in prose. A standalone malformed operand must
- * reach validation, including its repair hint. */
-export const spokenReferences = (text: string): readonly string[] => {
-  const tokens = [...text.matchAll(SPOKEN_REFERENCE)].map(([token]) => token)
-  return tokens.length === 0 && /^sha256:\S*$/.test(text) ? [text] : tokens
-}
+/** A standalone malformed operand must reach validation, including its repair hint; abbreviations inside prose
+ * remain text and never grant addressability. */
+const standalone = (text: string, tokens: readonly string[]): readonly string[] => tokens.length === 0 && /^sha256:\S*$/.test(text) ? [text] : tokens
+
+/** Every reference the model spelled, short or whole, standalone in prose. */
+export const spokenReferences = (text: string): readonly string[] => standalone(text, [...text.matchAll(SPOKEN_REFERENCE)].map(([token]) => token))
 
 /** The one visible address a spoken reference names: the whole address when it is visible, else the one visible
  * address the spelling is a prefix of; none when it names nothing or more than one. */
@@ -38,8 +38,5 @@ export const parseReference = (value: Json | undefined, name: string): Address =
 /** Reserved reference tokens have the same meaning in values and final speech. */
 export const textReferences = (text: string): readonly string[] => {
   if (!text.includes("sha256:")) return []
-  const tokens = [...text.matchAll(/(?<![A-Za-z0-9_])sha256:[0-9a-f]{64}(?![A-Za-z0-9_])/g)].map(([token]) => token)
-  // A standalone malformed operand must reach validation, including its repair hint.
-  // Abbreviations inside prose remain text and never grant addressability.
-  return tokens.length === 0 && /^sha256:\S*$/.test(text) ? [text] : tokens
+  return standalone(text, [...text.matchAll(/(?<![A-Za-z0-9_])sha256:[0-9a-f]{64}(?![A-Za-z0-9_])/g)].map(([token]) => token))
 }

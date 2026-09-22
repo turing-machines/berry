@@ -2,7 +2,7 @@ import { decodeHex, encodeHex } from "../utils/hex.ts"
 import { createHash } from "node:crypto"
 
 export const ADDRESS_BYTES = 32
-export const ADDRESS_PATTERN = `^[0-9a-f]{${ADDRESS_BYTES * 2}}$`
+const ADDRESS_PATTERN = `^[0-9a-f]{${ADDRESS_BYTES * 2}}$`
 const TEXT = new RegExp(ADDRESS_PATTERN)
 
 /** A SHA-256 value. Text is only its boundary notation. */

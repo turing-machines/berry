@@ -23,7 +23,7 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
       if (entry.isFile() && /\.(ts|tsx|cjs)$/.test(entry.name)) copy(`${directory}/${entry.name}`)
     }
   }
-  for (const directory of ["memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"]) copyDirectory(directory)
+  for (const directory of ["llmjson", "memory", "compiler", "processor", "adapters", "world", "server", "indexer", "composition", "infra", "scripts", "clients/app/src", "utils", "seed/browser", "seed/mcp", "seed/terminal"]) copyDirectory(directory)
   copy("machine.ts")
   copy("model.ts")
   copy("public.ts")
@@ -34,6 +34,9 @@ test("architecture rejects model, adapter and governor responsibility leaks", as
   assert.equal(baseline.status, 0, baseline.stderr)
 
   const cases = [
+    { file: "llmjson/fold.ts", code: 'import "../utils/schema.ts"', forbidden: "../utils/schema.ts" },
+    { file: "llmjson/fold.ts", code: 'import "../model.ts"', forbidden: "../model.ts" },
+    { file: "llmjson/fold.ts", code: 'import "node:fs"', forbidden: "node:fs" },
     { file: "public.ts", code: 'import "./cloud/src/machines/host.ts"', forbidden: "./cloud/src/machines/host.ts" },
     { file: "adapters/computer/docker/docker-sandbox.ts", code: 'import "../cloud/src/machines/placements.ts"', forbidden: "../cloud/src/machines/placements.ts" },
     { file: "seed/mcp/client.ts", code: 'import { Machine } from "../../machine.ts"', forbidden: "../../machine.ts" },

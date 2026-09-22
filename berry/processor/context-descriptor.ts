@@ -2,7 +2,7 @@ import { decodeJson, encodeJson, isJsonObject, jsonObject } from "../utils/json.
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { classifierQuestions, routineModel, type ClassifierQuestions, type RoutineModel, type ToolDefinition } from "../model.ts"
-import { decodeText } from "./text.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { schemaDefinition } from "../utils/schema.ts"
 import type { Json } from "../utils/json.ts"
 import { continuationDefinition, continuationCalls, type Continuation } from "./continuation.ts"
@@ -119,7 +119,7 @@ export const contextDescriptorAt = (memory: Pick<Memory, "get">, address: Addres
   } catch { return undefined }
   const text = memory.get(system)
   if (text === undefined) throw new Error(`context descriptor system does not stand: ${system}`)
-  try { decodeText(text) } catch { return undefined }
+  try { decodeUtf8(text.data()) } catch { return undefined }
   return Object.freeze({
     ...definition,
     ...policy,

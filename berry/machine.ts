@@ -7,7 +7,8 @@ import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
-import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorStatus, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
+import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
+import type { ProcessorStatus } from "./processor/execution.ts"
 import { computationStart, contextInvocation, latestClock, line, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
@@ -33,7 +34,7 @@ export type HostEffect =
 /** `wake`: the publication itself wakes the root line, where every other stands as evidence that wakes nothing: an
  * ending the person must be told of by the line that promised it, one event that the feed shows and the chat answers. */
 export type HostPublication = Readonly<{ value: Address; effect?: HostEffect; wake?: true }>
-export type PublishedValue = Readonly<{ value: Address; active: boolean; effect?: HostEffect["kind"]; toRoot?: boolean }>
+export type PublishedValue = Readonly<{ value: Address; active: boolean; toRoot?: boolean }>
 
 /** An instant as a clock `offset` minutes east of UTC reads it, ISO 8601 with that offset. */
 export const localTime = (utc: string, offset: number): string => {
@@ -145,6 +146,9 @@ export type MachineOptions = Readonly<{
   /** The observation names what lives: what the composition holds alive outside the record (attached processes),
    * sampled into the observation before each generation. */
   live?: () => readonly Json[] | Promise<readonly Json[]>
+  /** Optional application context, already a standing JSON Block. Sampled and
+   * recorded with each observation; Machine assigns it no domain meaning. */
+  background?: (target: Address, registers: Registers) => Address | undefined
   /** Portable working-window bound. An inherited frame also reserves one frozen
    * source window; automatic compaction starts at half the working bound. */
   contextBytes?: number
@@ -153,7 +157,6 @@ export type MachineOptions = Readonly<{
    * (default 0.75) of the length. Without it, the projection's bytes stand in, at half of contextBytes. */
   contextTokens?: (target: Address, registers: Registers) => number | undefined
   contextPressure?: number
-  /** Select an ordinary routine from the already imported root closure. */
   /** A routine whose organ this machine lacks: withheld from the surface with the words returned. */
   withheld?: (routine: Address) => string | undefined
   /** The machine's own routines, the compaction, attention, the speaking classifier, the summaries: their sessions are the host's
@@ -233,7 +236,6 @@ type Transition = Extract<MachineTrace, { kind: "machine.head" }>["transition"]
 type Publish = (advance: () => Address, transition: Transition | (() => Transition)) => Promise<void>
 type ExecutionLine = Readonly<{ head: () => Address; publish: Publish }>
 
-/** Owns the selected head and schedules Processor frames to completion. */
 /** The window's anatomy: bytes by the kind of message that carries them, the pictures riding whole, and a digest per
  * message for the prefix that stands from one window to the next. */
 const windowAnatomy = (context: Context): Readonly<{ bytes: Readonly<Record<string, number>>; pictures: readonly string[]; digests: readonly string[] }> => {
@@ -256,6 +258,7 @@ const windowAnatomy = (context: Context): Readonly<{ bytes: Readonly<Record<stri
   return { bytes, pictures, digests }
 }
 
+/** Owns the selected head and schedules Processor frames to completion. */
 export class Machine {
   readonly #memory: Memory
   readonly #heads: HeadStorage
@@ -286,7 +289,6 @@ export class Machine {
   readonly #executors = new Map<string, Readonly<{ controller: AbortController; ended: Promise<void> }>>()
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
-  /** the reserve is measured: the duration of every generation this machine has run, on its own clock. */
   /** The pace: the round trip from one admission to the next, the model's time with its tools and the machine's own,
    * so a forecast of how many more fit counts what a generation costs the clock (circuit-fibsqrt 2026-09-09: "about
    * 21 more fit" from model seconds alone, then two 120 s generator runs). */
@@ -299,6 +301,7 @@ export class Machine {
    * (count-dataset-tokens 2026-09-10: two 300 s waits the model chose moved the reserve 21 to 230 s and back). */
   readonly #returnMs: number[] = []
   readonly #live: MachineOptions["live"]
+  readonly #background: MachineOptions["background"]
   readonly #contextBytes: number
   readonly #withheld: MachineOptions["withheld"]
   readonly #own: MachineOptions["own"]
@@ -332,6 +335,7 @@ export class Machine {
     this.#returnReserveMs = options.returnReserveMs ?? 15_000
     if (!Number.isSafeInteger(this.#returnReserveMs) || this.#returnReserveMs < 0) throw new Error("returnReserveMs must be a non-negative integer")
     this.#live = options.live
+    this.#background = options.background
     this.#memory = options.memory
     this.#heads = options.heads
     this.#model = options.model
@@ -448,10 +452,15 @@ export class Machine {
   /** The computation a head of the record belongs to: the identity a launch's parent head names. */
   identityOf(head: Address): Address { return computationStart(this.#processor.registers(head)) }
 
+  /** The machine's lines: the root at the head, then every session the record holds. */
+  #lines(read?: EventReader): readonly Readonly<{ sessid: Address; head: Address }>[] {
+    const root = this.#processor.execution(this.head, read)
+    return [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]
+  }
+
   sessions() {
     const read = eventReader(this.#memory)
-    const root = this.#processor.execution(this.head, read)
-    return [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions].map(session => {
+    return this.#lines(read).map(session => {
       const state = this.#processor.execution(session.head, read)
       return { ...session, status: state.status, busy: this.working(session.sessid, read) }
     })
@@ -464,9 +473,9 @@ export class Machine {
    * machine's own routines, compaction, attention, the speaking classifier, the summaries, are never listed. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}): readonly SessionView[] {
     const read = eventReader(this.#memory)
-    const root = this.#processor.execution(this.head, read)
+    const lines = this.#lines(read)
     const views: SessionView[] = []
-    for (const session of [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]) {
+    for (const session of lines) {
       const status = this.#processor.status(session.head)
       if (status === "terminal" && options.ended !== true) continue
       let origin
@@ -494,7 +503,7 @@ export class Machine {
       const doing = this.#processor.execution(session.head, read).control !== undefined ? "finishing" : sessionDoing(this.#memory, session.head, read)
       const end = status === "terminal" ? sessionEnd(this.#memory, session.head, read) : undefined
       // The root's own line is the conversation: what it holds and heard is its window, never a view's.
-      const conversation = session.sessid.equals(root.registers.sessid)
+      const conversation = session.sessid.equals(lines[0]!.sessid)
       const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
       const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
       const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
@@ -730,7 +739,7 @@ export class Machine {
       const root = this.registers.sessid
       if (proposed.wake === true) { this.#awaken(root.toString()); this.#inputWakes.get(root.toString())?.() }
       return { value: proposed.value, active: proposed.wake === true || (effect !== undefined && (effect.kind !== "input" || effect.options?.wake !== false)),
-        ...(effect === undefined ? {} : { effect: effect.kind }), ...(proposed.wake === true ? { toRoot: true } : effect?.kind === "input" ? { toRoot: effect.to.equals(root) } : effect?.kind === "invoke" ? { toRoot: !independent } : {}) }
+        ...(proposed.wake === true ? { toRoot: true } : effect?.kind === "input" ? { toRoot: effect.to.equals(root) } : effect?.kind === "invoke" ? { toRoot: !independent } : {}) }
     }, invocation === undefined)
   }
 
@@ -835,7 +844,6 @@ export class Machine {
     }, false)
   }
 
-  /** Relaunch uses the same invocation path; only the composed policy constructs its argument. */
   /** A new invocation of an ended session's routine, on the line asking now, or else on the line that first asked
    * while it stands and its nearest standing ancestor when it ended: the new session's ending returns there. */
   #continued(head: Address, sessid: Address, asker?: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
@@ -1010,15 +1018,15 @@ export class Machine {
         cancellation.throwIfAborted()
         // Install the wake before admission; a synchronous publish cannot be lost.
         const changed = new Promise<void>(resolve => { wake = resolve })
-        const root = this.#processor.execution(this.head)
-        for (const session of [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]) {
+        const lines = this.#lines()
+        for (const session of lines) {
           const key = session.sessid.toString()
           if (active.has(key) || this.#paused.has(key) || this.#processor.status(session.head) === "terminal") continue
-          if (this.#rootIdle && session.sessid.equals(root.registers.sessid)) continue
+          if (this.#rootIdle && session.sessid.equals(lines[0]!.sessid)) continue
           const started = this.#time()
           const budget = { start: session.head, steps: 0, controls: 0, maxSteps, ...(started === undefined ? {} : { started }) }
           budgets.push(budget)
-          const chat = session.sessid.equals(root.registers.sessid)
+          const chat = session.sessid.equals(lines[0]!.sessid)
           const scope: ExecutionLine = {
             head: () => chat ? this.head : this.execution(session.sessid)!.registers.head,
             publish: (advance, transition) => this.#serialize(async () => {
@@ -1333,7 +1341,9 @@ export class Machine {
             // UTC+3 was told "the timer is set for 23:08:52 UTC"). Instants stay absolute everywhere else.
             const utc = this.#utcNow?.()
             const clock = utc === undefined ? undefined : latestClock(this.#memory, state.registers.head, read) ?? latestClock(this.#memory, this.head, read)
+            const background = this.#background?.(state.compiled.target, state.registers)
             const value = this.#memory.append(encodeJson({
+              ...(background === undefined ? {} : { background: { source: reference(background), value: decodeJson(this.#memory.get(background)!.data()) } }),
               ...(utc === undefined ? {} : { utc }),
               ...(utc === undefined || clock === undefined ? {} : { local: { time: localTime(utc, clock.offset), ...(clock.zone === undefined ? {} : { zone: clock.zone }) } }),
               run: {
@@ -1362,7 +1372,7 @@ export class Machine {
                 ...sessionStanding(session), ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
               currentGenerationIncluded: true,
               context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
-            }), edgeSet(beside.map(session => session.sessid)))
+            }), edgeSet([...beside.map(session => session.sessid), ...(background === undefined ? [] : [background])]))
             const observed = this.#processor.observation(scope.head(), value)
             state = this.#processor.state(observed, read)
             if (state.status !== "ready") throw new Error("observation changed computation readiness")

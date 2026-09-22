@@ -465,18 +465,32 @@ Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 The conversation also offers `understanding`, `reflect`, and, when a classifier
 is bound, `reflection-signal`. `understanding {op:"read"}` returns the current
 revision and entries for contextual beliefs, situations, intentions and lessons.
-`reflect {evidence:[<source references>]}` reads those sources and revises that
-view through an ordinary routine. Explicit corrections go directly to reflection;
-the classifier can screen ambiguous episodes using actual passages and relevant
-entries. There is no periodic reflection job in this foundation.
+`reflect {evidence:[<original source references>]}` is a host tool: it prepares
+the current state and attributed passages, calls the private `reflection-update`
+routine, applies its llmjson operations and commits the validated result. The
+receipt reports `status`, `changed`, `revision` and `reason`. Invalid output is a
+failure, never a successful no-op. A refused candidate or conflicting revision
+gets at most one reconsideration. No model-selected read or write is required.
+`understanding` exposes only reading; updates go through reflection.
 
-A direct revision uses `understanding {op:"revise", expected:<revision or null>,
-evidence:[<new source references>], changes:[{key:"topic", entry:<complete entry>}]}`.
+With a bound classifier, new chat and voice episodes are screened automatically.
+A review score of at least 0.35 selects reflection. Every four new inputs since
+a successful review force a joint review of recent episodes even when individual
+signals were weak. Recent assistant responses are included to learn from actual
+outcomes. Passive room audio stays attributed as heard, not as the person's own
+statement. Review cursors survive restart, newer inputs defeat late automatic
+writes, and reflection never sends a message itself. This is an episode cadence,
+not a timer or an external monitoring subscription.
+
+Chat and voice automatically receive a compact portrait from the current graph
+snapshot on each generation. Complete active entries fit an 8000-byte entry
+budget; omitted entries remain available through `understanding`. There is no
+separate mutable profile file.
+
 Entries carry claim, scope, basis (`stated`, `observed`, `inferred`), status
 (`active`, `resolved`, `retracted`), evidence, counterevidence and revisit; an
-intention additionally requires cue and action. Null entry archives the key from
-the current view. Successful writes return a snapshot whose result address is the
-new revision; stale revisions fail without replacing newer knowledge. Historical
+intention additionally requires cue and action. Removal archives a key from
+the current view; stale revisions cannot replace newer knowledge. Historical
 snapshots and evidence remain readable after archive, compaction and restart.
 `BERRY_UNDERSTANDING_ENTRIES` (256) and `BERRY_RETAINED_VALUE_BYTES` bound this view.
 Retaining an intention does not schedule it, authorize it, or execute it. Actual
@@ -500,6 +514,9 @@ intention version. Recurring obligations still need explicit scheduling.
 Run `npm run eval:classifiers -- reflection-signal` for the live classifier's
 synthetic correction, cancellation, cue, outcome and no-change scenarios.
 Run `npm run eval:classifiers -- intention-signal` for prospective cue matching.
+Run `npm run eval:reflection -- <model>` for synthetic episodes through the live
+reflection routine, llmjson validation and the real graph writer. Its state is
+ephemeral; it never opens a person's runtime. `BERRY_CATALOG` selects its catalog.
 
 ## Sessions and tasks
 
