@@ -1,5 +1,7 @@
 import type { Address } from "../memory/address.ts"
-import { readContextDescriptor } from "../processor/context-descriptor.ts"
+import { contextDescriptorAt, readContextDescriptor } from "../processor/context-descriptor.ts"
+import { historyEvents, spokenIn } from "../processor/history.ts"
+import type { Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
@@ -31,6 +33,7 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
   readonly #models: LiveModels | undefined
   readonly #name: string
   readonly #isTarget: ((target: Address) => boolean) | undefined
+  readonly #summary: Address | undefined
   #startingModel: string | undefined
   protected readonly refusal = "live inference is unavailable in this composition"
   protected readonly noun = "call"
@@ -41,13 +44,14 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
   /** The call context's name: the name its sessions carry. */
   get name(): string { return this.#name }
 
-  constructor(memory: Memory, world: World, target: Address, models?: LiveModels, isTarget?: (target: Address) => boolean) {
+  constructor(memory: Memory, world: World, target: Address, models?: LiveModels, isTarget?: (target: Address) => boolean, summary?: Address) {
     super()
     this.#memory = memory
     this.#world = world
     this.#target = target
     this.#models = models
     this.#isTarget = isTarget
+    this.#summary = summary
     this.#name = readContextDescriptor(memory, target).name
   }
 
@@ -56,7 +60,7 @@ export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> 
     const sessid = options.sessid === undefined ? await this.#world.launch(this.#target, appendValue(this.#memory, { conversation: voiceCallHistory(this.#memory, this.#world.head, target => this.#reserved(target)) })) : parseReference(options.sessid, "media session")
     const execution = this.#world.execution(sessid)
     if (execution === undefined || execution.status === "terminal" || execution.control !== undefined || !this.#reserved(contextInvocation(this.#memory, execution.registers).target)) throw new Error("call requires an open voice invocation")
-    return new BoundVoiceCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle)
+    return new BoundVoiceCall(this.#memory, this.#world, sessid, this.#models!, options, lifecycle, this.#summary)
   }
 
   owns(sessid: Address): boolean { return this.current?.identity.equals(sessid) === true }
@@ -110,6 +114,7 @@ class BoundVoiceCall implements VoiceCall, Model {
   readonly #world: World
   readonly #models: LiveModels
   readonly #options: VoiceCallOptions
+  readonly #summary: Address | undefined
   readonly #lifecycle: MediaSessionLifecycle
   readonly #controller = new AbortController()
   readonly #unsubscribe: () => void
@@ -121,7 +126,8 @@ class BoundVoiceCall implements VoiceCall, Model {
   #ending: Promise<boolean> | undefined
   #retired = false
 
-  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: VoiceCallOptions, lifecycle: MediaSessionLifecycle) {
+  constructor(memory: Memory, world: World, identity: Address, models: LiveModels, options: VoiceCallOptions, lifecycle: MediaSessionLifecycle, summary?: Address) {
+    this.#summary = summary
     this.#memory = memory
     this.#world = world
     this.identity = identity
@@ -206,10 +212,24 @@ class BoundVoiceCall implements VoiceCall, Model {
     const content = callResult(this.#memory, head, this.identity, reason, error instanceof LiveFault ? error.code : undefined)
     // Defer finish until the promise is installed: abort/SDK callbacks may reenter.
     this.#ending = Promise.resolve().then(async () => {
-      return await this.#world.complete(this.identity, content)
+      const ended = await this.#world.complete(this.identity, content)
+      if (ended) this.#summarize(head)
+      return ended
     })
     this.#retire(error)
     return this.#ending
+  }
+
+  /** The report of what was said is the machine's own routine, launched on the chat's line once the call has ended
+   * and only when someone spoke: the call's session ends at the hangup, and the report reaches the chat as any of the
+   * machine's own work does. As the call's own stop continuation it kept the call "in progress", a typing indicator
+   * in its transcript, for as long as its generation took: nine minutes under a provider's 429s (phone, 2026-09-21). */
+  #summarize(head: Address): void {
+    if (this.#summary === undefined) return
+    let history: Json[]
+    try { history = historyEvents(this.#memory, head, undefined, { toolName: tool => contextDescriptorAt(this.#memory, tool)?.name }) } catch { return }
+    if (!spokenIn(history)) return
+    void this.#world.launch(this.#summary, appendValue(this.#memory, { history })).catch(() => { /* A world that stopped reports nothing of a call already ended. */ })
   }
 
   #retire(error?: Error): void {

@@ -15,25 +15,10 @@ tools:
   - interrupt
   - task
   - recall
-on_stop:
-  if: history(head)
-  matches:
-    type: array
-    not:
-      items:
-        not:
-          type: object
-          required: [kind, content]
-          properties:
-            kind: {const: input}
-            source: {not: {const: machine}}
-            content: {type: array, minItems: 1}
-  then:
-    return:
-      call: ../voice-summary.md
-      args:
-        history: history(head)
-  else: {return: ""}
+# The call's session ends at the hangup with nothing to deliver; the report of what was said is voice-summary,
+# the machine's own routine, launched on the chat's line by the call's owner once the call has ended and only when
+# someone spoke.
+on_stop: {return: ""}
 ---
 You are Berry's voice in a live conversation. Speak naturally in the user's
 language: the one they have been speaking in this call and in the conversation

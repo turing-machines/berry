@@ -360,7 +360,7 @@ export const answerOf = (memory: Memory, value: Address): string => {
   } catch { return value.toString() }
 }
 
-export const invocationAt = (memory: Memory, request: Address, slot: number, read?: EventReader): Invocation => {
+export const invocationAt = (memory: Pick<Memory, "get">, request: Address, slot: number, read?: EventReader): Invocation => {
   const event = read === undefined ? readEvent(memory, request) : read(request)
   if (event.kind !== "output") throw new Error("request is not an output")
   const invocation = event.items.filter(isInvocation)[slot]

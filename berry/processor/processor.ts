@@ -5,7 +5,7 @@ import { decodeJson, isJsonObject, jsonObject, jsonText } from "../utils/json.ts
 import { validateSchema, withSchemaDefaults } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
-import { mediaType, binaryMediaType } from "../utils/media.ts"
+import { mediaType } from "../utils/media.ts"
 import { Address } from "../memory/address.ts"
 import { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
@@ -17,6 +17,7 @@ import { contextInvocation, line, predecessor, registers, type Line, type Regist
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 export type { Child, PendingTool, ProcessorStatus } from "./execution.ts"
 import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
+import { historyEvents } from "./history.ts"
 import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, parseReference, reference, spokenReferences } from "./references.ts"
 import { continuationAt, continuationJson, continuationMatches, continuationValue, type ContinuationValue } from "./continuation.ts"
@@ -491,54 +492,7 @@ export class Processor {
         }
         return projection(inputs, 8192)
       },
-      history: (value, from) => {
-        const end = addressOf(value), begin = from === undefined ? undefined : addressOf(from)
-        const events: Json[] = []
-        const content = (items: Content): Json => items.map(item => item.kind === "text" ? { kind: "text", text: item.text } : {
-          kind: "data", address: plain(item.address), mediaType: item.mediaType,
-          ...(item.mediaType === "application/json" ? { value: decodeJson(bounded.get(item.address)!.data()) } : {}),
-        })
-        const payload = (address: Address): Json => {
-          retain(address)
-          const block = bounded.get(address)!
-          let parts: Content
-          try { parts = decodeContent(block) } catch {
-            // A tool result is an arbitrary Block, not necessarily Content or JSON.
-            const bytes = block.data()
-            try {
-              const text = decodeUtf8(bytes)
-              try { return decodeJson(bytes) } catch { /* Raw text need not be JSON. */ }
-              if (!/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text)) return text
-            } catch { /* Arbitrary bytes have no implied UTF-8 contract. */ }
-            return { kind: "data", address: reference(address), mediaType: binaryMediaType(bytes) ?? "application/octet-stream" }
-          }
-          return content(parts)
-        }
-        let reached = begin === undefined
-        for (let cursor: Address | undefined = end; cursor !== undefined;) {
-          const event = readEvent(bounded, cursor)
-          const value = jsonObject(plain(event), "history event")
-          const own: Record<string, Json> = { ...value, address: reference(cursor) }
-          retain(cursor)
-          if (event.kind === "origin") own["argument"] = payload(event.argument)
-          if (event.kind === "frame") {
-            const called = invocationAt(this.#memory, event.request, event.slot)
-            own["argument"] = payload(called.argument)
-            own["target"] = reference(called.tool)
-          }
-          if (event.kind === "input") own["content"] = content(event.content)
-          if (event.kind === "output") own["items"] = event.items.map(item => isInvocation(item)
-            ? { kind: "invoke", tool: reference(item.tool), name: this.#tools.addressed(item.tool)?.definition.name ?? contextDescriptorAt(this.#memory, item.tool)?.name ?? reference(item.tool), argument: event.source === "machine" ? plain(item.argument) : payload(item.argument) }
-            : (content([item]) as Json[])[0]!)
-          if (event.kind === "result" || event.kind === "return" || event.kind === "rejection" && event.value !== undefined) own["value"] = payload(event.value!)
-          events.push(own)
-          if (begin?.equals(cursor)) { reached = true; break }
-          if (event.kind === "origin" || event.kind === "frame") break
-          cursor = event.predecessor
-        }
-        if (!reached) throw new Error("history.from is not on the selected invocation's predecessor line")
-        return events.reverse()
-      },
+      history: (value, from) => historyEvents(bounded, addressOf(value), from === undefined ? undefined : addressOf(from), { retain, toolName: tool => this.#tools.addressed(tool)?.definition.name ?? contextDescriptorAt(this.#memory, tool)?.name }),
       call: (target, args, at) => {
         const recorded = since.find(({ event }) => event.kind === "control" && event.request !== undefined && key(event.path ?? []) === key(at))
         if (recorded?.event.kind === "control") {

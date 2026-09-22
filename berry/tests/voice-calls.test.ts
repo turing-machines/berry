@@ -109,9 +109,9 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
   const world = new World(machine, { maxSteps: 100 })
-  calls = new VoiceCalls(memory, world, voice, models)
+  calls = new VoiceCalls(memory, world, voice, models, undefined, voiceSummary)
   registry = new AssistantSessions(memory, () => world, { chat: root, voice, summaries: [] })
-  const summaries = () => world.sessions().slice(1).flatMap(session => line(memory, session.head, undefined, "computation").flatMap(({ event }) => event.kind !== "output" ? [] : event.items.flatMap(item => item.kind === "invoke" && item.tool.equals(voiceSummary)
+  const summaries = () => world.sessions().flatMap(session => line(memory, session.head, undefined, "computation").flatMap(({ event }) => event.kind !== "output" ? [] : event.items.flatMap(item => item.kind === "invoke" && item.tool.equals(voiceSummary)
     ? [JSON.parse(new TextDecoder().decode(memory.get(item.argument)!.data())) as { history: { kind: string; source?: string; wake?: false; content?: { kind: string; text?: string }[]; items?: { kind: string; text?: string }[] }[] }] : [])))
   return { memory, world, calls, machine, heads, root, voice, summaries, registry }
 }
@@ -148,6 +148,7 @@ test("the person's words in a call wake the call alone: a fresh root that never 
     assert.equal(rootTurns, 0, "words into the call session are the call's: the root is not woken by them")
     assert.ok(sessions[0]!.turns >= 1, "the call answered them")
     await call.close()
+    assert.equal(f.machine.sessionsView({ ended: true }).find(session => `sha256:${session.sessid}` === call.sessid)?.status, "terminal", "the call's session ends at the hangup, before any report is written")
     for (let n = 0; n < 20; n++) await tick()
     assert.equal(rootTurns, 1, "the returned summary wakes the initiating chat")
   } finally { await f.world.shutdown() }

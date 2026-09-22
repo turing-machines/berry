@@ -431,7 +431,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe") }
+    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe"), callSummary: program("voice-summary") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -600,12 +600,12 @@ class Runtime {
         if (event.kind === "trace") { live.info(`voice.live.${event.event}`, event.data); return }
         options.onEvent(event)
       } }),
-    }, target => { const model = readContextDescriptor(memory, target).model; return model?.class === "live" && model.role !== "speech" })
+    }, target => { const model = readContextDescriptor(memory, target).model; return model?.class === "live" && model.role !== "speech" }, own.callSummary)
     this.routing = new Routing(memory, () => this.world, own.routing !== undefined && !this.#withheld.has(own.routing.toString()) ? own.routing : undefined, this.logger.channel("routing"),
       { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
         liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
     // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
-    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: [own.recording].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
+    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.callSummary].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))

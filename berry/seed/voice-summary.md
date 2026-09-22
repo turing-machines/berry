@@ -1,13 +1,14 @@
 ---
 model: generation
 name: voice-summary
+session: true
 description: Summarize one finished voice call with Berry from its execution history.
 tools:
   - write_file
 returns:
   type: object
   additionalProperties: false
-  required: [text, artifact]
+  required: [text]
   properties:
     text: {type: string, minLength: 1}
     artifact: {type: string, pattern: '^sha256:[0-9a-f]{12,64}$'}
@@ -51,6 +52,8 @@ Store its existing screen descriptor with store:
 {value: {title: "A short descriptive title", content: "the write_file receipt's file reference", mediaType: "text/markdown"}}.
 Return text with a brief account in the person's language, without links, file
 paths, addresses or storage details. Return the descriptor reference from store
-only in artifact; the interface displays its named chip. The caller will answer
+in artifact when a report was stored, and the interface displays its named
+chip; with no report, return text alone and no artifact. An address is only
+ever copied from a receipt in this window, never composed. The caller will answer
 the person. The report may be long; the returned text should be brief. Do not
 modify the call's record.
