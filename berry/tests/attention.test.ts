@@ -9,6 +9,7 @@ import { Composition } from "../composition/runtime.ts"
 import { Notices } from "../server/notices.ts"
 import { Address } from "../memory/address.ts"
 import type { Classifier } from "../model.ts"
+import { routineOf } from "../composition/execution.ts"
 
 const catalog = ModelCatalog.fromText(`
 providers:
@@ -21,7 +22,8 @@ models:
 test("attention is the machine's own classification, once per reply the person has not seen: launched off the main line, its ending data and never words, its answers the notice's loudness", async () => {
   const directory = mkdtempSync(join(tmpdir(), "berry-attention-"))
   const asked: Array<Record<string, unknown>> = []
-  const decision: Classifier = { classify: async state => {
+  const decision: Classifier = { classify: async (state, questions) => {
+    if ("review" in questions) return { answers: { review: { type: "noul", noul: 0.1 } } }
     asked.push(state as Record<string, unknown>)
     // The fake judges the reply's own words, as the glimpse of the recent exchange mentions the backup too.
     const words = String((state as { input?: { reply?: unknown } }).input?.reply ?? "")
@@ -56,7 +58,7 @@ test("attention is the machine's own classification, once per reply the person h
     assert.equal(asked.length, 1, "the record holds the classification: a second page, a second client, never asks twice")
     const sessions = composition.world.sessions()
     const spelled = sessions.map(session => `${session.sessid.toString().slice(0, 8)}:${session.status}`).join(", ")
-    assert.equal(sessions.slice(1).filter(session => session.status === "terminal").length, 1, `beside the main line, one classification session, ended: ${spelled}`)
+    assert.equal(sessions.slice(1).filter(session => session.status === "terminal" && routineOf({ get: address => composition.world.read(address) }, session.sessid)?.name === "attention").length, 1, `one attention classification session ended: ${spelled}`)
     const window = JSON.stringify(composition.world.compile().messages)
     assert.ok(!/runtime:return/.test(window), "an internal classification does not deliver its result to the conversation")
     assert.ok(!/attention sha256/.test(window), "not a session the model addresses")

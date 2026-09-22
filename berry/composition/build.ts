@@ -9,7 +9,7 @@ import { reference } from "../processor/references.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Json } from "../utils/json.ts"
 import type { ToolDefinition } from "../model.ts"
-import { decodeText } from "../processor/text.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
 
 /** The bounds of a build, and the world's tools a source definition may name as the composition offers them; absent, a
  * definition names only others in its source library. */
@@ -58,7 +58,7 @@ export class Build implements Tool {
       if (source.edges.length !== 0) throw new Error(`build source must be a leaf Block: ${address}`)
       size += source.data().length
       if (size > this.#limits.bytes) throw new Error(`build sources exceed ${this.#limits.bytes} bytes`)
-      for (const descriptor of parseSourceBlock(decodeText(source), reference(address))) {
+      for (const descriptor of parseSourceBlock(decodeUtf8(source.data()), reference(address))) {
         if (descriptors.has(descriptor.name)) throw new Error(`build contains duplicate context descriptor name: ${descriptor.name}`)
         descriptors.set(descriptor.name, descriptor)
       }

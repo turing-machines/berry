@@ -5,18 +5,18 @@ import { decodeJson, isJsonObject, jsonText, type Json } from "../utils/json.ts"
 import { Address } from "../memory/address.ts"
 import type { Block } from "../memory/block.ts"
 import type { Memory } from "../memory/memory.ts"
-import { FOLD_WORDS, decodeText, shownLines, textLines } from "./text.ts"
+import { FOLD_WORDS, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { decodeContent, contentEdges, eventReader, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
-import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt, toolLabelAt } from "./context-descriptor.ts"
+import { decodeContent, contentEdges, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
+import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
 import { reference, resolveReference, spokenReferences } from "./references.ts"
 import { shortSpellings, shortened, SPOKEN_REFERENCE } from "../utils/reference-text.ts"
 import { spokenGauge } from "./gauge.ts"
 import { PresentationCoverage } from "./coverage.ts"
-import { PROCESSOR_TOOL_NAMES } from "./tools.ts"
+import { PROCESSOR_TOOL_NAMES, toolName } from "./tools.ts"
 import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
@@ -26,9 +26,9 @@ import { continuationAt } from "./continuation.ts"
  * seconds runs 5-15 MB (desktop 2026-09-15: a 6.8 MB clip fell past a 5 MiB bound although the model takes video, and
  * the model went to ffmpeg for one frame). The gateway admits the album this bound composes; larger files remain
  * addressable through file tools, which cut frames or a clip. */
-export const MEDIA_BYTES = 20 * 1024 * 1024
+const MEDIA_BYTES = 20 * 1024 * 1024
 /** The newest exchange's album rides whole within this many bytes; a piece past the budget stands by reference. */
-export const MEDIA_ALBUM_BYTES = 48 * 1024 * 1024
+const MEDIA_ALBUM_BYTES = 48 * 1024 * 1024
 /** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
  * newest exchange's album always rides whole, and an older one past the budget is named in its own message by a stub that states
  * the plain truth, it did not reach the model's eyes in this window, with its reference and size, so load puts it
@@ -432,7 +432,7 @@ const valueProjection = (block: Block, resultBytes: number): Readonly<{ content:
   return { content: [{ kind: "text", text: blockText(block, resultBytes) }], addresses: block.edges }
 }
 
-export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader = eventReader(memory), mediaBytes = MEDIA_WINDOW_BYTES, withheld?: (program: Address) => string | undefined): Compiled => {
+export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader, mediaBytes: number, withheld?: (program: Address) => string | undefined): Compiled => {
   const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
   const memoryOnly = descriptor.effects === "memory" || history.some(({ event }) => {
@@ -442,7 +442,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const systemAddress = descriptor.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
-  const system = decodeText(text)
+  const system = decodeUtf8(text.data())
   const names = new Set<string>()
   // A program whose organ this machine lacks is not on the surface: it is not offered, as a computer's tools are not
   // offered without the computer; the record still holds it, and a machine with the organ offers it again.
@@ -457,9 +457,6 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   }).sort((left, right) => left.definition.name < right.definition.name ? -1 : left.definition.name > right.definition.name ? 1 : 0)
   const base = history.findIndex(({ address }) => address.equals(computationStart(state)))
   if (base < 0) throw new Error("base is not on the selected line")
-  /** Host invocations can address connected tools as well as routines. */
-  const descriptorName = (tool: Address): string => tools.addressed(tool)?.definition.name ?? contexts.find(binding => binding.address.equals(tool))?.definition.name
-    ?? (tool.equals(invoked.target) ? descriptor.name : toolLabelAt(memory, tool))
   const addresses = new Set<string>(text.edges.filter((edge) => system.includes(reference(edge))).map(String))
   addresses.add(systemAddress.toString())
   addresses.add(invoked.argument.toString())
@@ -630,7 +627,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         }
         if (shown) for (const edge of argument.edges) addresses.add(edge.toString())
         remaining = Math.max(0, remaining - argument.data().length)
-        return { invocation, tool: descriptorName(requested.tool), target: reference(requested.tool), argumentAddress: reference(argument.address), ...projection }
+        return { invocation, tool: toolName(memory, tools, requested.tool), target: reference(requested.tool), argumentAddress: reference(argument.address), ...projection }
       })
       // The ending's meaning, as the processor's step law spells it: a return stands only through a turn that ended
       // with nothing unread; at the frame's last admitted generation the words are the return whatever arrived.
@@ -715,7 +712,7 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       if (calls.length > 0) addresses.add(address.toString())
       // A machine-initiated routine is named as the running list names it, never as an anonymous raw call.
       if (event.source === "machine") deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `Machine initiated these invocations: ${JSON.stringify(invocations.map((item, slot) => {
-        return { invocation: requestId(address, slot), request: reference(address), tool: descriptorName(item.tool), target: reference(item.tool), argumentAddress: reference(item.argument) }
+        return { invocation: requestId(address, slot), request: reference(address), tool: toolName(memory, tools, item.tool), target: reference(item.tool), argumentAddress: reference(item.argument) }
       }))}. These invocations have already started; this is not a request to call them again. Their arguments can be read at argumentAddress. Their completion is not a request to restart them.` }] })
       else messages.push({ role: "assistant", ...(words.length === 0 ? {} : { address: reference(event.contentAddress ?? address) }), content: contentParts(memory, words), ...(calls.length === 0 ? {} : { calls }), ...continuationProjection(memory, event) })
       // A cut that ended the generation after complete calls: the calls were made, and the loss is stated after their

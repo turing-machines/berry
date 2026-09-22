@@ -3,12 +3,19 @@ import { Address } from "../memory/address.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
-import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, type Window } from "./invocation.ts"
+import { appendValue, argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation, type ToolSet, type Window } from "./invocation.ts"
 import { reference } from "./references.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import { inspectionTools, type InspectionLimits } from "./inspection.ts"
+import { toolLabelAt } from "./context-descriptor.ts"
 
 export const LOAD_NAME = "load"
+
+/** The name a call goes by: the binding's, else what the record holds under the address (a descriptor's or a
+ * definition block's, when nothing offers the tool any more), else the address, so a trace, a view or an answer
+ * never fails on naming. */
+export const toolName = (memory: Pick<Memory, "get">, tools: ToolSet, tool: Address): string =>
+  tools.addressed(tool)?.definition.name ?? toolLabelAt(memory, tool)
 /** The record's own tools, offered to every frame whatever its descriptor names. */
 export const PROCESSOR_TOOL_NAMES: ReadonlySet<string> = new Set([LOAD_NAME, "store", "history", "diff", "referrers"])
 

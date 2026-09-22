@@ -25,7 +25,7 @@ import { materialize, type Tool } from "../processor/invocation.ts"
 import { parseReference, reference } from "../processor/references.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import type { Context, Model } from "../model.ts"
-import { decodeText } from "../processor/text.ts"
+import { decodeUtf8 } from "../utils/utf8.ts"
 import { FileTools, type Files, type FileValue } from "../world/files.ts"
 
 const encoder = new TextEncoder()
@@ -55,7 +55,7 @@ const system = (memory: Memory, target: Address): string => {
   const descriptor = readContextDescriptor(memory, target)
   const block = memory.get(descriptor.system)
   assert.ok(block !== undefined)
-  return decodeText(block)
+  return decodeUtf8(block.data())
 }
 
 test("omitted source parameters and tools link identically to an explicit zero-parameter definition", () => {
