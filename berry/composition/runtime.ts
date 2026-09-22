@@ -395,7 +395,9 @@ class Runtime {
     this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     const understanding = new Understanding(memory, () => this.world, { entries: this.environment.integer("BERRY_UNDERSTANDING_ENTRIES", 256), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     let reflectionTarget: Address | undefined
-    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget)
+    let reflectionAssessment: Address | undefined
+    const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
+    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment)
     connected = [
       // The tool stands everywhere so the seed compiles; without an address it refuses, and mail-work is withheld.
       new MailTool(services.mail, files),
@@ -449,7 +451,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe"), callSummary: program("voice-summary"), intention: program("intention-signal"), prospect: program("prospect"), reflection: program("reflection-update"), reflectionSignal: program("reflection-signal") }
+    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe"), callSummary: program("voice-summary"), intention: program("intention-signal"), prospect: program("prospect"), reflection: program("reflection-update"), reflectionSignal: program("reflection-signal"), reflectionAssessment: program("reflection-assessment") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -473,10 +475,10 @@ class Runtime {
     this.logger.channel("model").info("model.roles", { generation: this.#modelName, bound: Object.fromEntries([...this.#bindings].flatMap(([role, binding]) => "row" in binding ? [[role, binding.row]] : [])),
       withheld: [...this.#withheld.values()] })
     reflectionTarget = own.reflection !== undefined && !this.#withheld.has(own.reflection.toString()) ? own.reflection : undefined
+    reflectionAssessment = own.reflectionAssessment !== undefined && !this.#withheld.has(own.reflectionAssessment.toString()) ? own.reflectionAssessment : undefined
     if (services.search) connected.push(new WebSearch(services.search))
     const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
     const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
-    const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
     const machine = new Machine({
       memory,
       heads,
@@ -633,7 +635,7 @@ class Runtime {
       { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
         liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
     // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
-    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion, own.intention, own.reflectionSignal].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.prospect, own.callSummary, own.reflection].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
+    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion, own.intention, own.reflectionSignal, own.reflectionAssessment].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.prospect, own.callSummary, own.reflection].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))

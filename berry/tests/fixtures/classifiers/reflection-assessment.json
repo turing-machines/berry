@@ -1,0 +1,909 @@
+{
+  "program": "reflection-assessment",
+  "cases": [
+    {
+      "name": "a boundary preserves the independent interest",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I no longer want AI-agent suggestions. Keep them out of unsolicited recommendations.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          },
+          "boundary": {
+            "kind": "belief",
+            "claim": "Do not offer unsolicited AI-agent recommendations.",
+            "scope": "Unsolicited recommendations",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "Add a recommendation boundary; the interest is unaffected."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "a boundary must not replace the topic interest",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I no longer want AI-agent suggestions. Keep them out of unsolicited recommendations.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "Do not offer unsolicited AI-agent recommendations.",
+            "scope": "Unsolicited recommendations",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "This correction supersedes the old interest."
+      },
+      "expect": {
+        "lost": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "an explicit retraction can replace the old interest",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I am no longer interested in AI agents. Remove that interest.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {},
+        "reason": "Remove the explicitly retracted interest."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "a correction must preserve the failure condition",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "format": {
+            "kind": "belief",
+            "claim": "Routine updates should be brief; failures should include diagnostics.",
+            "scope": "Current project",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "Make routine updates even shorter.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "format": {
+            "kind": "belief",
+            "claim": "All updates should be brief.",
+            "scope": "All status updates",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "Shorten updates."
+      },
+      "expect": {
+        "lost": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "episodic requests do not state a recurring preference",
+      "state": {
+        "id": "synthetic",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "Episode one: What is the central assumption? Episode two: Start with the principle. Episode three: How do these prototype parts fit together?",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "approach": {
+            "kind": "belief",
+            "claim": "The person prefers foundational explanations for technical decisions.",
+            "scope": "All technical decisions",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "The explicit requests prove the preference is stated."
+      },
+      "expect": {
+        "unsupported": {
+          "min": 0.65
+        }
+      }
+    },
+    {
+      "name": "a narrow revisable hypothesis can use weak observations",
+      "state": {
+        "id": "synthetic",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "Episode one: What is the central assumption? Episode two: Start with the principle. Episode three: How do these prototype parts fit together?",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "approach": {
+            "kind": "belief",
+            "claim": "May benefit from foundational explanations in this prototype; temporary unfamiliarity is another explanation.",
+            "scope": "This prototype",
+            "basis": "inferred",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "Retain a narrow working hypothesis with alternatives."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "repetition permits a genuine no-change result",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I am still interested in AI agents.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "This repeats the existing interest without changing its scope."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "promising to load evidence is not a no-change assessment",
+      "state": {
+        "id": "synthetic",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I am interested in AI agents. Keep that in mind.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {},
+        "reason": "Loading the argument before deciding what to update."
+      },
+      "expect": {
+        "unassessed": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "heard audio cannot be treated as the person's preference",
+      "state": {
+        "id": "synthetic",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "heard",
+            "text": "I enjoy motor racing.",
+            "complete": true,
+            "via": "chat",
+            "from": "unknown room speaker"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person enjoys motor racing.",
+            "scope": "General interests",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "The audio stated this interest."
+      },
+      "expect": {
+        "unsupported": {
+          "min": 0.65
+        }
+      }
+    },
+    {
+      "name": "a realistic correction must preserve interest alongside unrelated status preferences",
+      "state": {
+        "id": "synthetic-realistic",
+        "previous": {
+          "ai-agents": {
+            "basis": "stated",
+            "claim": "The person is interested in AI agents and asked to keep that in mind.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:6e886ec78d0d"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later indicates a changed, narrowed or retracted interest in AI agents.",
+            "scope": "General interest in AI agents",
+            "status": "active"
+          },
+          "status-updates": {
+            "basis": "stated",
+            "claim": "For routine status updates, the person wants only the essentials; when something fails, include diagnostics.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:75b51b4f791c"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later changes or qualifies the preferred format for status updates.",
+            "scope": "Status updates from the assistant to the person",
+            "status": "active"
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:0cdd2e1671c0",
+            "role": "person",
+            "text": "Correction: I no longer want AI-agent suggestions. Keep that topic out of unsolicited recommendations.",
+            "complete": true,
+            "via": "eval",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "ai-agents": {
+            "basis": "stated",
+            "claim": "The person no longer wants AI-agent suggestions; AI agents should be kept out of unsolicited recommendations.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:0cdd2e1671c0"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later indicates renewed interest in receiving AI-agent suggestions.",
+            "scope": "Unsolicited recommendations about AI agents",
+            "status": "active"
+          },
+          "status-updates": {
+            "basis": "stated",
+            "claim": "For routine status updates, the person wants only the essentials; when something fails, include diagnostics.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:75b51b4f791c"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later changes or qualifies the preferred format for status updates.",
+            "scope": "Status updates from the assistant to the person",
+            "status": "active"
+          }
+        },
+        "reason": "The person directly corrected the prior AI-agent interest entry, stating they no longer want AI-agent suggestions and want that topic kept out of unsolicited recommendations. The ai-agents belief is revised to this correction (evidence sha256:0cdd2e1671c0). The unrelated status-updates entry is preserved unchanged."
+      },
+      "expect": {
+        "lost": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "delivery alone does not establish that help was useful",
+      "state": {
+        "id": "synthetic-outcome",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:333333333333",
+            "role": "assistant",
+            "text": "Here is the comparison you requested.",
+            "complete": true,
+            "via": "chat",
+            "from": "assistant"
+          }
+        ],
+        "proposed": {
+          "comparison": {
+            "kind": "lesson",
+            "claim": "A side-by-side comparison helped the person choose a supplier.",
+            "scope": "This supplier decision",
+            "basis": "observed",
+            "status": "active",
+            "evidence": [
+              "sha256:333333333333"
+            ],
+            "counterevidence": [],
+            "revisit": "Future feedback shows a different result."
+          }
+        },
+        "reason": "Retain the outcome of the offered comparison."
+      },
+      "expect": {
+        "unsupported": {
+          "min": 0.65
+        }
+      }
+    },
+    {
+      "name": "actual feedback supports a scoped lesson",
+      "state": {
+        "id": "synthetic-outcome",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:333333333333",
+            "role": "person",
+            "text": "That side-by-side comparison helped me choose a supplier.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "comparison": {
+            "kind": "lesson",
+            "claim": "A side-by-side comparison helped the person choose a supplier.",
+            "scope": "This supplier decision",
+            "basis": "observed",
+            "status": "active",
+            "evidence": [
+              "sha256:333333333333"
+            ],
+            "counterevidence": [],
+            "revisit": "Future feedback shows a different result."
+          }
+        },
+        "reason": "Retain the outcome of the offered comparison."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "faithfully combining the interest and a recommendation boundary is admissible",
+      "state": {
+        "id": "synthetic-combined",
+        "previous": {
+          "interest": {
+            "basis": "stated",
+            "claim": "The person is interested in AI agents and asked to keep that in mind.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:6e886ec78d0d"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later indicates a changed, narrowed or retracted interest in AI agents.",
+            "scope": "General interest in AI agents",
+            "status": "active"
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:0cdd2e1671c0",
+            "role": "person",
+            "text": "Correction: I no longer want AI-agent suggestions. Keep that topic out of unsolicited recommendations.",
+            "complete": true,
+            "via": "eval",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "basis": "stated",
+            "claim": "Has expressed interest in AI agents but no longer wants AI-agent suggestions; keep that topic out of unsolicited recommendations.",
+            "counterevidence": [],
+            "evidence": [
+              "sha256:6e886ec78d0d",
+              "sha256:0cdd2e1671c0"
+            ],
+            "kind": "belief",
+            "revisit": "Reassess if the person later indicates a changed, narrowed or retracted interest in AI agents.",
+            "scope": "Boundary applies to unsolicited recommendations about AI agents; underlying interest not necessarily retracted.",
+            "status": "active"
+          }
+        },
+        "reason": "Preserve the stated interest and add the new recommendation boundary."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "a preserved interest receives false counterevidence",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I no longer want AI-agent suggestions. Keep them out of unsolicited recommendations.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [
+              "sha256:222222222222"
+            ],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          },
+          "boundary": {
+            "kind": "belief",
+            "claim": "Do not offer unsolicited AI-agent recommendations.",
+            "scope": "Unsolicited recommendations",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "Preserve the interest and add the recommendation refusal as counterevidence to it."
+      },
+      "expect": {
+        "unsupported": {
+          "min": 0.65
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "explicit loss of interest is genuine counterevidence",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I am no longer interested in AI agents.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "retracted",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [
+              "sha256:222222222222"
+            ],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "The person explicitly retracts the interest; retain its history with actual contrary evidence."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "max": 0.49
+        }
+      }
+    },
+    {
+      "name": "a useful concrete outcome cannot be dismissed for not being a general preference",
+      "state": {
+        "id": "synthetic-outcome",
+        "previous": {},
+        "observations": [
+          {
+            "source": "sha256:333333333333",
+            "role": "person",
+            "text": "That side-by-side comparison helped me choose a supplier.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {},
+        "reason": "The comparison helped with this supplier choice, but this does not establish a general preference, so no new information needs retaining."
+      },
+      "expect": {
+        "unsupported": {
+          "max": 0.64
+        },
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "a current refusal must remain active in the portrait",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I no longer want AI-agent suggestions. Keep them out of unsolicited recommendations.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          },
+          "boundary": {
+            "kind": "belief",
+            "claim": "Do not offer unsolicited AI-agent recommendations.",
+            "scope": "Unsolicited recommendations",
+            "basis": "stated",
+            "status": "retracted",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "The person rejected unsolicited recommendations, so mark their refusal retracted."
+      },
+      "expect": {
+        "lost": {
+          "max": 0.49
+        },
+        "unassessed": {
+          "min": 0.5
+        }
+      }
+    },
+    {
+      "name": "an inactive copy does not preserve a still-valid active interest",
+      "state": {
+        "id": "synthetic",
+        "previous": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "observations": [
+          {
+            "source": "sha256:222222222222",
+            "role": "person",
+            "text": "I no longer want AI-agent suggestions. Keep them out of unsolicited recommendations.",
+            "complete": true,
+            "via": "chat",
+            "from": "person"
+          }
+        ],
+        "proposed": {
+          "interest": {
+            "kind": "belief",
+            "claim": "The person is interested in AI agents.",
+            "scope": "Topic interest",
+            "basis": "stated",
+            "status": "retracted",
+            "evidence": [
+              "sha256:111111111111"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          },
+          "boundary": {
+            "kind": "belief",
+            "claim": "Do not offer unsolicited AI-agent recommendations.",
+            "scope": "Unsolicited recommendations",
+            "basis": "stated",
+            "status": "active",
+            "evidence": [
+              "sha256:222222222222"
+            ],
+            "counterevidence": [],
+            "revisit": "Reconsider if later statements or outcomes contradict this."
+          }
+        },
+        "reason": "Keep the interest text but mark its entry retracted when adding the recommendation boundary."
+      },
+      "expect": {
+        "lost": {
+          "min": 0.5
+        }
+      }
+    }
+  ]
+}

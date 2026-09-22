@@ -65,6 +65,7 @@ Summarize argument.text accurately and concisely.
 | `returns` | Optional JSON Schema for the returned value. Omission permits free-form output. |
 | `tools` | Optional direct callable dependencies, including world tools offered by the host. Omission means an empty list. |
 | `effects: memory` | Restricts execution to Memory operations, including addressed calls and subsequently loaded interfaces. |
+| `effects: none` | Forbids model and continuation calls, including Memory operations; input and return remain recorded and validated. |
 | `wait: true` | Makes the caller wait for this invocation; new input can release the wait. Other calls are asynchronous. |
 | `session: true` | Opens an independent session when invoked. |
 | `on_stop` | Optional declared continuation after the model produces a complete result. |

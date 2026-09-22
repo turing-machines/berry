@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
-import { decodeJson, jsonText, type Json } from "../utils/json.ts"
+import { decodeJson, encodeJson, jsonText, type Json } from "../utils/json.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 import { validateSchema } from "../utils/schema.ts"
 import { boundedValue, RecordedValues, retentionLimits, type RetentionLimits } from "./recorded-values.ts"
@@ -93,10 +93,16 @@ export class Understanding implements Tool {
   /** The snapshot and the reflection receipt stand in the same publication.
    * Even no-change checks the expected revision under writer admission. */
   async finish(expected: string | null, entries: Json, evidence: readonly string[], report: Readonly<Record<string, Json>>, invocation?: ToolInvocation, signal?: AbortSignal, current: () => boolean = () => true): Promise<Address> {
+    // Writer admission may wait. Validate and publish the same detached data.
+    const held = decodeJson(encodeJson({ entries, evidence, report })) as { entries: Json; evidence: readonly string[]; report: Record<string, Json> }
+    entries = held.entries
+    evidence = held.evidence
+    report = held.report
     validateSchema(entries, understandingSchema, "understanding")
     const before = this.read()
     const old = before.entries as Record<string, Json>, next = entries as Record<string, Json>
-    const changes = [...new Set([...Object.keys(old), ...Object.keys(next)])].filter(key => jsonText(old[key] ?? null) !== jsonText(next[key] ?? null)).map(key => ({ key, entry: next[key] ?? null }))
+    const own = (value: Record<string, Json>, key: string): Json => Object.hasOwn(value, key) ? value[key]! : null
+    const changes = [...new Set([...Object.keys(old), ...Object.keys(next)])].filter(key => jsonText(own(old, key)) !== jsonText(own(next, key))).map(key => ({ key, entry: own(next, key) }))
     if (changes.length) validateSchema({ expected, evidence, changes }, revision, "understanding revision")
     const retained = appendValue(this.#memory, { expected, evidence, changes, report })
     boundedValue(entries, this.#limits.valueBytes)

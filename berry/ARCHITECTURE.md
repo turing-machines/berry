@@ -913,7 +913,17 @@ different execution or history rule. The source contract is in FORMAT.md.
 
 `effects: memory` restricts admitted calls to the Processor's Memory operations,
 including through raw call and after loading another descriptor. Context selection
-cannot broaden the invocation's original restriction. Every child presents
+cannot broaden the invocation's original restriction.
+`effects: none` forbids model and declarative continuation calls, including
+Memory reads and writes. No tools are offered and the provider receives
+`tool_choice: none`; Processor
+also rejects a call if the provider ignores it. It does not force an early return
+or bypass validation. This restriction survives context replacement and replay.
+Its complete argument is pinned as the first addressed user message, instead of
+an operand to locate in system text. Context retains the raw argument for ports
+such as classification; the provider renders its contents once, including after
+a base move. This also avoids suggesting a graph-reading step to a pure reducer.
+Every child presents
 the argument's linked Blocks as data within 4 KiB or the result-byte budget,
 whichever is smaller, retaining their addresses for further reads.
 `wait: true` suspends the caller until that
@@ -1050,36 +1060,88 @@ subscriptions, timers, authorization or proof that an act happened. Schema and
 edge validation establish shape and provenance only. No score promotes an
 inference into fact, and repeated summaries supply no independent evidence.
 
-Chat and voice offer `reflect` as a connected host tool; `understanding` is a
-read-only model interface. Reflection prepares the current snapshot, its schema
+Chat and voice offer `reflect` as a connected host tool for tasks that specifically
+require a confirmed persistence result; ordinary replies use current statements
+immediately and leave reflection to the background observer. A newer statement
+takes precedence over an older portrait. `understanding` is a read-only model
+interface. Reflection prepares the current snapshot, its schema
 and bounded original passages before launching the seed's private
 `reflection-update` routine. Content references resolve through their actual
 conversation events; role, source, speaker uncertainty and excerpt completeness
-are explicit. Stored paraphrases do not acquire user attribution. The routine
+are explicit. Passages are detached before the first execution so generation,
+assessment and admission observe the same evidence. Stored paraphrases do not
+acquire user attribution. The routine
 returns llmjson operations and a reason, never a self-reported persistence result.
-The host applies the whole candidate, checks its schema and evidence membership,
-and publishes a `host:reflection` receipt and any `host:understanding` snapshot in
+The host applies the whole candidate and checks its schema and evidence membership.
+When a classifier and the seed's private `reflection-assessment` program are bound,
+the candidate then receives a recorded semantic assessment against the previous
+state and original observations. Loss of independent prior information and
+unassessed useful evidence at 0.5 or above request reconsideration; unsupported
+assertions and evidence links use 0.65. Preservation is screened more sensitively without requiring certainty
+of every new inferred hypothesis.
+Current boundaries must remain active to reach the portrait; retiring an obsolete
+intention does not retire the person's refusal. A concrete reported outcome can
+establish a scoped lesson without establishing a general preference.
+These are error-screening thresholds, not truth probabilities or authority to
+promote a hypothesis. Missing or failed assessments refuse admission; they never
+silently bypass the check. No-change candidates are assessed too. The host
+publishes a `host:reflection` receipt and any `host:understanding` snapshot in
 one writer commit, together with the pending tool result when invoked. No-change
 checks the exact revision too and does not mint another understanding snapshot.
 An invalid candidate or stale snapshot permits one reconsidered execution, with
 the refusal supplied as feedback; failure cannot become a successful no-op.
-Executions of identical prepared inputs are reused after restart. Each wait is
-bounded to sixty seconds and interrupts its execution when abandoned.
+The receipt links the generation's terminal trace and the accepted assessment's
+terminal head, retaining their actual outcomes and inputs on export; an origin
+reference alone cannot retain a later return. Assessment is null when no assessor
+is configured. Semantic assessment remains fallible and establishes no
+proof about the person. Executions of identical inputs are reused after restart.
+Generation waits use the deployment's generation bound (`BERRY_GENERATION_WALL_MS`,
+ten minutes by default), not a separate conversational latency target; assessment
+waits are bounded to eight seconds.
+The reflection reducer uses the configured generation role and its reasoning
+settings. Diagnostic effort comparisons belong to the eval's recorded program,
+not the production seed. Original inputs, validation and semantic admission
+remain the same across those experiments.
+Its `effects: none` declaration makes it a reducer of the supplied input: it
+cannot spend a generation loading those same inputs or store scratch work.
+Abandoning either wait interrupts its execution. Failed and cancelled sessions
+cannot supply a reusable successful result. An explicit caller's evidence-current
+guard cancels an obsolete execution; automatic background review instead finishes
+its immutable batch while new input accumulates for the next pass. Writer admission
+compares the current understanding revision in either case. Schema errors, semantic concerns
+and snapshot conflicts share the same single reconsideration budget.
 
 Composition's reflection observer reviews new chat episodes after the answer and
 voice episodes while parked or ended. Both generation and classifier must be
-available for automatic review. Up to sixteen recent conversational passages
-include actual assistant responses for outcome learning; passive room audio is
+available for automatic review. Each batch contains up to sixteen conversational
+passages, including actual assistant responses for outcome learning. A cursor
+selects the oldest unacknowledged portion and fills spare space with prior context;
+an active conversation cannot skip intermediate input by outgrowing a recent window.
+Cursor lookup retains the 4096-event scan bound and refuses an unreachable cursor
+instead of acknowledging evidence it has not examined. Passive room audio is
 heard evidence, not an attributed user statement. The cheap reflection classifier
 routes at 0.35, a relevance threshold, never a truth probability. Every fourth
 new input since a successful review bypasses the filter so weak observations get
-considered together. This cadence counts episodes, not elapsed time. Durable
+considered together. The count spans chat and voice conversations; switching
+sessions does not reset it. A review advances its conversation's cursor only to
+the last included input. Related conversations contribute bounded context without
+acknowledging gaps in their own outstanding evidence. This cadence counts
+episodes, not elapsed time. Durable
 `host:reflection-observer` cursors record deferred, reviewed and failed work;
-unchanged evidence cannot retrigger a cycle, including after restart. Newer input
-defeats a late automatic publication. Review itself never wakes a conversation.
+reviewed or deferred evidence cannot retrigger an unchanged cycle after restart.
+Failure leaves the cursor and cadence count unchanged. Up to two background
+retries wait 30 and 60 seconds, with separate attempt identities so an abandoned
+generation cannot be reused while cancellation settles. Exhaustion leaves evidence
+eligible for a later input or restart; shutdown cancels pending retry timers.
+New input does not cancel an automatic review or wait for it. Independent Machine
+sessions continue while the reducer awaits its provider; only brief graph
+publications serialize. Review itself never wakes a conversation.
 Explicit reflect calls bypass the filter. Model instructions preserve scoped
 hypotheses, alternative explanations and observed outcomes; no score promotes a
-hypothesis to fact and silence is not an outcome. These are semantic policies,
+hypothesis to fact and silence is not an outcome. A repeated episodic request
+does not state a general preference, and a correction must preserve independent
+claims it does not contradict, such as an interest alongside a new boundary on
+unsolicited recommendations. These are semantic policies,
 not guarantees supplied by JSON validation.
 
 Before each chat or voice generation, Composition supplies a compact portrait
@@ -1457,7 +1519,7 @@ tools    = direct ContextDescriptors + connected tools + visible raw call
 ```
 
 The execution line is an event stream; the Model boundary is a message stream.
-At origin and at a new frame, `base = head`. The invocation argument is rendered
+At origin and at a new frame, `base = head`. For routines permitting calls, the invocation argument is rendered
 once in its own addressed region after the descriptor's system text; this pin
 survives a base move. The first user message is a derived execution directive,
 not an `input` event. It begins with `Execute this invocation using your instructions.`,
@@ -2407,7 +2469,9 @@ an unprinted edge conveys no authority. Offered ToolDefinitions explicitly name
 their ContextDescriptor or connected-tool Address in their description, making
 those sources addressable without exposing unprinted descendants.
 The window speaks short in system text, arguments and messages alike; source
-Blocks keep their canonical full references. A visible Block is spelled to the model by the first
+Blocks keep their canonical full references. The provider-facing rendering applies
+the window's spelling map inside the complete argument too, including nested
+evidence references; the raw Context argument remains canonical. A visible Block is spelled to the model by the first
 twelve hex digits of its address wherever that prefix is unique among the
 window's visible addresses (the whole address where two share them), and the
 model may name a visible Block by any prefix of at least twelve digits that is

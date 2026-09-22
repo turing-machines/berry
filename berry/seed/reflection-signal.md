@@ -1,7 +1,7 @@
 ---
 model: classifier
 name: reflection-signal
-description: Decide whether new evidence merits a focused revision of understanding. For ambiguous episodes, compare the actual new passages with relevant current entries. Explicit user corrections and cancellations go directly to reflect. This decision neither changes memory nor authorizes an action or notification.
+description: Decide whether new evidence merits a focused revision of understanding. Compare the actual new passages with relevant current entries; explicit corrections and cancellations warrant review. This background routing decision neither changes memory nor authorizes an action or notification.
 parameters:
   type: object
   additionalProperties: false

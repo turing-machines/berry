@@ -490,14 +490,35 @@ receipt reports `status`, `changed`, `revision` and `reason`. Invalid output is 
 failure, never a successful no-op. A refused candidate or conflicting revision
 gets at most one reconsideration. No model-selected read or write is required.
 `understanding` exposes only reading; updates go through reflection.
+Ordinary replies apply current statements immediately and leave updates to the
+background observer. An explicit `reflect` call waits for a persistence receipt
+only when the task requires that confirmation. Automatic reflection runs in an
+independent session, so chat and voice can continue while its model is working.
+
+When the classifier is bound, `reflection-assessment` screens each candidate,
+including no-change results, for unsupported assertions, lost independent facts
+and unassessed observations. Potential loss of independent facts or missed useful
+observations at 0.5 or above requests the one allowed reconsideration; unsupported
+assertions or evidence links use 0.65. A current refusal stays active in the
+portrait; retiring a proposal does not retire that refusal. A repeated
+concern or unavailable assessment refuses the write.
+Its recorded execution is linked in the receipt's `assessment` field; null means
+no assessor was configured. This is a fallible semantic check, not a proof of
+the claims' truth. The assessment has an eight-second wait bound.
 
 With a bound classifier, new chat and voice episodes are screened automatically.
 A review score of at least 0.35 selects reflection. Every four new inputs since
 a successful review force a joint review of recent episodes even when individual
-signals were weak. Recent assistant responses are included to learn from actual
+signals were weak. This count spans chat and voice sessions and survives restart.
+Recent assistant responses are included to learn from actual
 outcomes. Passive room audio stays attributed as heard, not as the person's own
-statement. Review cursors survive restart, newer inputs defeat late automatic
-writes, and reflection never sends a message itself. This is an episode cadence,
+statement. Review cursors survive restart. New input accumulates while the current
+batch finishes; bounded batches drain the oldest unacknowledged inputs instead
+of skipping to the latest window. Failure does not advance the cursor. Two
+background retries wait 30 and 60 seconds; exhausted work remains available for
+a later input or restart. Reflection uses `BERRY_GENERATION_WALL_MS` (ten minutes
+by default), with no separate 60-second generation cutoff, and never sends a
+message itself. This is an episode cadence,
 not a timer or an external monitoring subscription.
 
 Chat and voice automatically receive a compact portrait from the current graph
@@ -532,9 +553,19 @@ intention version. Recurring obligations still need explicit scheduling.
 Run `npm run eval:classifiers -- reflection-signal` for the live classifier's
 synthetic correction, cancellation, cue, outcome and no-change scenarios.
 Run `npm run eval:classifiers -- intention-signal` for prospective cue matching.
+Run `npm run eval:classifiers -- reflection-assessment` for candidate assessment.
 Run `npm run eval:reflection -- <model>` for synthetic episodes through the live
-reflection routine, llmjson validation and the real graph writer. Its state is
-ephemeral; it never opens a person's runtime. `BERRY_CATALOG` selects its catalog.
+reflection routine, llmjson validation, the bound classifier's assessment and the
+real graph writer. Add `--long` after the model for a fifteen-observation sequence
+covering hypothesis, confirmation, exception, revision and actual help outcomes.
+Fresh conversations check whether the automatic portrait changes subsequent
+answers; the bound classifier judges these checkpoints. Model judgments remain
+fallible. The eval prints its temporary artifact directory with generation inputs,
+checkpoints and a graph bundle, plus transport, generation and assessment timings.
+It never opens a person's runtime. `BERRY_CATALOG` selects its catalog.
+`--effort <level>` and `--timeout-ms <milliseconds>` change only the eval;
+the effort is recorded in its compiled reflection descriptor. They do not edit
+the seed, the catalog or the deployed runtime.
 
 ## Sessions and tasks
 

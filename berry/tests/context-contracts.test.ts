@@ -12,6 +12,7 @@ import { appendValue } from "../processor/invocation.ts"
 import { appendEvent, readEvent } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { schemaDefinition, validateSchema } from "../utils/schema.ts"
+import { contextInstructions } from "../model.ts"
 
 test("past call identity does not require executable code; unavailable targets cannot be invoked", () => {
   const memory = volatileMemory()
@@ -82,6 +83,41 @@ test("named and addressed routines validate identical input; schema defaults are
     const called = processor.step(processor.state(head), generation)
     assert.equal(processor.state(called).children.length, 1)
   }
+})
+
+test("a reducer forbids calls even after context replacement and cold reconstruction", () => {
+  const memory = volatileMemory()
+  const body = memory.append(Buffer.from("Return the supplied value without calling tools"), [])
+  const root = memory.append(contextDescriptorData({ name: "reducer", description: "Reducer", parameters: { type: "object" }, effects: "none", returns: { type: "object" } }, 0), [body])
+  const ordinary = memory.append(contextDescriptorData({ name: "ordinary", description: "Ordinary routine", parameters: { type: "object" } }, 0), [body])
+  const processor = new Processor(memory, { resultBytes: 10000 })
+  const argument = appendValue(memory, { value: 42 })
+  const origin = processor.origin(root, argument)
+  const shown = processor.compile(origin)
+  assert.equal(shown.tools.length, 0)
+  assert.equal(shown.argument?.message, true)
+  assert.equal(shown.messages[0]?.address, reference(argument))
+  assert.equal(shown.messages[0]?.content[0]?.kind === "text" && shown.messages[0].content[0].text, '{"value":42}')
+  assert.ok(!contextInstructions(shown).includes('{"value":42}'), "the operand is rendered once, in its native user message")
+  const extra = processor.input(origin, [{ kind: "text", text: "Keep the supplied value" }])
+  const moved = processor.setBase(extra, extra)
+  assert.equal(processor.compile(moved).messages.filter(message => message.address === reference(argument)).length, 1, "moving the window cannot drop or duplicate the reducer's operand")
+  const replaced = processor.context(origin, ordinary)
+  for (const head of [origin, replaced]) {
+    assert.equal(processor.compile(head).toolChoice, "none")
+    for (const call of [ScriptedModel.call("load", { from: reference(argument) }), ScriptedModel.call("store", { value: "unnecessary work" }), ScriptedModel.call("call", { tool: reference(ordinary), argument: {} })]) {
+      const rejected = processor.step(processor.state(head), call)
+      const event = readEvent(memory, rejected)
+      assert.ok(event.kind === "rejection" && event.reason.includes("permits no tool calls"))
+      assert.equal(processor.state(rejected).children.length, 0)
+      assert.equal(processor.state(rejected).tools.length, 0)
+    }
+  }
+  const cold = volatileMemory(), restored = importBundle(cold, exportBundle(memory, replaced))
+  const replay = new Processor(cold, { resultBytes: 10000 })
+  assert.equal(replay.compile(restored).toolChoice, "none")
+  const returned = replay.step(replay.state(restored), ScriptedModel.say('{"value":42}'))
+  assert.equal(readEvent(cold, returned).kind, "return")
 })
 
 test("independent routines preserve their input contract when exposed through the launch tool binding", () => {

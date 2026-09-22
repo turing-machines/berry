@@ -148,6 +148,7 @@ const reloadRoad = (memory: Memory, tools: ToolSet, head: Address, name: string)
 
 /** The tool list is the surface: a call names a tool the window offers, by the list the model was given. */
 const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem, { kind: "call" }>, compiled: Compiled, head?: Address, withheld?: ProcessorOptions["withheld"]): Invocation => {
+  if (compiled.effects === "none") throw new Error("This computation permits no tool calls; return the result from the supplied input")
   const context = compiled.context
   if (!context.tools.some((tool) => tool.name === item.tool)) {
     throw new Error(context.tools.length === 0
@@ -165,7 +166,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
     : { kind: "invoke", tool: routine?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   const connected = tools.addressed(held.tool)
-  if (compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
+  if (compiled.effects === "memory" && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
   if (connected === undefined) {
     const descriptor = readContextDescriptor(memory, held.tool)
     const absent = withheld?.(held.tool)
@@ -529,7 +530,8 @@ export class Processor {
       if (definition === undefined) throw new Error(`continuation callable is unavailable: ${target}`)
       const absent = this.#withheld?.(tool)
       if (absent !== undefined) throw new Error(`${definition.name} is withheld on this machine: ${absent}`)
-      if (compiled.compiled.memoryOnly && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
+      if (compiled.compiled.effects === "none") throw new Error("This computation permits no tool calls; return the result from the supplied input")
+      if (compiled.compiled.effects === "memory" && (connected === undefined || !PROCESSOR_TOOL_NAMES.has(connected.definition.name))) throw new Error("This computation permits Memory operations only")
       validateSchema(args, definition.parameters, `${definition.name} arguments`)
       const argument = materialize(this.#memory, { ...compiled.compiled.context, addresses: [...visible] }, args, `${definition.name} arguments`)
       const after = this.invoke(head, tool, argument)

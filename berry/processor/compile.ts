@@ -270,7 +270,7 @@ export type Compiled = Readonly<{
   contexts: readonly Readonly<{ address: Address; definition: ToolDefinition }>[]
   /** The return cycle: the observation riding the tail states that this is the frame's last admitted generation. */
   lastGeneration: boolean
-  memoryOnly: boolean
+  effects?: "memory" | "none"
   /** The frame's task as the system text pins it: the argument spelled, whole or its head; absent for an empty argument. */
   task?: string
 }>
@@ -435,10 +435,11 @@ const valueProjection = (block: Block, resultBytes: number): Readonly<{ content:
 export const compile = (memory: Memory, history: Line, state: Registers, tools: ToolSet, resultBytes: number, read: EventReader, mediaBytes: number, withheld?: (program: Address) => string | undefined): Compiled => {
   const invoked = contextInvocation(memory, state, read)
   const descriptor = readContextDescriptor(memory, invoked.target)
-  const memoryOnly = descriptor.effects === "memory" || history.some(({ event }) => {
+  const restrictions = [descriptor.effects, ...history.map(({ event }) => {
     const target = event.kind === "frame" ? invocationAt(memory, event.request, event.slot, read).tool : event.kind === "origin" ? event.target : undefined
-    return target !== undefined && readContextDescriptor(memory, target).effects === "memory"
-  })
+    return target === undefined ? undefined : readContextDescriptor(memory, target).effects
+  })]
+  const effects = restrictions.includes("none") ? "none" : restrictions.includes("memory") ? "memory" : undefined
   const systemAddress = descriptor.system
   const text = memory.get(systemAddress)
   if (text === undefined) throw new Error(`system does not stand: ${systemAddress}`)
@@ -472,10 +473,14 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const emptyArgument = isJsonObject(argumentJson) && Object.keys(argumentJson).length === 0
   const spelledArgument = typeof argumentJson === "string" ? argumentJson : renderedArgument
   let newestWall: Readonly<{ index: number; older: ContextMessage }> | undefined
-  const messages: ContextMessage[] = [{
+  const argumentMessage: ContextMessage = effects === "none" ? {
+    role: "user", address: argumentAddress,
+    content: [{ kind: "text", text: spelledArgument }],
+  } : {
     role: "user",
     content: [{ kind: "text", text: `Execute this invocation using your instructions.${emptyArgument ? " The argument is empty: the work is stated in the messages that follow." : ` The argument stands in your system text; its address is ${argumentAddress}.`}` }],
-  }]
+  }
+  const messages: ContextMessage[] = [argumentMessage]
   if (state.frame !== undefined) {
     let remaining = Math.min(resultBytes, 4096)
     const label = "Selected argument evidence (data):\n"
@@ -812,6 +817,11 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const start = boundaries.get(state.base.toString())
   if (start === undefined) throw new Error("base must begin at a complete message exchange")
   messages.splice(0, start)
+  if (effects === "none") {
+    const previous = messages.indexOf(argumentMessage)
+    if (previous >= 0) messages.splice(previous, 1)
+    messages.unshift(argumentMessage)
+  }
   if (start > 0 || inherited) {
     // A spelling in the window, whole or short, prints every candidate address it names.
     // Their labels are rendered from Context metadata by the adapter, after this pruning pass. Even an empty
@@ -858,8 +868,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   const ambiguous = new Set(conflicts.map(([name]) => name))
   for (const [, candidates] of conflicts) for (const binding of candidates) addresses.add(binding.address.toString())
   if (conflicts.length > 0) messages.push({ role: "user", source: "machine", content: [{ kind: "text", text: `Conflicting tool names are unavailable by name; use call with an exact visible target: ${JSON.stringify(conflicts.map(([name, candidates]) => ({ name, targets: candidates.map(binding => reference(binding.address)) })))}` }] })
-  const offered = [...bindings.values()].filter(binding => !ambiguous.has(binding.definition.name) && (!memoryOnly || PROCESSOR_TOOL_NAMES.has(binding.definition.name)))
-  const offeredTools: Context["tools"] = [...offered.map(binding => ({ ...binding.definition, address: reference(binding.address) })), callDefinition]
+  const offered = [...bindings.values()].filter(binding => !ambiguous.has(binding.definition.name) && (effects !== "memory" || PROCESSOR_TOOL_NAMES.has(binding.definition.name)))
+  const offeredTools: Context["tools"] = effects === "none" ? [] : [...offered.map(binding => ({ ...binding.definition, address: reference(binding.address) })), callDefinition]
   for (const tool of offeredTools) if (tool.address !== undefined) addresses.add(tool.address.slice(7))
   const visible = Object.freeze([...addresses].sort())
   // The window speaks short: every whole visible reference in the window's text is spelled by its unique short
@@ -880,16 +890,16 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     system: shortened(spellings, system),
     systemAddress: reference(systemAddress),
     // An invocation argument is an operand, not a history preview. Its contract applies to the whole value.
-    argument: { address: argumentAddress, text: spelledArgument, notice: "The argument of this invocation:" },
+    argument: { address: argumentAddress, text: spelledArgument, notice: "The argument of this invocation:", ...(effects === "none" ? { message: true as const } : {}) },
     messages: Object.freeze(scrolled(messages, mediaBytes, resultBytes).map(spoken)),
     // Additional bindings derive only from this frame's retained descriptor reads,
     // never inherited quotations or the tool list's own printed declarations.
     tools: Object.freeze(offeredTools.map(tool => Object.freeze(tool))),
-    ...(lastGeneration ? { toolChoice: "none" as const } : {}),
+    ...(lastGeneration || effects === "none" ? { toolChoice: "none" as const } : {}),
     addresses: visible,
     ...(descriptor.returns === undefined ? {} : { responseSchema: descriptor.returns }),
   })
   // A linked program stays offered by name whether it runs in a frame or, declared a session, through its launch
   // binding: only the standing tools are not contexts.
-  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => !tools.bindings.some(tool => tool.address.equals(binding.address)))), lastGeneration, memoryOnly, ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
+  return Object.freeze({ target: invoked.target, context, contexts: Object.freeze(offered.filter(binding => !tools.bindings.some(tool => tool.address.equals(binding.address)))), lastGeneration, ...(effects === undefined ? {} : { effects }), ...(emptyArgument ? {} : { task: spelledArgument.slice(0, TASK_BYTES) }) })
 }

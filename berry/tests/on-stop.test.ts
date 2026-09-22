@@ -80,6 +80,16 @@ const fixture = async (text: string, model: (name: string) => Model) => {
   return { memory, heads, machine }
 }
 
+test("effects none forbids declarative calls as well as model calls", async () => {
+  let checks = 0
+  const f = await fixture(source.replace("name: main", "name: main\neffects: none"), name => ({ generate: async () => {
+    if (name === "check") checks++
+    return ScriptedModel.say("Candidate")
+  } }))
+  await assert.rejects(f.machine.run(5), /permits no tool calls/)
+  assert.equal(checks, 0)
+})
+
 test("a declared loop checks each stop and resumes the same model invocation; only the approved candidate returns", async () => {
   let generations = 0, checks = 0
   const windows: Context[] = []

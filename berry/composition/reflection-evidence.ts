@@ -37,24 +37,44 @@ export const passage = (memory: Memory, address: Address, role?: string): Passag
 
 /** Bounded recent episodes, including responses so outcomes can be distinguished
  * from proposals. No hidden reasoning or internal tool output becomes user speech. */
-export const episodes = (memory: Memory, head: Address, voice: boolean): Readonly<{ passages: readonly Passage[]; inputs: readonly string[] }> => {
-  const passages: Passage[] = [], inputs: string[] = []
+export const episodes = (memory: Memory, head: Address, voice: boolean, pending?: Readonly<{ after: string | null; limit: number }>): Readonly<{ passages: readonly Passage[]; inputs: readonly string[] }> => {
+  if (pending !== undefined && (!Number.isSafeInteger(pending.limit) || pending.limit < 1 || pending.limit > 16)) throw new Error("reflection passage limit must be between 1 and 16")
+  const passages: Passage[] = []
   const speaker = callSpeakers()
   let cursor = head
-  for (let steps = 0; steps < 4096 && passages.length < 16; steps++) {
+  let boundary = false, context = 0
+  for (let steps = 0; steps < 4096; steps++) {
     const event = readEvent(memory, cursor)
-    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "origin" || event.kind === "frame") { boundary = true; break }
     const who = voice ? speaker(event) : undefined
     if (event.kind === "input" && event.source !== "machine") {
       const held = passage(memory, cursor, voice && who !== "person" ? "heard" : "person")
-      if (held.text.trim()) { passages.push(held); if (held.role === "person") inputs.push(held.source) }
+      if (held.text.trim()) passages.push(held)
     } else if ((event.kind === "output" || event.kind === "return") && event.source !== "machine") {
       const held = passage(memory, cursor)
       if (held.text.trim()) passages.push(held)
     }
+    if (pending === undefined && passages.length >= 16) break
+    if (pending?.after === reference(cursor)) { boundary = true; context = passages.length }
+    if (pending !== undefined && boundary && passages.length - context >= pending.limit) break
     cursor = event.predecessor
   }
-  return { passages: passages.reverse(), inputs: inputs.reverse() }
+  passages.reverse()
+  let selected = passages
+  if (pending !== undefined) {
+    const at = pending.after === null ? -1 : passages.findIndex(held => held.source === pending.after)
+    if (!boundary || pending.after !== null && at < 0) throw new Error("reflection cursor is outside the bounded conversation scan")
+    // Drain the oldest unacknowledged portion. Filling remaining space with
+    // prior context preserves weak signals without skipping a busy conversation.
+    let end = Math.min(passages.length, at + 1 + pending.limit)
+    const next = passages.findIndex((held, index) => index > at && held.role === "person")
+    // Passive audio and assistant-only passages have no review cursor of their
+    // own. Keep context near the next person input instead of parking forever
+    // on a page that contains nothing the observer can acknowledge.
+    if (next >= end) end = next + 1
+    selected = passages.slice(Math.max(0, end - pending.limit), end)
+  }
+  return { passages: selected, inputs: selected.filter(held => held.role === "person").map(held => held.source) }
 }
 
 export const passagesJson = (passages: readonly Passage[]): Json => passages.map(held => ({ ...held }))

@@ -14,7 +14,7 @@ const INDEX_BYTES = 4
 
 /** The tool list is the surface: the descriptor's edges beside its system are the tools a frame of it may call,
  * routines (descriptors, text) and the world's tools (definitions, code) alike, each by the address of its
- * definition; the record's own load, store, history, diff, referrers and call come to every frame. Retained descriptor reads may add direct bindings. Which
+ * definition; the record's own load, store, history, diff, referrers and call come to frames that permit calls. Retained descriptor reads may add direct bindings. Which
  * kind an edge is decides who binds it: a descriptor opens a child frame, a definition the ToolSet holds runs code. */
 export type ContextDescriptor = ToolDefinition & Readonly<{
   system: Address
@@ -28,13 +28,13 @@ export type ContextDescriptor = ToolDefinition & Readonly<{
  * when the block is absent, the language's own law; a routine of the classifier class carries `questions`, the ones
  * its frame asks over its argument as the state. Tool calling is a model capability;
  * declarative calls belong to the Processor regardless of that capability. */
-export type ContextPolicy = Readonly<{ effects?: "memory"; wait?: true; returns?: Json; session?: true; model?: RoutineModel; questions?: ClassifierQuestions; on_stop?: Continuation }>
+export type ContextPolicy = Readonly<{ effects?: "memory" | "none"; wait?: true; returns?: Json; session?: true; model?: RoutineModel; questions?: ClassifierQuestions; on_stop?: Continuation }>
 
 /** The class a routine runs on, generation when it says nothing. */
 export const routineClass = (policy: Pick<ContextPolicy, "model">): RoutineModel["class"] => policy.model?.class ?? "generation"
 
 export const contextPolicy = (value: Readonly<Record<string, unknown>>): ContextPolicy => {
-  if (value.effects !== undefined && value.effects !== "memory") throw new Error("effects must be memory")
+  if (value.effects !== undefined && value.effects !== "memory" && value.effects !== "none") throw new Error("effects must be memory or none")
   if (value.wait !== undefined && value.wait !== true) throw new Error("wait must be true when specified")
   if (value.returns !== undefined) schemaDefinition(value.returns as Json, "returns")
   if (value.session !== undefined && value.session !== true) throw new Error("session must be true when specified")
@@ -44,7 +44,7 @@ export const contextPolicy = (value: Readonly<Record<string, unknown>>): Context
   const cls = model?.class ?? "generation"
   if (cls === "classifier" && questions === undefined) throw new Error("a routine of the classifier class asks questions: name them under questions")
   if (cls !== "classifier" && questions !== undefined) throw new Error("a routine with questions is of the classifier class: say model: classifier")
-  return { ...(on_stop === undefined ? {} : { on_stop }), ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: "memory" as const }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
+  return { ...(on_stop === undefined ? {} : { on_stop }), ...(value.session === true ? { session: true as const } : {}), ...(value.effects === undefined ? {} : { effects: value.effects }), ...(value.wait === true ? { wait: true as const } : {}), ...(value.returns === undefined ? {} : { returns: value.returns as Json }), ...(model === undefined ? {} : { model }), ...(questions === undefined ? {} : { questions }) }
 }
 
 export const contextDefinitionData = (definition: ToolDefinition & ContextPolicy, continuationReference?: string): Uint8Array => {

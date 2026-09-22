@@ -175,17 +175,18 @@ export type Context = Readonly<{
   /** Raw system instructions and argument; only a model adapter renders their address labels. */
   system: string
   systemAddress?: string
-  argument?: Readonly<{ address: string; text: string; notice: string }>
+  /** message marks an operand already pinned in messages; adapters must not repeat it in system text. */
+  argument?: Readonly<{ address: string; text: string; notice: string; message?: true }>
   messages: readonly ContextMessage[]
   tools: readonly (ToolDefinition & Readonly<{ address?: string }>)[]
-  /** the return cycle keeps the prefix: the frame's last generation declares the same tools and accepts no call. */
+  /** A return cycle keeps tool declarations; a pure reducer offers none. Both forbid calls. */
   toolChoice?: "none"
   addresses: readonly string[]
 }>
 
 export const contextInstructions = (context: Pick<Context, "system" | "systemAddress" | "argument" | "addresses" | "responseSchema">, format: AddressFormat = "line"): string => [
-  ...(context.systemAddress === undefined ? [context.system] : [MEMORY_CONTEXT_INSTRUCTIONS, renderBlock(context.systemAddress, context.system, context.addresses, format)]),
-  ...(context.argument === undefined ? [] : [`${context.argument.notice}\n${renderBlock(context.argument.address, context.argument.text, context.addresses, format)}`]),
+  ...(context.systemAddress === undefined ? [context.system] : [...(context.argument?.message === true ? [] : [MEMORY_CONTEXT_INSTRUCTIONS]), renderBlock(context.systemAddress, context.system, context.addresses, format)]),
+  ...(context.argument === undefined || context.argument.message === true ? [] : [`${context.argument.notice}\n${renderBlock(context.argument.address, shortened(shortSpellings(context.addresses), context.argument.text), context.addresses, format)}`]),
   ...(context.responseSchema === undefined ? [] : [`Return one JSON value matching this validated result schema, without a Markdown fence:\n${JSON.stringify(context.responseSchema)}`]),
 ].join("\n\n")
 
