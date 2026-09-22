@@ -12,7 +12,7 @@ import type { World } from "./world.ts"
 /** The source a letter's input names: the sender stands in `from`. The words are the outside's, never the person's. */
 export const MAIL_VIA = "mail"
 /** How long one inbox poll may hold before it returns empty, and how long a refused poll rests before the next. */
-export const INBOX_WAIT_SECONDS = 55
+export const INBOX_WAIT_SECONDS = 25
 const REST_MS = 5_000
 const REST_BOUND_MS = 60_000
 /** Files a letter may carry, together, as the host bounds them. */

@@ -113,7 +113,7 @@ test("the remote mail port speaks the Cloud's service doors under the confined t
   assert.deepEqual([sent.url, sent.method, sent.headers.get("authorization"), sent.headers.get("idempotency-key")], ["http://127.0.0.1:8788/api/services/mail/send", "POST", "Bearer berry_i_token", "sha256:abc:0"])
   assert.deepEqual(JSON.parse(sent.body!), { to: ["shop@example.com"], subject: "Hi", text: "Hello", attachments: [{ filename: "a.txt", contentType: "text/plain", content: "YWJj" }] })
   const letters = await remote.inbox(120)
-  assert.equal(calls[2]!.url, "http://127.0.0.1:8788/api/services/mail/inbox?wait=55", "the wait is bounded by the host's law")
+  assert.equal(calls[2]!.url, "http://127.0.0.1:8788/api/services/mail/inbox?wait=25", "the wait is bounded by the host's law")
   assert.deepEqual([letters[0]!.text, letters[0]!.inReplyTo, letters[0]!.attachments[0]!.name, new TextDecoder().decode(letters[0]!.attachments[0]!.data)], ["Hello there", undefined, "a.txt", "abc"])
   await remote.ack([arrival.id])
   assert.deepEqual(JSON.parse(calls[3]!.body!), { ids: [arrival.id] })
