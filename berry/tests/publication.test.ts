@@ -56,6 +56,29 @@ async function fixture(memory = volatileMemory(), heads: HeadStorage = new HeldH
   return { machine, memory, heads, calls: () => calls }
 }
 
+test("a publication waking after Machine leaves its scheduler is consumed before the shared World run settles", async t => {
+  const f = await fixture(), world = new World(f.machine, { maxSteps: 4 })
+  t.after(() => world.shutdown())
+  const leaving = deferred<void>(), release = deferred<void>()
+  const run = f.machine.run.bind(f.machine)
+  let held = false
+  f.machine.run = async (...args) => {
+    const result = await run(...args)
+    if (!held) { held = true; leaving.resolve(); await release.promise }
+    return result
+  }
+  const shared = world.resume()
+  await leaving.promise
+  await world.publish("host:test", () => ({ value: appendValue(f.memory, { id: "late", proposal: "A useful next step" }), wake: true }))
+  assert.equal(f.calls(), 1)
+  assert.equal(world.resume(), shared)
+  release.resolve()
+  const result = await shared
+  assert.equal(f.calls(), 2)
+  assert.equal(world.status, "terminal")
+  assert.equal(result.steps, 2)
+})
+
 test("queued inputs derive from the latest durable head and cannot publish or start inference early", async () => {
   const heads = new HeldHead(), f = await fixture(undefined, heads)
   const world = new World(f.machine, { maxSteps: 4 })

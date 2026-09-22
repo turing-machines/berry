@@ -999,6 +999,69 @@ existing transitions, not a transaction log, delayed invocation kind or second
 execution queue. External effects after invocation still require their own
 idempotency contracts; atomic admission is not exactly-once external execution.
 
+Understanding of the person is an application value, never a Memory species or
+Processor register. The connected `understanding` tool reads one current snapshot
+projected from `host:understanding` background inputs. A revision names the exact
+snapshot it read, or null at first creation, and supplies addressed evidence and
+changes to stable entry keys. Writer admission compares that snapshot against the
+latest root before publishing the whole revision and its invocation receipt in
+one commit. A conflict changes nothing; its caller must read and reconsider.
+All changed entries publish together or none do. Equal contents retain the same
+snapshot; an old expected revision is still refused even for an equal patch.
+Snapshots link their predecessor and change evidence, so compaction, export and
+restart retain both provenance and the selected view. Archiving removes an entry
+from that view, not from the append-only history. Entry count and snapshot bytes
+are bounded by explicit host limits; no eviction silently drops an obligation.
+
+Entries describe beliefs, situations, intentions or lessons, with a contextual
+claim, stated/observed/inferred basis, active/resolved/retracted status, supporting
+and contrary evidence, and a condition for revisiting the claim. An intention
+also names a cue and proposed action. These are structured application data, not
+subscriptions, timers, authorization or proof that an act happened. Schema and
+edge validation establish shape and provenance only. No score promotes an
+inference into fact, and repeated summaries supply no independent evidence.
+
+Chat and voice offer the seed's ordinary `reflect` routine and optional
+`reflection-signal` classifier. Reflection reads original evidence and the current
+snapshot, uses the same tool to publish a grounded revision, and returns structured
+changed/revision/unresolved data. A stale write permits at most one reconsidered
+retry. The classifier receives actual passages and relevant current entries and
+only selects whether reflection is worthwhile. Explicit corrections bypass it.
+Their policy lives in seed. This foundation does not automatically extract every
+input or execute prospective actions. The ordinary conversation uses the current
+view when relevant and owns its answer to the person.
+
+Composition's prospection observer checks active intentions against the last eight
+outside inputs on the root line, after the conversation has finished. New inputs
+or revised understanding permit another check; internal outputs cannot trigger
+themselves. Text excerpts are bounded to 4000 characters per input, with explicit
+source attribution and completeness. Binary material and omitted text remain
+unknown. No external source is polled; time passing alone starts no work. Without
+a bound classifier and review routine the observer is absent.
+
+The private `intention-signal` classifier only routes a candidate: due at least
+0.8 with invalidated below 0.5, or invalidated at least 0.8, runs the ordinary
+`prospect` routine. These are policy thresholds, not calibrated truth. That routine
+reads actual evidence, current understanding and the recent conversation, can
+reflect a cancellation, and returns structured offer/reason/proposal data. It can
+explicitly defer without waking the conversation. Only a useful offer publishes
+a waking `host:prospection` input; the conversation owns any resulting response
+and action under its existing authority. Classification is bounded to eight
+seconds and review to sixty seconds; abandoning either wait interrupts its
+execution. Shutdown withdraws the observer before closing World.
+
+Checks and offers are graph publications, never a second queue. Their records
+name the entry version, source event, snapshot and private executions. Restart
+reuses an already launched execution of the same target and check identity.
+Publication rechecks the current snapshot, latest outside input and latest root
+reply in serialized writer admission, so cancellation, newer evidence and help
+already given defeat stale decisions.
+Waiting, deferred and failed checks do not repeat on the same evidence and
+snapshot; an offered entry version does not repeat on later inputs. At most one
+offer is admitted per source event. A materially revised intention may be checked
+again; recurring work belongs to explicit timers or routines. Delivery is not an
+outcome, and silence is not rejection. Historical decisions remain reachable.
+
 What a person sees of the machine's own inputs is decided in one place, the conversation's projection
 (`server/conversation.ts`, `delivered` and the chips), which the feed, the notices and the push all read; a client
 draws what that page holds and decides nothing. Routine returns are model input,
@@ -3050,7 +3113,10 @@ cancelling generations or children. The next decision consumes it. World owns
 the active cancellation signal; only explicit interruption cancels and drains
 the running computation tree. Concurrent `resume` calls share that run's promise;
 there is no queue of superseding runs. `resume` drives standing open work without
-fabricating an input event.
+fabricating an input event. A wake admitted while Machine is leaving its scheduler
+is consumed before that shared World run settles. An admission generation counter
+is disposable scheduling state, not a second queue; without a new wake World does
+not restart exhausted work or grant another execution budget.
 
 Composition exposes a read-only activity summary derived from World busy state,
 live attached/foreground processes, browser sessions and published casts. Reading
@@ -3553,7 +3619,8 @@ input the server may already have accepted. Account usage describes the server's
 allowance and expiry without estimating task counts; cumulative spending is never
 labelled as monthly spending. Download/share feedback distinguishes a saved file,
 a browser handoff, an opened share sheet and cancellation. Only a completed file
-copy establishes a saved-file result.
+copy establishes a saved-file result. Message copying stays in the context menu
+and accessibility actions, without a persistent Copy button in the feed.
 
 Reading a file is evidence, not publication to the operator. Tool results stay
 in their disclosures. Glass publishes assistant images at their Markdown position
@@ -3770,12 +3837,42 @@ most eight distinct fault reports. The host accepts postMessage only from that
 frame's window. A report is at most 16 KiB and carries event or fault; the server
 attaches its real source Block as addressed input data, with explicit untrusted
 page attribution and machine authorship, through World.input. This is ordinary input, never a synthetic
-tool call. Inline choice/form card fences use the same report door and fold their
-answers from recorded input; React holds only a draft. The component vocabulary
-belongs to Glass alone. Chat references the screen-work skill, which describes
-inline controls and page publication to both chat and delegated tasks;
-one message owns one card and its recorded answer. The same components render
-and submit it on Desktop, Web and mobile. Screen-origin inputs retain machine
+tool call. Inline cards use the same report door. A card fence is one JSON
+object `{state, root}`: `state` seeds the card's own model of state and `root`
+is a tree of elements `{type, props, children, visible, repeat, on}` whose
+types come from one catalogue, read by one pure reading, `utils/cards.ts`,
+that serves the composition's model door and Glass alike; its algebra,
+`utils/card-state.ts`, is pure too. The grammar and its spellings are
+json-render's (studied whole 2026-09-22), for the prior models hold of it:
+props take expressions over the state (`$state`, `$bindState`, `$item`,
+`$index`, `$bindItem`, `$cond/$then/$else`, `$template`), `visible` is a
+condition, `repeat` draws children once per entry of a state array, `on`
+binds a component's events to actions. The laws around it are Berry's. The
+card's state is the client's draft: `setState`, `pushState`, `removeState`
+and bound inputs write it and it never reaches the machine. `report {event,
+set}` is the one act that leaves: the event goes through the screen report
+door as ordinary input, with the marks the card made of its own state
+resolved to concrete paths, and the record replays every report into the
+draft (`/report`, `/reports`, the marks), so what was answered derives from
+the record on every platform and never from React; a report the card applied
+on trust is not applied twice when it comes back. No card action reaches
+outside the card otherwise: no watchers, computed functions, navigation or
+handlers. The door reads every fence in the words that end a turn beside page
+publication and refuses one that does not read, its reason naming the element
+and what to fix, with props checked against each component, expressions and
+conditions against the grammar, and every bound held, so a person sees a card
+or nothing and never its JSON; a fence recorded before the door read cards
+stays visible code. Glass draws every component on the platform's own
+primitives and theme, the same on Desktop, Web and mobile; a chart is SVG the
+client makes from the numbers in the network-free document frame on every
+platform, with one script of Glass's own for the tooltip and the tap, never a
+script or a library of the model's. Checks on inputs (required, kind, range,
+pattern) run on the draft before a report leaves; a table's sort, an opened
+detail and a chosen tab without a binding are the client's alone. The seed,
+screen-work.md, carries the catalogue as the reading renders it and the
+grammar's rules; a witness holds the seed to the reading. Chat references the
+screen-work skill, which describes inline cards and page publication to both
+chat and delegated tasks. Screen-origin inputs retain machine
 authorship in the public projection: the common Glass filter hides them from chat
 and file lists while the card reads its recorded answer. There is no separate
 interaction/error chat disclosure. Mermaid fences render locally with bundled

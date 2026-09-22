@@ -1,165 +1,108 @@
-import { Ionicons } from "@expo/vector-icons"
-import { useEffect, useState } from "react"
-import { Pressable, Text, TextInput, View } from "react-native"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { Alert, Platform, View } from "react-native"
 
 import type { WireJson as JsonValue } from "../../../server/wire.ts"
-import type { CardFace, ChoiceSpec, FormSpec } from "./card-spec.ts"
-import { color, themedStyles } from "./theme"
+import type { Binding, CardSpec, Element } from "../../../utils/cards.ts"
+import { applyAction, applyReport, bindingsOf, foldState, marksOf, repeated, resolve, setPath, shown, type Report, type Scope, type State } from "../../../utils/card-state.ts"
+import { cardStyles, KIT, TabBar, type Kit } from "./card-kit.tsx"
+import type { ReferenceLink } from "./screen-link.ts"
 
-const SENT_WINDOW_MS = 2000
+/** A card as the feed shows it: its message's Block, its specification and the reports the record holds for it.
+ * The card runs one model of state, the client's draft: seeded by the spec's `state`, folded from the recorded
+ * reports (utils/card-state.ts), written by the components' bound props and the local actions, read by every
+ * expression. A `report` is the one act that leaves: its event and the marks it made go out through the screen
+ * report door and come back as a recorded report, which the card applies once; until it comes back the marks are
+ * applied on trust and the report remembered, so a recorded report that matches a pending one is not applied
+ * twice. A tap sends nothing but a report; a report sends nothing while a check fails. */
+export type CardFace = Readonly<{ block: string; spec: CardSpec; answers: readonly Report[] }>
+type Act = (block: string, report: Report) => void
+const RESTING_MS = 1500
 
-const useSentFlash = (settled: string): readonly [boolean, () => void] => {
-  const [sent, setSent] = useState(false)
-  useEffect(() => setSent(false), [settled])
+/** Asks the person once before a binding that says so runs; a cancelled ask runs nothing. */
+const confirmed = (confirm: NonNullable<Binding["confirm"]>): Promise<boolean> => {
+  if (Platform.OS === "web") return Promise.resolve(globalThis.confirm(confirm.message === undefined ? confirm.title : `${confirm.title}\n\n${confirm.message}`))
+  return new Promise(resolve => Alert.alert(confirm.title, confirm.message, [{ text: "Cancel", style: "cancel", onPress: () => resolve(false) }, { text: "OK", style: confirm.danger ? "destructive" : "default", onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }))
+}
+
+export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: CardFace; source(address: string): string; onOpen(link: ReferenceLink): void; onAct?: Act }>) => {
+  // The state the card runs by stands in `live`, written at once by every act, so a report fired in the same tick
+  // as the write it answers reads the written value; React's state mirrors it for the drawing.
+  const [state, setState] = useState<State>(() => foldState(face.spec.state, face.answers))
+  const live = useRef(state)
+  const update = useCallback((next: (prior: State) => State): void => { live.current = next(live.current); setState(live.current) }, [])
+  const folded = useRef(face.answers.length)
+  const pending = useRef<string[]>([])
+  const checks = useRef(new Map<string, () => string | undefined>())
+  const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
+  const [resting, setResting] = useState(false)
+  // A recorded report the card already applied on trust is not applied again; any other is the record's word.
   useEffect(() => {
-    if (!sent) return
-    const timer = setTimeout(() => setSent(false), SENT_WINDOW_MS)
+    for (const report of face.answers.slice(folded.current)) {
+      const key = JSON.stringify(report), at = pending.current.indexOf(key)
+      if (at >= 0) pending.current.splice(at, 1)
+      else update(prior => applyReport(prior, report))
+    }
+    folded.current = face.answers.length
+  }, [face.answers, update])
+  useEffect(() => {
+    if (!resting) return
+    const timer = setTimeout(() => setResting(false), RESTING_MS)
     return () => clearTimeout(timer)
-  }, [sent])
-  return [sent, () => setSent(true)]
-}
+  }, [resting])
 
-const ChoiceCard = ({ spec, face, onAct }: { spec: ChoiceSpec; face: CardFace; onAct: (event: JsonValue) => void }) => {
-  const chosen = face.answers.choice
-  const [sent, flash] = useSentFlash(JSON.stringify(chosen) ?? "")
-  return (
-    <View style={styles.card}>
-      {spec.ask !== "" && <Text style={styles.ask}>{spec.ask}</Text>}
-      <View style={styles.options}>
-        {spec.options.map((option) => {
-          const active = chosen === option.value
-          return (
-            <Pressable
-              key={option.value}
-              accessibilityLabel={`choose ${option.label}`}
-              disabled={sent}
-              style={[styles.option, active && styles.optionActive, sent && !active && styles.optionResting]}
-              onPress={() => {
-                flash()
-                onAct({ choice: option.value })
-              }}
-            >
-              {active && <Ionicons name="checkmark" size={13} color={color.onAccent} />}
-              <Text style={[styles.optionText, active && styles.optionTextActive]}>{option.label}</Text>
-            </Pressable>
-          )
-        })}
-      </View>
-    </View>
-  )
-}
+  // A keystroke into a checked input clears what the last report said of it; the next report says it again if it stands.
+  const write = useCallback((path: string, value: JsonValue): void => { update(prior => setPath(prior, path, value)); setProblems(prior => path in prior ? Object.fromEntries(Object.entries(prior).filter(([held]) => held !== path)) : prior) }, [update])
+  const register = useCallback((path: string, check: () => string | undefined): (() => void) => { checks.current.set(path, check); return () => { if (checks.current.get(path) === check) checks.current.delete(path) } }, [])
 
-const FormCard = ({ spec, face, onAct }: { spec: FormSpec; face: CardFace; onAct: (event: JsonValue) => void }) => {
-  const landed = face.answers.form
-  const [draft, setDraft] = useState<Readonly<{ [name: string]: string }>>(() =>
-    Object.fromEntries(
-      spec.fields.map((field) => {
-        const held = landed?.[field.name]
-        return [field.name, typeof held === "string" ? held : typeof held === "number" ? String(held) : field.value]
-      }),
-    ),
-  )
-  const [sent, flash] = useSentFlash(JSON.stringify(landed) ?? "")
-  const submit = (): void => {
-    const values = Object.fromEntries(
-      spec.fields.map((field) => {
-        const text = draft[field.name] ?? ""
-        const number = field.kind === "number" && text.trim() !== "" ? Number(text) : Number.NaN
-        return [field.name, Number.isFinite(number) ? number : text]
-      }),
-    )
-    flash()
-    onAct({ form: values })
+  const run = useCallback(async (bindings: readonly Binding[], scope: Scope): Promise<void> => {
+    for (const binding of bindings) {
+      if (binding.confirm !== undefined && !(await confirmed(binding.confirm))) return
+      if (binding.action !== "report") { update(prior => applyAction(prior, binding, scope)); continue }
+      const found = Object.fromEntries([...checks.current].flatMap(([path, check]) => { const held = check(); return held === undefined ? [] : [[path, held]] }))
+      setProblems(found)
+      if (Object.keys(found).length > 0) return
+      const snapshot = live.current
+      const report: Report = { event: resolve(binding.params["event"] ?? null, snapshot, scope), set: marksOf(binding, snapshot, scope) }
+      const recorded = { event: report.event, ...(report.set!.length === 0 ? {} : { set: report.set }) }
+      pending.current.push(JSON.stringify(recorded))
+      update(prior => applyReport(prior, recorded))
+      setResting(true)
+      onAct?.(face.block, recorded)
+    }
+  }, [face.block, onAct, update])
+
+  const draw = (element: Element, scope: Scope, key: string): ReactNode => {
+    if (!shown(element, state, scope)) return null
+    const component = KIT[element.type]
+    if (component === undefined) return null
+    const props = resolve(element.props, state, scope) as Kit["props"]
+    const bindings = bindingsOf(element.props, scope)
+    const emitFor = (event: string, item: JsonValue, index: number): void => { const bound = element.on?.[event]; if (bound !== undefined) void run(bound, { item, index, basePath: scope === undefined ? "" : `${scope.basePath}/${index}` }) }
+    const emit = (event: string): void => { const bound = element.on?.[event]; if (bound !== undefined) void run(bound, scope) }
+    let children: ReactNode
+    if (element.type === "tabs") children = <Tabs key={key} element={element} scope={scope} props={props} bindings={bindings} write={write} emit={emit} resting={resting} draw={draw} />
+    else if (element.repeat !== undefined) {
+      const held = repeated(element.repeat.statePath, state, scope)
+      children = held === undefined ? null : held.items.flatMap((item, index) => element.children.map((child, at) => draw(child, { item, index, basePath: `${held.path}/${index}` }, `${key}.${index}.${at}`)))
+    } else children = element.children.map((child, at) => draw(child, scope, `${key}.${at}`))
+    const kit: Kit = { props, bindings, write: (prop, value) => { const path = bindings[prop]; if (path !== undefined) write(path, value) }, emit, emitFor, children, problems, register, source, onOpen, resting }
+    return <Slot key={key} component={component} kit={kit} />
   }
-  return (
-    <View style={styles.card}>
-      {spec.ask !== "" && <Text style={styles.ask}>{spec.ask}</Text>}
-      {spec.fields.map((field) => (
-        <View key={field.name} style={styles.field}>
-          <Text style={styles.fieldLabel}>{field.label}</Text>
-          <TextInput
-            accessibilityLabel={field.label}
-            style={[styles.input, field.lines > 1 && { minHeight: 20 * field.lines + 16 }]}
-            value={draft[field.name] ?? ""}
-            onChangeText={(text) => setDraft((prior) => ({ ...prior, [field.name]: text }))}
-            secureTextEntry={field.kind === "secret"}
-            keyboardType={field.kind === "number" ? "numeric" : "default"}
-            multiline={field.lines > 1}
-            placeholderTextColor={color.inkFaint}
-          />
-        </View>
-      ))}
-      <View style={styles.submitRow}>
-        <Pressable accessibilityLabel={spec.submit} disabled={sent} style={[styles.submit, sent && styles.submitResting]} onPress={submit}>
-          <Text style={styles.submitText}>{landed === undefined ? spec.submit : "Update"}</Text>
-        </Pressable>
-        {landed !== undefined && (
-          <View style={styles.answered}>
-            <Ionicons name="checkmark-circle" size={13} color={color.okDot} />
-            <Text style={styles.answeredText}>answered</Text>
-          </View>
-        )}
-      </View>
-    </View>
-  )
+
+  return <View style={cardStyles.card}>{draw(face.spec.root, undefined, "root")}</View>
 }
 
-export const CardFaceView = ({ face, onAct }: { face: CardFace; onAct?: (block: string, event: JsonValue) => void }) => {
-  const act = (event: JsonValue): void => onAct?.(face.block, event)
-  if (face.spec.card === "choice") return <ChoiceCard spec={face.spec} face={face} onAct={act} />
-  return <FormCard spec={face.spec} face={face} onAct={act} />
-}
+/** A component drawn as a React element of its own, so its hooks have a home. */
+const Slot = ({ component, kit }: Readonly<{ component: (kit: Kit) => ReactNode; kit: Kit }>) => <>{component(kit)}</>
 
-const styles = themedStyles(() => ({
-  card: {
-    alignSelf: "stretch",
-    minWidth: 260,
-    backgroundColor: color.surface,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: color.border,
-    padding: 12,
-    gap: 8,
-  },
-  ask: { color: color.ink, fontSize: 14, fontWeight: "600" },
-  options: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  option: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.accentSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  optionActive: { backgroundColor: color.accent, borderColor: color.accent },
-  optionResting: { opacity: 0.5 },
-  optionText: { color: color.accent, fontSize: 13, fontWeight: "600" },
-  optionTextActive: { color: color.onAccent },
-  field: { gap: 4 },
-  fieldLabel: { color: color.inkSecondary, fontSize: 12, fontWeight: "600" },
-  input: {
-    borderWidth: 1,
-    borderColor: color.border,
-    borderRadius: 8,
-    backgroundColor: color.panel,
-    color: color.ink,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    fontSize: 13,
-  },
-  submitRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  submit: {
-    alignSelf: "flex-start",
-    backgroundColor: color.accent,
-    borderRadius: 9,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
-  submitResting: { opacity: 0.5 },
-  submitText: { color: color.onAccent, fontSize: 13, fontWeight: "600" },
-  answered: { flexDirection: "row", alignItems: "center", gap: 4 },
-  answeredText: { color: color.okDot, fontSize: 12 },
-}))
+/** Tabs: the bar over the tab children, the one whose value is the bound or chosen value shown. */
+const Tabs = ({ element, scope, props, bindings, write, emit, resting, draw }: Readonly<{ element: Element; scope: Scope; props: Kit["props"]; bindings: Kit["bindings"]; write(path: string, value: JsonValue): void; emit(event: string): void; resting: boolean; draw(element: Element, scope: Scope, key: string): ReactNode }>) => {
+  const tabs = element.children.map(child => ({ value: String(child.props["value"] ?? ""), label: String(child.props["label"] ?? child.props["value"] ?? "") }))
+  const [local, setLocal] = useState(tabs[0]?.value ?? "")
+  const bound = bindings["value"]
+  const active = bound !== undefined && typeof props["value"] === "string" && props["value"] !== "" ? props["value"] : bound !== undefined ? tabs[0]?.value ?? "" : local
+  return <View style={{ gap: 10 }}>
+    <TabBar tabs={tabs} active={active} resting={resting} onPick={value => { if (bound !== undefined) write(bound, value); else setLocal(value); emit("change") }} />
+    {element.children.filter(child => String(child.props["value"] ?? "") === active).map((child, at) => draw(child, scope, `tab.${active}.${at}`))}
+  </View>
+}

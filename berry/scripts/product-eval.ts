@@ -12,7 +12,7 @@ import { BerryServer } from "../server/server.ts"
 import { isReply, type WireConversation, type WireScreen, type WireSession } from "../server/wire.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs"
-import { readCards } from "../clients/app/src/card-spec.ts"
+import { readCards } from "../utils/cards.ts"
 
 // Product acceptance uses the installed seed, real providers and the HTTP doors
 // Glass uses. No scripted model, replacement routine or evaluator tool is offered.
@@ -39,14 +39,15 @@ const cases: readonly Case[] = [
   { name: "gen-ui", request: "Show me something interactive directly in the chat that I can click and make a choice. No source code.", check: (_workspace, text) => {
     const cards = readCards(text).filter(segment => segment.kind === "card")
     assert.equal(cards.length, 1, "a request for generative UI delivers one usable card")
-    assert.equal(cards[0]!.spec.card, "choice")
+    assert.match(JSON.stringify(cards[0]!.spec), /"action":"report"/, "a usable card answers through a report")
     assert.doesNotMatch(text, /```(?:html|jsx|mermaid)/)
   } },
   { name: "gen-ui-form", request: "Show an interactive form directly in the chat: report topic and number of pages, with a submit button. Do not create anything yet.", check: (_workspace, text) => {
     const cards = readCards(text).filter(segment => segment.kind === "card")
     assert.equal(cards.length, 1)
-    assert.equal(cards[0]!.spec.card, "form")
-    if (cards[0]!.spec.card === "form") assert.ok(cards[0]!.spec.fields.some(field => field.kind === "number"))
+    const inputs = JSON.stringify(cards[0]!.spec).match(/"type":"input"/g) ?? []
+    assert.ok(inputs.length >= 2, "a form has its inputs")
+    assert.match(JSON.stringify(cards[0]!.spec), /"kind":"number"/)
   } },
   { name: "answer", request: "Explain in two short sentences how a rainbow forms.", check: (_workspace, text) => assert.match(text, /light|sun|water|rain/i) },
   { name: "document", task: true, attachment: { path: "deliverables/meeting.md", mediaType: "text/markdown" }, request: "Run a task: create deliverables/meeting.md with a concise meeting summary. Facts: launch on October 5, owner Mira, next action test the signup form. Link the finished document.", check: workspace => { const text = readFileSync(join(workspace, "deliverables/meeting.md"), "utf8"); assert.match(text, /Mira/); assert.match(text, /October 5|5 October|October\s+5/); assert.match(text, /signup/i) } },

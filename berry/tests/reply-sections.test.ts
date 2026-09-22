@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { readCards } from "../clients/app/src/card-spec.ts"
+import { readCards, type CardSpec } from "../utils/cards.ts"
 import { replyWords } from "../clients/app/src/message-parts.ts"
 import { buildMarkdown, type MarkdownMedia } from "../clients/app/src/markdown.ts"
 import { escapeHtml } from "../utils/html.ts"
@@ -95,11 +95,12 @@ test("the page draws a break exactly where a section ends: the reader's block ru
 })
 
 test("cards are read inside a section, and a card's fence is never cut", () => {
-  const card = '```card\n{"card":"choice","ask":"Which pier?","options":["Pier 1","Pier 2"]}\n```'
+  const card = '```card\n{"root":{"type":"chips","props":{"label":"Which pier?","options":["Pier 1","Pier 2"]}}}\n```'
   const text = `Two piers serve the island.\n\n---\n\nPick one:\n\n${card}\n\nThen I book it.\n\n---\n\n${card}`
   const sections = replySections(text)
   assert.deepEqual(sections, ["Two piers serve the island.", `Pick one:\n\n${card}\n\nThen I book it.`, card])
-  assert.deepEqual(sections.map(section => readCards(section).map(segment => segment.kind === "card" ? segment.spec.ask : segment.text)),
+  const ask = (spec: CardSpec): string => String(spec.root.props["label"] ?? "")
+  assert.deepEqual(sections.map(section => readCards(section).map(segment => segment.kind === "card" ? ask(segment.spec) : segment.text)),
     [["Two piers serve the island."], ["Pick one:", "Which pier?", "Then I book it."], ["Which pier?"]])
   // The sections hold the message's own cards, in order, and its own words: read whole, words on the two sides of a
   // break run into one segment, so the words are compared as words and not by where a segment ends.
@@ -111,7 +112,7 @@ test("cards are read inside a section, and a card's fence is never cut", () => {
 })
 
 test("a section's bubble copies that section: its Markdown source, a card's fence left out", () => {
-  const card = '```card\n{"card":"choice","ask":"Which pier?","options":["Pier 1","Pier 2"]}\n```'
+  const card = '```card\n{"root":{"type":"chips","props":{"label":"Which pier?","options":["Pier 1","Pier 2"]}}}\n```'
   const sections = replySections(`The **first ferry** leaves at 7:40.\n\n---\n\n- [Timetable](https://ferries.example/timetable?pier=2)\n\n${card}\n\nTell me which.\n\n---\n\n${card}`)
   assert.deepEqual(sections.map(replyWords), ["The **first ferry** leaves at 7:40.", "- [Timetable](https://ferries.example/timetable?pier=2)\n\nTell me which.", undefined],
     "a section that is a card alone has no words, no bubble and no menu")

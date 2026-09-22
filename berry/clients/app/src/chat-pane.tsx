@@ -12,8 +12,8 @@ import { Typing } from "./typing.tsx"
 import { callCaptions } from "./call-captions.ts"
 import { color, layout, themedStyles } from "./theme"
 import type { MachineHandle } from "./use-machine.ts"
-import type { WireJson } from "../../../server/wire.ts"
 import { screenReport } from "./screen-report.ts"
+import type { Report } from "../../../utils/card-state.ts"
 import { MessageMenu, type MenuPoint } from "./message-menu.tsx"
 import { writeClipboard } from "./clipboard"
 import { ContentLayout } from "./content-layout"
@@ -105,10 +105,10 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     for (const id of positions.current.keys()) if (!current.has(id)) positions.current.delete(id)
   }, [entries])
   const working = workStatus(messages, machine.busy)
-  const answers = new Map<string, WireJson[]>()
+  const answers = new Map<string, Report[]>()
   for (const message of messages) {
     const report = screenReport(message)
-    if (report?.event !== undefined) answers.set(report.screen, [...(answers.get(report.screen) ?? []), report.event])
+    if (report?.event !== undefined) answers.set(report.screen, [...(answers.get(report.screen) ?? []), { event: report.event, ...(report.set === undefined ? {} : { set: report.set }) }])
   }
 
   const settle = useRef<number | undefined>(undefined)
@@ -201,7 +201,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
             ? <DaySeparator label={entry.label} />
             : entry.kind === "call" ? <ActivityCall line={entry} expanded={machine.view?.expanded} />
             : entry.kind === "note" ? <ActivityNote text={entry.text} />
-            : <FeedRow id={entry.message.inputId ?? entry.id} message={entry.message} delivery={outbox.delivery(entry.message.inputId ?? "")} {...(entry.time === undefined ? {} : { time: entry.time })} source={outbox.source} linkPreview={machine.linkPreview} onMedia={outbox.delivery(entry.message.inputId ?? "") ? () => {} : onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, event) => { void machine.report(address, event) }} spoken={spoken} onHold={onHold} />}
+            : <FeedRow id={entry.message.inputId ?? entry.id} message={entry.message} delivery={outbox.delivery(entry.message.inputId ?? "")} {...(entry.time === undefined ? {} : { time: entry.time })} source={outbox.source} linkPreview={machine.linkPreview} onMedia={outbox.delivery(entry.message.inputId ?? "") ? () => {} : onMedia} onScreen={openScreen} {...(onSession === undefined ? {} : { onSession: openSession })} {...(onRecording === undefined ? {} : { onRecording })} answers={answers.get(entry.message.address ?? "") ?? []} onReport={(address, report) => { void machine.report(address, report) }} spoken={spoken} onHold={onHold} />}
         </View>)}
         {live !== undefined && live.heard !== "" && <View style={styles.heard}><Text style={styles.heardText}>{live.heard}</Text></View>}
         {live !== undefined && live.said !== "" && <View style={styles.said}><Text style={styles.saidText}>{live.said}</Text></View>}

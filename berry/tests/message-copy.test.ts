@@ -20,7 +20,7 @@ test("Berry's reply copies as the Markdown it was written in: emphasis, lists an
 })
 
 test("a card is no bubble: its fence is left out of the copy, the words around it stay", () => {
-  const card = '```card\n{"card":"choice","ask":"Which pier?","options":["Pier 1","Pier 2"]}\n```'
+  const card = '```card\n{"root":{"type":"chips","props":{"label":"Which pier?","options":["Pier 1","Pier 2"]}}}\n```'
   assert.equal(copyText({ role: "assistant", content: [{ kind: "text", text: `Two piers serve the island.\n\n${card}\n\nTell me which one.` }] }), "Two piers serve the island.\n\nTell me which one.")
   assert.equal(copyText({ role: "assistant", content: [{ kind: "text", text: card }] }), undefined, "a card alone has no words to copy")
 })

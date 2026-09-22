@@ -12,7 +12,7 @@ import { absent, admit, manifest, type FileLimits, type Files, type FileValue } 
 
 /** The refusal's code beside its words, as a cut's: the record keeps why the words were not admitted as data. */
 export const ABSENT_PAGE_CAUSE = "absent_page"
-/** The refusal's code when the words draw a card that does not read, or more cards than a reply owns. */
+/** The refusal's code when the words draw a card that does not read. */
 export const INVALID_CARD_CAUSE = "invalid_card"
 
 // Code is quoted, never said: a link inside a fence or a code span names nothing.
@@ -133,13 +133,11 @@ export class Pages {
       return { generation: { ...generation, finishReason: "limit", cause: "unpublished_reference", limit: "The reply contains an internal address in its visible text. Remove internal addresses from prose and inline code. When a reference is useful, put it only in the destination of a Markdown link with a human-readable title. Do not invent a screen descriptor for a file. Return the corrected answer." }, links: [] }
     }
     // The cards the words draw are read here by the reading Glass draws by (utils/cards.ts): a fence that does not
-    // read, or a second card in one reply, whose answers the record folds by the message, refuses the words as an
-    // absent page does, so a person sees a control or nothing, never its JSON.
-    const drawn = generation.items.flatMap(item => item.kind === "text" ? [drawnCards(item.text)] : [])
-    const faults = drawn.flatMap(text => text.faults), cards = drawn.reduce((count, text) => count + text.cards, 0)
-    if (faults.length > 0 || cards > 1) {
-      const reason = faults.length > 0 ? `draws a card that does not read, so nothing of these words was said and the person would see no control: ${faults.join("; ")}` : `draws ${cards} cards, and a reply owns one card and its recorded answer: keep the one that asks and say the rest in words`
-      return { generation: { ...generation, finishReason: "limit", cause: INVALID_CARD_CAUSE, limit: `The reply ${reason}. A card fence holds one JSON object, {"card":"choice","ask":"…","options":[…]} or {"card":"form","ask":"…","fields":[…],"submit":"…"}, one card to a reply. Correct it and answer again.` }, links: [] }
+    // read refuses the words as an absent page does, in words that name the card and what to fix, so a person sees
+    // a card or nothing, never its JSON.
+    const faults = generation.items.flatMap(item => item.kind === "text" ? drawnCards(item.text).faults : [])
+    if (faults.length > 0) {
+      return { generation: { ...generation, finishReason: "limit", cause: INVALID_CARD_CAUSE, limit: `The reply draws a card that does not read, so nothing of these words was said and the person would see no card: ${faults.join("; ")}. A card fence holds one JSON object {"state": {…}, "root": {"type": …, "props": {…}, "children": […]}} in the grammar of the screen-work catalogue. Correct it and answer again.` }, links: [] }
     }
     const made = new Map<string, Address>(), links: PageLink[] = []
     try {

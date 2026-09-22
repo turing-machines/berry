@@ -19,7 +19,8 @@ import type { WireConversation } from "../server/wire.ts"
 import { World } from "../world/world.ts"
 import { Browsers, type BrowserOptions, type BrowserPeer } from "../world/browser.ts"
 import { Casts } from "../world/cast.ts"
-import { readCards, foldAnswers } from "../clients/app/src/card-spec.ts"
+import { readCards } from "../utils/cards.ts"
+import { foldState } from "../utils/card-state.ts"
 import { buildMarkdown } from "../clients/app/src/markdown.ts"
 import { framePoint } from "../clients/app/src/cast-geometry.ts"
 
@@ -375,10 +376,10 @@ test("casts reject geometry drift, distinguish available from presented, and die
 })
 
 test("cards stay ordered and invalid specs stay code; screen links do not navigate", () => {
-  const text = 'Before\n```card\n{"card":"choice","options":["One","Two"]}\n```\nAfter'
+  const text = 'Before\n```card\n{"root":{"type":"chips","props":{"options":["One","Two"]}}}\n```\nAfter'
   assert.deepEqual(readCards(text).map(segment => segment.kind), ["words", "card", "words"])
   assert.equal(readCards('```card\n{"card":"missing"}\n```')[0]?.kind, "words")
-  assert.deepEqual(foldAnswers([{ choice: "One" }, { choice: "Two" }]), { choice: "Two" })
+  assert.deepEqual(foldState({}, [{ event: { choice: "One" } }, { event: { choice: "Two" } }]).report, { choice: "Two" })
   const markdown = buildMarkdown(() => "")
   const rendered = markdown.render(`[Demo](screen:sha256:${"a".repeat(64)})`)
   assert.match(rendered, /data-screen="a{64}"/)

@@ -1,12 +1,13 @@
 import { Ionicons } from "@expo/vector-icons"
 import { createElement, type MouseEvent, type ReactNode } from "react"
 import { Platform, Pressable, Text, View, type AccessibilityActionEvent, type TextStyle, type ViewProps } from "react-native"
-import type { WireMessage, WirePart, WireJson } from "../../../server/wire.ts"
+import type { WireMessage, WirePart } from "../../../server/wire.ts"
 import { dataEntries, Gallery } from "./attachments.tsx"
 import type { MediaEntry } from "./presentation-types.ts"
 import { renderMarkdown } from "./prose.ts"
 import { color, themedStyles } from "./theme"
-import { readCards, foldAnswers } from "./card-spec.ts"
+import { readCards } from "../../../utils/cards.ts"
+import type { Report } from "../../../utils/card-state.ts"
 import { CardFaceView } from "./cards.tsx"
 import { copyText, displayParts, messageAttachments, replyWords } from "./message-parts.ts"
 import { resolveFile } from "../../../utils/markdown.ts"
@@ -74,8 +75,8 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
   onMedia(entries: readonly MediaEntry[], index: number): void
   onOpen(link: ReferenceLink): void
   address?: string
-  answers: readonly WireJson[]
-  onReport(address: string, event: WireJson): void
+  answers: readonly Report[]
+  onReport(address: string, report: Report): void
 }>) => {
   const published = dataEntries(messageAttachments({ role: assistant ? "assistant" : "user", content: parts, files }), source)
   const media = { resolve: (target: string) => resolveFile(target, published), inline: new Set<string>(), linked: new Set<string>() }
@@ -107,7 +108,7 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
       for (const [at, segment] of (assistant ? readCards(text) : [{ kind: "words" as const, text }]).entries()) {
         const key = `${id}:${section}:${at}`
         if (segment.kind === "card") {
-          if (address !== undefined) { settle(); body.push(<CardFaceView key={key} face={{ block: address, spec: segment.spec, answers: foldAnswers(answers) }} onAct={onReport} />) }
+          if (address !== undefined) { settle(); body.push(<CardFaceView key={key} face={{ block: address, spec: segment.spec, answers }} source={source} onOpen={onOpen} onAct={onReport} />) }
           continue
         }
         const html = assistant ? renderMarkdown(segment.text, media) : undefined
@@ -174,8 +175,8 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
   source(address: string): string
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
-  answers: readonly WireJson[]
-  onReport(address: string, event: WireJson): void
+  answers: readonly Report[]
+  onReport(address: string, report: Report): void
 }>) => {
   const stamp = time === undefined ? "" : timeLabel(time)
   // Words to copy make a message pressable, and nothing else does: a chip, a card, a picture and a day's line have no menu.
@@ -247,9 +248,6 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
     <View style={styles.assistantStack}>
       <Content id={id} parts={displayParts(message)} files={message.files} assistant sectioned={!spoken} source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} onSection={onHold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`} {...copyAction(hold)}>{stamp}</Text>}
-      {hold && message.address !== undefined && <Pressable accessibilityRole="button" accessibilityLabel="Copy reply" onPress={() => hold()} style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start" }}>
-        <Ionicons name="copy-outline" size={15} color={color.inkMuted} /><Text style={styles.deliveryAction}>Copy</Text>
-      </Pressable>}
     </View>
   )
 }

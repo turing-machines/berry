@@ -74,7 +74,9 @@ export const DARK: Readonly<Partial<ColorTokens>> = {
   bubbleOutInk: "#ffffff",
 }
 
-export const tokensOf = (scheme: "light" | "dark"): ColorTokens => scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
+/** The two schemes Glass draws in. */
+export type Scheme = "light" | "dark"
+export const tokensOf = (scheme: Scheme): ColorTokens => scheme === "dark" ? { ...LIGHT, ...DARK } : LIGHT
 
 const variable = (key: string): string => `--berry-${key}`
 

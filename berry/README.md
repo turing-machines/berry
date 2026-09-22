@@ -462,6 +462,45 @@ No media callback chooses or launches a summary.
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
 
+The conversation also offers `understanding`, `reflect`, and, when a classifier
+is bound, `reflection-signal`. `understanding {op:"read"}` returns the current
+revision and entries for contextual beliefs, situations, intentions and lessons.
+`reflect {evidence:[<source references>]}` reads those sources and revises that
+view through an ordinary routine. Explicit corrections go directly to reflection;
+the classifier can screen ambiguous episodes using actual passages and relevant
+entries. There is no periodic reflection job in this foundation.
+
+A direct revision uses `understanding {op:"revise", expected:<revision or null>,
+evidence:[<new source references>], changes:[{key:"topic", entry:<complete entry>}]}`.
+Entries carry claim, scope, basis (`stated`, `observed`, `inferred`), status
+(`active`, `resolved`, `retracted`), evidence, counterevidence and revisit; an
+intention additionally requires cue and action. Null entry archives the key from
+the current view. Successful writes return a snapshot whose result address is the
+new revision; stale revisions fail without replacing newer knowledge. Historical
+snapshots and evidence remain readable after archive, compaction and restart.
+`BERRY_UNDERSTANDING_ENTRIES` (256) and `BERRY_RETAINED_VALUE_BYTES` bound this view.
+Retaining an intention does not schedule it, authorize it, or execute it. Actual
+reminders still use timer.
+
+When a classifier is bound, prospection checks active intentions after the root
+conversation settles, using up to eight recent outside inputs (4000 characters
+each, with attribution and truncation marked). `intention-signal` cheaply checks
+the cue and possible cancellation; only strong signals run `prospect`, a private
+routine that reads the sources and recent conversation. It can revise obsolete
+understanding or silently defer. A concrete useful proposal wakes the ordinary
+conversation, which retains responsibility for permission and its response.
+Graph records suppress repeat checks and offers across restart, and stale
+decisions are discarded if new evidence or understanding arrives. This observes
+admitted root inputs only: no external polling, clock-based triggers or automatic
+coverage of voice/task sessions. The observer waits at most eight seconds per
+classification and sixty seconds per review, cancelling abandoned executions.
+It offers at most one initiative per source event and does not repeat an offered
+intention version. Recurring obligations still need explicit scheduling.
+
+Run `npm run eval:classifiers -- reflection-signal` for the live classifier's
+synthetic correction, cancellation, cue, outcome and no-change scenarios.
+Run `npm run eval:classifiers -- intention-signal` for prospective cue matching.
+
 ## Sessions and tasks
 
 A routine is a definition; a session is its independent runtime execution.
@@ -812,7 +851,10 @@ does not estimate a model's token window or automatically summarize history.
 
 Glass has Screens and Browser panels. Screens display generated HTML, Markdown,
 plain text, JSON, media, PDFs, imported static applications and live HTTP(S)
-applications. Choice and form cards can appear inline in assistant messages.
+applications. Cards appear inline in assistant messages: a tree of catalogue
+components over the card's own state, with expressions, visibility, repeats
+and actions in json-render's grammar; a `report` action answers through the
+screen report door and the record replays it into the card.
 The authoring protocol and examples are in [seed/screen-work.md](seed/screen-work.md).
 
 Ask Berry to open a shared terminal to use an interactive shell together in the
@@ -844,7 +886,7 @@ The previous implementation's display capabilities map to these owners:
 | Named revisions and historical opening | `Screens.list` over the selected root trace |
 | Built static apps and directory browsing | `Screens.asset`, graph-only `/site/` assets |
 | Live web application frames | URL descriptors in `ScreenPane` |
-| Inline choices and forms | `card-spec.ts`, `cards.tsx`, recorded answer fold |
+| Inline cards | `utils/cards.ts` (grammar, catalogue, one reading for the model door and Glass), `utils/card-state.ts` (expressions, conditions, fold of the record), `utils/chart-svg.ts`, `cards.tsx` (runtime), `card-kit.tsx` (components) |
 | Desktop browser tabs and CDP automation | `world/browser.ts`, `BrowserHosts`, `PageProtocol`, `BrowserPane` |
 | Pixel frames, direct input, geometry, focus and presentation acknowledgment | `world/cast.ts`, `world/focus.ts`, `CastPane` |
 

@@ -53,6 +53,9 @@ const SHELL_CHROME_CSS = [
   `#berry-titlebar[data-rail]{padding-left:calc(12px + max(0px, env(titlebar-area-x,0px) - ${RAIL_WIDTH}px))}`,
   `#berry-titlebar[data-edge]{padding-right:calc(12px + ${CAPTION_GAP})}`,
   `#berry-dock-tabs{padding-right:calc(7px + ${CAPTION_GAP})}`,
+  // A full-screen viewer's head stands under the desktop window's caption buttons and traffic lights unless it keeps
+  // the same gaps the title bar keeps (2026-09-22: a diagram's Close stood under the window's own buttons).
+  `#berry-viewer-head{padding-left:calc(18px + env(titlebar-area-x,0px));padding-right:calc(18px + ${CAPTION_GAP});min-height:calc(20px + env(titlebar-area-height,0px))}`,
 ].join("\n")
 
 /** The account page's way to its data and its own route: present while the app stands at the profile. */

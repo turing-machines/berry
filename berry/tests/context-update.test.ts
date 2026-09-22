@@ -162,7 +162,7 @@ test("Composition upgrades a persisted shell on ordinary boot and leaves an unch
     const event = runtime.world.trace().events.find(entry => entry.event.kind === "context")!.event
     assert.equal(event.kind, "context")
     assert.ok(event.kind === "context" && event.predecessor.equals(previous))
-    assert.match(systemOf(runtime.world.compile()), /Files explicitly linked or attached in a routine's returned content are displayed/)
+    assert.match(systemOf(runtime.world.compile()), /Files a task\s+linked or attached appear as attachments on your next reply/)
     assert.doesNotMatch(systemOf(runtime.world.compile()), /publish the full material/)
     assert.match(JSON.stringify(runtime.world.compile().messages), /Retained reply/)
     assert.equal(readFileSync(join(workspace, "retained.txt"), "utf8"), "Retained file")

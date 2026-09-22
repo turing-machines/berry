@@ -40,6 +40,8 @@ export class World {
   readonly #redact: Pick<Redactor, "text" | "bytes"> | undefined
   readonly #activity = new Set<(busy: boolean) => void>()
   #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
+  #wakeVersion = 0
+  #rootRequested = false
   #failure: string | undefined
   #settling = 0
   #quiescent = false
@@ -238,14 +240,15 @@ export class World {
   resume(): Promise<RunResult> {
     try { this.#admit() } catch (error) { return Promise.reject(error) }
     // An active run may be the sessions' alone; asked for the root, it drives the root too.
-    if (this.#active !== undefined) { this.#machine.wake(); return this.#active.result }
+    if (this.#active !== undefined) { this.#wakeVersion++; this.#rootRequested = true; this.#machine.wake(); return this.#active.result }
     return this.#run()
   }
 
   /** The run a session's own launch or ending asks for: the sessions', with the root left as it stands. */
   resumeSessions(): Promise<RunResult> {
     this.#admit()
-    return this.#active?.result ?? this.#run(true)
+    if (this.#active !== undefined) { this.#wakeVersion++; return this.#active.result }
+    return this.#run(true)
   }
 
   /** Interrupt a session: the one road for the person's Stop, for a task's and for a line's word. The chat line is
@@ -308,10 +311,19 @@ export class World {
 
   #run(sessionsOnly = false): Promise<RunResult> {
     this.#failure = undefined
+    this.#rootRequested = !sessionsOnly
     const controller = new AbortController()
     const result = Promise.resolve().then(async () => {
       try {
-        const result = await this.#machine.run(this.#maxSteps, controller.signal, sessionsOnly)
+        let result: RunResult, requested: number, steps = 0
+        do {
+          requested = this.#wakeVersion
+          result = await this.#machine.run(this.#maxSteps, controller.signal, !this.#rootRequested)
+          steps += result.steps
+          // Admission can wake after Machine has left its scheduler but before
+          // this shared run promise settles. Consume that request in this run.
+        } while (!controller.signal.aborted && requested !== this.#wakeVersion)
+        result = { ...result, steps }
         this.#observe?.({ kind: "world.run.end", head: result.head.toString(), steps: result.steps })
         return result
       } catch (error) {

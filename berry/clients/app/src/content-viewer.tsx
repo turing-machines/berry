@@ -12,7 +12,7 @@ export const ContentViewer = ({ title, detail, actions, children, onClose }: Rea
   useKeydown(useCallback((event: KeyboardEvent) => { if (event.key === "Escape") onClose() }, [onClose]))
   return <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
     <View style={[styles.viewer, { paddingTop: insets?.top ?? 0, paddingBottom: insets?.bottom ?? 0 }]}>
-      <View style={styles.header}>
+      <View id="berry-viewer-head" style={styles.header}>
         <View style={styles.title}>
           <Text style={styles.name} numberOfLines={1}>{title}</Text>
           {detail && <Text style={styles.detail} numberOfLines={1}>{detail}</Text>}

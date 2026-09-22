@@ -1,5 +1,5 @@
 import { isReply, type WireMessage, type WirePart } from "../../../server/wire.ts"
-import { readCards } from "./card-spec.ts"
+import { readCards } from "../../../utils/cards.ts"
 import { publishedFiles } from "../../../utils/markdown.ts"
 
 /** Keep model text intact and restore display data that did not ride its media window. */

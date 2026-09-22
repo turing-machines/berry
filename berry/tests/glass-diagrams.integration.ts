@@ -16,7 +16,7 @@ test("the shared offline diagram reader renders labels, pans, zooms and fits ins
     const requests: string[] = []
     page.on("request", request => requests.push(request.url()))
     await page.setContent('<iframe title="Diagram" sandbox="allow-scripts" style="width:100%;height:750px;border:0"></iframe>')
-    await page.locator("iframe").evaluate((frame, html) => { (frame as unknown as { srcdoc: string }).srcdoc = html }, diagramDocument(source, true))
+    await page.locator("iframe").evaluate((frame, html) => { (frame as unknown as { srcdoc: string }).srcdoc = html }, diagramDocument(source, true, "dark"))
     const frame = page.frameLocator("iframe")
     await frame.locator("svg").waitFor()
     await frame.locator("#error").waitFor({ state: "hidden" })
@@ -43,7 +43,7 @@ test("diagram text cannot escape its script literal or gain network and navigati
   await page.route("**/*", route => { requests.push(route.request().url()); return route.abort() })
   const source = `%%{init: {"securityLevel":"loose"}}%%\nflowchart LR\n A["</script><script>globalThis.diagramEscaped=true</script><img src='https://example.invalid/tracker'>"] --> B[End]`
   await page.setContent('<iframe sandbox="allow-scripts"></iframe>')
-  await page.locator("iframe").evaluate((frame, html) => { (frame as unknown as { srcdoc: string }).srcdoc = html }, diagramDocument(source, true))
+  await page.locator("iframe").evaluate((frame, html) => { (frame as unknown as { srcdoc: string }).srcdoc = html }, diagramDocument(source, true, "light"))
   const frame = page.frameLocator("iframe")
   await frame.locator("#error").waitFor({ state: "hidden" })
   assert.equal(await frame.locator("body").evaluate(() => (globalThis as { diagramEscaped?: boolean }).diagramEscaped), undefined)

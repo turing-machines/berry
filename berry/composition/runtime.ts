@@ -32,6 +32,7 @@ import { MessageTool } from "../world/message-tool.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
 import { Timers } from "../world/timers.ts"
 import { Recordings } from "../world/recordings.ts"
+import { Understanding } from "../world/understanding.ts"
 import { Recall } from "../world/recall.ts"
 import { SemanticIndex } from "../indexer/semantic.ts"
 import { Address } from "../memory/address.ts"
@@ -58,6 +59,7 @@ import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass } from "../model.ts"
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
+import { Prospection } from "./prospection.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
 import { Routing } from "./routing.ts"
 import { recordingModel } from "./recording-model.ts"
@@ -161,6 +163,7 @@ class Runtime {
   readonly #calls: VoiceCalls
   readonly #recorders: Recorders
   readonly #assistant: AssistantSessions
+  readonly #prospection: Prospection
   /** How loudly words the person has not seen reach them: the seed's attention program, classified once per reply. */
   readonly attention: Attention
   /** Where words nobody saw are told, when the host named a deliverer: the server's one road to a client that is not running. */
@@ -383,10 +386,12 @@ class Runtime {
       fault: error => this.logger.fault("timer.fault", { error: String(error) }),
     }, { entries: this.environment.integer("BERRY_PENDING_TIMERS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
+    const understanding = new Understanding(memory, () => this.world, { entries: this.environment.integer("BERRY_UNDERSTANDING_ENTRIES", 256), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     connected = [
       new Recall({ search: (query, signal) => this.recall.search(query, signal) }, Math.floor(this.environment.integer("BERRY_RESULT_BYTES", 128 * 1024) / 2)),
       this.timers,
       this.recordings,
+      understanding,
       new MessageTool((...args) => machine.send(...args)),
       // A line's word for the one road that interrupts: the registry decides what may be, the receipt names what ended.
       new InterruptTool(async (invocation, session, reason) => {
@@ -431,7 +436,7 @@ class Runtime {
     }
     const voice = program("voice")
     if (voice === undefined) throw new Error("the seed has no voice program: seed/voice/voice.md is the machine's call")
-    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe"), callSummary: program("voice-summary") }
+    const own = { task: program("task"), fold: program("compact-fold"), summary: program("compact-summary"), attention: program("attention"), routing: program("routing"), completion: program("completion"), recording: program("transcribe"), callSummary: program("voice-summary"), intention: program("intention-signal"), prospect: program("prospect") }
     // The roles the seed's programs declare are bound once, here: env for a run, the catalog's roles, the class's
     // own row. A program whose role stands unbound is withheld, not refused: the machine boots without the organ.
     for (const root of [chat, voice, ...Object.values(own).filter((address): address is Address => address !== undefined)]) for (const block of closure(memory, root)) {
@@ -605,10 +610,13 @@ class Runtime {
       { threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7"), timeoutMs: this.environment.integer("BERRY_ROUTING_CLASSIFY_MS", 20_000),
         liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
     // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
-    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.callSummary].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
+    this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion, own.intention].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.prospect, own.callSummary].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
     this.#recorders = new Recorders(this.recordings, services.speech, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
+    this.#prospection = new Prospection(memory, () => this.world, understanding,
+      own.intention !== undefined && own.prospect !== undefined && !this.#withheld.has(own.intention.toString()) && !this.#withheld.has(own.prospect.toString()) ? { signal: own.intention, consider: own.prospect } : undefined,
+      this.logger.channel("prospection"))
     this.delivery = services.notices
     // One line says which code and which switches produced this log: the checkout's commit and the digest of the code
     // as this process read it (a hosted machine runs a build, which may be older than the source beside it), the
@@ -643,6 +651,7 @@ class Runtime {
       })
       this.timers.start()
       if (restored) void this.world.resumeSessions().catch(error => this.logger.fault("machine.recovery", error))
+      this.#prospection.start()
     })
   }
 
@@ -739,6 +748,7 @@ class Runtime {
   }
 
   async shutdown(force = false): Promise<void> {
+    await this.#prospection.close()
     await this.timers.close()
     await this.#recall?.close()
     await this.#calls.shutdown()
@@ -752,7 +762,7 @@ class Runtime {
   }
 
   get activity(): Readonly<{ busy: boolean; processes: number; browsers: number; casts: number }> {
-    return { busy: this.world.busy || this.#calls.active || this.#recorders.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
+    return { busy: this.world.busy || this.#prospection.busy || this.#calls.active || this.#recorders.active || this.timers.pending().length > 0, processes: this.#computerTools.running, browsers: this.browsers.list().length, casts: this.casts.list().length }
   }
 
   /** The machine's own invocations before the model's first generation: a skill read, a page opened, its snapshot

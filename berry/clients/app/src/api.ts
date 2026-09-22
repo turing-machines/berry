@@ -72,7 +72,7 @@ export class Api {
     return this.#request(`/screen?address=${encodeURIComponent(address)}`, undefined, signal) as Promise<WireScreen>
   }
 
-  async screenInput(screen: string, report: Readonly<{ event: WireJson }> | Readonly<{ fault: WireJson }>, signal: AbortSignal): Promise<void> {
+  async screenInput(screen: string, report: Readonly<{ event: WireJson; set?: readonly Readonly<{ statePath: string; value: WireJson }>[] }> | Readonly<{ fault: WireJson }>, signal: AbortSignal): Promise<void> {
     await this.#request("/screen/input", { screen, ...report }, signal)
   }
 

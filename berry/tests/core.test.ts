@@ -186,8 +186,8 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const main = readContextDescriptor(memory, root)
   const tools = routinesOf(memory, main).map((address) => readContextDescriptor(memory, address))
   assert.equal(main.name, "chat", "the chat, the language program's entry point, in seed/chat.md")
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["task"], "the chat sends work out and holds no hands for it: the task is its one program, language and workflow are the task's; compact-fold, compact-summary, attention and floor are the machine's own, programs of their own names the composition compiles as their own roots, never linked from the chat")
-  const task = tools[0]!
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["reflect", "reflection-signal", "task"], "chat can revise understanding; external work remains the task's and maintenance programs are private")
+  const task = tools.find(tool => tool.name === "task")!
   const language = routinesOf(memory, task).map((address) => readContextDescriptor(memory, address)).find(tool => tool.name === "language")
   assert.ok(language !== undefined)
   assert.deepEqual(routinesOf(memory, language), [])
@@ -212,12 +212,12 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["task", "load", "store", "history", "diff", "referrers", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["reflect", "reflection-signal", "task", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   assert.doesNotMatch(context.system, /computer-work/, "chat holds no computer skill")
   assert.match(context.system, /screen-work/, "chat can discover the UI vocabulary")
-  const taskAddress = routinesOf(memory, main)[0]!
+  const taskAddress = routinesOf(memory, main).find(address => readContextDescriptor(memory, address).name === "task")!
   const working = processor.origin(taskAddress, memory.append(new TextEncoder().encode(JSON.stringify({ request: "create a descriptor" })), []))
   assert.match(processor.compile(working).system, /available skills[\s\S]*computer-work[\s\S]*terminal-work/)
   const caller = processor.step(processor.state(working), ScriptedModel.call("language", { task: "create a descriptor" }))

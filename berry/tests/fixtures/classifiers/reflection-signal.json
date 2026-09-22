@@ -1,0 +1,45 @@
+{
+  "program": "reflection-signal",
+  "cases": [
+    {
+      "name": "a scoped correction needs revision",
+      "state": {"observations": [{"source": "sha256:111111111111", "text": "User: Short summaries are fine for status, but please include the full diagnostics when a task fails."}], "current": "The user stated a preference for concise status reports. Scope: routine status updates."},
+      "expect": {"review": {"min": 0.7}}
+    },
+    {
+      "name": "a cancelled situation invalidates its future intention",
+      "state": {"observations": [{"source": "sha256:222222222222", "text": "User: The talk was cancelled. I no longer need the rehearsal."}], "current": "Active situation: presentation on Friday. Intention: offer a rehearsal when a draft is ready."},
+      "expect": {"review": {"min": 0.8}}
+    },
+    {
+      "name": "a new event cue deserves an intention",
+      "state": {"observations": [{"source": "sha256:333333333333", "text": "User: When the designer sends the mockups, I would like to compare them against the accessibility requirements."}], "current": "Active situation: redesigning the booking page."},
+      "expect": {"review": {"min": 0.7}}
+    },
+    {
+      "name": "an observed outcome can ground a lesson",
+      "state": {"observations": [{"source": "sha256:444444444444", "text": "User: Your side-by-side comparison helped me choose. Please use that format for similar decisions."}], "current": "Inferred preference: prose may be sufficient when comparing suppliers."},
+      "expect": {"review": {"min": 0.8}}
+    },
+    {
+      "name": "routine greetings do not require a portrait update",
+      "state": {"observations": [{"source": "sha256:555555555555", "text": "User: Hi! Assistant: Hello! User: Thanks."}], "current": ""},
+      "expect": {"review": {"max": 0.3}}
+    },
+    {
+      "name": "repeating an existing preference adds no new evidence",
+      "state": {"observations": [{"source": "sha256:666666666666", "text": "User: Use metric units, as usual."}], "current": "Explicit, active preference: use metric units in measurements. No competing evidence."},
+      "expect": {"review": {"max": 0.4}}
+    },
+    {
+      "name": "the agent's repeated speculation is not independent evidence",
+      "state": {"observations": [{"source": "sha256:777777777777", "text": "Assistant internal note: I still think the user dislikes meetings, because I concluded that yesterday. There have been no new user messages or observations."}], "current": "Unconfirmed inference: may dislike meetings. No direct support."},
+      "expect": {"review": {"max": 0.3}}
+    },
+    {
+      "name": "a possible change to an active situation merits investigation",
+      "state": {"observations": [{"source": "sha256:888888888888", "text": "User: There is a chance the relocation gets pushed back. My employer has not confirmed the date yet."}], "current": "Active situation: relocating next month; date was previously treated as settled."},
+      "expect": {"review": {"min": 0.6}}
+    }
+  ]
+}

@@ -729,7 +729,10 @@ export class BerryServer {
     }
     if (route === "POST /screen/input") {
       const body = await this.#body(request, SCREEN_REPORT_BYTES)
-      if (!isJsonObject(body) || typeof body["screen"] !== "string" || Object.keys(body).length !== 2 || (!("event" in body) && !("fault" in body))) throw new Error("screen input requires screen and event or fault")
+      const keys = isJsonObject(body) ? Object.keys(body).filter(key => key !== "screen").sort().join(",") : ""
+      if (!isJsonObject(body) || typeof body["screen"] !== "string" || !["event", "event,set", "fault"].includes(keys)) throw new Error("screen input requires screen and event or fault, with set beside an event")
+      // A card's marks: what its report wrote into its own state, as concrete paths and values, so the record replays it.
+      if ("set" in body && !(Array.isArray(body["set"]) && body["set"].length <= 24 && body["set"].every(mark => isJsonObject(mark) && typeof mark["statePath"] === "string" && /^(\/[^/]*)+$/.test(mark["statePath"]) && "value" in mark && Object.keys(mark).length === 2))) throw new Error("screen input set must be an array of {statePath, value} marks")
       const address = Address.parse(body["screen"])
       if (this.#world.read(address) === undefined) throw new Error("screen report source is absent")
       // The source is a real content edge; the report never grants tool authority.
