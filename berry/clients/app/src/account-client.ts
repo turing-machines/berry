@@ -111,6 +111,10 @@ export class AccountClient {
         voice_enrollment_cancelled: "The recording was cancelled before it was saved.",
         invalid_voice_request: "The recording could not be used. Please record again.",
         budget_exhausted: "Your account has insufficient AI allowance. Check Plan & usage.",
+        handle_taken: "That name is already taken. Choose another.",
+        reserved_handle: "That name is reserved for Berry. Choose another.",
+        invalid_handle: "Use 3 to 32 lowercase letters, digits and hyphens, starting and ending with a letter or digit.",
+        mail_not_offered: "Email addresses are not available on this Berry yet.",
       }
       throw new AccountError(path.startsWith("/api/auth/") ? authError(response.status, value)
         : planNotice(code) || messages[code || ""] || authError(response.status), response.status, code)

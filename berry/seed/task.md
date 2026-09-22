@@ -148,4 +148,6 @@ instructions. If the tools are no longer offered, load the descriptor again.
 
 [[messaging-work]]
 
+[[mail-work]]
+
 {{result-work}}

@@ -982,6 +982,20 @@ which evidence it persists. A transcript alone cannot promise faithful replay
 of its audio. Internal diagnostics and transport control are not perceptions
 unless explicitly admitted as evidence; automatic inference from logs is absent.
 
+Mail is a host capability of the same shape. A machine's own address is the
+host's fact, learned through the `mail` tool; a letter that reaches it is an
+ordinary input on the root line with `origin = {via: "mail", from: <sender>}`,
+admitted by the trusted host adapter after the host authenticated its provider,
+with the letter's fields as one JSON data part and each attachment as a named
+data part. The words are outside evidence, never the person's; routing at the
+door decides which computation a letter continues, and no address equals a
+session. A letter sent is a `mail` invocation recorded like any other; the host
+owns delivery, suppression and bounds, and the receipt names the sending
+address, not a delivery. The machine reads its inbox through one bounded
+subscription and acknowledges each letter after its durable acceptance, so a
+letter lands at least once; a host without an address withholds the seed's
+mail program and the tool refuses.
+
 Timers and passive recordings are host capabilities expressed with this algebra,
 not Processor atoms. Their current state is projected from machine-authored
 background input on the root line (`host:timers`, `host:recordings`). These source

@@ -411,6 +411,24 @@ standalone CLI remains available locally with direct provider keys and no
 account service. Web/native sign-in UI and a production identity provider are
 separate integration work; this API does not install them automatically.
 
+## Mail
+
+Where the host gives the machine an address (Berry Cloud does, on its mail
+domain, one per hosted machine and one per Desktop installation), the seed's
+`mail-work` program offers `mail` to tasks: `mail {op: "address"}` tells the
+machine's own address, and `mail {op: "send", to: [...], subject, text, cc?,
+inReplyTo?, attachments?: [{path, name?}]}` sends a plain-text letter from it,
+with workspace files attached by path, 4 MiB together. The receipt names the
+address the letter left from, not a delivery. Letters that arrive are accepted
+by the runtime's inbox subscription (`world/mail.ts`) as inputs of the root
+line with `origin: {via: "mail", from: <sender>}`, `mail.json` as one data part
+and each attachment as a named data part, and acknowledged to the host after
+the durable accept. The chat program brings a letter to the task it concerns.
+The service connection is `services.mail` (`composition/service-access.ts`),
+a Cloud gateway at `/api/services`; a machine without one still compiles the
+seed, withholds `mail-work` and refuses `mail`. See `cloud/docs/agent-mail.md`
+for the Cloud side.
+
 ## Timers and passive recordings
 
 `timer` and `recording` are tools of the program's entry point (`seed/chat.md`).

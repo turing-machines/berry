@@ -202,7 +202,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   assert.equal(named.length, 1, "chat can load the shared UI skill")
   assert.deepEqual(system.edges.map(address => readContextDescriptor(memory, address).name), ["screen-work"])
   assert.deepEqual(routinesOf(memory, readContextDescriptor(memory, system.edges[0]!)), [], "UI teaching grants no work tools")
-  assert.deepEqual(memory.get(task.system)!.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "screen-work", "terminal-work"], "the task lists the work skills")
+  assert.deepEqual(memory.get(task.system)!.edges.map(address => readContextDescriptor(memory, address).name).sort(), ["browser-work", "computer-work", "document-work", "mail-work", "messaging-work", "screen-work", "terminal-work"], "the task lists the work skills")
   assert.doesNotMatch(text, /\[\[|\{\{|frontmatter|SKILL\.md|Programs:/)
   assert.doesNotMatch(text, /# computer work|# terminal work/, "the catalogue does not inline instructions")
   assert.match(text, /Work is a task, a session of its own\. For any request requiring an action or\ninformation outside this computation, call `task`/, "the line between an answer and a task is the call's own, transcluded")

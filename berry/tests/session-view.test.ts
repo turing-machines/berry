@@ -85,6 +85,7 @@ const SUBJECTS: Readonly<Record<string, readonly (readonly [Json, string | undef
     [{ op: "set", at: "2026-09-21T09:00:00+03:00", action: { kind: "invoke", tool: `sha256:${"cd".repeat(32)}`, args: { request: "Check the morning ferry prices" } } }, "set 2026-09-21T09:00:00+03:00 invoke Check the morning ferry prices cdcdcdcdcdcd"],
     [{ op: "cancel", id: `sha256:${"ef".repeat(32)}` }, "cancel efefefefefef"], [{ op: "list" }, "list"]],
   recording: [[{ op: "close", id: `sha256:${"ef".repeat(32)}` }, "close efefefefefef"]],
+  mail: [[{ op: "address" }, "address"], [{ op: "send", to: ["shop@example.com"], subject: "Re: Order 4321", text: "Thanks, received." }, "send Re: Order 4321 Thanks, received. shop@example.com"]],
   understanding: [[{ op: "read" }, "read"]],
   reflect: [[{ evidence: [`sha256:${"ab".repeat(32)}`] }, "abababababab"]],
   "reflection-signal": [[{ observations: [{ source: `sha256:${"ab".repeat(32)}`, text: "Prefer concise status" }], current: "" }, "abababababab Prefer concise status"]],

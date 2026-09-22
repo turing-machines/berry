@@ -9,18 +9,19 @@ import { AccountDataPanel } from "./account-data.tsx"
 import { VoiceProfilePanel } from "./voice-profile-panel.tsx"
 import { StorePurchases, usesNativePurchases } from "./store-purchases"
 import { SupportPanel, NotificationPreferences, productEvent } from "./customer-panel"
+import { MailAddressesPanel } from "./mail-panel"
 import { remainingUsage, usageNotice } from "./account-usage.ts"
 import { useActive } from "./use-active.ts"
 
 const dollars = (nano: string) => (Number(nano) / 1e9).toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 })
 const date = (value: string) => new Date(value).toLocaleDateString()
-type Section = "account" | "plan" | "security" | "voice" | "data" | "support" | "notifications"
+type Section = "account" | "plan" | "security" | "voice" | "mail" | "data" | "support" | "notifications"
 
 /** The account as a screen of the workspace on every client: the person's identity, plan, security and data as
  * section pills over grouped cards. The rail beside it is the way back; the screen's bar belongs to the workspace.
  * What this computer does and how the app looks stand in the settings, not here. */
 export function AccountProfile({ client, route, navigate }: { client: AccountClient; route: URL; navigate: Navigate }) {
-  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["voice", "Voice"], ["data", "Your data"], ["support", "Support"], ["notifications", "Notifications"]]
+  const sections: readonly (readonly [Section, string])[] = [["account", "Account"], ["plan", "Plan & usage"], ["security", "Security"], ["voice", "Voice"], ["mail", "Email"], ["data", "Your data"], ["support", "Support"], ["notifications", "Notifications"]]
   const section: Section = sections.some(([key]) => key === route.hash.slice(1)) ? route.hash.slice(1) as Section : "account"
   const [user, setUser] = useState<AccountUser>()
   const [name, setName] = useState("")
@@ -128,6 +129,7 @@ export function AccountProfile({ client, route, navigate }: { client: AccountCli
         {!loading && !user && <Action label="Retry profile" onPress={() => navigate("/account?next=profile", true)} />}
         {user && section === "data" && <AccountDataPanel client={client} email={user.email} enabled={methods?.data === true} />}
         {user && section === "voice" && <VoiceProfilePanel client={client} />}
+        {user && section === "mail" && <MailAddressesPanel key={user.id} client={client} />}
         {user && section === "account" && <>
           <Panel><Field label="Display name" value={name} onChange={setName} disabled={busy} />
             <Field label="Email" email value={user.email} readOnly />

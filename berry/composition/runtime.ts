@@ -31,6 +31,7 @@ import { Machine } from "../machine.ts"
 import { MessageTool } from "../world/message-tool.ts"
 import { InterruptTool } from "../world/interrupt-tool.ts"
 import { Timers } from "../world/timers.ts"
+import { MailInbox, MailTool } from "../world/mail.ts"
 import { Recordings } from "../world/recordings.ts"
 import { Understanding } from "../world/understanding.ts"
 import { Recall } from "../world/recall.ts"
@@ -142,6 +143,8 @@ class Runtime {
   readonly door: string
   readonly world: World
   readonly timers: Timers
+  /** The machine's subscription to its own inbox, where its host gave it an address. */
+  readonly #mailInbox: MailInbox | undefined
   readonly recordings: Recordings
   readonly pages: Pages
   #recall: SemanticIndex | undefined
@@ -388,6 +391,8 @@ class Runtime {
     this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     const understanding = new Understanding(memory, () => this.world, { entries: this.environment.integer("BERRY_UNDERSTANDING_ENTRIES", 256), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     connected = [
+      // The tool stands everywhere so the seed compiles; without an address it refuses, and mail-work is withheld.
+      new MailTool(services.mail, files),
       new Recall({ search: (query, signal) => this.recall.search(query, signal) }, Math.floor(this.environment.integer("BERRY_RESULT_BYTES", 128 * 1024) / 2)),
       this.timers,
       this.recordings,
@@ -452,6 +457,10 @@ class Runtime {
       const binding = this.#bindings.get(role) ?? this.#bind(role, cls)
       this.#bindings.set(role, binding)
       if ("absent" in binding) this.#withheld.set(block.address.toString(), `${program.name} runs on a ${cls} model by the role ${role}, and ${binding.absent}`)
+    }
+    {
+      const mailWork = program("mail-work")
+      if (mailWork !== undefined && services.mail === undefined) this.#withheld.set(mailWork.toString(), "mail is not offered on this machine: it has no address")
     }
     this.logger.channel("model").info("model.roles", { generation: this.#modelName, bound: Object.fromEntries([...this.#bindings].flatMap(([role, binding]) => "row" in binding ? [[role, binding.row]] : [])),
       withheld: [...this.#withheld.values()] })
@@ -590,6 +599,7 @@ class Runtime {
     })
     const started = restored ? machine.start().then(() => machine.updateContext(bundle))
       : machine.start(bundle, appendValue(memory, options.argument === undefined ? {} : options.argument, "origin argument"))
+    this.#mailInbox = services.mail === undefined ? undefined : new MailInbox(() => this.world, services.mail, this.logger.channel("mail"))
     this.world = new World(machine, {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,
@@ -650,6 +660,7 @@ class Runtime {
         log: { info: (message, data) => this.logger.debug(`recall.${message}`, data), fault: (message, data) => this.logger.fault(`recall.${message}`, data) },
       })
       this.timers.start()
+      this.#mailInbox?.start()
       if (restored) void this.world.resumeSessions().catch(error => this.logger.fault("machine.recovery", error))
       this.#prospection.start()
     })
@@ -749,6 +760,7 @@ class Runtime {
 
   async shutdown(force = false): Promise<void> {
     await this.#prospection.close()
+    await this.#mailInbox?.close()
     await this.timers.close()
     await this.#recall?.close()
     await this.#calls.shutdown()
