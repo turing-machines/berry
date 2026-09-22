@@ -168,6 +168,9 @@ test("an active session returns to its caller on completion and its archive rema
   const downloaded = await downloading
   assert.equal(downloaded.suggestedFilename(), "Meeting report.md")
   assert.equal(readFileSync((await downloaded.path())!, "utf8"), reportText)
+  // A browser cannot prove the file was kept, so the download is acknowledged in words the person closes.
+  await page.getByText("Download started. Check your downloads.", { exact: true }).waitFor()
+  await page.getByRole("button", { name: "Close file message", exact: true }).click()
   await page.getByLabel("Close viewer", { exact: true }).click()
   const websiteChip = page.getByRole("button", { name: "Open Delivered website", exact: true })
   await websiteChip.getByText("Open web page", { exact: true }).waitFor()
@@ -188,6 +191,8 @@ test("an active session returns to its caller on completion and its archive rema
   const websiteDownload = page.waitForEvent("download")
   await page.getByRole("button", { name: "Download file", exact: true }).click()
   assert.equal(readFileSync((await (await websiteDownload).path())!, "utf8"), Buffer.from(memory.get(html)!.data()).toString())
+  await page.getByText("Download started. Check your downloads.", { exact: true }).waitFor()
+  await page.getByRole("button", { name: "Close file message", exact: true }).click()
   await page.getByLabel("Close viewer", { exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 900 })
   await document.click()

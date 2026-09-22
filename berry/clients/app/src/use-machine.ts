@@ -72,7 +72,7 @@ const generatingOf = (data: unknown): WireGenerating | undefined => {
   } catch { return undefined }
 }
 
-export const useMachine = (url: string, sessid?: string, recording?: string, enabled = true): MachineHandle => {
+export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
   const active = useActive()
   const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
   const presentation = useWorkspacePresentation()
@@ -138,7 +138,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
   }, [api, view])
 
   useEffect(() => {
-    if (!active || !enabled) { setLive(false); return }
+    if (!active) { setLive(false); return }
     let disposed = false
     let retry = 250
     let reconnect: ReturnType<typeof setTimeout> | undefined
@@ -212,7 +212,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, ena
       clearTimeout(heartbeat)
       socket?.close()
     }
-  }, [api, refresh, active, enabled])
+  }, [api, refresh, active])
 
   const older = useCallback(async (): Promise<void> => {
     const window = held.current.feed

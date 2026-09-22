@@ -81,9 +81,12 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const [rowHeight, setRowHeight] = useState(0)
   const [browserSlot, setBrowserSlot] = useState<Slot>()
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
-  const machine = useMachine(server, undefined, undefined, place !== "account")
+  // The wire to the machine lives as long as the app does, whatever screen is shown: a screen is a layer over the
+  // chat, never a reason to reconnect (phone 2026-09-22: coming back from the account screen refetched everything).
+  const machine = useMachine(server)
   // Asked once an outage: at once when a standing wire closes, and after a few retries when it never opened, since a
-  // sign-in that no longer stands is refused at the wire before anything else says so.
+  // sign-in that no longer stands is refused at the wire before anything else says so; the account screen is where
+  // that is mended, so it is never sent away from there.
   const wasLive = useRef(false)
   useEffect(() => {
     if (machine.live) { wasLive.current = true; return }
@@ -234,11 +237,14 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
       <View key={presentation} style={styles.row} onLayout={(event) => { setContainer(event.nativeEvent.layout.width); setRowHeight(event.nativeEvent.layout.height) }}>
         {!narrow && <Rail place={place} onPlace={onPlace} {...(hasAccount ? { account: account ?? "" } : {})} />}
         <View style={styles.center}>
-          {chat ? <>
+          {/* The chat stays mounted under a settings or account screen, which stands over it as a layer: leaving and
+              coming back moves no scroll, redraws no prose and refetches nothing (phone 2026-09-22: the feed jumped
+              and rebuilt on every return). Covered, it is out of reach of touch and of a screen reader. */}
+          <View style={[styles.fill, !chat && styles.covered]} aria-hidden={!chat} pointerEvents={chat ? "auto" : "none"}>
             <ChatPane {...(customer ? { onReportProblem: setReportText } : {})} machine={machine} topInset={CONTROLS_HEIGHT} onMedia={openMedia} onSession={sessid => show({ kind: "session", sessid, server })} onRecording={id => show({ kind: "recording", id, server })} onScreen={(address) => show({ kind: "screen", address, server })} onActivity={() => { const open = machine.sessions.filter(held => held.kind === "task" && held.status !== "terminal"); show(open.length === 1 ? { kind: "session", sessid: open[0]!.sessid, server } : { kind: "info", server }) }} />
             {/* The controls float over the glass: the presence pill at the left, the call and the rest at the right. On a
                 phone the open dock is a screen with a bar of its own, and the chat's controls wait under it. */}
-            {!(narrow && dockOpen) && <View id="berry-titlebar" style={styles.controls} {...chrome}>
+            {chat && !(narrow && dockOpen) && <View id="berry-titlebar" style={styles.controls} {...chrome}>
               <Pressable role="button" accessibilityLabel="Conversation info" accessibilityState={{ expanded: infoOpen }} onPress={toggleInfo} style={[styles.pill, infoOpen && styles.pillOn]}>
                 <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
                 <View style={styles.words}>
@@ -254,7 +260,8 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                 </Pressable>}
               </View>
             </View>}
-          </> : <>
+          </View>
+          {!chat && <View style={styles.place}>
             {/* A screen of the app: its name in the bar, and on a phone, where no rail stands, the way back to the chat. */}
             <View id="berry-titlebar" style={styles.bar} {...chrome}>
               <View style={styles.barSide}>
@@ -280,7 +287,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                 onDone={() => onPlace("chat")}
               />
             ) : profile ? <AccountProfile client={profile.client} route={profile.route} navigate={profile.navigate} /> : <WorkspaceLoading />}
-          </>}
+          </View>}
         </View>
         {!narrow && dockOpen && (
           <Splitter
@@ -327,6 +334,9 @@ const styles = themedStyles(() => ({
   screen: { flex: 1, backgroundColor: color.ground },
   row: { flex: 1, flexDirection: "row", alignItems: "stretch" },
   center: { flex: 1, minWidth: 0 },
+  fill: { flex: 1, minWidth: 0 },
+  covered: { opacity: 0 },
+  place: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.ground, zIndex: 3 },
   // The pill and the buttons stand clear of the window's top edge, where the caption buttons and the frame are.
   controls: { position: "absolute", top: 0, left: 0, right: 0, height: CONTROLS_HEIGHT, paddingTop: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, paddingHorizontal: 12, zIndex: 2 },
   pill: { flexDirection: "row", alignItems: "center", gap: 9, paddingLeft: 4, paddingRight: 14, height: 40, borderRadius: 20, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, boxShadow: `0 2px 8px ${color.shadowSoft}` },
