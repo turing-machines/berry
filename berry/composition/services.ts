@@ -33,7 +33,9 @@ export class Services {
     this.#access = access
     this.#catalog = catalog
     this.#fetch = (url, options) => fetch(url, { ...options, redirect: "error" })
-    const embeddings = access.embeddings ?? (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL ? undefined : access.default)
+    // Embeddings are named, never implied by the default road: a Cloud says whether it offers them, since a machine
+    // that asked an unoffered door faulted at every start (staging 2026-09-22), and a BYOK machine names its model.
+    const embeddings = access.embeddings ?? (access.default?.mode === "cloud" || (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL) ? undefined : access.default)
     this.embeddings = embeddings ? embeddingService(embeddings, fetch) : undefined
     const audio = access.audio ?? (access.default?.mode === "cloud" ? access.default : undefined)
     if (audio?.mode === "byok") throw new Error("audio_byok_not_supported")

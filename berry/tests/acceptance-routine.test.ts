@@ -94,7 +94,7 @@ test("production Composition boots the complete shell seed and shared routine te
     // The work skills are the task's: read from the program the chat launches for work.
     const taskProgram = readContextDescriptor(restored, chat.tools.find(address => contextDescriptorAt(restored, address)?.name === "task")!)
     const system = restored.get(taskProgram.system)!
-    assert.deepEqual(system.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["browser-work", "computer-work", "document-work", "messaging-work", "screen-work", "terminal-work"])
+    assert.deepEqual(system.edges.map(address => readContextDescriptor(restored, address).name).sort(), ["browser-work", "computer-work", "document-work", "mail-work", "messaging-work", "screen-work", "terminal-work"])
     for (const address of system.edges) assert.ok(sourceEntry(source, readContextDescriptor(restored, address).name) !== undefined)
     const computer = system.edges.find(address => readContextDescriptor(restored, address).name === "computer-work")!
     const screen = system.edges.find(address => readContextDescriptor(restored, address).name === "screen-work")!

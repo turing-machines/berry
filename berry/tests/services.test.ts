@@ -26,6 +26,9 @@ test("Cloud authority fences every model and search; provider failure cannot fal
   }
   assert.throws(() => new Services({ default: { mode: "cloud", gateway: "https://cloud.example/api/inference?redirect=elsewhere", token: "account-token" } }, catalog()), /invalid_cloud/)
   assert.throws(() => new Services({ default: { mode: "cloud", gateway, token: "account-token" }, embeddings: { mode: "byok", environment: {} } }, catalog()), /BYOK model is required/)
+  // Embeddings are named, never implied by the Cloud road: an unoffered door is not asked, and a named one is the Cloud's.
+  assert.equal(new Services({ default: { mode: "cloud", gateway, token: "account-token" } }, catalog()).embeddings, undefined)
+  assert.equal(new Services({ default: { mode: "cloud", gateway, token: "account-token" }, embeddings: { mode: "cloud", gateway, token: "account-token" } }, catalog()).embeddings?.id, `remote:${gateway}/embeddings`)
   // A BYOK search without a key is not a fault: the machine searches through the engine that needs none.
   assert.ok(new Services({ default: { mode: "cloud", gateway, token: "account-token" }, search: { mode: "byok", environment: {} } }, catalog()).search instanceof DuckDuckGoSearch)
 })

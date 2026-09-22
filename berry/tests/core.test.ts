@@ -212,7 +212,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["reflect", "reflection-signal", "task", "load", "store", "history", "diff", "referrers", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["reflection-signal", "task", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   assert.doesNotMatch(context.system, /computer-work/, "chat holds no computer skill")
