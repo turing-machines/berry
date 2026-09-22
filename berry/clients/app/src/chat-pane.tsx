@@ -85,7 +85,11 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
     })
   }, [customer])
   useEffect(() => () => clearTimeout(flashed.current), [])
-  const onHold = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
+  const holdAction = useCallback((text: string, at?: MenuPoint): void => { if (at === undefined) copy(text); else setMenu({ text, at }) }, [copy])
+  // On the web the words of a message are selectable and the browser's own menu copies them, so Berry offers no Copy
+  // of its own there and no menu at all where it has nothing else to offer (the person asked for the button gone,
+  // 2026-09-22); the phone keeps the long press, its only way to a message's words.
+  const onHold = Platform.OS === "web" && !onReportProblem ? undefined : holdAction
   const outbox = useOutbox(machine, !readOnly)
   const messages = useMemo(() => [...currentMessages(machine.conversation?.messages ?? [], machine.sessions, machine.recordings), ...outbox.messages], [machine.conversation?.messages, machine.sessions, machine.recordings, outbox.messages])
   const entries = useMemo(() => stream ? streamRows(messages, machine.busy) : feedRows(messages, new Date(), spoken), [messages, stream, spoken, machine.busy])
@@ -229,7 +233,7 @@ export const ChatPane = ({ machine, onMedia, onScreen, onSession, onRecording, o
         </Pressable>
       )}
       {flash !== undefined && <View style={[styles.loading, { bottom: composerHeight + 52 }]} pointerEvents="none" aria-live="polite"><Text style={styles.flashText}>{flash}</Text></View>}
-      {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[{ label: "Copy", icon: "copy-outline", run: () => copy(menu.text) }, ...(onReportProblem ? [{ label: "Report a problem", icon: "flag-outline" as const, run: () => { onReportProblem(menu.text); setMenu(undefined) } }] : []), ...(customer ? [{ label: "This was useful", icon: "thumbs-up-outline" as const, run: () => { productEvent(customer, "useful_result_marked"); setMenu(undefined) } }] : [])]} />}
+      {menu !== undefined && <MessageMenu at={menu.at} onClose={() => setMenu(undefined)} actions={[...(Platform.OS === "web" ? [] : [{ label: "Copy", icon: "copy-outline" as const, run: () => copy(menu.text) }]), ...(onReportProblem ? [{ label: "Report a problem", icon: "flag-outline" as const, run: () => { onReportProblem(menu.text); setMenu(undefined) } }] : []), ...(customer ? [{ label: "This was useful", icon: "thumbs-up-outline" as const, run: () => { productEvent(customer, "useful_result_marked"); setMenu(undefined) } }] : [])]} />}
       {!readOnly && <Composer busy={machine.busy} stopping={machine.control === "stop"} onStop={() => machine.interrupt()} onHeight={setComposerHeight} />}
     </View></ContentLayout.Provider>
   )

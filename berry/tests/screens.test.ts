@@ -17,7 +17,7 @@ import { Screens } from "../server/screen.ts"
 import { BerryServer } from "../server/server.ts"
 import type { WireConversation } from "../server/wire.ts"
 import { World } from "../world/world.ts"
-import { Browsers, type BrowserOptions, type BrowserPeer } from "../world/browser.ts"
+import { BROWSER_START_MS, Browsers, type BrowserOptions, type BrowserPeer } from "../world/browser.ts"
 import { Casts } from "../world/cast.ts"
 import { readCards } from "../utils/cards.ts"
 import { foldState } from "../utils/card-state.ts"
@@ -246,8 +246,8 @@ test("an open page lands its receipt once its host stands, tells of every change
   assert.equal(receipt.connected, true, "the receipt names the host that stands")
   assert.equal(changes, 2, "the host's arrival is told")
   const orphan = browsers.execute(memory, { request: appendValue(memory, { action: "open", url: "https://example.org" }), tool: argument, argument: appendValue(memory, { action: "open", url: "https://example.org" }), slot: 1 })
-  const refused = assert.rejects(orphan, /No window hosted the page within 15000 ms/)
-  time.advance(15_000)
+  const refused = assert.rejects(orphan, /No window hosted the page within 60000 ms/)
+  time.advance(BROWSER_START_MS)
   await refused
   assert.deepEqual(browsers.list().map(item => item.url), ["https://example.com/"], "a page nobody hosted is not listed")
 })
@@ -267,8 +267,8 @@ test("managed browser readiness resolves only on host attachment and rejects fai
   failed.fail("navigation failed")
   await failure
   const timeout = browsers.open("timeout", "https://example.com")
-  const timed = assert.rejects(timeout.ready(), /15000 ms/)
-  time.advance(15_000)
+  const timed = assert.rejects(timeout.ready(), new RegExp(`${BROWSER_START_MS} ms`))
+  time.advance(BROWSER_START_MS)
   await timed
   const cancelled = browsers.open("cancelled", "https://example.com")
   const controller = new AbortController()
@@ -301,8 +301,8 @@ test("browser rendezvous, tenancy, focus and host death have bounded ownership",
   assert.match(driver.closed[0]!, /host disconnected/)
   const late = browsers.open("late", "https://example.com")
   late.driver(other.wire)
-  time.advance(15_000)
-  assert.match(other.closed[0]!, /15000/)
+  time.advance(BROWSER_START_MS)
+  assert.match(other.closed[0]!, new RegExp(String(BROWSER_START_MS)))
   browsers.shutdown()
   assert.equal(browsers.find(session.driveToken, "drive"), undefined)
 })

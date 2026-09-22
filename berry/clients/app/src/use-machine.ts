@@ -72,8 +72,11 @@ const generatingOf = (data: unknown): WireGenerating | undefined => {
   } catch { return undefined }
 }
 
-export const useMachine = (url: string, sessid?: string, recording?: string): MachineHandle => {
-  const active = useActive()
+export const useMachine = (url: string, sessid?: string, recording?: string, halted = false): MachineHandle => {
+  // The wire stands while the app is in front and its owner has not halted it: a refusal that is the account's own
+  // standing (its plan ended) is answered on the account screen, and a wire that kept asking the refused machine
+  // every second under that screen was a retry loop nobody could end (Cloud witness, 2026-09-22).
+  const active = useActive() && !halted
   const api = useMemo(() => new Api(url, sessid, recording), [url, sessid, recording])
   const presentation = useWorkspacePresentation()
   const view = useMemo(() => presentation?.conversation(`${url}/${recording ?? sessid ?? "root"}`), [presentation, url, sessid, recording])

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { parseJson } from "../../utils/parse-json.cjs"
 import { isJsonObject } from "../../utils/json.ts"
-import type { BrowserSession, BrowserPeer } from "../../world/browser.ts"
+import { BROWSER_START_MS, type BrowserSession, type BrowserPeer } from "../../world/browser.ts"
 import { Casts } from "../../world/cast.ts"
 
 /** A host-supplied process renders a page; its pixels bypass process journals and Memory. */
@@ -60,7 +60,8 @@ export class ProcessBrowserHost {
         send({ kind: "command", value })
       },
     }
-    const startup = setTimeout(() => fail("Browser did not start within 15000 ms"), 15_000)
+    // The bound is the session's; a start that passed it says what stood: whether the host process ran and what it wrote.
+    const startup = setTimeout(() => fail(`Browser did not start within ${BROWSER_START_MS} ms: the host process ${child.pid === undefined ? "was not started" : "ran"} and ${diagnostics.trim() ? `wrote: ${diagnostics.trim().slice(-300)}` : "wrote nothing"}`), BROWSER_START_MS)
     const heartbeat = setInterval(() => send({ kind: "heartbeat" }), 5000)
     this.#active.add(dispose)
     // A broken stdin is the process ending; its close says how, and a host that lives on unheard ends by its own lease.

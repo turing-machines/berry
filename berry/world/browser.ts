@@ -25,6 +25,12 @@ export type BrowserOptions = Readonly<{
 }>
 
 /** A browser target owns one host, one driver and one expiring human claim. */
+/** How long a page waits for a host to stand. A hosted Chromium reaches its first page in about six seconds on a
+ * one-CPU gVisor sandbox when the host is idle, and the bound was fifteen: under load (the Docker daemon busy with a
+ * release, the machine's own work) five opens in a row ended "did not start" with nothing to act on (staging
+ * 2026-09-22). The person waits the bound out once; a browser that cannot start says so with its stderr. */
+export const BROWSER_START_MS = 60_000
+
 export class BrowserSession {
   readonly id: string
   readonly title: string
@@ -78,7 +84,7 @@ export class BrowserSession {
         else resolve()
       }
       const abort = (): void => { this.close(); finish() }
-      const cancel = this.#options.later(() => this.fail(this.managed ? "Browser did not start within 15000 ms" : "No window hosted the page within 15000 ms: Glass shows this machine's browser, so open Berry and try again"), 15_000)
+      const cancel = this.#options.later(() => this.fail(this.managed ? `Browser did not start within ${BROWSER_START_MS} ms` : `No window hosted the page within ${BROWSER_START_MS} ms: Glass shows this machine's browser, so open Berry and try again`), BROWSER_START_MS)
       this.#readiness.add(finish)
       signal?.addEventListener("abort", abort, { once: true })
       if (signal?.aborted) abort()
@@ -124,12 +130,12 @@ export class BrowserSession {
     this.#cancelWait?.()
     if (this.#host === undefined) this.#cancelWait = this.#options.later(() => {
       if (this.#driver !== peer || this.#host !== undefined) return
-      peer.close("browser host did not connect within 15000 ms")
+      peer.close(`browser host did not connect within ${BROWSER_START_MS} ms`)
       this.#driver = undefined
       this.#requests.clear()
       this.#waiting = []
       this.#waitingBytes = 0
-    }, 15_000)
+    }, BROWSER_START_MS)
     this.#options.changed?.()
     return () => {
       if (this.#driver !== peer) return

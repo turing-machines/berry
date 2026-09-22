@@ -136,9 +136,11 @@ test("messages survive delivery uncertainty and task controls preserve correctio
   assert.equal(await input.inputValue(), "Keep this correction", "continue resumes the existing work without sending the unsent correction")
   await page.screenshot({ path: "/tmp/berry-ux-stop.png" })
   assert.equal(await page.getByRole("button", { name: "Copy reply", exact: true }).count(), 0)
+  // On the web Berry offers no Copy of its own: a message's words are selectable and the browser's menu copies them.
+  // What the menu still offers (a report, a mark) stands; it is closed again before the next step.
   await page.getByText("Received.", { exact: true }).first().click({ button: "right" })
-  await page.getByRole("menuitem", { name: "Copy", exact: true }).click()
-  await page.getByText("Copied", { exact: true }).waitFor()
+  assert.equal(await page.getByRole("menuitem", { name: "Copy", exact: true }).count(), 0)
+  if (await page.getByRole("menuitem").count()) { await page.getByLabel("Close menu", { exact: true }).click({ position: { x: 4, y: 4 } }); await page.getByRole("menuitem").first().waitFor({ state: "detached" }) }
   await page.getByRole("button", { name: "Open outgoing.txt", exact: true }).click()
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "Download file", exact: true }).click()

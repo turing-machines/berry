@@ -6,7 +6,7 @@ import { Action, accountStyles } from "./account-ui.tsx"
 import { AuxDock } from "./aux-dock.tsx"
 import { BrowserLayer, type Slot } from "./browser-layer.tsx"
 import type { DockContent, MediaEntry } from "./presentation-types.ts"
-import type { AccountClient } from "./account-client.ts"
+import { planNotice, type AccountClient } from "./account-client.ts"
 import type { Navigate } from "./account-navigation.ts"
 import { AccountProfile } from "./account-profile.tsx"
 import { WorkspaceLoading } from "./account-ui.tsx"
@@ -83,7 +83,11 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const server = endpoint ?? (HOST_ENDPOINT ? DEFAULT_URL : ui.server || DEFAULT_URL)
   // The wire to the machine lives as long as the app does, whatever screen is shown: a screen is a layer over the
   // chat, never a reason to reconnect (phone 2026-09-22: coming back from the account screen refetched everything).
-  const machine = useMachine(server)
+  // Halted while the account screen answers the plan refusal the machine read met; the wire resumes when the person
+  // leaves that screen, and a refusal that still stands sends them back to it.
+  const [halted, setHalted] = useState(false)
+  const machine = useMachine(server, undefined, undefined, halted)
+  useEffect(() => { setHalted(place === "account" && planNotice(machine.error?.code) !== undefined) }, [place, machine.error?.code])
   // Asked once an outage: at once when a standing wire closes, and after a few retries when it never opened, since a
   // sign-in that no longer stands is refused at the wire before anything else says so; the account screen is where
   // that is mended, so it is never sent away from there.

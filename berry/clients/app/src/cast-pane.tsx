@@ -39,7 +39,9 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
       if (message.event !== "frame") return
       const frame = message.value
       frameSize = frame
-      image.onload = () => requestAnimationFrame(() => { if (!controller.signal.aborted) post("ack", { seq: frame.seq }) })
+      // The picture is shown only once a frame stands in it: an image element with a name and no source is drawn by
+      // the browser as its broken-image sign, which is what a cast whose browser never started showed (2026-09-22).
+      image.onload = () => { image.style.display = "block"; requestAnimationFrame(() => { if (!controller.signal.aborted) post("ack", { seq: frame.seq }) }) }
       image.src = `data:${frame.mediaType};base64,${frame.data}`
     }
     wire.onerror = () => setStatus("Cast connection failed")
@@ -91,7 +93,7 @@ const CastFrame = ({ server, token }: Readonly<{ server: string; token: string }
   return <View style={styles.pane}>
     {status !== "" && <Text style={styles.status}>{status}</Text>}
     {["Disconnected", "Cast connection failed"].includes(status) && <Pressable onPress={() => { setStatus("Connecting…"); setRevision(value => value + 1) }}><Text style={styles.status}>Reconnect display</Text></Pressable>}
-    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "block", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", objectFit: "contain" } }))}
+    {createElement("div", { ref: container, tabIndex: 0, style: { flex: 1, minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", outline: 0 } }, createElement("img", { ref: picture, alt: "Application display", draggable: false, style: { display: "none", position: "absolute", left: 0, top: 0, width: "100%", height: "100%", objectFit: "contain" } }))}
   </View>
 }
 
