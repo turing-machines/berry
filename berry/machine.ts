@@ -331,6 +331,9 @@ export class Machine {
   readonly #compactorsOf: MachineOptions["compactors"]
   #compactors: readonly Compactor[] = []
   readonly #contextTokens: MachineOptions["contextTokens"]
+  /** The input a provider said fits, by program: below the catalog's window once a refusal of its size proved it
+   * smaller, for this process's life; a restart reads the catalog again and the next refusal narrows it again. */
+  readonly #narrowed = new Map<string, number>()
   readonly #contextPressure: number
   #compactionTargets: readonly Address[] = []
 
@@ -340,9 +343,6 @@ export class Machine {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#withheld = options.withheld
-  /** The input a provider said fits, by program: below the catalog's window once a refusal of its size proved it
-   * smaller, for this process's life; a restart reads the catalog again and the next refusal narrows it again. */
-  readonly #narrowed = new Map<string, number>()
     this.#own = options.own
     this.#routing = options.routing
     this.#relaunchArgument = options.relaunch
@@ -1150,6 +1150,9 @@ export class Machine {
   async #execute(scope: ExecutionLine, budget: RunBudget, signal?: AbortSignal): Promise<Address> {
     let frameSteps = 0
     let finalAttempts = 0
+    // Provider refusals of the window's size since the last generation that ran: each is answered by a compaction and
+    // the same generation again, and OVERFLOW_RETRIES in a row with nothing run between end the frame as failed.
+    let overflows = 0
     let lastWindow: readonly string[] = []
     let lastAdmissionMs: number | undefined
     let lastRejected = false
@@ -1191,9 +1194,6 @@ export class Machine {
         if (!(settled.error instanceof InvocationFailure)) throw settled.error
         this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
         // A refusal that names a repair carries the literal repair: the standing references its words spell are its edges.
-    // Provider refusals of the window's size since the last generation that ran: each is answered by a compaction and
-    // the same generation again, and OVERFLOW_RETRIES in a row with nothing run between end the frame as failed.
-    let overflows = 0
         const spelled = encodeValue({ error: errorMessage(settled.error) }, "failure")
         const value = spelled instanceof Address ? spelled : this.#memory.append(spelled.data(), spelled.edges.filter((edge) => this.#memory.get(edge) !== undefined))
         return this.#processor.result(scope.head(), settled.request, settled.slot, value)
@@ -1447,6 +1447,9 @@ export class Machine {
             return observed
           }, "observation")
           if (state.status !== "ready") continue
+          // After a refusal of the window's size the frame waits for its compaction as at the wall: the same window sent
+          // again would meet the same refusal.
+          if (overflows > 0 && state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
           if (size > limitBytes) {
             if (state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
             if (await this.#compact(scope, true)) continue
@@ -1484,9 +1487,12 @@ export class Machine {
             this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, step, cancelled: cancellation.aborted, reason: traceHead(errorMessage(error)),
               ...(overflow === undefined ? {} : { overflow: { ...(this.#narrowed.has(compiled.target.toString()) ? { window: this.#narrowed.get(compiled.target.toString())! } : {}), compacted } }) })
             cancellation.throwIfAborted()
+            if (compacted) return undefined
             // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}`, { cause: error }))
           })
+          if (generation === undefined) continue
+          overflows = 0
           const ended = this.#time()
           cycle = { step, request: compiled.context.request, ...(cycle.admittedAt === undefined ? {} : { admittedAt: cycle.admittedAt }), endedAt: performance.now() }
           const walled = generation.finishReason === "limit" && generation.limit === REASONING_WALL_REASON
@@ -1502,9 +1508,6 @@ export class Machine {
           // A rejected generation is not a cycle of the pace, a wall's or any other's (count-dataset-tokens 2026-09-10:
           // a 4 s rejected generation in the fold lowered the reserve by 90 s and reopened a gate that had said last).
           lastRejected = readEvent(this.#memory, stepped).kind === "rejection"
-          // After a refusal of the window's size the frame waits for its compaction as at the wall: the same window sent
-          // again would meet the same refusal.
-          if (overflows > 0 && state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
           // A productive generation's model time is a sample of the return's cost; a rejected one, walled or not, is no
           // sample, so the reserve a gate was read against does not move while the gate is shut.
           if (!lastRejected && generation.finishReason !== "limit" && now !== undefined && ended !== undefined) this.#returnMs.push(Math.max(0, ended - now))
@@ -1529,12 +1532,9 @@ export class Machine {
     this.#pendingPublications++
     const result = this.#publication.then(() => {
       if (this.#persistenceFailure) throw this.#persistenceFailure
-            if (compacted) return undefined
       return action()
     })
     this.#publication = result.then(() => {}, () => {}).finally(() => { this.#pendingPublications-- })
-          if (generation === undefined) continue
-          overflows = 0
     return result
   }
 

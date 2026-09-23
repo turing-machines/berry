@@ -2774,6 +2774,8 @@ authority cannot reinterpret an immutable historical result.
 Inspection. `history {head, text?, offset?, limit?}` reads the predecessor line
 newest first, including head and stopping at the first origin or frame; it does
 not follow selection edges into children or cross a frame into its caller.
+A head that is no event is refused by what it is (a definition names its tool),
+with `load` as the road to read it, never with a parser's words.
 Each row names the event, its kind, byte size and a bounded preview of its own
 message text, or canonical event JSON when it has no text. The optional text is
 a case-sensitive literal search of event JSON and its own input/output text,
@@ -2791,8 +2793,6 @@ instead. No comparison infers meaning, version order, or semantic equality.
 `referrers {root, target, offset?, limit?}` returns direct referrers within that
 root's closure. Roots and targets must be visible argument edges; handlers read
 only their explicitly selected closures, never the current Machine head or all
-A head that is no event is refused by what it is (a definition names its tool),
-with `load` as the road to read it, never with a parser's words.
 physical storage. Query results carry those roots and selected row addresses
 as edges. Arbitrary reference-looking text in a preview never grants authority.
 All three operations return ordinary `{scope, offset, items, next?}` values;
