@@ -786,6 +786,10 @@ user model or execution authority. Its prepare/apply stages allow a host to
 record generation through ordinary routines. Publication and stale-snapshot
 admission belong to the existing writer; a candidate is not a receipt. Reflection
 composes this library through recorded execution and the understanding writer.
+Its pure `render` projection reads title/description annotations and property,
+map and item schemas to present existing values as Markdown. The understanding
+writer may use this library for presentation; Processor does not import it or
+interpret user-profile fields. Rendering changes neither state nor validation.
 
 External files require no Memory species either. A file admitted by a connected
 tool is the exact byte data of an ordinary leaf Block. A directory is an
@@ -1199,11 +1203,18 @@ Before each chat or voice generation, Composition supplies a compact portrait
 derived from the selected understanding snapshot. Machine's generic background
 observation port takes an addressed JSON value and records its contents and edge
 with the observation; it assigns no application meaning. The ordinary context
-projection includes that value, so the model does not need to choose a memory
-read first. The portrait selects complete active entries within an 8000-byte
-entry budget, prioritizing stated claims, and states its revision and omitted
+projection presents string values directly as readable text under the same
+data-not-instructions boundary, retaining their source address. Other JSON values
+retain their structural presentation. The model does not need to choose a memory
+read first. `world/understanding.schema.json` is the one domain schema: field
+titles, descriptions and constraints reach both the llmjson reducer and the
+generic Markdown renderer. Topic-key constraints are validated in this schema
+as well as in explicit revision commands. The portrait selects complete active
+entries within an 8000-byte rendered-body budget, including the field meanings,
+prioritizing stated claims, and states its revision and omitted
 count. The full snapshot remains readable. No separate portrait file or mutable
-user-profile store exists; reflection receives the complete bounded snapshot.
+user-profile store exists; the addressed Markdown string is a derived view, not
+a second editable state. Reflection receives the complete bounded JSON snapshot.
 
 Composition's prospection observer checks active intentions against the last eight
 outside inputs on the root line, after the conversation has finished. New inputs

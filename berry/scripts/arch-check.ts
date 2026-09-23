@@ -187,7 +187,8 @@ for (const file of files("adapters")) {
 }
 
 for (const file of files("world")) {
-  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "../machine.ts")
+  permit(file, (specifier) => specifier.startsWith("./") || specifier.startsWith("../memory/") || specifier.startsWith("../processor/") || specifier === "../model.ts" || pureUtility(specifier) || specifier === "../machine.ts"
+    || (file === "world/understanding.ts" && specifier === "../llmjson/index.ts"))
 }
 
 for (const file of files("indexer")) permit(file, specifier => specifier.startsWith("./") || specifier.startsWith("node:") || pureUtility(specifier)

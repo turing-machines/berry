@@ -247,7 +247,7 @@ export class ReflectionObserver {
   async #assess(episode: Episode): Promise<void> {
     const room = (this.reflection.windowOf(this.classifier!) ?? CLASSIFIER_TOKENS) * BYTES_PER_TOKEN - PROMPT_BYTES
     const whole = jsonText(this.reflection.understanding.read().entries)
-    const current = Buffer.byteLength(whole) <= room / 4 ? whole : jsonText(decodeJson(this.memory.get(this.reflection.understanding.portrait())!.data()))
+    const current = Buffer.byteLength(whole) <= room / 4 ? whole : decodeJson(this.memory.get(this.reflection.understanding.portrait())!.data()) as string
     const shown = fitPassages(episode.passages.map(held => held.passage), room - Buffer.byteLength(current))
     const score = await classify(this.memory, this.world(), this.classifier!, {
       observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}` })),

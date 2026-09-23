@@ -2,3 +2,4 @@ export { prepare, apply, fold, type Request, type Prepared, type Revision, type 
 export type { Operation, Path } from "./operations.ts"
 export { responseSchema } from "./operations.ts"
 export type { Json } from "./value.ts"
+export { render } from "./render.ts"

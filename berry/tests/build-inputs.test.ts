@@ -30,7 +30,7 @@ test("build identities follow subsystem dependencies and platform payloads, excl
   t.after(() => rmSync(root, { recursive: true, force: true }))
   execFileSync("git", ["init", "-q"], { cwd: root })
   const put = (path: string, text: string) => { mkdirSync(dirname(join(root, path)), { recursive: true }); writeFileSync(join(root, path), text) }
-  for (const file of ["scripts/build-inputs.ts", "scripts/build-artifacts.ts", "package-lock.json", "memory/memory.ts", "seed/voice/voice.md", "clients/app/index.ts", "clients/app/App.native.tsx", "clients/desktop/main.cjs", "clients/desktop/account-browser.ps1", "README.md"]) put(file, "original")
+  for (const file of ["scripts/build-inputs.ts", "scripts/build-artifacts.ts", "package-lock.json", "memory/memory.ts", "llmjson/render.ts", "world/understanding.schema.json", "seed/voice/voice.md", "clients/app/index.ts", "clients/app/App.native.tsx", "clients/desktop/main.cjs", "clients/desktop/account-browser.ps1", "README.md"]) put(file, "original")
   execFileSync("git", ["add", "."], { cwd: root })
   const read = () => new BuildInputs(root).public()
   const original = read()
@@ -62,6 +62,14 @@ test("build identities follow subsystem dependencies and platform payloads, excl
   assert.notEqual(voice.runtime, runtime.runtime, "Markdown context definitions are runtime inputs, not documentation")
   assert.equal(voice.glass, runtime.glass)
   for (const key of Object.keys(voice.desktop)) assert.notEqual(voice.desktop[key], runtime.desktop[key])
+  for (const file of ["llmjson/render.ts", "world/understanding.schema.json"]) {
+    const before = read()
+    put(file, "Updated understanding projection")
+    const after = read()
+    assert.notEqual(after.runtime, before.runtime, `${file} changes runtime behavior`)
+    assert.equal(after.glass, before.glass)
+    for (const key of Object.keys(after.desktop)) assert.notEqual(after.desktop[key], before.desktop[key])
+  }
   const beforeDiscovery = new BuildInputs(root).mobile()
   put("scripts/build-artifacts.ts", "Changed discovery policy")
   const discovery = read()

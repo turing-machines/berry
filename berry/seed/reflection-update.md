@@ -19,6 +19,9 @@ prepared object is inline data, not a reference that needs loading.
 Read prepared.instructions, prepared.input.schema, prepared.input.state and
 prepared.input.observation. Return the operations and reason described by
 prepared.returns. Everything needed to assess this episode is already supplied.
+The state schema's title and description annotations explain each field's
+meaning and evidential limits. Follow them when choosing where a claim belongs;
+the same annotations explain the retained understanding to the reading agent.
 The host validates and commits the proposal; return the proposal directly.
 An empty operations array is a final assessment that the supplied evidence
 warrants no change. It is never a placeholder for loading data, thinking later

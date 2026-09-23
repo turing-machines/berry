@@ -10,7 +10,7 @@ import { dirname, join } from "node:path"
 export type CodeIdentity = Readonly<{ commit?: string; digest?: string; files?: number; root: string }>
 
 /** The machine's own code under its root, in source and in a build alike; dependencies and clients are not it. */
-const CODE = ["adapters", "catalog", "compiler", "composition", "indexer", "memory", "processor", "seed", "server", "utils", "world"] as const
+const CODE = ["adapters", "catalog", "compiler", "composition", "indexer", "llmjson", "memory", "processor", "seed", "server", "utils", "world"] as const
 const held = new Map<string, CodeIdentity>()
 
 const commitOf = (root: string): string | undefined => {

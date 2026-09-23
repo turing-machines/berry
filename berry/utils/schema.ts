@@ -15,7 +15,7 @@ export const schemaDefinition = (schema: Json, path = "schema", depth = 0): void
     if (key === "properties") {
       if (!isJsonObject(value)) throw new Error(`${path}.properties must be an object`)
       for (const [name, child] of Object.entries(value)) schemaDefinition(child, `${path}.${name}`, depth + 1)
-    } else if (["items", "not", "additionalProperties"].includes(key)) schemaDefinition(value, `${path}.${key}`, depth + 1)
+    } else if (["items", "not", "additionalProperties", "propertyNames"].includes(key)) schemaDefinition(value, `${path}.${key}`, depth + 1)
     else if (["anyOf", "oneOf", "allOf"].includes(key)) {
       if (!Array.isArray(value) || !value.length) throw new Error(`${path}.${key} must be a nonempty array`)
       value.forEach((child, index) => schemaDefinition(child, `${path}.${key}[${index}]`, depth + 1))
@@ -121,6 +121,7 @@ export const validateSchema = (value: Json, schema: Json, path = "value", depth 
     if (Array.isArray(schema.required)) for (const key of schema.required) if (typeof key === "string" && !Object.hasOwn(value, key)) fail(`missing required field ${key}`)
     const properties = isJsonObject(schema.properties) ? schema.properties : {}
     for (const [key, item] of Object.entries(value)) {
+      if (schema.propertyNames !== undefined) validateSchema(key, schema.propertyNames, `${path} key ${key}`, depth + 1)
       const child = Object.hasOwn(properties, key) ? properties[key] : schema.additionalProperties
       // A field the schema does not take is refused with what it does take, read from the schema itself: the next
       // generation acts on "it takes no fields, pass {}" or on the list, where "is not allowed" left it guessing

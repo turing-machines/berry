@@ -4,42 +4,26 @@ import type { ToolDefinition } from "../model.ts"
 import { appendValue, argumentObject, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { reference } from "../processor/references.ts"
 import { decodeJson, encodeJson, jsonText, type Json } from "../utils/json.ts"
-import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
-import { validateSchema } from "../utils/schema.ts"
+import { schemaDefinition, validateSchema } from "../utils/schema.ts"
+import { render } from "../llmjson/index.ts"
+import schema from "./understanding.schema.json" with { type: "json" }
 import { boundedValue, RecordedValues, retentionLimits, type RetentionLimits } from "./recorded-values.ts"
 import type { World } from "./world.ts"
 
-const ref = { type: "string", pattern: REFERENCE_PATTERN }
-const sources = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: ref }
+export const understandingSchema = decodeJson(encodeJson(schema)) as typeof schema
+schemaDefinition(understandingSchema)
+const entry = understandingSchema.additionalProperties
+const ref = entry.properties.evidence.items
 /** A revision names the passages it was derived from, as many as a review read: a review is bounded by its model's
  * window, not by a count (2026-09-23: a 24-passage batch of a call was refused three times at a count of 16). */
 const revisionSources = { type: "array", minItems: 1, uniqueItems: true, items: ref }
-const words = (maxLength: number) => ({ type: "string", minLength: 1, maxLength })
-const entry = {
-  type: "object", additionalProperties: false,
-  required: ["kind", "claim", "scope", "basis", "status", "evidence", "counterevidence", "revisit"],
-  properties: {
-    kind: { enum: ["belief", "situation", "intention", "lesson"] },
-    claim: words(1600), scope: words(800),
-    basis: { enum: ["stated", "observed", "inferred"] },
-    status: { enum: ["active", "resolved", "retracted"] },
-    evidence: sources,
-    counterevidence: { type: "array", maxItems: 16, uniqueItems: true, items: ref },
-    revisit: words(800), cue: words(800), action: words(800),
-  },
-  oneOf: [
-    { properties: { kind: { const: "intention" } }, required: ["cue", "action"] },
-    { properties: { kind: { enum: ["belief", "situation", "lesson"] } }, not: { anyOf: [{ required: ["cue"] }, { required: ["action"] }] } },
-  ],
-}
-export const understandingSchema = { type: "object", additionalProperties: entry } as const
 const revision = {
   type: "object", additionalProperties: false, required: ["expected", "evidence", "changes"],
   properties: {
     expected: { anyOf: [ref, { type: "null" }] }, evidence: revisionSources,
     changes: { type: "array", minItems: 1, maxItems: 64, items: {
       type: "object", additionalProperties: false, required: ["key", "entry"],
-      properties: { key: { type: "string", pattern: "^[a-z][a-z0-9-]{0,79}$" }, entry: { anyOf: [entry, { type: "null" }] } },
+      properties: { key: understandingSchema.propertyNames, entry: { anyOf: [entry, { type: "null" }] } },
     } },
   },
 }
@@ -95,9 +79,9 @@ export class Understanding implements Tool {
     // omitted remains available through the snapshot, never silently forgotten.
     entries.reverse().sort(([, a], [, b]) => Number((b as Record<string, Json>).basis === "stated") - Number((a as Record<string, Json>).basis === "stated"))
     for (const [key, value] of entries) {
-      if (Buffer.byteLength(jsonText({ ...selected, [key]: value })) <= bytes) selected[key] = value
+      if (Buffer.byteLength(render({ ...selected, [key]: value }, understandingSchema)) <= bytes) selected[key] = value
     }
-    return appendValue(this.#memory, { kind: "understanding", revision: current.revision, entries: selected, omitted: entries.length - Object.keys(selected).length })
+    return appendValue(this.#memory, `${render(selected, understandingSchema)}\n\nSnapshot: ${current.revision ?? "none yet"}\nActive entries omitted: ${entries.length - Object.keys(selected).length}`)
   }
 
   /** The snapshot and the reflection receipt stand in the same publication.

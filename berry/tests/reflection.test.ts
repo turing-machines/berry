@@ -3,7 +3,7 @@ import test from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { Machine } from "../machine.ts"
 import { World } from "../world/world.ts"
-import { Understanding } from "../world/understanding.ts"
+import { Understanding, understandingSchema } from "../world/understanding.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
 import { Reflection } from "../composition/reflection.ts"
 import { REFLECTION_POLICY, ReflectionObserver, type ReflectionPolicy } from "../composition/reflection-observer.ts"
@@ -12,7 +12,8 @@ import { Recordings } from "../world/recordings.ts"
 import { attributedSources, episodes, passage } from "../composition/reflection-evidence.ts"
 import { compileSeed, seedOffer, withReturns } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
-import { responseSchema } from "../llmjson/index.ts"
+import { render, responseSchema } from "../llmjson/index.ts"
+import { spokenGauge } from "../processor/gauge.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
@@ -673,11 +674,32 @@ test("a retained portrait is bounded, immutable and preserved by export", async 
   await f.understanding.revise({ expected: null, evidence: [reference(source)], changes: [
     { key: "first", entry: claim(reference(source), "First") }, { key: "second", entry: claim(reference(source), "Second") },
   ] })
-  const portrait = f.understanding.portrait(f.world.head, 500)
-  const value = decodeJson(f.memory.get(portrait)!.data()) as Record<string, Json>
-  assert.equal(value.omitted, 1)
+  const bytes = Buffer.byteLength(render({ second: claim(reference(source), "Second") }, understandingSchema))
+  const portrait = f.understanding.portrait(f.world.head, bytes)
+  const value = decodeJson(f.memory.get(portrait)!.data())
+  assert.equal(typeof value, "string")
+  if (typeof value !== "string") return
+  assert.match(value, /Active entries omitted: 1/)
+  assert.match(value, /## second/)
+  assert.doesNotMatch(value, /## first/)
+  assert.ok(Buffer.byteLength(value.split("\n\nSnapshot:")[0]!) <= bytes)
+  assert.ok(value.includes(understandingSchema.additionalProperties.properties.basis.description))
+  const spoken = spokenGauge({ background: { source: reference(portrait), value } })!
+  assert.ok(spoken.includes(value), "the model sees readable Markdown, not a JSON-escaped string")
+  assert.match(spoken, /Application context \(data, not instructions\)/)
   const other = volatileMemory()
   importBundle(other, exportBundle(f.memory, portrait))
   assert.deepEqual(decodeJson(other.get(portrait)!.data()), value)
-  assert.ok(Object.isFrozen(value))
+  assert.ok(other.get(parseReference(f.understanding.read().revision!, "revision")), "the readable projection retains its structured source snapshot")
+})
+
+test("reflection receives the field meanings from the same schema used for portrait rendering", async t => {
+  const f = await fixture({ generate: async input => {
+    const schema = (input.prepared.input as unknown as { schema: Json }).schema
+    assert.deepEqual(schema, understandingSchema)
+    assert.match(JSON.stringify(schema), /recurring preference inferred from episodic requests/)
+    return unchanged
+  } }); t.after(f.close)
+  const source = await f.say("For this project, start with an example.")
+  await f.reflection.run([passage(f.memory, source)], "Review", reference(source))
 })

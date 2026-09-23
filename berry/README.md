@@ -528,10 +528,13 @@ restart; an exhausted batch's episodes weigh nothing afterwards. Reflection uses
 `BERRY_GENERATION_WALL_MS` (ten minutes by default), with no separate 60-second
 generation cutoff, and never sends a message itself.
 
-Chat and voice automatically receive a compact portrait from the current graph
-snapshot on each generation. Complete active entries fit an 8000-byte entry
-budget; omitted entries remain available through `understanding`. There is no
-separate mutable profile file.
+Chat and voice automatically receive a readable Markdown portrait from the current
+graph snapshot on each generation. [world/understanding.schema.json](world/understanding.schema.json)
+defines the field names, descriptions and constraints used by reflection,
+validation and llmjson's generic renderer. Complete active entries and their
+field guide fit an 8000-byte rendered-body budget; omitted entries remain
+available through `understanding`. The portrait names its source snapshot and
+retains evidence references. There is no separate mutable profile file.
 
 Entries carry claim, scope, basis (`stated`, `observed`, `inferred`), status
 (`active`, `resolved`, `retracted`), evidence, counterevidence and revisit; an

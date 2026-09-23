@@ -75,6 +75,20 @@ invalid paths and schema violations throw; none becomes a successful no-op.
 
 ## Host boundary
 
+`render(state, schema)` provides a one-way Markdown view of the same JSON. It
+uses the schema's `title` and `description` annotations, declared property order,
+`additionalProperties` for named maps and `items` for collections. Only present
+values are rendered; zero, false, null and empty collections remain visible.
+Field descriptions are emitted once for repeated records. Markdown punctuation
+in values is escaped. This does not validate, change or persist the state, and
+it does not implement schema reference resolution or replace the original JSON.
+
+An application can keep its schema in a separate data file and supply that same
+value to `prepare`, its validator and `render`. The writer then receives field
+meanings alongside structural constraints; the reader gets labelled values and
+those meanings instead of a dense serialized object. The library owns no domain
+schema, filesystem loader or user-profile fields.
+
 `prepare(request, validate)` and `apply(prepared, output, validate)` expose the
 same stages separately. This lets a host record a request, invoke an ordinary
 routine through its execution system, and admit the result later. `fold` is the
