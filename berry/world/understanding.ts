@@ -7,6 +7,7 @@ import { decodeJson, encodeJson, jsonText, type Json } from "../utils/json.ts"
 import { schemaDefinition, validateSchema } from "../utils/schema.ts"
 import { render } from "../llmjson/index.ts"
 import schema from "./understanding.schema.json" with { type: "json" }
+import { accountProfile, accountProfileSchema, type AccountProfile } from "./account-profile.ts"
 import { boundedValue, RecordedValues, retentionLimits, type RetentionLimits } from "./recorded-values.ts"
 import type { World } from "./world.ts"
 
@@ -65,23 +66,40 @@ export class Understanding implements Tool {
     return { entries: Object.keys(entries as object).length, maxEntries: this.#limits.entries, bytes: Buffer.byteLength(jsonText(entries)), maxBytes: this.#limits.valueBytes }
   }
 
-  read(head: Address = this.#world().head): Readonly<{ revision: string | null; entries: Json }> {
+  read(head: Address = this.#world().head): Readonly<{ revision: string | null; entries: Json; account?: AccountProfile }> {
     const current = this.#records.at(head).get(ID)
-    return { revision: current === undefined ? null : reference(current.address), entries: current?.value.entries ?? {} }
+    return { revision: current === undefined ? null : reference(current.address), entries: current?.value.entries ?? {},
+      ...(current?.value.account === undefined ? {} : { account: current.value.account as AccountProfile }) }
+  }
+
+  /** Account data belongs to its authenticated service. The reducer only edits entries; both live in the same
+   * selected snapshot, so a concurrent account update also fences a stale reflection. */
+  async syncAccount(given: AccountProfile, signal?: AbortSignal): Promise<void> {
+    const account = accountProfile(given)
+    await this.#world().publish(VIA, head => {
+      const current = this.read(head)
+      if (current.account && current.account.id !== account.id) throw new Error("account profile belongs to another account")
+      if (jsonText(current.account ?? null) === jsonText(account)) return undefined
+      const change = appendValue(this.#memory, { kind: "account-profile", account })
+      const value = { id: ID, previous: current.revision, change: reference(change), account, entries: current.entries }
+      boundedValue(value, this.#limits.valueBytes)
+      return { value: appendValue(this.#memory, value) }
+    }, undefined, signal)
   }
 
   /** A bounded view, derived anew from the selected graph, for automatic context. */
   portrait(head: Address = this.#world().head, bytes = 8000): Address {
     const current = this.read(head)
+    const account = current.account === undefined ? "" : `${render(current.account, accountProfileSchema)}\n\n`
     const selected: Record<string, Json> = {}
     const entries = Object.entries(current.entries as Record<string, Json>).filter(([, value]) => (value as Record<string, Json>).status === "active")
     // Stated boundaries/preferences first; newer entries break ties. Everything
     // omitted remains available through the snapshot, never silently forgotten.
     entries.reverse().sort(([, a], [, b]) => Number((b as Record<string, Json>).basis === "stated") - Number((a as Record<string, Json>).basis === "stated"))
     for (const [key, value] of entries) {
-      if (Buffer.byteLength(render({ ...selected, [key]: value }, understandingSchema)) <= bytes) selected[key] = value
+      if (Buffer.byteLength(account + render({ ...selected, [key]: value }, understandingSchema)) <= bytes) selected[key] = value
     }
-    return appendValue(this.#memory, `${render(selected, understandingSchema)}\n\nSnapshot: ${current.revision ?? "none yet"}\nActive entries omitted: ${entries.length - Object.keys(selected).length}`)
+    return appendValue(this.#memory, `${account}${render(selected, understandingSchema)}\n\nSnapshot: ${current.revision ?? "none yet"}\nActive entries omitted: ${entries.length - Object.keys(selected).length}`)
   }
 
   /** The snapshot and the reflection receipt stand in the same publication.
@@ -106,7 +124,8 @@ export class Understanding implements Tool {
       if (expected !== standing.revision) throw new Error("understanding revision conflict: reconsider against the current snapshot")
       if (Object.keys(next).length > this.#limits.entries) throw new Error(`at most ${this.#limits.entries} understanding entries may stand`)
       const changed = jsonText(standing.entries) !== jsonText(entries)
-      const value = changed ? { id: ID, previous: expected, change: reference(retained), entries } : undefined
+      const value = changed ? { id: ID, previous: expected, change: reference(retained), entries,
+        ...(standing.account === undefined ? {} : { account: standing.account }) } : undefined
       if (value !== undefined) boundedValue(value, this.#limits.valueBytes)
       const snapshot = value === undefined ? undefined : appendValue(this.#memory, value)
       const receipt = appendValue(this.#memory, { ...report, changed, status: changed ? "changed" : "unchanged", revision: snapshot === undefined ? expected : reference(snapshot), evidence })
@@ -139,7 +158,8 @@ export class Understanding implements Tool {
       }
       if (Object.keys(entries).length > this.#limits.entries) throw new Error(`at most ${this.#limits.entries} understanding entries may stand; archive resolved entries first`)
       if (current !== undefined && jsonText(entries) === jsonText(current.value.entries!)) return { value: current.address }
-      const value = { id: ID, previous: expected, change: reference(argument), entries }
+      const value = { id: ID, previous: expected, change: reference(argument), entries,
+        ...(current?.value.account === undefined ? {} : { account: current.value.account }) }
       boundedValue(value, this.#limits.valueBytes)
       return { value: appendValue(this.#memory, value) }
     }, invocation, signal)

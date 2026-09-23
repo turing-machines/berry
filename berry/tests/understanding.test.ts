@@ -20,12 +20,80 @@ import { readEvent } from "../processor/record.ts"
 import { Processor } from "../processor/processor.ts"
 import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { Conversation } from "../server/conversation.ts"
+import { AccountProfileSync } from "../composition/account-profile.ts"
+import { setTimeout as delay } from "node:timers/promises"
 
 const entry = (source: string, claim = "Prefers concise summaries") => ({
   kind: "belief", claim, scope: "Routine status updates", basis: "stated", status: "active",
   evidence: [source], counterevidence: [], revisit: "The person requests a different level of detail",
 })
 const valueAt = (memory: Memory, ref: string) => jsonObject(decodeJson(memory.get(parseReference(ref, "test"))!.data()), "test")
+
+test("registration data is immediately readable, follows account changes and survives reflection and cold recovery", async t => {
+  const f = await fixture(); t.after(f.close)
+  const account = { id: "owner", name: "Alex", email: "alex@example.test" }
+  await f.understanding.syncAccount(account)
+  assert.deepEqual(f.understanding.read().account, account)
+  assert.deepEqual(f.understanding.read().entries, {})
+  assert.equal(f.turns.size, 0, "account synchronization never generates a reply")
+  const initial = f.understanding.read().revision
+  const head = f.world.head
+  await f.understanding.syncAccount({ ...account })
+  assert.ok(f.world.head.equals(head), "equal polls do not append graph events")
+  const source = reference(appendValue(f.memory, "Please call me Lex."))
+  await f.understanding.finish(initial, { address: entry(source, "Prefers to be called Lex") }, [source], {})
+  assert.deepEqual(f.understanding.read().account, account, "reflection cannot erase registration data")
+  const before = f.understanding.read()
+  const changed = { ...account, name: "Alexandra", email: "new@example.test" }
+  await f.understanding.syncAccount(changed)
+  assert.deepEqual(f.understanding.read().entries, before.entries)
+  await assert.rejects(f.understanding.finish(before.revision, {}, [source], {}), /revision conflict/)
+  assert.deepEqual(f.understanding.read().account, changed)
+  const words = decodeJson(f.memory.get(f.understanding.portrait())!.data()) as string
+  assert.match(words, /Registered name:\*\* Alexandra/)
+  assert.match(words, /Account email:\*\* new@example.test/)
+  assert.match(words, /Prefers to be called Lex/)
+  assert.doesNotMatch(words, /alex@example.test/)
+  await assert.rejects(f.understanding.syncAccount({ ...changed, id: "someone-else" }), /another account/)
+  await assert.rejects(f.understanding.syncAccount({ ...changed, email: "" }), /account profile/)
+  await f.understanding.revise({ expected: f.understanding.read().revision, evidence: [source], changes: [{ key: "address", entry: null }] })
+  assert.deepEqual(f.understanding.read().account, changed)
+  const memory = volatileMemory(), restored = importBundle(memory, exportBundle(f.memory, f.world.head)), heads = new VolatileHead()
+  await heads.compareExchange(undefined, restored)
+  const cold = await fixture({ memory, heads }); t.after(cold.close)
+  assert.deepEqual(cold.understanding.read(), f.understanding.read())
+  assert.deepEqual(valueAt(memory, initial!).account, account, "old data remains historical, never the current portrait")
+})
+
+test("account refresh recovers from failure without clearing data, shares in-flight reads and cancels on shutdown", async t => {
+  const f = await fixture(); t.after(f.close)
+  const account = { id: "owner", name: "Alex", email: "alex@example.test" }
+  let reads = 0
+  const sync = new AccountProfileSync({ read: async signal => {
+    reads++
+    if (reads === 1) return account
+    if (reads === 2) throw new Error("temporary service outage")
+    if (reads === 3) return { ...account, name: "Lex" }
+    await delay(10_000, undefined, { signal })
+    throw new Error("unreachable")
+  } }, f.understanding, undefined, 10, 500)
+  t.after(() => sync.close())
+  const first = sync.start()
+  assert.equal(sync.start(), first)
+  await first
+  await sync.start()
+  assert.deepEqual(f.understanding.read().account, account, "an unavailable service does not blank the profile")
+  for (let i = 0; i < 100 && f.understanding.read().account?.name !== "Lex"; i++) await delay(5)
+  assert.equal(f.understanding.read().account?.name, "Lex", "the scheduled refresh applies an account change")
+  const pending = sync.start()
+  await delay(1)
+  await sync.close()
+  await pending
+  const stopped = reads
+  await delay(25)
+  assert.equal(reads, stopped)
+  assert.equal(f.turns.size, 0)
+})
 
 async function fixture(options: {
   memory?: Memory; heads?: HeadStorage; entries?: number; valueBytes?: number; argument?: Json

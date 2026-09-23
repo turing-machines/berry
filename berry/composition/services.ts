@@ -11,6 +11,8 @@ import { RemoteSpeechStreams } from "../adapters/audio/remote-speech.ts"
 import type { AcousticFeatures, OwnerVoiceRecognition, SpeechStreams, SpeechTranscription } from "../world/audio.ts"
 import { RemoteNotices } from "../adapters/web/remote-notices.ts"
 import { RemoteMail } from "../adapters/web/remote-mail.ts"
+import { RemoteProfile } from "../adapters/web/remote-profile.ts"
+import type { AccountProfileSource } from "../world/account-profile.ts"
 import type { MailPort } from "../world/mail.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
 
@@ -26,6 +28,7 @@ export class Services {
   readonly speech: SpeechStreams | undefined
   readonly notices: NoticeDelivery | undefined
   readonly mail: MailPort | undefined
+  readonly profile: AccountProfileSource | undefined
   readonly #access: ServiceAccess
   readonly #catalog: ModelCatalog
   readonly #fetch: typeof globalThis.fetch
@@ -33,6 +36,8 @@ export class Services {
     this.#access = access
     this.#catalog = catalog
     this.#fetch = (url, options) => fetch(url, { ...options, redirect: "error" })
+    const account = access.default?.mode === "cloud" ? access.default : undefined
+    this.profile = account ? new RemoteProfile(new URL("/api/services/profile", cloudGateway(account)).href, account.token, fetch) : undefined
     // Embeddings are named, never implied by the default road: a Cloud says whether it offers them, since a machine
     // that asked an unoffered door faulted at every start (staging 2026-09-22), and a BYOK machine names its model.
     const embeddings = access.embeddings ?? (access.default?.mode === "cloud" || (access.default?.mode === "byok" && !access.default.environment.BERRY_EMBED_MODEL) ? undefined : access.default)

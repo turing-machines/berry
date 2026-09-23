@@ -6,7 +6,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { once } from "node:events"
 import { WebSocket } from "ws"
-import { Composition, BerryServer, ModelCatalog, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
+import { Composition, BerryServer, ModelCatalog, ModelFactory, FileSystem, type AccessPolicy, type Model, type Computer, type CompositionOptions } from "../public.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
@@ -28,6 +28,48 @@ models:
     wire: fixture
     max_output: 128
 `)
+
+test("a Cloud composition supplies registration data to its first generation and refreshes it on cold start", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-profile-boot-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  let account = { id: "owner", name: "Alex", email: "alex@example.test" }
+  let reads = 0, generations = 0
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    assert.equal(String(url), "https://account.example/api/services/profile")
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer paired-installation")
+    reads++
+    return Response.json(account)
+  })
+  t.mock.method(ModelFactory.prototype, "create", () => ({ generate: async (context: Parameters<Model["generate"]>[0]) => {
+    generations++
+    assert.match(JSON.stringify(context), new RegExp(account.name))
+    assert.match(JSON.stringify(context), new RegExp(account.email.replaceAll(".", "\\.")))
+    assert.match(JSON.stringify(context), /Registered name/)
+    return ScriptedModel.say("Hello")
+  } }))
+  const options: CompositionOptions = {
+    environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "text", LOG: "off" },
+    computer: { spawn: async () => { throw new Error("unused") } }, files: new FileSystem({ root: join(directory, "workspace"), create: true }),
+    services: { default: { mode: "cloud", gateway: "https://account.example/api/inference", token: "paired-installation" } },
+    catalog: ModelCatalog.fromText(JSON.stringify({ providers: { cloud: { protocol: "openrouter", base_url: "https://account.example/api/inference", auth_env: "BERRY_CLOUD_TOKEN" } }, models: { text: { provider: "cloud", wire: "fixture", max_output: 128 } } })),
+  }
+  let runtime = new Composition(options)
+  t.after(() => runtime.shutdown())
+  await runtime.ready
+  assert.equal(reads, 1)
+  assert.equal(generations, 0, "registration sync does not call a model")
+  await runtime.world.resume()
+  assert.ok(generations > 0)
+  await runtime.shutdown()
+  account = { ...account, name: "Alexandra", email: "new@example.test" }
+  runtime = new Composition(options)
+  await runtime.ready
+  assert.equal(reads, 2)
+  const before = generations
+  await runtime.world.accept([{ kind: "text", text: "Hello again" }])
+  await runtime.world.resume()
+  assert.ok(generations > before)
+})
 
 test("host restoration resumes unfinished work without any connected client or new person input", { timeout: 15_000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-restore-"))

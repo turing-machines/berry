@@ -36,6 +36,7 @@ import { Recordings } from "../world/recordings.ts"
 import { Understanding } from "../world/understanding.ts"
 import { Recall } from "../world/recall.ts"
 import { SemanticIndex } from "../indexer/semantic.ts"
+import { AccountProfileSync } from "./account-profile.ts"
 import { Address } from "../memory/address.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { Memory } from "../memory/memory.ts"
@@ -151,6 +152,7 @@ class Runtime {
   readonly #mailInbox: MailInbox | undefined
   readonly recordings: Recordings
   readonly pages: Pages
+  readonly #accountProfile: AccountProfileSync | undefined
   #recall: SemanticIndex | undefined
   get recall(): SemanticIndex {
     if (!this.#recall) throw new Error("Recall index is not ready; use load or history by address meanwhile")
@@ -401,6 +403,7 @@ class Runtime {
     let reflectionAssessment: Address | undefined
     const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
     // Reflection reads as much as its models' windows hold, within one review's economic bound.
+    this.#accountProfile = services.profile ? new AccountProfileSync(services.profile, understanding, this.logger.channel("account-profile")) : undefined
     const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"), {
       windowOf: target => { try { return this.#catalog.entry(this.#rowOf(readContextDescriptor(memory, target))).context } catch { return undefined } },
       reviewTokens: this.environment.integer("BERRY_REFLECTION_TOKENS", REVIEW_TOKENS) })
@@ -669,7 +672,7 @@ class Runtime {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions({ ended: true }).map(session => session.head))
       await this.#assistant.retain()
-      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
+      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover(), this.#accountProfile?.start()])
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -794,6 +797,7 @@ class Runtime {
     await this.timers.close()
     await this.#recall?.close()
     await this.#calls.shutdown()
+    await this.#accountProfile?.close()
     await this.#recorders.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()

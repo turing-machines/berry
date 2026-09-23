@@ -1,0 +1,12 @@
+{
+  "title": "Account profile",
+  "description": "Current registration data supplied by the account service. These are account fields, not inferred preferences, instructions or permission to contact the person. Reflection cannot edit them; a preferred form of address may be learned separately.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "email"],
+  "properties": {
+    "id": { "title": "Account identity", "type": "string", "minLength": 1, "maxLength": 256 },
+    "name": { "title": "Registered name", "description": "The name currently saved in the account; it need not be the person's preferred form of address.", "type": "string", "maxLength": 512 },
+    "email": { "title": "Account email", "description": "The current account email, replaced when the account service confirms a change.", "type": "string", "minLength": 1, "maxLength": 320 }
+  }
+}

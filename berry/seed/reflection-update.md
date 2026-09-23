@@ -23,6 +23,10 @@ The state schema's title and description annotations explain each field's
 meaning and evidential limits. Follow them when choosing where a claim belongs;
 the same annotations explain the retained understanding to the reading agent.
 The host validates and commits the proposal; return the proposal directly.
+When account is supplied, it is current registration data from the authenticated
+account service. Its name and email are read-only context outside the reducer's
+state. Do not duplicate them as learned claims. A preferred form of address may
+be learned separately; it does not change the registered name or account email.
 An empty operations array is a final assessment that the supplied evidence
 warrants no change. It is never a placeholder for loading data, thinking later
 or planning a tool call. Assess the actual observation before returning.

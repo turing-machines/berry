@@ -6,6 +6,24 @@ import { ModelCatalog } from "../adapters/models/model-catalog.ts"
 import type { Context } from "../model.ts"
 
 const gateway = "https://cloud.example/api/inference"
+
+test("account profile reads use the paired Cloud authority and reject malformed or oversized responses", async () => {
+  const account = { id: "owner", name: "Alex", email: "alex@example.test" }
+  let value: unknown = account
+  const services = new Services({ default: { mode: "cloud", gateway, token: "account-token" } }, catalog(), async (url, init) => {
+    assert.equal(String(url), "https://cloud.example/api/services/profile")
+    assert.equal(init?.redirect, "error")
+    assert.equal(init?.body, "{}")
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer account-token")
+    return Response.json(value)
+  })
+  assert.deepEqual(await services.profile!.read(new AbortController().signal), account)
+  value = { ...account, token: "must-not-enter-the-graph" }
+  await assert.rejects(services.profile!.read(new AbortController().signal), /account profile/)
+  value = "x".repeat(9000)
+  await assert.rejects(services.profile!.read(new AbortController().signal))
+  assert.equal(new Services({ default: { mode: "byok", environment: {} } }, catalog("https://provider.example", "OWN_KEY")).profile, undefined)
+})
 const catalog = (base = gateway, key = "BERRY_CLOUD_TOKEN", protocol = "openrouter") => ModelCatalog.fromText(JSON.stringify({
   providers: { p: { protocol, auth_env: key, base_url: base } },
   models: { m: { provider: "p", wire: "fixture", max_output: 128 } },

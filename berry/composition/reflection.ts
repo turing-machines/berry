@@ -121,6 +121,7 @@ export class Reflection implements Tool {
     const reading = Math.min(this.windowOf(target) ?? this.reviewTokens, this.reviewTokens)
     const room = reading * BYTES_PER_TOKEN - Math.min(OUTPUT_TOKENS, reading / 4) * BYTES_PER_TOKEN - PROMPT_BYTES
       - Buffer.byteLength(jsonText(prepare({ schema: understandingSchema, state: this.understanding.read().entries, observation: [], instructions: focus }, validate) as unknown as Json))
+      - Buffer.byteLength(jsonText(this.understanding.read().account ?? null))
     sources = Object.freeze(fitPassages(sources, room).map(source => Object.freeze({ ...source })))
     if (!sources.length) throw new Error("the understanding leaves no room in the review's window for evidence")
     let feedback: Json = null
@@ -131,6 +132,7 @@ export class Reflection implements Tool {
       const prepared = prepare({ schema: understandingSchema, state: snapshot.entries, observation: passagesJson(sources), instructions: focus }, validate)
       const preparedAddress = appendValue(this.memory, prepared as unknown as Json)
       const argument: Record<string, Json> = { id, expected: snapshot.revision, prepared: prepared as unknown as Json, feedback }
+      if (snapshot.account !== undefined) argument.account = snapshot.account
       const execution = await this.#execute(target, argument, this.timeoutMs, signal, current)
       const ending = execution.ending()
       if (ending?.data === undefined) throw new Error("reflection returned no structured assessment")

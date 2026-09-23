@@ -109,6 +109,7 @@ for (const file of files("adapters/web")) {
   if (file === "adapters/web/link-previews.ts") { adapter(file, target => utility(target) || ["htmlparser2", "server/link-preview.ts", "server/wire.ts", "adapters/web/public-http.ts", "adapters/web/oembed.ts"].includes(target)); continue }
   if (file === "adapters/web/oembed.ts") { adapter(file, target => utility(target) || target === "adapters/web/public-http.ts"); continue }
   if (file === "adapters/web/remote-notices.ts") { adapter(file, target => target === "world/attention.ts"); continue }
+  if (file === "adapters/web/remote-profile.ts") { adapter(file, target => utility(target) || target === "world/account-profile.ts"); continue }
   if (file === "adapters/web/remote-mail.ts") { adapter(file, target => utility(target) || ["world/mail.ts", "html-to-text"].includes(target)); continue }
   if (file === "adapters/web/duckduckgo-search.ts") { adapter(file, target => utility(target) || ["htmlparser2", "world/search.ts"].includes(target)); continue }
   adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
