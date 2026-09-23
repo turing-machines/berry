@@ -3,7 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { decodeContent, isInvocation, readEvent, type ContentItem } from "../processor/record.ts"
 import { reference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
-import type { Json } from "../utils/json.ts"
+import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { callSpeakers } from "./transcript.ts"
 
 export type Passage = Readonly<{ source: string; role: string; text: string; complete: boolean; via: string; from: string }>
@@ -35,46 +35,99 @@ export const passage = (memory: Memory, address: Address, role?: string): Passag
   return { source: reference(address), role: "unattributed", text: decodeUtf8(block.data().subarray(0, 16000), false).slice(0, 8000), complete: block.data().length <= 8000, via: "document", from: "unknown" }
 }
 
-/** Bounded recent episodes, including responses so outcomes can be distinguished
- * from proposals. No hidden reasoning or internal tool output becomes user speech. */
-export const episodes = (memory: Memory, head: Address, voice: boolean, pending?: Readonly<{ after: string | null; limit: number }>): Readonly<{ passages: readonly Passage[]; inputs: readonly string[] }> => {
-  if (pending !== undefined && (!Number.isSafeInteger(pending.limit) || pending.limit < 1 || pending.limit > 16)) throw new Error("reflection passage limit must be between 1 and 16")
+/** The latest passages of a conversation, including responses so outcomes can be distinguished from proposals. No
+ * hidden reasoning or internal tool output becomes user speech. */
+export const episodes = (memory: Memory, head: Address, voice: boolean): Readonly<{ passages: readonly Passage[]; inputs: readonly string[] }> => {
   const passages: Passage[] = []
   const speaker = callSpeakers()
   let cursor = head
-  let boundary = false, context = 0
-  for (let steps = 0; steps < 4096; steps++) {
+  for (let steps = 0; steps < 4096 && passages.length < 16; steps++) {
     const event = readEvent(memory, cursor)
-    if (event.kind === "origin" || event.kind === "frame") { boundary = true; break }
-    const who = voice ? speaker(event) : undefined
-    if (event.kind === "input" && event.source !== "machine") {
-      const held = passage(memory, cursor, voice && who !== "person" ? "heard" : "person")
-      if (held.text.trim()) passages.push(held)
-    } else if ((event.kind === "output" || event.kind === "return") && event.source !== "machine") {
-      const held = passage(memory, cursor)
-      if (held.text.trim()) passages.push(held)
-    }
-    if (pending === undefined && passages.length >= 16) break
-    if (pending?.after === reference(cursor)) { boundary = true; context = passages.length }
-    if (pending !== undefined && boundary && passages.length - context >= pending.limit) break
+    if (event.kind === "origin" || event.kind === "frame") break
+    const held = conversational(memory, cursor, event, voice ? speaker(event) : undefined, voice)
+    if (held !== undefined) passages.push(held)
     cursor = event.predecessor
   }
   passages.reverse()
-  let selected = passages
-  if (pending !== undefined) {
-    const at = pending.after === null ? -1 : passages.findIndex(held => held.source === pending.after)
-    if (!boundary || pending.after !== null && at < 0) throw new Error("reflection cursor is outside the bounded conversation scan")
-    // Drain the oldest unacknowledged portion. Filling remaining space with
-    // prior context preserves weak signals without skipping a busy conversation.
-    let end = Math.min(passages.length, at + 1 + pending.limit)
-    const next = passages.findIndex((held, index) => index > at && held.role === "person")
-    // Passive audio and assistant-only passages have no review cursor of their
-    // own. Keep context near the next person input instead of parking forever
-    // on a page that contains nothing the observer can acknowledge.
-    if (next >= end) end = next + 1
-    selected = passages.slice(Math.max(0, end - pending.limit), end)
+  return { passages, inputs: passages.filter(held => held.role === "person").map(held => held.source) }
+}
+
+const conversational = (memory: Memory, address: Address, event: ReturnType<typeof readEvent>, who: string | undefined, voice: boolean): Passage | undefined => {
+  let held: Passage | undefined
+  if (event.kind === "input" && event.source !== "machine") held = passage(memory, address, voice && who !== "person" ? "heard" : "person")
+  else if ((event.kind === "output" || event.kind === "return") && event.source !== "machine") held = passage(memory, address)
+  return held?.text.trim() ? held : undefined
+}
+
+/** A passage with the machine's instant, where the line shows one. The record keeps no clock of its own: each
+ * admission's observation carries the instant the machine saw (`utc`). An input takes the admission that answered
+ * it, a response the admission that produced it. */
+export type Timed = Readonly<{ passage: Passage; at: number | undefined }>
+
+/** One stretch of a conversation, closed off by quiet on the machine's clock. `end` is its last input of the person,
+ * the cursor a review of it acknowledges. */
+export type Episode = Readonly<{ passages: readonly Timed[]; end: string; last: number | undefined }>
+
+const observedAt = (memory: Memory, value: Address): number | undefined => {
+  try {
+    const held = decodeJson(memory.get(value)!.data())
+    const at = isJsonObject(held) && typeof held["utc"] === "string" ? Date.parse(held["utc"]) : Number.NaN
+    return Number.isFinite(at) ? at : undefined
+  } catch { return undefined }
+}
+
+/** A conversation's passages after a cursor, oldest first, each with its instant. The scan is bounded; `whole` says
+ * whether it reached the cursor (or the line's start). */
+export const timeline = (memory: Memory, head: Address, voice: boolean, after: string | null, bound = 65_536): Readonly<{ passages: readonly Timed[]; whole: boolean }> => {
+  const reversed: ({ passage: Passage; input: boolean } | { at: number | undefined })[] = []
+  const speaker = callSpeakers()
+  let cursor = head, whole = false
+  for (let steps = 0; steps < bound; steps++) {
+    if (after !== null && reference(cursor) === after) { whole = true; break }
+    const event = readEvent(memory, cursor)
+    if (event.kind === "origin" || event.kind === "frame") { whole = after === null; break }
+    if (event.kind === "observation") reversed.push({ at: observedAt(memory, event.value) })
+    else {
+      const held = conversational(memory, cursor, event, voice ? speaker(event) : undefined, voice)
+      if (held !== undefined) reversed.push({ passage: held, input: event.kind === "input" })
+    }
+    cursor = event.predecessor
   }
-  return { passages: selected, inputs: selected.filter(held => held.role === "person").map(held => held.source) }
+  const forward = reversed.reverse()
+  const following: (number | undefined)[] = new Array(forward.length)
+  let seen: number | undefined
+  for (let index = forward.length - 1; index >= 0; index--) {
+    following[index] = seen
+    const item = forward[index]!
+    if ("at" in item && item.at !== undefined) seen = item.at
+  }
+  const passages: Timed[] = []
+  let previous: number | undefined
+  forward.forEach((item, index) => {
+    if (!("passage" in item)) { if (item.at !== undefined) previous = item.at; return }
+    const next = following[index]
+    passages.push({ passage: item.passage, at: item.input ? next ?? previous : previous ?? next })
+  })
+  return { passages, whole }
+}
+
+/** Episodes split where the person spoke again after more than `quietMs` of quiet. Passages before the first input of
+ * the person join the first episode; a stretch with no input of the person has no cursor and joins the next. */
+export const segment = (passages: readonly Timed[], quietMs: number): readonly Episode[] => {
+  const episodes: Episode[] = []
+  let current: Timed[] = [], last: number | undefined, end: string | undefined
+  for (const timed of passages) {
+    const person = timed.passage.role === "person"
+    if (person && end !== undefined && timed.at !== undefined && last !== undefined && timed.at - last > quietMs) {
+      episodes.push({ passages: current, end, last })
+      current = []; end = undefined
+    }
+    current.push(timed)
+    if (timed.at !== undefined) last = Math.max(last ?? timed.at, timed.at)
+    if (person) end = timed.passage.source
+  }
+  if (end !== undefined) episodes.push({ passages: current, end, last })
+  return episodes
 }
 
 export const passagesJson = (passages: readonly Passage[]): Json => passages.map(held => ({ ...held }))

@@ -62,7 +62,7 @@ import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "
 import { Attention } from "./attention.ts"
 import { Prospection } from "./prospection.ts"
 import { Reflection } from "./reflection.ts"
-import { ReflectionObserver } from "./reflection-observer.ts"
+import { REFLECTION_POLICY, ReflectionObserver } from "./reflection-observer.ts"
 import { responseSchema } from "../llmjson/index.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
 import { Routing } from "./routing.ts"
@@ -645,7 +645,9 @@ class Runtime {
     this.#reflection = new ReflectionObserver(memory, () => this.world, reflection,
       target => { const name = readContextDescriptor(memory, target).name; return name === "chat" || name === "voice" ? name : undefined },
       own.reflectionSignal !== undefined && !this.#withheld.has(own.reflectionSignal.toString()) ? own.reflectionSignal : undefined,
-      this.logger.channel("reflection"))
+      { logger: this.logger.channel("reflection"), policy: { ...REFLECTION_POLICY,
+        quietMs: this.environment.integer("BERRY_REFLECTION_QUIET_MS", REFLECTION_POLICY.quietMs),
+        daily: this.environment.integer("BERRY_REFLECTION_DAILY", REFLECTION_POLICY.daily) } })
     this.delivery = services.notices
     // One line says which code and which switches produced this log: the checkout's commit and the digest of the code
     // as this process read it (a hosted machine runs a build, which may be older than the source beside it), the

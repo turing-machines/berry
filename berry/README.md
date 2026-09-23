@@ -507,20 +507,23 @@ no assessor was configured. This is a fallible semantic check, not a proof of
 the claims' truth. The assessment has an eight-second wait bound.
 
 With a bound classifier, new chat and voice episodes are screened automatically.
-A review score of at least 0.35 selects reflection. Every four new inputs since
-a successful review force a joint review of recent episodes even when individual
-signals were weak. This count spans chat and voice sessions and survives restart.
-Recent assistant responses are included to learn from actual
-outcomes. Passive room audio stays attributed as heard, not as the person's own
-statement. Review cursors survive restart. New input accumulates while the current
-batch finishes; bounded batches drain the oldest unacknowledged inputs instead
-of skipping to the latest window. Failure does not advance the cursor. A batch is recorded before its
-generation, so a restart resumes it and adopts the standing execution. Two
-background retries wait 30 and 60 seconds and their count survives restart;
-exhausted work waits for the next input from its conversation. Reflection uses `BERRY_GENERATION_WALL_MS` (ten minutes
-by default), with no separate 60-second generation cutoff, and never sends a
-message itself. This is an episode cadence,
-not a timer or an external monitoring subscription.
+Reflection happens after a conversation, never during it. An episode of a
+conversation closes after `BERRY_REFLECTION_QUIET_MS` of quiet (ten minutes by
+default) on the machine's clock, or when its call ends; one classification scores
+it. A score of at least 0.7 reviews it at once with the weak episodes waiting;
+weak episodes are reviewed together once their scores add up to 1.5, and one that
+nothing salient joins within a day expires without a generation. At most
+`BERRY_REFLECTION_DAILY` reviews run per day (six by default), each over at most
+24 passages and 32 000 characters, the person's words whole and responses cut to
+their gist, so reflection costs a machine at most one classification per episode
+and the daily number of reviews. Hosted, desktop and self-hosted machines follow
+the same rules; what came due while a machine slept is done when it wakes.
+Cursors, waiting episodes and the day's reviews survive restart. A batch is
+recorded before its generation, so a restart resumes it and adopts the standing
+execution. Two background retries wait 30 and 60 seconds and their count survives
+restart; an exhausted batch's episodes weigh nothing afterwards. Reflection uses
+`BERRY_GENERATION_WALL_MS` (ten minutes by default), with no separate 60-second
+generation cutoff, and never sends a message itself.
 
 Chat and voice automatically receive a compact portrait from the current graph
 snapshot on each generation. Complete active entries fit an 8000-byte entry

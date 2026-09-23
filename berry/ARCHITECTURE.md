@@ -1114,38 +1114,50 @@ its immutable batch while new input accumulates for the next pass. Writer admiss
 compares the current understanding revision in either case. Schema errors, semantic concerns
 and snapshot conflicts share the same single reconsideration budget.
 
-Composition's reflection observer reviews new chat episodes after the answer and
-voice episodes while parked or ended. Both generation and classifier must be
-available for automatic review. Each batch contains up to sixteen conversational
-passages, including actual assistant responses for outcome learning. A cursor
-selects the oldest unacknowledged portion and fills spare space with prior context;
-an active conversation cannot skip intermediate input by outgrowing a recent window.
-Cursor lookup retains the 4096-event scan bound and refuses an unreachable cursor
-instead of acknowledging evidence it has not examined. Passive room audio is
-heard evidence, not an attributed user statement. The cheap reflection classifier
-routes at 0.35, a relevance threshold, never a truth probability. Every fourth
-new input since a successful review bypasses the filter so weak observations get
-considered together. The count spans chat and voice conversations; switching
-sessions does not reset it. A review advances its conversation's cursor only to
-the last included input. Related conversations contribute bounded context without
-acknowledging gaps in their own outstanding evidence. This cadence counts
-episodes, not elapsed time. Durable
-`host:reflection-observer` cursors record deferred, reviewed and failed work;
-reviewed or deferred evidence cannot retrigger an unchanged cycle after restart.
-A batch is published, with its addressed passages, classification and attempt
+Composition's reflection observer reflects on-action: nothing is reviewed while a
+conversation goes on, and the portrait a conversation reads does not change under
+it from its own words. Both generation and classifier must be available for
+automatic review. The unit is the episode: a stretch of one conversation closed by
+quiet (`BERRY_REFLECTION_QUIET_MS`, ten minutes by default) or by its call ending.
+Quiet is read from the record, whose admission observations carry the machine's
+`utc`, against the machine's clock; the chat never ends, so quiet alone closes it.
+No rule reads a host: a hosted, desktop or self-hosted machine reflects alike, the
+host only decides when the process is awake, and what came due while it slept is
+done when it wakes. The timer that notices quiet keeps nothing awake.
+Each closed episode receives one classification (up to sixteen of its passages,
+the person's first). An episode scoring at least 0.7 is reviewed at once together
+with the weak episodes waiting; weak episodes are reviewed together once their
+scores add up to 1.5; a weak episode nothing salient came for expires after a day,
+acknowledged without a generation. These are routing thresholds, never truth
+probabilities. At most `BERRY_REFLECTION_DAILY` reviews (six by default) run in
+any day; a salient episode past the bound waits for the window to reopen. One
+review reads at most 24 passages and 32 000 characters, oldest first across
+conversations: the person's words stay whole, assistant responses are cut to
+their gist and marked partial, and what does not fit is drained by the next
+review. A review acknowledges each conversation's cursor only to its last included
+input. Cursor lookup scans up to 65 536 events; a longer backlog is skipped with a
+warning rather than blocking review forever. Passive room audio is heard evidence,
+not an attributed user statement. When the snapshot stands past three quarters of
+either host limit, the review is also asked to remove resolved and retracted
+entries and to merge duplicates, since a revision past the limits is refused.
+Cost is thereby bounded per machine: one classifier call per episode and at most
+the daily number of reviews, whatever the traffic.
+Durable `host:reflection-observer` state records cursors, assessed episodes,
+waiting episodes with their scores and closing instants, and the day's reviews;
+nothing assessed is assessed again after restart.
+A batch is published, with its addressed passages, covered cursors and attempt
 count, before its first generation. A restart resumes that exact batch rather than
 a window recomputed from the live graph, so the standing execution is adopted,
-never duplicated beside it. Failure leaves the cursor and cadence count unchanged.
+never duplicated beside it. Failure leaves cursors and waiting episodes unchanged.
 Up to two background retries wait 30 and 60 seconds, with separate attempt
 identities so an abandoned generation cannot be reused while cancellation settles;
-the attempt count is graph data and survives restart. An exhausted batch waits for
-new input from its conversation, which opens a new batch over the same
-unacknowledged evidence; neither restart nor activation grants it another round.
+the attempt count is graph data and survives restart. An exhausted batch's episodes
+weigh nothing afterwards: they ride along with the next salient episode or expire;
+neither restart nor activation grants them another round.
 An unreadable graph or failed publication waits for the retry timer, never the
-next event. Shutdown cancels pending retry timers. Each wake lists the live
-sessions and follows ended conversations that still hold unreviewed evidence by
-identity; the whole record is listed once per process. Related context comes from
-those conversations.
+next event. Shutdown cancels pending timers. Each wake lists the live sessions and
+follows ended conversations that still hold unassessed or waiting evidence by
+identity; the whole record is listed once per process.
 New input does not cancel an automatic review or wait for it. Independent Machine
 sessions continue while the reducer awaits its provider; only brief graph
 publications serialize. Review itself never wakes a conversation.

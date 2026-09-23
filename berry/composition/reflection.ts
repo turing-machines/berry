@@ -85,7 +85,7 @@ export class Reflection implements Tool {
   async run(sources: readonly Passage[], focus: string, id: string, invocation?: ToolInvocation, signal?: AbortSignal, current: () => boolean = () => true): Promise<Address> {
     const target = this.target()
     if (target === undefined) throw new Error("reflection routine is unavailable")
-    if (!sources.length || sources.length > 16) throw new Error("reflection requires 1–16 source passages")
+    if (!sources.length || sources.length > 32) throw new Error("reflection requires 1–32 source passages")
     sources = Object.freeze(sources.map(source => Object.freeze({ ...source })))
     let feedback: Json = null
     for (let attempt = 0; attempt < 2; attempt++) {

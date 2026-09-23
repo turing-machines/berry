@@ -71,6 +71,13 @@ export class Understanding implements Tool {
     this.#limits = retentionLimits(limits)
   }
 
+  /** How full the snapshot stands against the host's limits: a revision past either is refused, so reflection is told
+   * before it gets there rather than failing there. */
+  usage(head: Address = this.#world().head): Readonly<{ entries: number; maxEntries: number; bytes: number; maxBytes: number }> {
+    const entries = this.read(head).entries
+    return { entries: Object.keys(entries as object).length, maxEntries: this.#limits.entries, bytes: Buffer.byteLength(jsonText(entries)), maxBytes: this.#limits.valueBytes }
+  }
+
   read(head: Address = this.#world().head): Readonly<{ revision: string | null; entries: Json }> {
     const current = this.#records.at(head).get(ID)
     return { revision: current === undefined ? null : reference(current.address), entries: current?.value.entries ?? {} }

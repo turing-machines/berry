@@ -31,6 +31,13 @@ Keep an unrelated prior claim when adding a new boundary, and downgrade a
 generalized preference to an inferred hypothesis when only episodic requests
 support it. Do not return an empty patch merely to evade the assessment.
 
+The observation holds one or more closed episodes, possibly from several
+conversations, oldest first. A partial assistant passage was cut to its gist;
+the person's own words are whole. Read the episodes as one account: a claim
+several episodes confirm gains their evidence, not a restatement. A contradiction
+from one episode is counterevidence on the standing claim until it recurs or the
+person corrects the claim explicitly; an explicit correction revises at once.
+
 The state is a FLAT OBJECT mapping stable topic keys to complete entry objects.
 There are no categories or arrays called preferences, beliefs, situations or
 interests. Each key such as ai-agents or status-detail holds ONE entry with
