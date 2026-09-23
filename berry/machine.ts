@@ -9,12 +9,12 @@ import type { Context, Model } from "./model.ts"
 import { ContextOverflow, REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import type { ProcessorStatus } from "./processor/execution.ts"
-import { computationStart, contextInvocation, latestClock, line, predecessor, type Registers } from "./processor/registers.ts"
+import { computationStart, contextInvocation, line, predecessor, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, RETURN_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
 import { reference } from "./processor/references.ts"
-import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions } from "./processor/record.ts"
+import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions, type PersonClock } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, readContextDescriptor, toolLabelAt } from "./processor/context-descriptor.ts"
 import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
@@ -308,6 +308,15 @@ export class Machine {
   /** Who launched a session is fixed at its origin; folding the launching line's historic head again on every
    * listing grew with that line's length. */
   readonly #launchers = new Map<string, Readonly<{ launcher?: Address; caller?: Address; launchedBy?: string }>>()
+  /** Each listed session's view at the head it was read at, a content address: all a view says but `busy` is a
+   * function of that head, so an unchanged or ended session is not read again. Every client refresh reread up to 33
+   * views, each through its request, its newest words and what it holds and made. */
+  readonly #views = new Map<string, Readonly<{ head: Address; view: SessionView }>>()
+  /** The newest clock of a person each computation knows, by the head it was read at: an admission reads its line back
+   * only to that head. Reading back to the newest typed input on every admission cost a long task its whole line and
+   * the root's every event since the person last typed, each step (a 61-step task spent 44 s there on a record whose
+   * inputs carried no clock). */
+  readonly #clocks = new Map<string, Readonly<{ head: Address; clock: PersonClock | undefined }>>()
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
   /** The pace: the round trip from one admission to the next, the model's time with its tools and the machine's own,
@@ -532,6 +541,11 @@ export class Machine {
     if (own) return undefined
     const origin = read(session.sessid)
     if (origin.kind !== "origin" || this.#withheld?.(origin.target) !== undefined) return undefined
+    // Only a line an executor drives can be working; locating every listed session from the root to learn that it is
+    // not reread the root and each line's program on every listing.
+    const busy = this.#executors.has(key) && this.working(session.sessid, read)
+    const held = this.#views.get(key)
+    if (held !== undefined && held.head.equals(session.head)) return busy === held.view.busy ? held.view : { ...held.view, busy }
     const status = this.#processor.status(session.head)
     let name = "session"
     try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable routine keeps the plain name. */ }
@@ -553,10 +567,15 @@ export class Machine {
     const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
     const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
     const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
-    return { sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
+    const view: SessionView = { sessid: session.sessid, head: session.head, name, status, busy, ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
       ...(title === undefined ? {} : { title }),
       ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
       ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) }
+    // The views of the sessions listed lately; eviction changes work, never meaning.
+    this.#views.delete(key)
+    this.#views.set(key, { head: session.head, view })
+    if (this.#views.size > 256) this.#views.delete(this.#views.keys().next().value!)
+    return view
   }
 
   working(identity?: Address, read: EventReader = eventReader(this.#memory)): boolean {
@@ -568,6 +587,24 @@ export class Machine {
   #working(state: StandingState, read: EventReader): boolean {
     if (!this.#executors.has(computationStart(state.registers).toString())) return false
     return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.#working(this.#processor.execution(child.head, read), read))
+  }
+
+  /** The newest clock of a person a line knows: the newest input that carries one, from the head back through the
+   * callers' lines to the origin, read back only to the head this computation was last read at. */
+  #latestClock(identity: Address, head: Address, read: EventReader): PersonClock | undefined {
+    const key = identity.toString(), held = this.#clocks.get(key)
+    let clock: PersonClock | undefined, met = false
+    for (let cursor: Address | undefined = head; cursor !== undefined;) {
+      if (held !== undefined && cursor.equals(held.head)) { met = true; break }
+      const event = read(cursor)
+      if (event.kind === "input" && event.clock !== undefined) { clock = event.clock; break }
+      cursor = predecessor(this.#memory, event, read)
+    }
+    if (clock === undefined && met) clock = held!.clock
+    this.#clocks.delete(key)
+    this.#clocks.set(key, { head, clock })
+    if (this.#clocks.size > 256) this.#clocks.delete(this.#clocks.keys().next().value!)
+    return clock
   }
 
   /** One synchronous observation: the selected computation and its working
@@ -1040,9 +1077,14 @@ export class Machine {
     this.#paused.clear()
     const root = this.#processor.execution(this.head)
     let requested = false
-    for (const { event } of line(this.#memory, this.head).slice().reverse()) {
+    // Newest first, only to the first event that decides: materializing the whole root line to read its tail cost
+    // every run start the machine's age.
+    const read = eventReader(this.#memory)
+    for (let cursor: Address | undefined = this.head; cursor !== undefined;) {
+      const event = read(cursor)
       if (event.kind === "return" || (event.kind === "output" && event.awaitInput)) break
       if ((event.kind === "input" && event.wake !== false) || event.kind === "observation" || (event.kind === "output" && event.source !== "machine")) { requested = true; break }
+      cursor = predecessor(this.#memory, event, read)
     }
     this.#rootIdle = sessionsOnly && root.tools.length === 0 && root.children.length === 0 && !requested
     this.#observe?.({ kind: "machine.run.begin", head: initial.toString(), maxSteps })
@@ -1403,7 +1445,8 @@ export class Machine {
             // a client's clock reads `utc` alone, as it always did (phone tape 2026-09-19T22:54–23:11Z: a person at
             // UTC+3 was told "the timer is set for 23:08:52 UTC"). Instants stay absolute everywhere else.
             const utc = this.#utcNow?.()
-            const clock = utc === undefined ? undefined : latestClock(this.#memory, state.registers.head, read) ?? latestClock(this.#memory, this.head, read)
+            const clock = utc === undefined ? undefined : this.#latestClock(computationStart(state.registers), state.registers.head, read)
+              ?? this.#latestClock(this.#processor.execution(this.head, read).registers.sessid, this.head, read)
             const background = this.#background?.(state.compiled.target, state.registers)
             const value = this.#memory.append(encodeJson({
               ...(background === undefined ? {} : { background: { source: reference(background), value: decodeJson(this.#memory.get(background)!.data()) } }),

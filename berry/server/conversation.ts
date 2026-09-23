@@ -26,8 +26,11 @@ export type ConversationWindow = Readonly<{
 }>
 
 /** Events walked past a page's oldest message: for the clock that message takes, and for the file versions the
- * page's links name, which were observed before it. */
+ * page's links name, which were observed before it; and at most `REPLY_REACH` looking for the reply before it, whose
+ * returned attachments are not the page's. A walk to the previous reply alone read a whole silent task's line on
+ * every refresh while the chat waited for it (staging 2026-09-23). */
 const LOOKBACK = 512
+const REPLY_REACH = 4096
 const SINCE_REACH = 4096
 
 type Entry = Readonly<{ address: Address; event: Event }>
@@ -134,7 +137,7 @@ export class Conversation {
     let beyond = false, priorReply = false
     // Returned attachments belong to the next reply. A page must look through
     // its preceding work to the previous reply, even across a long tool batch.
-    while (cursor !== undefined && (prior.length < LOOKBACK || !priorReply)) {
+    while (cursor !== undefined && prior.length < (priorReply ? LOOKBACK : REPLY_REACH)) {
       const event = readEvent(reader, cursor)
       if (event.kind === "frame") throw new Error("conversation requires a session head")
       if (event.kind === "control") candidates.add(event.at.toString())
@@ -331,31 +334,59 @@ export function transcriptPage(world: Pick<World, "read" | "head">, recording: W
   return { head: world.head.toString(), messages, addresses: [...addresses], ...(window.since === undefined && cursor !== undefined && messages.length > 0 ? { older: messages[0]!.id } : {}) }
 }
 
-/** Every recording on the root line as its manifest stands at the head: the model's own and the captured ones. */
-export function recordingsAt(world: Pick<World, "read" | "head" | "sessionsView">): readonly WireRecording[] {
-  const reader = { get: (address: Address) => world.read(address) }
-  const value = (address: Address): Readonly<Record<string, unknown>> | undefined => {
-    const block = reader.get(address)
-    if (block === undefined) return undefined
-    try { const value = decodeJson(block.data()); return isJsonObject(value) ? value : undefined } catch { return undefined }
+/** Every recording on the root line as its manifest stands at the head: the model's own and the captured ones. The
+ * list is kept as the root line grows: its host values are read back only to the head already read, a manifest is
+ * listed once, and the caller of a recording's session, fixed at its launch, is looked up once. A fresh reading walked
+ * the whole root line, and listed every session, on every refresh (staging 2026-09-23). */
+export class RecordingList {
+  readonly #world: () => Pick<World, "read" | "head" | "sessionsView">
+  readonly #values: RecordedValues
+  /** Each recording's listing by the manifest it was read from; a manifest is immutable, so its listing is. */
+  readonly #listed = new Map<string, Readonly<{ address: string; recording: WireRecording | undefined }>>()
+  /** The caller of each session a recording names, where the listing of sessions showed one. */
+  readonly #callers = new Map<string, string | null>()
+
+  constructor(world: () => Pick<World, "read" | "head" | "sessionsView">) {
+    this.#world = world
+    this.#values = new RecordedValues({ get: (address: Address) => this.#world().read(address) } as never, "host:recordings")
   }
-  const listed: WireRecording[] = []
-  const callers = new Map(world.sessionsView({ ended: true }).map(session => [
-    `sha256:${session.sessid}`, session.caller?.toString(),
-  ]))
-  for (const item of new RecordedValues(reader as never, "host:recordings").at(world.head).values()) {
-    const manifest = item.value
-    if (typeof manifest["id"] !== "string" || (manifest["status"] !== "open" && manifest["status"] !== "closed") || typeof manifest["count"] !== "number") continue
+
+  at(head: Address = this.#world().head): readonly WireRecording[] {
+    const listed: WireRecording[] = []
+    const values = this.#values.at(head)
+    for (const [id, item] of values) {
+      const address = item.address.toString()
+      let held = this.#listed.get(id)
+      if (held?.address !== address) this.#listed.set(id, held = { address, recording: this.#recording(item.address, item.value) })
+      if (held.recording !== undefined) listed.push(held.recording)
+    }
+    for (const id of this.#listed.keys()) if (!values.has(id)) this.#listed.delete(id)
+    return listed
+  }
+
+  #recording(head: Address, manifest: Readonly<Record<string, unknown>>): WireRecording | undefined {
+    if (typeof manifest["id"] !== "string" || (manifest["status"] !== "open" && manifest["status"] !== "closed") || typeof manifest["count"] !== "number") return undefined
     let metadata: Readonly<Record<string, unknown>> | undefined
-    try { metadata = typeof manifest["metadata"] === "string" ? value(parseReference(manifest["metadata"], "recording metadata")) : undefined } catch { metadata = undefined }
-    const caller = typeof metadata?.["session"] === "string" ? callers.get(metadata["session"]) : undefined
-    listed.push({ id: manifest["id"], head: item.address.toString(), status: manifest["status"], count: manifest["count"],
+    try {
+      const block = typeof manifest["metadata"] === "string" ? this.#world().read(parseReference(manifest["metadata"], "recording metadata")) : undefined
+      const value = block === undefined ? undefined : decodeJson(block.data())
+      metadata = isJsonObject(value) ? value : undefined
+    } catch { metadata = undefined }
+    const caller = typeof metadata?.["session"] === "string" ? this.#caller(metadata["session"]) : undefined
+    return { id: manifest["id"], head: head.toString(), status: manifest["status"], count: manifest["count"],
       ...(caller === undefined ? {} : { caller }),
       ...(typeof metadata?.["source"] === "string" ? { source: metadata["source"] } : {}),
       ...(typeof metadata?.["began"] === "string" ? { began: metadata["began"] } : {}),
-      ...(typeof manifest["ended"] === "string" ? { ended: manifest["ended"] } : {}) })
+      ...(typeof manifest["ended"] === "string" ? { ended: manifest["ended"] } : {}) }
   }
-  return listed
+
+  #caller(session: string): string | undefined {
+    if (!this.#callers.has(session)) {
+      const view = this.#world().sessionsView({ ended: true }).find(held => `sha256:${held.sessid}` === session)
+      this.#callers.set(session, view?.caller?.toString() ?? null)
+    }
+    return this.#callers.get(session) ?? undefined
+  }
 }
 
 /** A recording named as the words name it: by its id, by a snapshot of its manifest, or by a short spelling of

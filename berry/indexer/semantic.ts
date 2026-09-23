@@ -293,17 +293,20 @@ export class SemanticIndex implements RecallSearch {
     this.#failures = 0
   }
 
+  /** Whether `target` stands in `root`'s closure, read nearest first: an indexed head is a few edges behind the head
+   * that follows it, and a depth-first walk went down every session line and payload it passed on the way, most of
+   * the record on every commit (staging 2026-09-23). */
   async #reaches(root: string, target: string, signal: AbortSignal = this.#lifetime.signal): Promise<boolean> {
+    if (root === target) return true
     const pending = [root]
-    const seen = new Set<string>()
-    while (pending.length > 0) {
+    const seen = new Set<string>(pending)
+    for (let next = 0; next < pending.length; next++) {
       signal.throwIfAborted()
-      const address = pending.pop() as string
-      if (address === target) return true
-      if (seen.has(address)) continue
-      if (seen.size >= (this.#options.scopeBlocks ?? 100_000)) throw new Error("Recall ancestry exceeds its traversal bound")
-      seen.add(address)
-      pending.push(...(await this.#feed.read(address, signal)).edges)
+      if (next >= (this.#options.scopeBlocks ?? 100_000)) throw new Error("Recall ancestry exceeds its traversal bound")
+      for (const edge of (await this.#feed.read(pending[next]!, signal)).edges) {
+        if (edge === target) return true
+        if (!seen.has(edge)) { seen.add(edge); pending.push(edge) }
+      }
     }
     return false
   }

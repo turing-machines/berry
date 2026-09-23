@@ -146,3 +146,20 @@ test("a projected head is reverified as bytes without decoding its held content 
   stored.set(head.toString(), original)
   assert.deepEqual(snapshot(processor.state(head)), folded, "a discarded index replays the standing events")
 })
+
+test("a historic head's registers are folded from the nearest mark behind it, not from the line's origin", () => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), (event) => { if (event.kind === "memory.get") reads += 1 })
+  const processor = new Processor(memory, options)
+  let head = processor.origin(importBundle(memory, bundle), memory.append(encodeJson({}), []))
+  const heads: Address[] = []
+  for (let index = 0; index < 3000; index++) heads.push(head = appendEvent(memory, { kind: "input", predecessor: head, content: [] }))
+  processor.execution(head)
+  const cold = new Processor(memory, options)
+  for (const at of [2900, 1500, 700]) {
+    reads = 0
+    const registers = processor.registers(heads[at]!)
+    assert.ok(reads < 300, `the registers of event ${at} cost ${reads} reads`)
+    assert.deepEqual(registers, cold.registers(heads[at]!), "a mark folds the registers a whole replay folds")
+  }
+})

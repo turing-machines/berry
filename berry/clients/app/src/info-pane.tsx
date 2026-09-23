@@ -47,7 +47,7 @@ export const InfoPane = ({ machine, server, onContent, onMedia, onChat }: Readon
       <View style={styles.identity}>
         <View style={styles.avatar}><Text style={styles.avatarText}>B</Text></View>
         <Text style={styles.name}>Berry</Text>
-        <Text style={styles.subtitle}>{machine.live ? "Your agent, online" : "Your agent, reconnecting…"}</Text>
+        <Text style={styles.subtitle}>{machine.live ? "Your agent, online" : machine.phase === "queued" ? "Your agent, waiting to start…" : machine.phase === "starting" ? "Your agent, starting…" : "Your agent, reconnecting…"}</Text>
       </View>
       <View style={styles.group}>
         <Row icon="desktop-outline" label="Screens" detail="Pages Berry made for you" onPress={() => onContent({ kind: "screens", server })} />

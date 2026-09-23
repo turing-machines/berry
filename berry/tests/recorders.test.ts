@@ -27,7 +27,7 @@ import { compileSeed, seedOffer } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { IndependentExecution } from "../composition/execution.ts"
 import { decodeContent } from "../processor/record.ts"
-import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "../server/conversation.ts"
+import { Conversation, RecordingList, resolveRecording, transcriptPage } from "../server/conversation.ts"
 
 const descriptor = (memory: Memory, name: string, tools: readonly Address[] = []) => {
   const system = memory.append(Buffer.from(name), [])
@@ -75,8 +75,10 @@ async function fixture(pipeline = false, sounds?: RecordingSounds) {
   const utcNow = () => new Date(Date.UTC(2026, 8, 17, 12, 0, clock++)).toISOString()
   const recorders = new Recorders(recordings, speech, sounds, memory, world, utcNow, undefined, routine, async () => {})
   const events: LiveEvent[] = []
+  const listed = new RecordingList(() => world)
   return { memory, world, heads, routine, summaries, recordings, recorders, speech, streams, events, onEvent: (event: LiveEvent) => { events.push(event) },
-    manifest: (id: string) => recordingsAt(world).find(recording => recording.id === id)!,
+    recorded: () => listed.at(),
+    manifest: (id: string) => listed.at().find(recording => recording.id === id)!,
     close: () => world.shutdown() }
 }
 
@@ -176,7 +178,7 @@ test("a recording session opens one captured recording, appends every settled ut
   f.streams.listener!(utterance(2, "Second.", { label: "unknown", revision: "none", reason: "not_offered" }))
   f.streams.listener!(utterance(3, "   "))
   await until(() => f.manifest(recording.id).count === 3)
-  const feed = new Conversation(f.world).page(f.world.head, [], {}, recordingsAt(f.world))
+  const feed = new Conversation(f.world).page(f.world.head, [], {}, f.recorded())
   const chips = feed.messages.filter(message => message.recording !== undefined)
   assert.equal(chips.length, 1, "the opening publication is the one feed item; chunks and closes are not")
   assert.equal(chips[0]!.recording!.count, 3)
@@ -196,7 +198,7 @@ test("a recording session opens one captured recording, appends every settled ut
   assert.equal(transcript["began"], "2026-09-17T12:00:00.000Z")
   assert.equal(Object.hasOwn(transcript, "link"), false)
   assert.deepEqual(transcript["transcript"], ["0:00 you: First words.", "0:01–0:02 [not heard: inference_unavailable]", "0:02 unknown voice: Second.", "0:04 unknown voice: The last one."], "with the transcript as lines, so the routine loads no chunk")
-  const listed = recordingsAt(f.world)
+  const listed = f.recorded()
   assert.equal(resolveRecording(f.world, listed, done.id)?.id, done.id, "by id")
   assert.equal(resolveRecording(f.world, listed, `sha256:${done.head}`)?.id, done.id, "by the snapshot the summary names")
   assert.equal(resolveRecording(f.world, listed, done.head.slice(0, 12))?.id, done.id, "by the window's short spelling")
@@ -372,10 +374,10 @@ test("a lost road closes the recording with its cause, recovery closes captures 
   f.streams.listener!({ kind: "end" })
   await stopping
   f.streams.refuse = new Error("speech_unreachable")
-  const before = recordingsAt(f.world).length
+  const before = f.recorded().length
   await assert.rejects(f.recorders.start({ onEvent: () => {} }), /speech_unreachable/)
-  assert.equal(recordingsAt(f.world).filter(recording => recording.status === "open" && recording.source === CAPTURE_SOURCE).length, 0)
-  assert.equal(recordingsAt(f.world).length, before + 1, "the refused capture's recording stands closed, with its clocks")
+  assert.equal(f.recorded().filter(recording => recording.status === "open" && recording.source === CAPTURE_SOURCE).length, 0)
+  assert.equal(f.recorded().length, before + 1, "the refused capture's recording stands closed, with its clocks")
   assert.equal(new Recorders(f.recordings, undefined, undefined, f.memory, f.world, () => "now").offered, false)
   await assert.rejects(new Recorders(f.recordings, undefined, undefined, f.memory, f.world, () => "now").start({ onEvent: () => {} }), /unavailable/)
 })

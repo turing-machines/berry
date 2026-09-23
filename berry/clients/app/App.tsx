@@ -1,7 +1,7 @@
-import { createElement, useCallback, useEffect, useMemo, useState } from "react"
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Platform, View } from "react-native"
 import { StatusBar } from "expo-status-bar"
-import { AccountClient } from "./src/account-client.ts"
+import { AccountClient, AccountError } from "./src/account-client.ts"
 import { AccountEntry } from "./src/account-entry.tsx"
 import { Action, Note, WorkspaceLoading, accountStyles } from "./src/account-ui.tsx"
 import { darkMedia, documentOf } from "./src/dom.ts"
@@ -65,8 +65,16 @@ export default function App() {
   }, [])
   // A sign-in ended from another client closes the machine's wire first: asked then, the person is at the sign-in page
   // at once instead of watching a workspace reconnect forever.
+  // Asked once an outage and never faster than the account door allows: an account's code is answered at once, a bare
+  // outage at most every 30 s, and nothing for a minute after the door said 429 (staging, 2026-09-23: a client asking
+  // at every flicker of its wire drew 429s and was shown a sign-in error while signed in).
+  const quietUntil = useRef(0)
   const standing = useCallback((code?: string) => {
-    if (client) void client.recoveryRoute(code).then(path => { if (path) navigate(path, true) }).catch(() => {})
+    const now = Date.now()
+    if (!client || now < quietUntil.current - (code ? 30_000 : 0)) return
+    quietUntil.current = now + 30_000
+    void client.recoveryRoute(code).then(path => { if (path) navigate(path, true) })
+      .catch(error => { if (error instanceof AccountError && error.status === 429) quietUntil.current = Date.now() + 60_000 })
   }, [client, navigate])
   useEffect(() => {
     const changed = () => setRoute(locationURL())

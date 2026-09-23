@@ -14,7 +14,7 @@ import { compileSeed, seedOffer, withReturns } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
 import { render, responseSchema } from "../llmjson/index.ts"
 import { spokenGauge } from "../processor/gauge.ts"
-import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileStorage, volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
@@ -28,7 +28,7 @@ import { decodeJson, type Json } from "../utils/json.ts"
 import { argumentOf } from "../composition/execution.ts"
 import { sessionEnd } from "../processor/session-view.ts"
 import type { Address } from "../memory/address.ts"
-import type { Memory } from "../memory/memory.ts"
+import { Memory } from "../memory/memory.ts"
 
 type Packet = { expected: string | null; feedback: Json; prepared: { input: { state: Record<string, Json>; observation: { source: string; role: string; text: string }[] } } }
 const packet = (context: Context) => parseJson(canonicalized(context.addresses, context.argument!.text), { repair: false }) as Packet
@@ -385,6 +385,70 @@ test("a failed batch keeps its remaining attempts across a restart", async t => 
   const returned = restored.world.sessions({ ended: true }).filter(session => argumentOf(restored.memory, session.sessid).prepared !== undefined && (() => { const end = sessionEnd(restored.memory, session.head); return end !== undefined && "returned" in end })())
   assert.deepEqual(returned.map(session => JSON.parse(argumentOf(restored.memory, session.sessid).id as string).attempt), [1], "the retry continues the recorded attempt count")
   assert.deepEqual(restored.understanding.read().entries, { interest: claim(reference(source)) })
+})
+
+test("a failing classification is retried twice, then its episode waits weightless, even across a restart", async t => {
+  let asked = 0
+  const failing = await fixture({ review: () => { asked++; throw new Error("classifier unavailable") } }); t.after(failing.close)
+  failing.observer.start()
+  const source = await failing.say("Keep this preference.")
+  await failing.quiet()
+  await until(() => failing.record()?.status === "unassessed" && !failing.observer.busy)
+  assert.equal(asked, 3, "three attempts, no fourth after the episode stops asking")
+  const record = failing.record()!
+  assert.deepEqual((record.pending as Record<string, Json>[]).map(held => held.score), [0], "the episode weighs nothing")
+  assert.equal(record.assessing, null)
+  assert.equal(failing.reviews(), 0)
+  const memory = volatileMemory(), head = importBundle(memory, failing.world.export())
+  const restored = await fixture({ memory, head, review: 0.9, generate: async input => proposal(first(input)) }); t.after(restored.close)
+  restored.observer.start()
+  await restored.settled()
+  assert.equal(restored.classifications(), 0, "an activation grants an unclassified episode no new round")
+  const next = await restored.say("Another note.")
+  await restored.quiet()
+  assert.equal(restored.reviews(), 1)
+  assert.deepEqual(restored.person(restored.prepared[0]!), [reference(source), reference(next)], "it rides along with the next salient episode")
+})
+
+test("a failed classification's attempt is graph data: a restart waits for the retry timer too", async t => {
+  const failing = await fixture({ retryMs: 60_000, review: () => { throw new Error("classifier unavailable") } }); t.after(failing.close)
+  failing.observer.start()
+  await failing.say("Keep this preference.")
+  await delay(QUIET + 150)
+  await until(() => failing.record()?.status === "failed")
+  assert.equal((failing.record()!.assessing as Record<string, Json>).attempts, 1)
+  const memory = volatileMemory(), head = importBundle(memory, failing.world.export())
+  const restored = await fixture({ memory, head, retryMs: 60_000, review: 0.9 }); t.after(restored.close)
+  restored.observer.start()
+  await delay(200)
+  assert.equal(restored.classifications(), 0, "the retry waits for its timer, never for the activation")
+  assert.ok(restored.observer.busy, "the timer stands")
+})
+
+test("each commit costs episode detection what it added, however long the chat has been silent", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const f = await fixture({ memory, review: 0.5 }); t.after(f.close)
+  // Listeners run in order after each commit: the first and the last bracket the observer's own work.
+  let entered = 0, cost = 0
+  f.world.subscribe(() => { entered = reads })
+  f.observer.start()
+  f.world.subscribe(() => { cost = reads - entered })
+  await f.say("I am interested in AI agents.")
+  await f.quiet()
+  assert.equal(f.classifications(), 1)
+  // A long task on a silent chat: each of its steps lands on the root line and wakes the observer.
+  const commits = async (count: number): Promise<number> => {
+    let most = 0
+    for (let n = 0; n < count; n++) {
+      await f.world.publish("host:step", () => ({ value: appendValue(memory, { id: "step", n: Math.random() }) }))
+      most = Math.max(most, cost)
+    }
+    return most
+  }
+  const early = await commits(20), late = await commits(300)
+  assert.ok(early > 0, "the observer read the commit")
+  assert.ok(late <= early + 2, `a commit's reads grew from ${early} to ${late} with the silent line`)
 })
 
 test("one reflection identity keeps one live execution; other input supersedes the standing one", async t => {

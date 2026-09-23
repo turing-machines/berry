@@ -15,7 +15,7 @@ import { reference } from "../processor/references.ts"
 import { exportBundle } from "../memory/bundle.ts"
 import { World } from "../world/world.ts"
 import { BerryServer } from "../server/server.ts"
-import { Conversation, recordingsAt } from "../server/conversation.ts"
+import { Conversation, RecordingList } from "../server/conversation.ts"
 import { Recordings } from "../world/recordings.ts"
 
 test("an active session returns to its caller on completion and its archive remains readable", { timeout: 60000 }, async t => {
@@ -126,7 +126,7 @@ test("an active session returns to its caller on completion and its archive rema
   await page.setViewportSize({ width: 393, height: 900 })
   const recordings = new Recordings(memory, () => world, { entries: 8, valueBytes: 4096 })
   await recordings.open({ session: reference(sessid), source: "microphone", began: "2026-09-20T12:00:00Z" })
-  const recording = recordingsAt(world)[0]!
+  const recording = new RecordingList(() => world).at()[0]!
   const recordingChip = page.getByLabel("Open recording transcript", { exact: true })
   await recordingChip.click()
   await page.getByLabel("Back to chat", { exact: true }).waitFor()

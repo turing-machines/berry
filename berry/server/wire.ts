@@ -192,6 +192,14 @@ export type Notification =
    * when the generation ended. `root` says the chat's own line. It carries its news whole: no client refreshes on it. */
   | WireGenerating
 
+/** The Cloud edge's word on a hosted machine's events socket before the machine itself can answer: the machine is
+ * starting, it waits for capacity, or its wake was refused with the account's code. A machine never says it. The edge
+ * closes that socket with MACHINE_READY_CLOSE once the machine is ready, and the client connects again at once. */
+export type WireMachinePhase =
+  | Readonly<{ kind: "machine"; phase: "starting" | "queued" }>
+  | Readonly<{ kind: "machine"; phase: "refused"; code: string }>
+export const MACHINE_READY_CLOSE = 4001
+
 /** A client's word over its events socket: whether the person is looking at it right now. */
 export type Attention = Readonly<{ attention: boolean }>
 

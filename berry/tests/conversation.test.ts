@@ -1,13 +1,14 @@
 import { Address } from "../memory/address.ts"
 import assert from "node:assert/strict"
 import test from "node:test"
-import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { VolatileStorage, volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { Memory } from "../memory/memory.ts"
 import { appendContent, appendEvent, contentBlock, decodeContent } from "../processor/record.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { toolDefinitionAddress } from "../processor/context-descriptor.ts"
 import { exportBundle, importBundle } from "../memory/bundle.ts"
 import { Conversation } from "../server/conversation.ts"
-import { sessionSpan, sessionTitle } from "../server/server.ts"
+import { SessionSpans, sessionTitle } from "../server/server.ts"
 
 test("conversation survives base movement and child selection, replays and identifies repeated messages by event", () => {
   const memory = volatileMemory()
@@ -161,19 +162,30 @@ test("routine returns publish ordinary files and native attachments through boun
   assert.deepEqual(new Conversation({ ...reader, head: unboundDelivery }).page().messages, [], "printed addresses without bound edges grant no attachment authority")
 })
 
-test("a session's span is the first and last admission clock its own record shows", () => {
-  const memory = volatileMemory()
+test("a session's span is the first and last admission clock its own record shows, read once as the line grows", () => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
   const empty = appendValue(memory, {})
   const origin = appendEvent(memory, { kind: "origin", target: empty, argument: empty })
-  const read = { get: (address: Address) => memory.get(address) }
-  assert.deepEqual(sessionSpan(read, origin), {}, "no admission yet, no span invented")
+  const spans = new SessionSpans({ get: (address: Address) => memory.get(address) })
+  assert.deepEqual(spans.span(origin, origin), {}, "no admission yet, no span invented")
   const began = appendEvent(memory, { kind: "observation", predecessor: origin, value: appendValue(memory, { utc: "2026-09-16T08:00:00.000Z" }) })
-  assert.deepEqual(sessionSpan(read, began), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:00:00.000Z" })
-  const spoke = appendEvent(memory, { kind: "input", predecessor: began, content: [{ kind: "text", text: "Hello" }], contentAddress: appendContent(memory, [{ kind: "text", text: "Hello" }]) })
+  assert.deepEqual(spans.span(origin, began), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:00:00.000Z" })
+  let head = began
+  for (let n = 0; n < 200; n++) head = appendEvent(memory, { kind: "input", predecessor: head, content: [{ kind: "text", text: `Words ${n}` }] })
+  assert.deepEqual(spans.span(origin, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:00:00.000Z" })
+  const spoke = appendEvent(memory, { kind: "input", predecessor: head, content: [{ kind: "text", text: "Hello" }], contentAddress: appendContent(memory, [{ kind: "text", text: "Hello" }]) })
   const odd = appendEvent(memory, { kind: "observation", predecessor: spoke, value: appendValue(memory, { utc: "not a time" }) })
   const ended = appendEvent(memory, { kind: "observation", predecessor: odd, value: appendValue(memory, { utc: "2026-09-16T08:02:15.000Z" }) })
-  const head = appendEvent(memory, { kind: "return", predecessor: ended, value: appendContent(memory, [{ kind: "text", text: "Bye" }]) })
-  assert.deepEqual(sessionSpan(read, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:02:15.000Z" }, "an unreadable clock is skipped")
+  head = appendEvent(memory, { kind: "return", predecessor: ended, value: appendContent(memory, [{ kind: "text", text: "Bye" }]) })
+  reads = 0
+  assert.deepEqual(spans.span(origin, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:02:15.000Z" }, "an unreadable clock is skipped")
+  assert.ok(reads < 12, `a grown line is read back only to the head already read, not through its 200 older events: ${reads} reads`)
+  reads = 0
+  assert.deepEqual(spans.span(origin, head), { began: "2026-09-16T08:00:00.000Z", ended: "2026-09-16T08:02:15.000Z" })
+  assert.equal(reads, 0, "an unchanged or ended session costs nothing on another listing")
+  const fresh = new SessionSpans({ get: (address: Address) => memory.get(address) })
+  assert.deepEqual(fresh.span(origin, head), spans.span(origin, head), "extending a span reads what a whole reading reads")
 })
 
 test("a session's title is the request it was asked with, in the person's words, or nothing", () => {

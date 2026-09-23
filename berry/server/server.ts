@@ -24,7 +24,7 @@ import { answer, fault, headers } from "./answer.ts"
 import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
-import { Conversation, recordingsAt, resolveRecording, transcriptPage } from "./conversation.ts"
+import { Conversation, RecordingList, resolveRecording, transcriptPage } from "./conversation.ts"
 import { Notices } from "./notices.ts"
 import type { AttentionPort, NoticeDelivery } from "../world/attention.ts"
 
@@ -112,24 +112,49 @@ type RuntimePort = Readonly<{
   delivery?: NoticeDelivery | undefined
 }> & Partial<VoiceCallHost> & Partial<RecordingHost>
 
+export type SessionSpan = Readonly<{ began?: string; ended?: string }>
+
 /** The wall-time span a session's own record shows: its first and last admission clocks. The record has no
- * clock of its own; each admission's observation carries the time the machine saw. */
-export function sessionSpan(memory: Readonly<{ get(address: Address): Block | undefined }>, head: Address): Readonly<{ began?: string; ended?: string }> {
-  let began: string | undefined, ended: string | undefined
-  let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
-    const event = readEvent(memory, cursor)
-    if (event.kind === "observation") {
-      const block = memory.get(event.value)
-      try {
-        const value = block === undefined ? undefined : decodeJson(block.data())
-        if (isJsonObject(value) && typeof value["utc"] === "string" && Number.isFinite(Date.parse(value["utc"]))) { ended ??= value["utc"]; began = value["utc"] }
-      } catch { /* An unreadable clock is not a span. */ }
+ * clock of its own; each admission's observation carries the time the machine saw. A span is kept by the head it was
+ * read at and extended back only to that head as the line grows, so an unchanged or ended session is not read again:
+ * every listing read each session's line back to its origin, the machine's whole root line among them. */
+export class SessionSpans {
+  readonly #memory: Readonly<{ get(address: Address): Block | undefined }>
+  readonly #held = new Map<string, SessionSpan & Readonly<{ head: Address }>>()
+
+  constructor(memory: Readonly<{ get(address: Address): Block | undefined }>) { this.#memory = memory }
+
+  span(sessid: Address, head: Address): SessionSpan {
+    const key = sessid.toString(), held = this.#held.get(key)
+    let span: SessionSpan
+    if (held !== undefined && held.head.equals(head)) span = held
+    else {
+      let began: string | undefined, ended: string | undefined, met = false
+      let cursor: Address | undefined = head
+      for (let steps = 0; cursor !== undefined && steps < 16_384; steps++) {
+        if (held !== undefined && cursor.equals(held.head)) { met = true; break }
+        const event = readEvent(this.#memory, cursor)
+        if (event.kind === "observation") {
+          const block = this.#memory.get(event.value)
+          try {
+            const value = block === undefined ? undefined : decodeJson(block.data())
+            if (isJsonObject(value) && typeof value["utc"] === "string" && Number.isFinite(Date.parse(value["utc"]))) { ended ??= value["utc"]; began = value["utc"] }
+          } catch { /* An unreadable clock is not a span. */ }
+        }
+        if (event.kind === "origin") break
+        cursor = "predecessor" in event ? event.predecessor : undefined
+      }
+      if (met) { began = held!.began ?? began; ended = ended ?? held!.ended }
+      span = { ...(began === undefined ? {} : { began }), ...(ended === undefined ? {} : { ended }) }
+      this.#held.set(key, { ...span, head })
     }
-    if (event.kind === "origin") break
-    cursor = "predecessor" in event ? event.predecessor : undefined
+    return { ...(span.began === undefined ? {} : { began: span.began }), ...(span.ended === undefined ? {} : { ended: span.ended }) }
   }
-  return { ...(began === undefined ? {} : { began }), ...(ended === undefined ? {} : { ended }) }
+
+  /** Only the sessions a listing names are kept. */
+  retain(sessids: ReadonlySet<string>): void {
+    for (const key of this.#held.keys()) if (!sessids.has(key)) this.#held.delete(key)
+  }
 }
 
 /** HTTP reads accept the graph reference spelling; identity stays a full Address. */
@@ -200,6 +225,9 @@ export class BerryServer {
   readonly #accessPolicy: AccessPolicy | undefined
   readonly #options: ServerOptions
   get #world(): World { return this.#options.runtime?.world ?? this.#options.world! }
+  /** Disposable projections the feed reads on every refresh, kept as the record grows; a reset's new line starts them over. */
+  readonly #spans = new SessionSpans({ get: (address: Address) => this.#world.read(address) })
+  readonly #recordingList = new RecordingList(() => this.#world)
   get #screens(): Screens { return new Screens(this.#world) }
   get #browsers(): Browsers | undefined { return this.#options.runtime?.browsers ?? this.#options.browsers }
   get #casts(): Casts | undefined { return this.#options.runtime?.casts ?? this.#options.casts }
@@ -878,7 +906,9 @@ export class BerryServer {
     const memory = { get: (address: Address) => this.#world.read(address) }
     const callName = (this.#options.runtime ?? this.#options.calls)?.callName
     // The one view the machine keeps, ended sessions included: the feed shows what ended as ended, with its span.
-    return this.#world.sessionsView({ ended: true }).flatMap((session, index) => {
+    const views = this.#world.sessionsView({ ended: true })
+    this.#spans.retain(new Set(views.map(session => session.sessid.toString())))
+    return views.flatMap((session, index) => {
       const origin = readEvent(memory, session.sessid)
       if (origin.kind !== "origin") throw new Error("session sessid must name its origin")
       // The kind is the registry's law where a runtime stands; a world alone knows its chat and its call by name.
@@ -890,11 +920,11 @@ export class BerryServer {
       return [{ sessid: session.sessid.toString(), head: session.head.toString(), name: session.name, kind, status: session.status, busy: session.busy,
         ...(caller === undefined ? {} : { caller }),
         ...(title === undefined ? {} : { title }), ...(session.doing === undefined ? {} : { doing: session.doing }),
-        ...(session.cancelled === undefined ? {} : { cancelled: true as const }), ...(session.failed === undefined ? {} : { failed: true as const }), ...sessionSpan(memory, session.head) }]
+        ...(session.cancelled === undefined ? {} : { cancelled: true as const }), ...(session.failed === undefined ? {} : { failed: true as const }), ...this.#spans.span(session.sessid, session.head) }]
     })
   }
 
-  #recordings(): readonly WireRecording[] { return recordingsAt(this.#world) }
+  #recordings(): readonly WireRecording[] { return this.#recordingList.at() }
   #sounds(): RecordingSounds | undefined { return this.#options.runtime?.sounds ?? this.#options.sounds }
 
   #state(sessid?: Address): StatePage {

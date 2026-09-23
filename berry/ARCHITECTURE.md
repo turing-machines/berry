@@ -1198,7 +1198,11 @@ when even the least of every passage cannot fit are passages thinned out, evenly
 across the span and lowest tier first. A token is estimated at four bytes, the
 machine's one estimate. A line is scanned back to its first
 admission at or before a watermark, at most 65 536 events; a longer backlog is
-skipped with a warning rather than blocking review forever. Passive room audio is heard evidence,
+skipped with a warning rather than blocking review forever. From there each channel is
+read as it grows: a newer head, or a recording's newer tail, is read back only to the
+one already read, each event once, and what the reviewed watermark settles is let go,
+so a commit costs detection what it added, however long a task keeps the chat silent
+(a scan back to the watermark on every commit made a long task quadratic). Passive room audio is heard evidence,
 not an attributed user statement. When the snapshot stands past three quarters of
 either host limit, the review is also asked to remove resolved and retracted
 entries and to merge duplicates, since a revision past the limits is refused.
@@ -1216,7 +1220,10 @@ Up to two background retries wait 30 and 60 seconds, with separate attempt
 identities so an abandoned generation cannot be reused while cancellation settles;
 the attempt count is graph data and survives restart. An exhausted batch's episodes
 weigh nothing afterwards: they ride along with the next salient episode or expire;
-neither restart nor activation grants them another round.
+neither restart nor activation grants them another round. A failed classification
+is retried the same way, after 30 and then 60 seconds, its attempt count graph data
+beside the watermarks; an episode whose classification failed three times waits
+weightless as an exhausted batch's episodes do, never retried each half minute.
 An unreadable graph or failed publication waits for the retry timer, never the
 next event. Shutdown cancels pending timers. Episodes lists the live lines on each
 read and follows ended ones by identity until a reader has settled their latest
@@ -2548,7 +2555,16 @@ gauge, the observed state and the compaction decision share the reader created
 for that synchronous publish callback. Processor also owns
 a disposable execution index: register metadata, line length, and unresolved
 invocations for at most 4096 recently observed computations. Advancing a cached
-head folds only its new suffix; misses replay standing events. Joined child
+head folds only its new suffix; misses replay standing events. A fold advances a
+copy of the projection it finds held, so the head that projection stands at stays
+held beside the newer one: the published head is read while the machine makes the
+next one durable, and no reader in that window replays the root line from its
+origin, each session's line with it, as a client's refresh during every commit of
+a long task did when the projection was advanced in place. The projections of
+one line share their append-only log of endings, each reading its own prefix. Every
+fold leaves a register mark at each 256th event of a line, so a historic head's
+registers fold from the nearest mark behind it as registers alone, never from the
+line's origin as a whole projection. Joined child
 projections are released. The index retains no Block bytes or decoded history,
 and is neither persisted nor another authority over head or invocation state.
 
@@ -3085,6 +3101,11 @@ selections a commit adds; earlier deliveries are read from the record once per
 process. Facts an origin fixes (routine, argument identity, launching line, the
 machine's own routines) are derived once. A projection advanced by a registers
 fold is kept, so the next observation extends it rather than refolding the line.
+A session's view is a function of its head but for whether it works, which only a
+line an executor drives can be; a listing reads again only the views whose head
+moved. An admission reads the person's latest clock back only to the head it last
+read it at, and a run's start reads the root line back only to its last decision:
+neither costs a long silent task its line since the person last typed.
 Address text is one flat string. What still grows with the record is a small
 per-session index entry, about a kilobyte of process memory per session ever run;
 cached line projections are bounded at 4096 heads. Exhausting an independent session's
@@ -3105,7 +3126,10 @@ The interrupt tool accepts only a turn driven by current person input; a machine
 report or summary cannot authorize cancellation from remembered conversation.
 
 Conversation endpoints select a session by `sessid` and derive its feed from the same
-event projection used for the chat. A launch chip has the first selection's
+event projection used for the chat. The transport keeps each listed session's span
+of admission clocks and the root's recordings as the record grows, reading back only
+to what it already read, and a page looks at most 4096 events past its oldest message
+for the reply before it; a refresh no longer walks the root line. A launch chip has the first selection's
 stable identity and the session's current graph-derived status. It opens the
 same Glass ChatPane in the continuation, including after termination or restart.
 Session and captured-recording projections expose the invoking session from the
@@ -3853,7 +3877,16 @@ Address in structured or raw-byte form, and the Bundle rooted at the selected
 head. Its write surface is operator input, resume, interrupt, and optional
 model selection. Address text and input base64 are parsed only at this
 boundary. WebSocket notifications are wakeups for head or activity changes;
-they are never another state channel. Requests admit absent origins, loopback,
+they are never another state channel. The machine's first word on an events
+socket is its state page, and a heartbeat is a liveness word only: it wakes no
+reading. A client holds one events wire per machine for every view that reads it,
+is live once the machine itself speaks, and reconnects with exponential full-jitter
+backoff capped at 30 seconds, restarting from the first step only after the machine
+has answered for a while. Before a hosted machine can answer, its host's edge may
+own that socket and say `{kind: "machine", phase: "starting" | "queued"}` or
+`{phase: "refused", code}`; the edge closes it with `MACHINE_READY_CLOSE` when the
+machine is ready, the one reconnection made at once. A machine never says `machine`.
+Requests admit absent origins, loopback,
 `file:`, the exact privileged Desktop origin `berry://app`, and explicitly
 configured origins; no other `berry:` authority is admitted.
 
@@ -4389,7 +4422,10 @@ The sidecar retains chunk vectors before marking their source Block covered and
 advances its head only after closure coverage. Restart resumes that durable
 prefix in a stable machine/projector/embedder namespace. Rewinding or replacing
 the source invalidates incompatible coverage, including an unfinished first
-projection. These files are rebuildable, never the authority for retained facts.
+projection. Whether a new head still reaches the indexed one is read nearest edges
+first: the indexed head stands a few edges behind, so a commit costs the index what
+it added, never a descent through every session line and payload the new head names.
+These files are rebuildable, never the authority for retained facts.
 Only bounded decodable text is indexed; media needs retained text or another
 explicit projector. Lexical trigram mode is identified as lexical; configured
 embedding failures never select another provider or silently change mode. Search

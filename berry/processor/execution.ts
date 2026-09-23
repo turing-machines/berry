@@ -43,15 +43,46 @@ type Execution = Readonly<{
   control: Address | undefined
   unresolved: ReadonlyMap<string, ToolInvocation>
   children: ReadonlyMap<string, Child>
-  sessions: ReadonlyMap<string, Session>
   live: ReadonlyMap<string, Session>
-  ended: readonly Session[]
   tools: ReadonlyMap<string, PendingTool>
 }>
 
 type Request = { address: Address; count: number; prefix: Registers; length: number; machine: boolean }
+/** A line's registers at one of its heads and the line's length there. */
+type Mark = Readonly<{ registers: Registers; length: number }>
+const MARK = 256
 type Target = { address: Address; count: number }
 
+/** Each selection that left its session terminal, in order, with each session's latest ending. Append-only, so the
+ * projections of one line share it, each reading the prefix it has seen; one that appends past another's prefix
+ * copies its own prefix first. */
+class Endings {
+  readonly list: Session[] = []
+  readonly #latest = new Map<string, number>()
+  readonly #earlier: number[] = []
+
+  prefix(length: number): Endings {
+    const copy = new Endings()
+    for (const session of this.list.slice(0, length)) copy.push(session)
+    return copy
+  }
+
+  push(session: Session): void {
+    const key = session.sessid.toString()
+    this.#earlier.push(this.#latest.get(key) ?? -1)
+    this.#latest.set(key, this.list.length)
+    this.list.push(session)
+  }
+
+  /** A session's latest ending within the first `length`. */
+  latest(key: string, length: number): Session | undefined {
+    for (let index = this.#latest.get(key) ?? -1; index >= 0; index = this.#earlier[index]!) if (index < length) return this.list[index]
+    return undefined
+  }
+}
+
+/** One line's fold at one head. A held projection is never advanced in place: a fold advances its `clone`, which
+ * copies every field below. */
 class Projection {
   current: Registers
   length: number
@@ -63,12 +94,11 @@ class Projection {
   control: Address | undefined
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
-  /** Every session ever selected, by identity: the selection law and lookups read it, never a listing. */
-  readonly sessions = new Map<string, Session>()
   /** Sessions whose selected head is not terminal. Scheduling, admission and listing iterate these alone. */
   readonly live = new Map<string, Session>()
-  /** Each selection that left its session terminal, in order; append-only, so a view holds it with its length. */
-  readonly ended: Session[] = []
+  /** Each selection that left its session terminal, in order: this projection reads the first `endedLength`. */
+  endings = new Endings()
+  endedLength = 0
   readonly tools = new Map<string, PendingTool>()
   readonly blocking = new Set<string>()
   readonly selected = new Map<string, string>()
@@ -78,6 +108,34 @@ class Projection {
   constructor(current: Registers, length: number) {
     this.current = current
     this.length = length
+  }
+
+  /** Any session selected here, ended or live, by identity: the selection law and lookups read it, never a listing. */
+  session(key: string): Session | undefined { return this.live.get(key) ?? this.endings.latest(key, this.endedLength) }
+
+  end(session: Session): void {
+    if (this.endings.list.length !== this.endedLength) this.endings = this.endings.prefix(this.endedLength)
+    this.endings.push(session)
+    this.endedLength += 1
+  }
+
+  clone(): Projection {
+    const copy = new Projection(this.current, this.length)
+    copy.standing = this.standing
+    copy.final = this.final
+    copy.awaitingInput = this.awaitingInput
+    copy.control = this.control
+    copy.endings = this.endings
+    copy.endedLength = this.endedLength
+    for (const [key, value] of this.unresolved) copy.unresolved.set(key, value)
+    for (const [key, value] of this.children) copy.children.set(key, value)
+    for (const [key, value] of this.live) copy.live.set(key, value)
+    for (const [key, value] of this.tools) copy.tools.set(key, value)
+    for (const key of this.blocking) copy.blocking.add(key)
+    for (const [key, value] of this.selected) copy.selected.set(key, value)
+    for (const [key, value] of this.requests) copy.requests.set(key, { ...value })
+    for (const [key, value] of this.targets) copy.targets.set(key, { ...value })
+    return copy
   }
 
   get status(): ProcessorStatus {
@@ -106,7 +164,11 @@ export class ExecutionIndex {
   readonly #memory: Memory
   readonly #tools: ToolSet
   readonly #heads = new Map<string, Projection>()
+  /** Each computation's newest projection, and the one it was advanced from. */
   readonly #bases = new Map<string, Projection>()
+  readonly #earlier = new Map<string, Projection>()
+  /** Registers at every `MARK`th event of the lines folded, for historic heads: a few addresses each, at most 4096. */
+  readonly #marks = new Map<string, Mark>()
 
   constructor(memory: Memory, tools: ToolSet) {
     this.#memory = memory
@@ -119,7 +181,7 @@ export class ExecutionIndex {
 
   /** Any session selected at this head, ended or live, by identity. */
   session(head: Address, identity: Address, read: EventReader): Session | undefined {
-    return this.#fold(head, read, true, true).sessions.get(identity.toString())
+    return this.#fold(head, read, true, true).session(identity.toString())
   }
 
   /** Sessions ended at this head, the latest ending first. Linear in the record's endings: only an explicit
@@ -127,8 +189,8 @@ export class ExecutionIndex {
   ended(head: Address, read: EventReader): readonly Session[] {
     const projection = this.#fold(head, read, true, true)
     const seen = new Set<string>(projection.live.keys()), ended: Session[] = []
-    for (let index = projection.ended.length - 1; index >= 0; index--) {
-      const session = projection.ended[index]!, key = session.sessid.toString()
+    for (let index = projection.endedLength - 1; index >= 0; index--) {
+      const session = projection.endings.list[index]!, key = session.sessid.toString()
       if (seen.has(key)) continue
       seen.add(key)
       ended.push(session)
@@ -136,10 +198,36 @@ export class ExecutionIndex {
     return ended
   }
 
-  /** The registers at any head, folded from the nearest projection already held; nothing new is remembered.
-   * Folding each launch's whole parent line again made every launch grow with the machine's age. */
+  /** The registers at any head. A head whose line holds a projection behind it is folded from that projection, kept
+   * when it advanced: folding each launch's whole parent line again made every launch grow with the machine's age. A
+   * historic head is folded as registers alone from the nearest register mark behind it, which every fold leaves at
+   * each `MARK`th event of a line: replaying a historic head's whole projection, each session's line nested in it,
+   * made the first listing of sessions after a start fold the root line again for every session it named (a synthetic
+   * record of 8 000 root events stalled that listing for 3.7 s). */
   registers(head: Address, read: EventReader): Registers {
-    return this.#fold(head, read, false, "advanced").current
+    const path: Line[number][] = []
+    let mark: Mark | undefined
+    for (let cursor: Address | undefined = head; cursor !== undefined;) {
+      if (this.#heads.has(cursor.toString())) return this.#fold(head, read, false, "advanced").current
+      mark = this.#marks.get(cursor.toString())
+      if (mark !== undefined) { read.verify(cursor); break }
+      const event = read(cursor)
+      path.push({ address: cursor, event })
+      cursor = predecessor(this.#memory, event, read)
+    }
+    let registers = mark?.registers, length = mark?.length ?? 0
+    for (const entry of path.reverse()) {
+      registers = advanceRegisters(this.#memory, registers, entry, read)
+      length = entry.event.kind === "origin" ? 1 : length + 1
+      if (length % MARK === 0) this.#mark(registers, length)
+    }
+    if (registers === undefined) throw new Error("execution line is empty")
+    return registers
+  }
+
+  #mark(registers: Registers, length: number): void {
+    this.#marks.set(registers.head.toString(), { registers, length })
+    if (this.#marks.size > 4096) this.#marks.delete(this.#marks.keys().next().value!)
   }
 
   /** The calls a line holds open that nothing can answer: pending invocations of tools no standing binding offers and
@@ -151,8 +239,11 @@ export class ExecutionIndex {
     return [...projection.unresolved].filter(([key]) => !projection.children.has(key) && !projection.tools.has(key)).map(([, invocation]) => invocation)
   }
 
-  /** A held projection advances in place, so a fold that advanced one keeps the result or loses the prefix it consumed.
-   * A fold from the origin (a historic head) is not kept: it would displace its computation's current projection. */
+  /** A fold advances a copy of the projection it finds held, so the head that projection stands at stays held beside
+   * the newer one: the machine's published head is read while the next one is made durable, and a projection advanced
+   * in place left every reader in that window, a client's refresh on each commit of a long task among them, to replay
+   * the whole root line from its origin, each session's line with it. A fold from the origin (a historic head) is not
+   * kept unless asked: it would displace its computation's current projection. */
   #fold(head: Address, read: EventReader, strict: boolean, keep: boolean | "advanced"): Projection {
     try {
       const path: Line[number][] = []
@@ -170,7 +261,11 @@ export class ExecutionIndex {
         cursor = predecessor(this.#memory, event, read)
       }
       if (projection !== undefined) this.#verify(projection, read, targets, strict)
-      for (const entry of path.reverse()) projection = this.#advance(projection, entry, read, targets)
+      if (held && path.length > 0) projection = projection!.clone()
+      for (const entry of path.reverse()) {
+        projection = this.#advance(projection, entry, read, targets)
+        if (projection.length % MARK === 0) this.#mark(projection.current, projection.length)
+      }
       if (projection === undefined) throw new Error("execution line is empty")
       this.#verify(projection, read, targets, strict)
       if (keep === true || keep === "advanced" && held && path.length > 0) this.#remember(projection)
@@ -179,6 +274,8 @@ export class ExecutionIndex {
       // A rejected suffix must never leave a partly advanced cached prefix.
       this.#heads.clear()
       this.#bases.clear()
+      this.#earlier.clear()
+      this.#marks.clear()
       throw error
     }
   }
@@ -200,18 +297,27 @@ export class ExecutionIndex {
 
   #remember(projection: Projection): void {
     const base = computationStart(projection.current).toString()
-    const previous = this.#bases.get(base)
-    if (previous !== undefined) this.#heads.delete(previous.current.head.toString())
-    this.#bases.set(base, projection)
+    const current = this.#bases.get(base)
+    if (current !== projection) {
+      const earlier = this.#earlier.get(base)
+      if (earlier !== undefined && earlier !== current && earlier !== projection) this.#drop(earlier)
+      if (current !== undefined) this.#earlier.set(base, current)
+      this.#bases.set(base, projection)
+    }
     this.#heads.set(projection.current.head.toString(), projection)
     // Eviction changes work, never meaning; every miss replays standing events.
     if (this.#heads.size > 4096) this.#forget(computationStart(this.#heads.values().next().value!.current))
   }
 
+  #drop(projection: Projection): void {
+    const key = projection.current.head.toString()
+    if (this.#heads.get(key) === projection) this.#heads.delete(key)
+  }
+
   #forget(base: Address): void {
-    const previous = this.#bases.get(base.toString())
-    if (previous !== undefined) this.#heads.delete(previous.current.head.toString())
+    for (const held of [this.#bases.get(base.toString()), this.#earlier.get(base.toString())]) if (held !== undefined) this.#drop(held)
     this.#bases.delete(base.toString())
+    this.#earlier.delete(base.toString())
   }
 
   #advance(prior: Projection | undefined, entry: Line[number], read: EventReader, targets: Map<string, ContextDescriptor | undefined>): Projection {
@@ -221,7 +327,6 @@ export class ExecutionIndex {
     if (prior === undefined) throw new Error("execution line has no origin")
     if (event.kind === "observation" && prior.status !== "ready") throw new Error(`observation requires a ready computation, received ${prior.status}`)
     if ((event.kind === "base" || event.kind === "fold") && prior.status === "waiting") throw new Error(`${event.kind === "base" ? "base change" : "a fold"} requires a ready computation or a returned computation`)
-    this.#heads.delete(prior.current.head.toString())
     if (event.kind === "output") {
       const calls = event.items.filter(isInvocation)
       if (calls.length > 0) prior.requests.set(address.toString(), { address, count: calls.length, prefix: prior.current, length: prior.length, machine: event.source === "machine" })
@@ -251,11 +356,10 @@ export class ExecutionIndex {
       const origin = read(sessid)
       if (origin.kind !== "origin" || origin.parent === undefined || sessid.equals(current.sessid) || selected.current.frame !== undefined) throw new Error("session selection requires a distinct originated session")
       const key = sessid.toString()
-      const previous = prior.sessions.get(key)
+      const previous = prior.session(key)
       if (previous === undefined ? !event.head.equals(sessid) : !extends_(this.#memory, event.head, previous.head, read)) throw new Error("session selection must extend its standing trajectory")
       const session = { sessid, head: event.head }
-      prior.sessions.set(key, session)
-      if (selected.status === "terminal") { prior.live.delete(key); prior.ended.push(session) }
+      if (selected.status === "terminal") { prior.live.delete(key); prior.end(session) }
       else prior.live.set(key, session)
     }
     // The machine's own invocation returning (the compactor's summary, most of all) is no reason for a computation

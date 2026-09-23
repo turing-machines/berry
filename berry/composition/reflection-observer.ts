@@ -14,8 +14,8 @@ import { BYTES_PER_TOKEN, fitPassages } from "./context-fit.ts"
 import type { Reflection } from "./reflection.ts"
 
 const VIA = "host:reflection-observer"
-/** Reviews of one batch before its episodes stop asking for one. The count is graph data, so neither a restart nor a
- * parked activation grants a poisoned batch a new round. */
+/** Classifications of one episode, and reviews of one batch, before they stop asking for one. The counts are graph
+ * data, so neither a restart nor a parked activation grants a poisoned episode or batch a new round. */
 const ATTEMPTS = 3
 /** The bytes a classifier's own prompt and questions take beside its argument, and its window when none is known. */
 const PROMPT_BYTES = 16_384
@@ -46,15 +46,18 @@ type Pending = Readonly<{ from: number; to: number; score: number }>
  * from the live graph would differ by any later reply, miss the standing execution and leave it running unowned.
  * `through` is the instant it reviews up to; `done` the waiting episodes it covers whole. */
 type Batch = Readonly<{ through: number; done: readonly number[]; passages: string; attempts: number }>
+/** The closed episode, by the instant it ends, whose classification failed, and how often. */
+type Assessing = Readonly<{ to: number; attempts: number }>
 type Work =
   | Readonly<{ kind: "start" }>
   | Readonly<{ kind: "resume"; batch: Batch; passages: readonly Passage[] }>
-  | Readonly<{ kind: "assess"; episode: Episode }>
+  | Readonly<{ kind: "assess"; episode: Episode; attempts: number }>
+  | Readonly<{ kind: "unassessed"; episode: Episode }>
   | Readonly<{ kind: "settle"; episode: Episode }>
   | Readonly<{ kind: "expire"; expired: readonly Pending[] }>
   | Readonly<{ kind: "capped" }>
   | Readonly<{ kind: "review"; batch: Batch; passages: readonly Passage[] }>
-type Fields = Partial<Readonly<{ reviewed: number; assessed: number; pending: readonly Pending[]; reviews: readonly number[]; status: string; batch: Batch | null; receipt: string; reason: string }>>
+type Fields = Partial<Readonly<{ reviewed: number; assessed: number; pending: readonly Pending[]; reviews: readonly number[]; status: string; batch: Batch | null; assessing: Assessing | null; receipt: string; reason: string }>>
 
 const numberOf = (value: Json | undefined): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined
 const pendingOf = (value: Json | undefined): readonly Pending[] => Array.isArray(value) ? value.flatMap(item => isJsonObject(item)
@@ -64,6 +67,7 @@ const batchOf = (value: Json | undefined): Batch | undefined => {
   if (!isJsonObject(value) || typeof value.through !== "number" || typeof value.passages !== "string" || typeof value.attempts !== "number" || !Array.isArray(value.done)) return undefined
   return { through: value.through, done: value.done.filter((to): to is number => typeof to === "number"), passages: value.passages, attempts: value.attempts }
 }
+const assessingOf = (value: Json | undefined): Assessing | undefined => isJsonObject(value) && typeof value.to === "number" && typeof value.attempts === "number" ? { to: value.to, attempts: value.attempts } : undefined
 const heardOrSaid = (episode: Episode): boolean => episode.passages.some(held => held.passage.role === "person" || held.passage.role === "heard")
 
 /** Reflection on-action. Whatever the channel, an episode closes when quiet on every channel closes it; one cheap
@@ -183,7 +187,16 @@ export class ReflectionObserver {
     // One cheap classification tags each closed episode; one with nothing of the person in it is settled free.
     const { episodes, closes } = this.episodes.closed(assessed)
     const next = episodes[0]
-    if (next !== undefined) return heardOrSaid(next) ? { kind: "assess", episode: next } : { kind: "settle", episode: next }
+    if (next !== undefined) {
+      if (!heardOrSaid(next)) return { kind: "settle", episode: next }
+      // A failed classification waits for the retry timer, as a failed batch does; one that failed every attempt waits
+      // weightless. Retrying every half minute without end spent a classifier call each time (staging 2026-09-23).
+      const tried = assessingOf(record?.assessing)
+      const attempts = tried?.to === next.to ? tried.attempts : 0
+      if (attempts >= ATTEMPTS) return { kind: "unassessed", episode: next }
+      if (attempts > 0 && !this.#due) { this.#schedule(attempts); return undefined }
+      return { kind: "assess", episode: next, attempts }
+    }
     if (closes !== undefined) later(closes)
     // A weak episode nothing salient came for expires, oldest first, and costs nothing.
     const pending = pendingOf(record?.pending)
@@ -224,7 +237,14 @@ export class ReflectionObserver {
         const now = this.episodes.now() - 1
         return this.#publish(() => ({ reviewed: now, assessed: now, pending: [], reviews: [], status: "started" }))
       }
-      case "assess": return this.#assess(work.episode)
+      case "assess": return this.#assess(work.episode, work.attempts)
+      case "unassessed":
+        // Like an exhausted batch's episodes, it weighs nothing: it rides along with the next salient episode or expires.
+        this.logger?.warn("reflection.episode.unassessed", { from: work.episode.from, to: work.episode.to, attempts: ATTEMPTS })
+        return this.#publish(prior => ({
+          assessed: work.episode.to, pending: [...pendingOf(prior?.pending), { from: work.episode.from, to: work.episode.to, score: 0 }],
+          status: "unassessed", assessing: null,
+        }))
       case "settle":
         // Nothing of the person to learn from: the watermarks pass it, and reviewed too when nothing waits before it.
         return this.#publish(prior => ({ assessed: work.episode.to, ...(pendingOf(prior?.pending).length ? {} : { reviewed: work.episode.to }), status: "settled" }))
@@ -244,22 +264,31 @@ export class ReflectionObserver {
   /** The whole episode and what is already understood, within the classifier's window. The understanding takes at
    * most a quarter of it, whole when it fits and as its compact portrait otherwise; the episode takes the rest and is
    * fitted, never cut to its last lines. */
-  async #assess(episode: Episode): Promise<void> {
+  async #assess(episode: Episode, attempts: number): Promise<void> {
     const room = (this.reflection.windowOf(this.classifier!) ?? CLASSIFIER_TOKENS) * BYTES_PER_TOKEN - PROMPT_BYTES
     const snapshot = this.reflection.understanding.read()
     const whole = jsonText({ entries: snapshot.entries, ...(snapshot.account === undefined ? {} : { account: snapshot.account }) })
     const current = Buffer.byteLength(whole) <= room / 4 ? whole : decodeJson(this.memory.get(this.reflection.understanding.portrait())!.data()) as string
     const shown = fitPassages(episode.passages.map(held => held.passage), room - Buffer.byteLength(current))
-    const score = await classify(this.memory, this.world(), this.classifier!, {
-      observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}` })),
-      current,
-    }, value => noul(value, "review"), this.timeoutMs, this.#abort.signal)
-    if (score === undefined) throw new Error("reflection classifier returned no review decision")
+    let score: number | undefined
+    try {
+      score = await classify(this.memory, this.world(), this.classifier!, {
+        observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}` })),
+        current,
+      }, value => noul(value, "review"), this.timeoutMs, this.#abort.signal)
+      if (score === undefined) throw new Error("reflection classifier returned no review decision")
+    } catch (error) {
+      this.#abort.signal.throwIfAborted()
+      const reason = errorMessage(error).slice(0, 1000)
+      this.logger?.warn("reflection.episode.unclassified", { from: episode.from, to: episode.to, attempt: attempts + 1, reason })
+      // The attempt is graph data before the retry timer runs: a restart waits for it too and grants no new round.
+      return this.#publish(() => ({ status: "failed", batch: null, assessing: { to: episode.to, attempts: attempts + 1 }, reason }))
+    }
     this.logger?.info("reflection.episode.assessed", { from: episode.from, to: episode.to, score, passages: episode.passages.length })
     await this.#publish(prior => ({
       assessed: episode.to,
       pending: [...pendingOf(prior?.pending), { from: episode.from, to: episode.to, score }],
-      status: "assessed",
+      status: "assessed", assessing: null,
     }))
   }
 
@@ -319,6 +348,7 @@ export class ReflectionObserver {
         reviews: (next.reviews ?? reviewsOf(prior?.reviews)) as unknown as Json,
         status: next.status ?? prior?.status ?? null,
         batch: batch as unknown as Json,
+        assessing: (next.assessing !== undefined ? next.assessing : assessingOf(prior?.assessing) ?? null) as unknown as Json,
         receipt: next.receipt ?? null,
         reason: next.reason ?? "",
       }) }

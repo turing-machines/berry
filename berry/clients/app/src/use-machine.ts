@@ -2,8 +2,8 @@ import { errorMessage } from "../../../utils/errors.cjs"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { NoticesPage, StatePage, UsagePage, WireContext, WireConversation, WireInputPart, WireJson, WireBrowser, WireGenerating, WireRecording, WireSession } from "../../../server/wire.ts"
 import { Api, ApiError } from "./api.ts"
+import { eventsWire, type WirePlatform, type WireState } from "./events-wire.ts"
 import { attentive, subscribeAttention } from "./attention"
-import { HEARTBEAT_TIMEOUT_MS } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { joinFeed, nextWindow, PAGE } from "./feed-store.ts"
 import { useActive } from "./use-active.ts"
@@ -21,6 +21,8 @@ export type MachineHandle = Readonly<{
   generation: string | undefined
   reset(): Promise<void>
   live: boolean
+  /** While the machine cannot answer yet: the Cloud edge's word that it is starting or waits for capacity. */
+  phase?: "starting" | "queued"
   head: string
   busy: boolean
   status: StatePage["status"]
@@ -63,6 +65,12 @@ export type MachineHandle = Readonly<{
   selectModel(name: string): Promise<void>
 }>
 
+/** A line that moves while it is read is read again, never sooner than half a second after the last reading began:
+ * during a long task the head moves every few seconds, and back-to-back reads of six doors made each one slower. */
+const pause = (began: number): Promise<void> => new Promise(resolve => setTimeout(resolve, Math.max(0, began + 500 - Date.now())))
+
+const platform: WirePlatform = { socket: url => clientEnvironment.socket(url), attentive, subscribeAttention }
+
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
 /** The events socket's word when it says what a generation is making; nothing for any other word. */
@@ -89,7 +97,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
   const loading = useRef(false)
   // Drafts remain until the graph acknowledges them, including across socket reconnects.
   const [generating, setGenerating] = useState<ReadonlyMap<string, WireGenerating>>(new Map())
-  const [live, setLive] = useState(false)
+  const [wire, setWire] = useState<WireState>({ live: false })
   const [error, setError] = useState<MachineHandle["error"]>()
   const [control, setControl] = useState<MachineHandle["control"]>()
   const [controlNotice, setControlNotice] = useState<string>()
@@ -111,6 +119,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
     refreshEpoch.current = number
     refreshing.current = (async () => {
       while (dirty.current && number === refreshNumber.current) {
+        const began = Date.now()
         dirty.current = false
         try {
           const before = await api.state()
@@ -127,7 +136,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
           ])
           const nextState = await api.state()
           if (number !== refreshNumber.current) return
-          if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) { dirty.current = true; continue }
+          if (before.generation !== nextState.generation || before.head !== nextState.head || page.head !== nextState.head) { dirty.current = true; await pause(began); continue }
           const replaced = held.current.state.generation !== undefined && held.current.state.generation !== nextState.generation
           hold({ state: nextState, browsers: nextBrowsers, recordings: nextRecordings, sessions: nextSessions,
             feed: joinFeed(window === undefined ? undefined : held.current.feed, page, window === undefined ? "tail" : "newer"),
@@ -143,48 +152,23 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
   }, [api, view])
 
   useEffect(() => {
-    if (!active) { setLive(false); return }
-    let disposed = false
-    let retry = 250
-    let reconnect: ReturnType<typeof setTimeout> | undefined
-    let heartbeat: ReturnType<typeof setTimeout> | undefined
-    let socket: WebSocket | undefined
+    if (!active) { setWire({ live: false }); return }
     void refresh()
-    const Socket = globalThis.WebSocket
-    if (Socket === undefined) return
-    const connect = async (): Promise<void> => {
-      if (disposed) return
-      let current: WebSocket
-      try { current = await clientEnvironment.socket(api.events()) }
-      catch (fault) {
-        if (!disposed) { setError({ kind: "refresh", message: errorMessage(fault) }); reconnect = setTimeout(() => void connect(), 2000) }
-        return
-      }
-      if (disposed) { current.close(); return }
-      socket = current
-      const alive = (): void => {
-        clearTimeout(heartbeat)
-        heartbeat = setTimeout(() => current.close(), HEARTBEAT_TIMEOUT_MS)
-      }
-      alive()
-      // The one word a client says on the wakeup wire: whether the person is looking at it.
-      let unwatch: (() => void) | undefined
-      const attend = (present: boolean): void => { if (current.readyState === current.OPEN) current.send(JSON.stringify({ attention: present })) }
-      current.onopen = () => {
-        if (disposed) return
-        retry = 250
-        alive()
-        setLive(true)
-        attend(attentive())
-        unwatch = subscribeAttention(attend)
-        void refresh()
-      }
-      current.onmessage = event => {
-        if (disposed) return
-        alive()
+    if (globalThis.WebSocket === undefined) return
+    return eventsWire(api.events(), platform).subscribe({
+      state: next => {
+        setWire(next)
+        if (next.live) void refresh()
+        // The edge's refusal carries the account's code the way an HTTP fault does, for the same owners to answer.
+        if (next.refused) setError({ kind: "refresh", message: "Your agent could not start.", code: next.refused })
+        else if (next.failure) setError({ kind: "refresh", message: next.failure })
+      },
+      // Browsers hide a refused WebSocket handshake. HTTP carries the authority's actual reason.
+      offline: () => void refresh(),
+      word: data => {
         // What a generation is making comes whole in the word itself and is drawn as it is: no reading follows it.
         // Every other word is a wakeup: machine-wide activity, never the selected session's status.
-        const told = generatingOf(event.data)
+        const told = generatingOf(data)
         if (told === undefined) { void refresh(); return }
         setGenerating(current => {
           const next = new Map(current)
@@ -196,28 +180,10 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
           return next
         })
         if (told.done) void refresh()
-      }
-      current.onerror = () => { if (!disposed) setLive(false); current.close() }
-      current.onclose = () => {
-        clearTimeout(heartbeat)
-        unwatch?.()
-        if (disposed) return
-        setLive(false)
-        // Browsers hide a refused WebSocket handshake. HTTP carries the authority's actual reason.
-        void refresh()
-        reconnect = setTimeout(connect, retry)
-        retry = Math.min(retry * 2, 5000)
-      }
-    }
-    connect()
-    return () => {
-      disposed = true
-      refreshNumber.current++
-      clearTimeout(reconnect)
-      clearTimeout(heartbeat)
-      socket?.close()
-    }
+      },
+    })
   }, [api, refresh, active])
+  useEffect(() => () => { refreshNumber.current++ }, [api, active])
 
   const older = useCallback(async (): Promise<void> => {
     const window = held.current.feed
@@ -277,7 +243,8 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
       setError(undefined)
       void refresh()
     },
-    live,
+    live: wire.live,
+    ...(wire.live || wire.phase === undefined ? {} : { phase: wire.phase }),
     callUrl: api.events().replace(/\/events$/, "/voice"),
     mediaRequests: state.mediaRequests ?? [],
     recordUrl: api.events().replace(/\/events$/, "/record"),

@@ -23,6 +23,7 @@ export type { Recording, RecordingOptions, RecordingHost } from "./world/recordi
 export type { MediaPeer, MediaPeers, MediaPeerOptions, AudioRates, IceServer } from "./world/media.ts"
 export { WebRtcPeers, type WebRtcOptions } from "./adapters/media/webrtc-peer.ts"
 export { BerryServer, type ServerOptions } from "./server/server.ts"
+export { HEARTBEAT_MS, MACHINE_READY_CLOSE, type WireMachinePhase } from "./server/wire.ts"
 export type { AccessPolicy, AccessRequest, AccessDecision } from "./server/access.ts"
 export { ModelCatalog } from "./adapters/models/model-catalog.ts"
 // One log for whatever runs Berry: a host that composes machines (Berry Cloud) writes the same lines they do, so one

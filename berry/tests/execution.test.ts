@@ -4,6 +4,7 @@ import { setImmediate as tick } from "node:timers/promises"
 import { volatileMemory, VolatileStorage } from "../adapters/storage/volatile-storage.ts"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { Memory } from "../memory/memory.ts"
+import type { Address } from "../memory/address.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
@@ -151,4 +152,113 @@ test("ended sessions cost nothing per listing, lookup or launch as the record gr
   assert.ok(large.listing <= small.listing + 4, `listing reads grew from ${small.listing} to ${large.listing}`)
   assert.ok(large.lookup <= small.lookup + 4, `lookup reads grew from ${small.lookup} to ${large.lookup}`)
   assert.ok(large.launched <= small.launched + 16, `launch reads grew from ${small.launched} to ${large.launched}`)
+})
+
+test("the published head is read while the next one is made durable, and nothing is replayed", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const routine = (name: string) => memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [memory.append(Buffer.from(name), [])])
+  const root = routine("conversation"), check = routine("check")
+  // A selection holds at its durable write, as a disk's fsync holds it, while readers go on reading the machine.
+  const stored = new VolatileHead()
+  let gate: Promise<void> | undefined, entered: (() => void) | undefined
+  const heads = { read: () => stored.read(), compareExchange: async (before: Address | undefined, after: Address) => { entered?.(); await gate; return stored.compareExchange(before, after) } }
+  const machine = new Machine({ memory, heads, resultBytes: 16000,
+    model: target => ({ generate: async () => target.equals(check) ? ScriptedModel.say("done") : { items: [], finishReason: "yield" as const } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 100 })
+  t.after(() => world.shutdown())
+  for (let n = 0; n < 300; n++) await world.publish("host:grow", () => ({ value: appendValue(memory, { id: "grow", n }) }))
+  let release!: () => void
+  gate = new Promise(resolve => { release = resolve })
+  const reached = new Promise<void>(resolve => { entered = resolve })
+  // A launch folds the new root head, its session selected, before that head is durable.
+  const launched = world.launch(check, appendValue(memory, {}))
+  await reached
+  reads = 0
+  const published = world.execution()!.registers.head
+  const listed = world.sessions().length
+  const cost = reads
+  entered = undefined; gate = undefined; release()
+  const identity = await launched
+  await new IndependentExecution(memory, () => world, identity).ended(5000)
+  assert.equal(listed, 1, "the published head does not yet hold the launch")
+  assert.ok(!published.equals(world.head))
+  assert.ok(cost < 12, `reading the published head cost ${cost} reads of a line of more than 300 events`)
+})
+
+test("a listing of sessions rereads no view whose head is unchanged", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const routine = (name: string) => memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [memory.append(Buffer.from(name), [])])
+  const root = routine("conversation"), check = routine("check")
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000,
+    model: target => ({ generate: async () => target.equals(check) ? ScriptedModel.say("done") : { items: [], finishReason: "yield" as const } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 100 })
+  t.after(() => world.shutdown())
+  for (let n = 0; n < 20; n++) {
+    const identity = await world.launch(check, appendValue(memory, { request: `Check item ${n}` }))
+    await new IndependentExecution(memory, () => world, identity).ended(5000)
+  }
+  reads = 0
+  const first = world.sessionsView({ ended: true })
+  const read = reads
+  reads = 0
+  const again = world.sessionsView({ ended: true })
+  const reread = reads
+  assert.deepEqual(again, first)
+  assert.equal(first.length, 21)
+  assert.ok(reread <= first.length * 3, `an unchanged listing of ${first.length} views cost ${reread} reads, the first ${read}`)
+})
+
+test("a run's start reads the root line back only to its last decision", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const root = memory.append(contextDescriptorData({ name: "conversation", description: "conversation", parameters: { type: "object" } }, 0), [memory.append(Buffer.from("conversation"), [])])
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000, model: () => ({ generate: async () => ScriptedModel.say("done") }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 100 })
+  t.after(() => world.shutdown())
+  for (let n = 0; n < 300; n++) await world.publish("host:grow", () => ({ value: appendValue(memory, { id: "grow", n }) }))
+  await world.input([{ kind: "text", text: "Hello" }])
+  reads = 0
+  await machine.run(1, undefined, true)
+  assert.ok(reads < 40, `a run began by reading ${reads} blocks of a line of more than 300 events`)
+})
+
+test("an admission reads the person's clock back only to where the line was last read, however long since they typed", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const routine = (name: string) => memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [memory.append(Buffer.from(name), [])])
+  const root = routine("conversation"), listen = routine("listen")
+  let generations = 0
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000, utcNow: () => new Date().toISOString(),
+    model: target => ({ generate: async () => {
+      if (!target.equals(listen)) return ScriptedModel.say("Noted.")
+      generations++
+      return { items: [], finishReason: "yield" as const }
+    } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 100 })
+  t.after(() => world.shutdown())
+  await world.accept([{ kind: "text", text: "Hello" }], { clock: { offset: 180, zone: "Europe/Moscow" } })
+  await world.resume()
+  const turns = async (silent: number): Promise<number> => {
+    // The chat stays silent while other work lands on the root line; the session is spoken to meanwhile.
+    for (let n = 0; n < silent; n++) await world.publish("host:grow", () => ({ value: appendValue(memory, { id: "grow", n }) }))
+    const session = await world.launch(listen, appendValue(memory, {}))
+    const waiting = async (count: number) => { for (let n = 0; n < 500 && generations < count; n++) await tick() }
+    await waiting(generations + 1)
+    reads = 0
+    for (let turn = 0; turn < 5; turn++) {
+      const before = generations
+      await world.acceptTo(session, [{ kind: "text", text: `More ${turn}` }])
+      await waiting(before + 1)
+    }
+    return reads
+  }
+  // Views read a bounded tail of the root line; past it, nothing an admission reads may grow with the silence.
+  const short = await turns(200), long = await turns(600)
+  assert.ok(long - short < 100, `five admissions read ${short} blocks after 200 silent root events and ${long} after 800`)
 })

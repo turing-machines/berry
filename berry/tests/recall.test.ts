@@ -106,6 +106,34 @@ test("restart reuses indexed vectors and a replaced graph cannot return the prev
   assert.ok(result.hits.every(hit => hit.address === replacement.toString()))
 })
 
+test("a new head costs the index what it added, however much history stands behind it", async t => {
+  const f = graph(), dir = directory(t)
+  let reads = 0
+  const source: GraphSource = { ...f.source, read: (key, signal) => { reads++; return f.source.read(key, signal) } }
+  const index = await SemanticIndex.start({ source, directory: dir }); t.after(() => index.close())
+  await index.caughtUp()
+  // A root line whose every commit selects a session's newer head twice, as a long task's steps do: each new root event
+  // has an edge down the session's whole history beside the one to the event before it.
+  let session = f.memory.append(Buffer.from("The session began with a request about the garden."), [f.head()])
+  const steps = async (count: number): Promise<number> => {
+    let most = 0
+    for (let n = 0; n < count; n++) {
+      let root = f.head()
+      for (let at = 0; at < 2; at++) {
+        session = f.memory.append(Buffer.from(`The session took step ${n}.${at} of its work.`), [session])
+        root = f.memory.append(Buffer.from(`The root selected the session at step ${n}.${at}.`), [root, session])
+      }
+      f.select(root)
+      reads = 0
+      await index.caughtUp()
+      most = Math.max(most, reads)
+    }
+    return most
+  }
+  const early = await steps(5), late = await steps(100)
+  assert.ok(late <= early, `a step's reads grew from ${early} to ${late} with the history behind it`)
+})
+
 test("partial indexing reports its lag and a concurrent pump cannot extend a query's captured boundary", async t => {
   const f = graph(), dir = directory(t), original = f.head(), base = new TrigramEmbedder()
   let refusal = false, unblock: (() => void) | undefined

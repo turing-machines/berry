@@ -241,7 +241,9 @@ export class Processor {
 
   input(head: Address, content: InputContent | Address, options: InputOptions = {}): Address {
     const metadata = inputOptions(options)
-    registers(this.#memory, line(this.#memory, head))
+    // The head must stand as a computation; the index answers from what it holds, never by folding the whole line
+    // again, which cost every host publication the machine's age (a synthetic 8 000-event root: 0.1-0.4 s each).
+    this.registers(head)
     const recorded: Content = content instanceof Address ? decodeContent(this.#memory.get(content)!) : content.map((part) => {
       if (part.kind !== "data" || "address" in part) return part
       return { kind: "data", address: this.#memory.append(part.data, []), mediaType: mediaType(part.mediaType), ...(part.name === undefined ? {} : { name: part.name }) }

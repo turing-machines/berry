@@ -92,12 +92,13 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   // sign-in that no longer stands is refused at the wire before anything else says so; the account screen is where
   // that is mended, so it is never sent away from there.
   const wasLive = useRef(false)
+  // A machine the edge says is starting or queued stands on a sign-in the edge has just admitted: nothing to ask.
   useEffect(() => {
     if (machine.live) { wasLive.current = true; return }
-    if (place === "account") return
+    if (place === "account" || machine.phase !== undefined) return
     const timer = setTimeout(() => onOffline?.(machine.error?.code), wasLive.current || machine.error?.code ? 0 : 5000)
     return () => clearTimeout(timer)
-  }, [machine.live, machine.error?.code, place, onOffline])
+  }, [machine.live, machine.phase, machine.error?.code, place, onOffline])
   const lifecycle = useContext(PresentationLifecycleContext)
   const persistent = !!(machine.identity && machine.generation)
   const scope = persistent ? machine.identity : machine.conversation ? server : undefined
@@ -174,8 +175,8 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
 
   useEffect(() => {
     const document = documentOf()
-    if (document !== undefined) document.title = place === "settings" ? "Settings · Berry" : place === "account" ? "Account · Berry" : machine.live ? "Berry" : "Berry · offline"
-  }, [machine.live, place])
+    if (document !== undefined) document.title = place === "settings" ? "Settings · Berry" : place === "account" ? "Account · Berry" : machine.live ? "Berry" : machine.phase ? "Berry · starting" : "Berry · offline"
+  }, [machine.live, machine.phase, place])
 
   const closeDock = useCallback(() => setUi((held) => ({ ...held, dock: { ...held.dock, open: false } })), [])
   const show = (content: DockContent): void => {
@@ -190,10 +191,10 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
   const [menu, setMenu] = useState(false)
   const [reportText, setReportText] = useState<string>()
   const hasAccount = PROFILE === "/profile" || endpoint !== undefined || shellOf()?.accountRequest !== undefined
-  // The presence line is the whole machine state a person needs: here, thinking, or reconnecting.
+  // The presence line is the whole machine state a person needs: here, thinking, starting, or reconnecting.
   const working = workStatus(machine.conversation?.messages ?? [], machine.busy)
   const recording = machine.conversation?.messages.some(message => message.recording?.status === "open") === true
-  const presence = !machine.live ? "reconnecting…" : machine.control === "stop" ? "stopping…" : machine.failure && !machine.busy ? "needs attention" : working !== undefined ? working.charAt(0).toLowerCase() + working.slice(1) : recording ? "recording" : "online"
+  const presence = !machine.live ? (machine.phase === "queued" ? "waiting to start…" : machine.phase === "starting" ? "starting…" : "reconnecting…") : machine.control === "stop" ? "stopping…" : machine.failure && !machine.busy ? "needs attention" : working !== undefined ? working.charAt(0).toLowerCase() + working.slice(1) : recording ? "recording" : "online"
   const [viewer, setViewer] = useState<Readonly<{ entries: readonly MediaEntry[]; index: number }>>()
   // A reply that lands while the person is away reaches them as the platform's own notification.
   const markSeen = useCallback((head: string) => setUi((held) => withSeen(held, server, head)), [server, setUi])
