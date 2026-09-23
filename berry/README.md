@@ -507,10 +507,11 @@ no assessor was configured. This is a fallible semantic check, not a proof of
 the claims' truth. The assessment has an eight-second wait bound.
 
 With a bound classifier, new chat and voice episodes are screened automatically.
-Reflection happens after a conversation, never during it. An episode of a
-conversation closes after `BERRY_REFLECTION_QUIET_MS` of quiet (ten minutes by
-default) on the machine's clock, or when its call ends; one classification scores
-it. A score of at least 0.7 reviews it at once with the weak episodes waiting;
+Reflection happens after an episode, never during it. An episode is the person's
+interaction on every channel at once (the chat, calls, captured recordings),
+closed by `BERRY_EPISODE_QUIET_MS` of quiet on the machine's clock (ten minutes by
+default; the development Cloud uses one minute, `CLOUD_DEV_EPISODE_QUIET_MS`); one
+classification scores it. A score of at least 0.7 reviews it at once with the weak episodes waiting;
 weak episodes are reviewed together once their scores add up to 1.5, and one that
 nothing salient joins within a day expires without a generation. At most
 `BERRY_REFLECTION_DAILY` reviews run per day (six by default), each over at most

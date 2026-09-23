@@ -63,6 +63,7 @@ import { Attention } from "./attention.ts"
 import { Prospection } from "./prospection.ts"
 import { Reflection } from "./reflection.ts"
 import { REFLECTION_POLICY, ReflectionObserver } from "./reflection-observer.ts"
+import { EPISODE_QUIET_MS, Episodes } from "./episodes.ts"
 import { responseSchema } from "../llmjson/index.ts"
 import type { NoticeDelivery } from "../world/attention.ts"
 import { Routing } from "./routing.ts"
@@ -171,6 +172,8 @@ class Runtime {
   readonly #assistant: AssistantSessions
   readonly #prospection: Prospection
   readonly #reflection: ReflectionObserver
+  /** The person's interaction, on every channel, in episodes: the one notion reflection and whatever follows episodes read. */
+  readonly episodes: Episodes
   /** How loudly words the person has not seen reach them: the seed's attention program, classified once per reply. */
   readonly attention: Attention
   /** Where words nobody saw are told, when the host named a deliverer: the server's one road to a client that is not running. */
@@ -642,12 +645,13 @@ class Runtime {
     this.#prospection = new Prospection(memory, () => this.world, understanding,
       own.intention !== undefined && own.prospect !== undefined && !this.#withheld.has(own.intention.toString()) && !this.#withheld.has(own.prospect.toString()) ? { signal: own.intention, consider: own.prospect } : undefined,
       this.logger.channel("prospection"))
-    this.#reflection = new ReflectionObserver(memory, () => this.world, reflection,
+    // The person's interaction on every channel, cut into episodes by quiet on the machine's own clock.
+    this.episodes = new Episodes(memory, () => this.world,
       target => { const name = readContextDescriptor(memory, target).name; return name === "chat" || name === "voice" ? name : undefined },
+      { quietMs: this.environment.integer("BERRY_EPISODE_QUIET_MS", EPISODE_QUIET_MS), logger: this.logger.channel("episodes") })
+    this.#reflection = new ReflectionObserver(memory, () => this.world, reflection, this.episodes,
       own.reflectionSignal !== undefined && !this.#withheld.has(own.reflectionSignal.toString()) ? own.reflectionSignal : undefined,
-      { logger: this.logger.channel("reflection"), policy: { ...REFLECTION_POLICY,
-        quietMs: this.environment.integer("BERRY_REFLECTION_QUIET_MS", REFLECTION_POLICY.quietMs),
-        daily: this.environment.integer("BERRY_REFLECTION_DAILY", REFLECTION_POLICY.daily) } })
+      { logger: this.logger.channel("reflection"), policy: { ...REFLECTION_POLICY, daily: this.environment.integer("BERRY_REFLECTION_DAILY", REFLECTION_POLICY.daily) } })
     this.delivery = services.notices
     // One line says which code and which switches produced this log: the checkout's commit and the digest of the code
     // as this process read it (a hosted machine runs a build, which may be older than the source beside it), the

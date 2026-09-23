@@ -1,7 +1,7 @@
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 import { decodeContent, isInvocation, readEvent, type ContentItem } from "../processor/record.ts"
-import { reference } from "../processor/references.ts"
+import { parseReference, reference } from "../processor/references.ts"
 import { decodeUtf8 } from "../utils/utf8.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
 import { callSpeakers } from "./transcript.ts"
@@ -59,14 +59,10 @@ const conversational = (memory: Memory, address: Address, event: ReturnType<type
   return held?.text.trim() ? held : undefined
 }
 
-/** A passage with the machine's instant, where the line shows one. The record keeps no clock of its own: each
- * admission's observation carries the instant the machine saw (`utc`). An input takes the admission that answered
- * it, a response the admission that produced it. */
+/** A passage with the machine's instant (milliseconds), where the record shows one. The record keeps no clock of its
+ * own: each admission's observation carries the instant the machine saw (`utc`); an input takes the admission that
+ * answered it, a response the admission that produced it. A recording's words take its start plus their offset. */
 export type Timed = Readonly<{ passage: Passage; at: number | undefined }>
-
-/** One stretch of a conversation, closed off by quiet on the machine's clock. `end` is its last input of the person,
- * the cursor a review of it acknowledges. */
-export type Episode = Readonly<{ passages: readonly Timed[]; end: string; last: number | undefined }>
 
 const observedAt = (memory: Memory, value: Address): number | undefined => {
   try {
@@ -76,18 +72,20 @@ const observedAt = (memory: Memory, value: Address): number | undefined => {
   } catch { return undefined }
 }
 
-/** A conversation's passages after a cursor, oldest first, each with its instant. The scan is bounded; `whole` says
- * whether it reached the cursor (or the line's start). */
-export const timeline = (memory: Memory, head: Address, voice: boolean, after: string | null, bound = 65_536): Readonly<{ passages: readonly Timed[]; whole: boolean }> => {
+/** A conversation line's passages newer than `after`, oldest first. The scan stops at the first admission at or
+ * before `after`, and at `bound` events; `whole` says whether it reached that admission or the line's start. */
+export const lineTimeline = (memory: Memory, head: Address, voice: boolean, after: number, bound = 65_536): Readonly<{ passages: readonly Timed[]; whole: boolean }> => {
   const reversed: ({ passage: Passage; input: boolean } | { at: number | undefined })[] = []
   const speaker = callSpeakers()
-  let cursor = head, whole = false
+  let cursor = head, whole = false, floor: number | undefined
   for (let steps = 0; steps < bound; steps++) {
-    if (after !== null && reference(cursor) === after) { whole = true; break }
     const event = readEvent(memory, cursor)
-    if (event.kind === "origin" || event.kind === "frame") { whole = after === null; break }
-    if (event.kind === "observation") reversed.push({ at: observedAt(memory, event.value) })
-    else {
+    if (event.kind === "origin" || event.kind === "frame") { whole = true; break }
+    if (event.kind === "observation") {
+      const at = observedAt(memory, event.value)
+      if (at !== undefined && at <= after) { whole = true; floor = at; break }
+      reversed.push({ at })
+    } else {
       const held = conversational(memory, cursor, event, voice ? speaker(event) : undefined, voice)
       if (held !== undefined) reversed.push({ passage: held, input: event.kind === "input" })
     }
@@ -102,31 +100,54 @@ export const timeline = (memory: Memory, head: Address, voice: boolean, after: s
     if ("at" in item && item.at !== undefined) seen = item.at
   }
   const passages: Timed[] = []
-  let previous: number | undefined
+  let previous = floor
   forward.forEach((item, index) => {
     if (!("passage" in item)) { if (item.at !== undefined) previous = item.at; return }
     const next = following[index]
-    passages.push({ passage: item.passage, at: item.input ? next ?? previous : previous ?? next })
+    const at = item.input ? next ?? previous : previous ?? next
+    if (at === undefined || at > after) passages.push({ passage: item.passage, at })
   })
   return { passages, whole }
 }
 
-/** Episodes split where the person spoke again after more than `quietMs` of quiet. Passages before the first input of
- * the person join the first episode; a stretch with no input of the person has no cursor and joins the next. */
-export const segment = (passages: readonly Timed[], quietMs: number): readonly Episode[] => {
-  const episodes: Episode[] = []
-  let current: Timed[] = [], last: number | undefined, end: string | undefined
-  for (const timed of passages) {
-    const person = timed.passage.role === "person"
-    if (person && end !== undefined && timed.at !== undefined && last !== undefined && timed.at - last > quietMs) {
-      episodes.push({ passages: current, end, last })
-      current = []; end = undefined
+/** A captured recording's words newer than `after`, oldest first. The person's own voice, as the speech stream
+ * attributed it, is the person; another voice or what the computer played is heard, never the person's statement. */
+export const recordingTimeline = (memory: Memory, manifest: Readonly<Record<string, Json>>, after: number): readonly Timed[] => {
+  const metadata = typeof manifest["metadata"] === "string" ? decodeJson(memory.get(parseReference(manifest["metadata"], "recording metadata"))!.data()) : undefined
+  const began = isJsonObject(metadata) && typeof metadata["began"] === "string" ? Date.parse(metadata["began"]) : Number.NaN
+  const rate = isJsonObject(metadata) && typeof metadata["rate"] === "number" && metadata["rate"] > 0 ? metadata["rate"] : undefined
+  if (!Number.isFinite(began) || rate === undefined) return []
+  const passages: Timed[] = []
+  let tail = manifest["tail"]
+  for (let count = 0; typeof tail === "string" && count < 100_000; count++) {
+    const chunk = decodeJson(memory.get(parseReference(tail, "recording tail"))!.data())
+    if (!isJsonObject(chunk) || typeof chunk["value"] !== "string") break
+    const value = decodeJson(memory.get(parseReference(chunk["value"], "recording chunk value"))!.data())
+    if (isJsonObject(value) && value["kind"] === "utterance" && typeof value["text"] === "string" && typeof value["start"] === "number") {
+      const at = began + Math.round(value["start"] / rate * 1000)
+      if (at <= after) break
+      const label = value["played"] === true ? "computer" : isJsonObject(value["owner"]) && typeof value["owner"]["label"] === "string" ? value["owner"]["label"] : "unknown voice"
+      const text = value["text"].slice(0, 8000)
+      if (text.trim()) passages.push({ passage: { source: tail, role: label === "owner" ? "person" : "heard", text, complete: value["text"].length <= 8000, via: "recording", from: label }, at })
     }
-    current.push(timed)
-    if (timed.at !== undefined) last = Math.max(last ?? timed.at, timed.at)
-    if (person) end = timed.passage.source
+    tail = chunk["previous"]
   }
-  if (end !== undefined) episodes.push({ passages: current, end, last })
+  return passages.reverse()
+}
+
+/** One stretch of the person's interaction with the machine, on any channel, closed off by quiet. */
+export type Episode = Readonly<{ passages: readonly Timed[]; from: number; to: number }>
+
+/** Episodes of an ordered timeline, split wherever nothing happened on any channel for more than `quietMs`. */
+export const segment = (passages: readonly (Timed & { at: number })[], quietMs: number): readonly Episode[] => {
+  const episodes: Episode[] = []
+  let current: (Timed & { at: number })[] = []
+  for (const timed of passages) {
+    const last = current.at(-1)
+    if (last !== undefined && timed.at - last.at > quietMs) { episodes.push({ passages: current, from: current[0]!.at, to: last.at }); current = [] }
+    current.push(timed)
+  }
+  if (current.length) episodes.push({ passages: current, from: current[0]!.at, to: current.at(-1)!.at })
   return episodes
 }
 

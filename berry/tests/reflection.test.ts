@@ -7,6 +7,8 @@ import { Understanding } from "../world/understanding.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
 import { Reflection } from "../composition/reflection.ts"
 import { REFLECTION_POLICY, ReflectionObserver, type ReflectionPolicy } from "../composition/reflection-observer.ts"
+import { Episodes } from "../composition/episodes.ts"
+import { Recordings } from "../world/recordings.ts"
 import { attributedSources, episodes, passage } from "../composition/reflection-evidence.ts"
 import { compileSeed, seedOffer, withReturns } from "../composition/seed.ts"
 import { readSource } from "../composition/source.ts"
@@ -50,6 +52,7 @@ async function fixture(options: {
   voiceReply?: boolean
   assess?: (state: Json, turn: number) => Promise<ClassifierAnswers>
   policy?: Partial<ReflectionPolicy>
+  quietMs?: number
 } = {}) {
   const memory = options.memory ?? volatileMemory(), heads = new VolatileHead()
   if (options.head !== undefined) await heads.compareExchange(undefined, options.head)
@@ -90,11 +93,14 @@ async function fixture(options: {
   if (options.head !== undefined) await machine.start()
   else await machine.start(chat, appendValue(memory, {}))
   world = new World(machine, { maxSteps: 80 })
-  const policy: ReflectionPolicy = { ...REFLECTION_POLICY, quietMs: QUIET, ...options.policy }
-  const observer = new ReflectionObserver(memory, () => world, reflection, address => {
+  const policy: ReflectionPolicy = { ...REFLECTION_POLICY, ...options.policy }
+  const quietMs = options.quietMs ?? QUIET
+  const episodes = new Episodes(memory, () => world, address => {
     const name = readContextDescriptor(memory, address).name
     return name === "chat" || name === "voice" ? name : undefined
-  }, signal, { policy, timeoutMs: 1000, retryMs: options.retryMs ?? 5 })
+  }, { quietMs })
+  const observer = new ReflectionObserver(memory, () => world, reflection, episodes, signal, { policy, timeoutMs: 1000, retryMs: options.retryMs ?? 5 })
+  const recordings = new Recordings(memory, () => world, { entries: 16, valueBytes: 65536 })
   const records = new RecordedValues(memory, "host:reflection-observer")
   const settled = async () => { await until(() => !world.busy && !observer.busy); await delay(10); assert.ok(!observer.busy) }
   /** The person's words, answered; the episode stays open. */
@@ -105,12 +111,12 @@ async function fixture(options: {
     return address
   }
   /** Quiet long enough to close the episode on the machine's clock, and whatever that set off settled. */
-  const quiet = async () => { await delay(policy.quietMs + 150); await settled() }
+  const quiet = async () => { await delay(quietMs + 200); await settled(); await delay(100); await settled() }
   const person = (input: Packet) => input.prepared.input.observation.filter(held => held.role === "person").map(held => held.source)
-  return { memory, world, understanding, reflection, observer, target, voice, contexts, prepared, say, quiet, settled, person, policy,
+  return { memory, world, understanding, reflection, observer, recordings, target, voice, contexts, prepared, say, quiet, settled, person, policy,
     reviews: () => reviews, classifications: () => classifications, assessments: () => assessments, records: () => records.at(world.head),
     record: () => records.at(world.head).get("reflection")?.value,
-    cursors: () => (records.at(world.head).get("reflection")?.value.cursors ?? {}) as Record<string, string>,
+    reviewed: () => records.at(world.head).get("reflection")?.value.reviewed as number,
     close: async () => { await observer.close(); await world.shutdown() },
   }
 }
@@ -145,21 +151,6 @@ test("nothing is reviewed while a conversation goes on; its quiet close reviews 
   await restored.settled()
   assert.equal(restored.reviews(), 0, "restart does not reinterpret an already reviewed episode")
   assert.deepEqual(restored.understanding.read(), f.understanding.read())
-})
-
-test("an ended call closes its episode at once, with no wait for quiet", async t => {
-  const f = await fixture({ voiceReply: true, policy: { quietMs: 60 * 60_000 }, generate: async input => proposal(first(input)) }); t.after(f.close)
-  f.observer.start()
-  const call = await f.world.launch(f.voice, appendValue(f.memory, {}))
-  await until(() => f.world.sessions().some(session => session.sessid.equals(call) && session.status === "waiting"))
-  const source = await f.world.acceptTo(call, [{ kind: "text", text: "Keep explanations concrete for this project." }], { origin: { via: "voice", from: "person" } })
-  await heard(f, call)
-  await delay(50)
-  assert.equal(f.classifications(), 0, "an open call is not assessed")
-  await ended(f, call)
-  await until(() => f.record()?.status === "reviewed" && !f.observer.busy)
-  assert.equal(f.classifications(), 1)
-  assert.deepEqual(f.person(f.prepared[0]!), [reference(source)])
 })
 
 test("weak episodes wait, then are reviewed together once their scores add up", async t => {
@@ -198,7 +189,9 @@ test("a weak episode nothing salient comes for expires unreviewed and costs no g
   await f.quiet()
   await until(() => f.record()?.status === "expired" && !f.observer.busy)
   assert.equal(f.reviews(), 0)
-  assert.equal(f.cursors()[reference(f.world.sessions()[0]!.sessid)], reference(weak), "the expired episode is acknowledged")
+  assert.deepEqual(f.record()!.pending, [], "the expired episode is acknowledged")
+  assert.ok(f.reviewed() > 0)
+  void weak
   const salient = await f.say("I decided to learn Rust.")
   await f.quiet()
   assert.deepEqual(f.person(f.prepared[0]!), [reference(salient)], "an expired episode is not reviewed later")
@@ -233,21 +226,36 @@ test("a follow-up response and the earlier help are supplied for outcome learnin
   assert.equal((f.understanding.read().entries as Record<string, Record<string, Json>>).interest!.kind, "lesson")
 })
 
-test("episodes of the chat and of a call are reviewed together in one batch", async t => {
-  const f = await fixture({ voiceReply: true, review: words => /decided/.test(words) ? 0.9 : 0.4, generate: async input => proposal(first(input)) }); t.after(f.close)
+test("the chat and a call in one stretch of interaction are one episode, closed by the same quiet", async t => {
+  const f = await fixture({ voiceReply: true, quietMs: 1500, generate: async input => proposal(first(input)) }); t.after(f.close)
   f.observer.start()
   const typed = await f.say("Start from the principle.")
-  await f.quiet()
   const call = await f.world.launch(f.voice, appendValue(f.memory, {}))
   await until(() => f.world.sessions().some(session => session.sessid.equals(call) && session.status === "waiting"))
-  const spoken = await f.world.acceptTo(call, [{ kind: "text", text: "I decided: foundations first." }], { origin: { via: "voice", from: "person" } })
+  const spoken = await f.world.acceptTo(call, [{ kind: "text", text: "Foundations first." }], { origin: { via: "voice", from: "person" } })
   await heard(f, call)
   await ended(f, call)
-  await until(() => f.reviews() === 1 && !f.observer.busy)
+  await delay(50)
+  assert.equal(f.classifications(), 0, "hanging up is not the end of the interaction; quiet is")
+  await f.quiet()
+  assert.equal(f.classifications(), 1, "one episode across both channels")
+  assert.equal(f.reviews(), 1)
   assert.deepEqual(f.person(f.prepared[0]!), [reference(typed), reference(spoken)])
-  const cursors = f.record()!.cursors as Record<string, string>
-  assert.equal(cursors[reference(f.world.sessions()[0]!.sessid)], reference(typed))
-  assert.equal(cursors[reference(call)], reference(spoken))
+})
+
+test("a captured recording is an episode like any other: the person's own voice is theirs, other voices are heard", async t => {
+  const f = await fixture({ generate: async input => proposal(first(input)) }); t.after(f.close)
+  f.observer.start()
+  const manifest = decodeJson(f.memory.get(await f.recordings.open({ source: "microphone", began: new Date().toISOString(), rate: 16000 }))!.data()) as Record<string, Json>
+  const id = manifest.id as string
+  await f.recordings.append(id, 0, { kind: "utterance", start: 0, end: 800, text: "I will present the roadmap on Friday.", model: "m", owner: { label: "owner" } })
+  await f.recordings.append(id, 1, { kind: "utterance", start: 800, end: 1600, text: "Great, send it to the team.", model: "m", owner: { label: "other" } })
+  await f.recordings.close(id)
+  await f.quiet()
+  assert.equal(f.classifications(), 1)
+  assert.equal(f.reviews(), 1)
+  const observation = f.prepared[0]!.prepared.input.observation as unknown as Record<string, Json>[]
+  assert.deepEqual(observation.map(held => [held.role, held.via, held.text]), [["person", "recording", "I will present the roadmap on Friday."], ["heard", "recording", "Great, send it to the team."]])
 })
 
 test("a slow review blocks no conversation, and what came meanwhile is reviewed after it", async t => {
@@ -297,7 +305,7 @@ test("a long episode is drained across bounded reviews, none of its input skippe
   const sources: Address[] = []
   for (let n = 0; n < 10; n++) sources.push(await f.say(`Observation ${n + 1}.`))
   await f.quiet()
-  await until(() => f.cursors()[reference(f.world.sessions()[0]!.sessid)] === reference(sources.at(-1)!) && !f.observer.busy)
+  await until(() => (f.record()?.pending as Json[] | undefined)?.length === 0 && f.record()?.status === "reviewed" && !f.observer.busy)
   assert.ok(f.reviews() >= 4, "twenty passages at six a review")
   assert.ok(f.prepared.every(input => input.prepared.input.observation.length <= 6))
   assert.deepEqual(new Set(f.prepared.flatMap(f.person)), new Set(sources.map(reference)))
@@ -314,7 +322,7 @@ test("an exhausted batch stops asking for review, even across a restart, and rid
   const record = failing.record()!
   assert.equal(record.status, "failed")
   assert.equal(record.batch, null)
-  assert.deepEqual(record.cursors, {})
+  assert.ok((record.reviewed as number) < (record.assessed as number), "nothing was acknowledged as reviewed")
   assert.deepEqual((record.pending as Record<string, Json>[]).map(held => held.score), [0], "its episode weighs nothing now")
   assert.equal(failing.reviews(), 3, "a failed execution is no candidate: three attempts, no reconsideration of a provider fault")
   const memory = volatileMemory(), head = importBundle(memory, failing.world.export())
@@ -407,10 +415,11 @@ test("passive audio before the first input of the person cannot strand the call'
   const source = await f.world.acceptTo(call, [{ kind: "text", text: "Keep explanations concrete for this project." }])
   await heard(f, call)
   await ended(f, call)
+  await f.quiet()
   await until(() => f.reviews() === 1 && !f.observer.busy)
   assert.ok(f.prepared[0]!.prepared.input.observation.some(held => held.source === reference(source) && held.role === "person"))
   assert.ok(f.prepared[0]!.prepared.input.observation.length <= f.policy.passages)
-  assert.equal(f.cursors()[reference(call)], reference(source))
+  assert.deepEqual(f.record()!.pending, [])
 })
 
 test("waiting weak episodes survive a restart and still add up", async t => {

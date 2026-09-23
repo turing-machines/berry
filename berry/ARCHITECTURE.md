@@ -1114,16 +1114,28 @@ its immutable batch while new input accumulates for the next pass. Writer admiss
 compares the current understanding revision in either case. Schema errors, semantic concerns
 and snapshot conflicts share the same single reconsideration budget.
 
-Composition's reflection observer reflects on-action: nothing is reviewed while a
-conversation goes on, and the portrait a conversation reads does not change under
-it from its own words. Both generation and classifier must be available for
-automatic review. The unit is the episode: a stretch of one conversation closed by
-quiet (`BERRY_REFLECTION_QUIET_MS`, ten minutes by default) or by its call ending.
-Quiet is read from the record, whose admission observations carry the machine's
-`utc`, against the machine's clock; the chat never ends, so quiet alone closes it.
-No rule reads a host: a hosted, desktop or self-hosted machine reflects alike, the
-host only decides when the process is awake, and what came due while it slept is
-done when it wakes. The timer that notices quiet keeps nothing awake.
+The person's interaction with the machine is read in episodes, one notion for every
+channel: the chat, a call and a captured recording are the same kind of evidence.
+Composition's `Episodes` projects them from the record onto one timeline on the
+machine's clock: a line's passages take the instants of their admission
+observations (`utc`), a recording's words take its start plus their offset. An
+episode is a stretch of that timeline closed by quiet on every channel at once
+(`BERRY_EPISODE_QUIET_MS`, ten minutes by default; a development Cloud sets one
+minute); hanging up or stopping a recording is not itself the end, and what
+happened inside never decides where it ends. No rule reads a host: hosted,
+desktop and self-hosted machines cut the same episodes, the host only decides
+when the process is awake, and what came due while it slept is done when it
+wakes. An episode holds the person's own words, words heard from others or played
+by the computer (never attributed to the person), and the assistant's words to the
+person; the machine's own publications, tool traffic and private routines are not
+interaction. `Episodes` keeps no state beyond disposable caches; its readers keep
+their watermarks as graph data and tell it what they have settled.
+
+Composition's reflection observer reflects on-action: nothing is reviewed while an
+episode goes on, and the portrait a conversation reads does not change under it
+from its own words. Both generation and classifier must be available for
+automatic review. Reflection starts from the instant it is first started; history
+before it is not reviewed afresh. The timer that notices quiet keeps nothing awake.
 Each closed episode receives one classification (up to sixteen of its passages,
 the person's first). An episode scoring at least 0.7 is reviewed at once together
 with the weak episodes waiting; weak episodes are reviewed together once their
@@ -1132,32 +1144,33 @@ acknowledged without a generation. These are routing thresholds, never truth
 probabilities. At most `BERRY_REFLECTION_DAILY` reviews (six by default) run in
 any day; a salient episode past the bound waits for the window to reopen. One
 review reads at most 24 passages and 32 000 characters, oldest first across
-conversations: the person's words stay whole, assistant responses are cut to
+channels: the person's words stay whole, assistant responses are cut to
 their gist and marked partial, and what does not fit is drained by the next
-review. A review acknowledges each conversation's cursor only to its last included
-input. Cursor lookup scans up to 65 536 events; a longer backlog is skipped with a
-warning rather than blocking review forever. Passive room audio is heard evidence,
+review; passages of one instant are never split. A review advances the reviewed
+watermark only through what it included. A line is scanned back to its first
+admission at or before a watermark, at most 65 536 events; a longer backlog is
+skipped with a warning rather than blocking review forever. Passive room audio is heard evidence,
 not an attributed user statement. When the snapshot stands past three quarters of
 either host limit, the review is also asked to remove resolved and retracted
 entries and to merge duplicates, since a revision past the limits is refused.
 Cost is thereby bounded per machine: one classifier call per episode and at most
 the daily number of reviews, whatever the traffic.
-Durable `host:reflection-observer` state records cursors, assessed episodes,
-waiting episodes with their scores and closing instants, and the day's reviews;
-nothing assessed is assessed again after restart.
-A batch is published, with its addressed passages, covered cursors and attempt
-count, before its first generation. A restart resumes that exact batch rather than
+Durable `host:reflection-observer` state records two watermarks on the machine's
+clock (assessed through, reviewed through), waiting episodes with their spans and
+scores, and the day's reviews; nothing assessed is assessed again after restart.
+A batch is published, with its addressed passages, the instant it reviews through
+and its attempt count, before its first generation. A restart resumes that exact batch rather than
 a window recomputed from the live graph, so the standing execution is adopted,
-never duplicated beside it. Failure leaves cursors and waiting episodes unchanged.
+never duplicated beside it. Failure leaves watermarks and waiting episodes unchanged.
 Up to two background retries wait 30 and 60 seconds, with separate attempt
 identities so an abandoned generation cannot be reused while cancellation settles;
 the attempt count is graph data and survives restart. An exhausted batch's episodes
 weigh nothing afterwards: they ride along with the next salient episode or expire;
 neither restart nor activation grants them another round.
 An unreadable graph or failed publication waits for the retry timer, never the
-next event. Shutdown cancels pending timers. Each wake lists the live sessions and
-follows ended conversations that still hold unassessed or waiting evidence by
-identity; the whole record is listed once per process.
+next event. Shutdown cancels pending timers. Episodes lists the live lines on each
+read and follows ended ones by identity until a reader has settled their latest
+passage; the whole record is listed once per process.
 New input does not cancel an automatic review or wait for it. Independent Machine
 sessions continue while the reducer awaits its provider; only brief graph
 publications serialize. Review itself never wakes a conversation.

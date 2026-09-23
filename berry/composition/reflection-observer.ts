@@ -8,8 +8,8 @@ import type { Logger } from "../utils/log.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
 import type { World } from "../world/world.ts"
 import { classify, noul } from "./classification.ts"
-import { routineOf } from "./execution.ts"
-import { passagesJson, segment, timeline, type Episode, type Passage, type Timed } from "./reflection-evidence.ts"
+import type { Episodes, TimedAt } from "./episodes.ts"
+import { passagesJson, type Episode, type Passage } from "./reflection-evidence.ts"
 import type { Reflection } from "./reflection.ts"
 
 const VIA = "host:reflection-observer"
@@ -19,12 +19,10 @@ const ATTEMPTS = 3
 /** A response of the assistant is context for what the person said; a review reads its gist. */
 const RESPONSE_CHARACTERS = 1500
 
-/** When reflection runs and what it may cost. Nothing here waits on a host: every rule reads the record and the
- * machine's clock, so a hosted, desktop or self-hosted machine reflects alike; the host only decides when the
- * process is awake to do it, and what came due while it slept is done when it wakes. */
+/** When reflection runs and what it may cost. Every rule reads the record and the machine's clock, so a hosted,
+ * desktop or self-hosted machine reflects alike; the host only decides when the process is awake to do it, and what
+ * came due while it slept is done when it wakes. The episode itself, and its quiet, belong to `Episodes`. */
 export type ReflectionPolicy = Readonly<{
-  /** An episode of a conversation closes after this much quiet, or when its call ends. */
-  quietMs: number
   /** A weak episode waits this long for a salient one to be reviewed with, then expires unreviewed. */
   captureMs: number
   /** At most `daily` reviews in any window of `windowMs`: the bound on what reflection costs a machine. */
@@ -40,75 +38,69 @@ export type ReflectionPolicy = Readonly<{
 }>
 
 export const REFLECTION_POLICY: ReflectionPolicy = Object.freeze({
-  quietMs: 10 * 60_000, captureMs: 24 * 3_600_000, windowMs: 24 * 3_600_000, daily: 6, salient: 0.7, sum: 1.5, passages: 24, characters: 32_000,
+  captureMs: 24 * 3_600_000, windowMs: 24 * 3_600_000, daily: 6, salient: 0.7, sum: 1.5, passages: 24, characters: 32_000,
 })
 
-type Pending = Readonly<{ conversation: string; end: string; score: number; at: number }>
+/** An assessed episode waiting for review, by its span on the machine's clock. */
+type Pending = Readonly<{ from: number; to: number; score: number }>
 /** The unit of review, published before its first generation and resumed whole after a restart: a batch recomputed
- * from the live graph would differ by any later reply, miss the standing execution and leave it running unowned. */
-type Batch = Readonly<{ covers: Readonly<Record<string, string>>; done: readonly string[]; passages: string; attempts: number }>
-type Conversation = Readonly<{ id: string; sessid: Address; head: Address; kind: "chat" | "voice"; ended: boolean }>
+ * from the live graph would differ by any later reply, miss the standing execution and leave it running unowned.
+ * `through` is the instant it reviews up to; `done` the waiting episodes it covers whole. */
+type Batch = Readonly<{ through: number; done: readonly number[]; passages: string; attempts: number }>
 type Work =
+  | Readonly<{ kind: "start" }>
   | Readonly<{ kind: "resume"; batch: Batch; passages: readonly Passage[] }>
-  | Readonly<{ kind: "assess"; conversation: Conversation; episode: Episode }>
+  | Readonly<{ kind: "assess"; episode: Episode }>
+  | Readonly<{ kind: "settle"; episode: Episode }>
   | Readonly<{ kind: "expire"; expired: readonly Pending[] }>
+  | Readonly<{ kind: "capped" }>
   | Readonly<{ kind: "review"; batch: Batch; passages: readonly Passage[] }>
-type Fields = Partial<Readonly<{ cursors: Json; assessed: Json; pending: readonly Pending[]; reviews: readonly number[]; status: string; batch: Batch | null; receipt: string; reason: string }>>
+type Fields = Partial<Readonly<{ reviewed: number; assessed: number; pending: readonly Pending[]; reviews: readonly number[]; status: string; batch: Batch | null; receipt: string; reason: string }>>
 
-const strings = (value: Json | undefined): Readonly<Record<string, string>> =>
-  isJsonObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}
+const numberOf = (value: Json | undefined): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined
 const pendingOf = (value: Json | undefined): readonly Pending[] => Array.isArray(value) ? value.flatMap(item => isJsonObject(item)
-  && typeof item.conversation === "string" && typeof item.end === "string" && typeof item.score === "number" && typeof item.at === "number"
-  ? [{ conversation: item.conversation, end: item.end, score: item.score, at: item.at }] : []) : []
+  && typeof item.from === "number" && typeof item.to === "number" && typeof item.score === "number" ? [{ from: item.from, to: item.to, score: item.score }] : []) : []
 const reviewsOf = (value: Json | undefined): readonly number[] => Array.isArray(value) ? value.filter((at): at is number => typeof at === "number") : []
 const batchOf = (value: Json | undefined): Batch | undefined => {
-  if (!isJsonObject(value) || typeof value.passages !== "string" || typeof value.attempts !== "number" || !Array.isArray(value.done)) return undefined
-  return { covers: strings(value.covers), done: value.done.filter((end): end is string => typeof end === "string"), passages: value.passages, attempts: value.attempts }
+  if (!isJsonObject(value) || typeof value.through !== "number" || typeof value.passages !== "string" || typeof value.attempts !== "number" || !Array.isArray(value.done)) return undefined
+  return { through: value.through, done: value.done.filter((to): to is number => typeof to === "number"), passages: value.passages, attempts: value.attempts }
 }
+const heardOrSaid = (episode: Episode): boolean => episode.passages.some(held => held.passage.role === "person" || held.passage.role === "heard")
 
-/** Reflection on-action: nothing is reviewed while a conversation goes on. An episode closes after quiet or when its
- * call ends; one cheap classification tags it; a salient episode, or weak ones that add up, are reviewed together in
- * one bounded batch, at most `daily` times a window. Durable cursors and pending tags make it graph data, never a
- * second queue or a clock poll. */
+/** Reflection on-action. Whatever the channel, an episode closes when quiet on every channel closes it; one cheap
+ * classification tags it; a salient episode, or weak ones that add up, are reviewed together in one bounded batch,
+ * at most `daily` times a window. Two watermarks on the machine's clock (assessed through, reviewed through) and the
+ * waiting episodes are graph data, never a second queue or a clock poll. */
 export class ReflectionObserver {
   readonly #records: RecordedValues
   readonly #abort = new AbortController()
-  /** Timelines by conversation head and cursor; a wake that changed no conversation rescans nothing. */
-  readonly #timelines = new Map<string, Readonly<{ key: string; passages: readonly Timed[]; whole: boolean }>>()
-  /** A session's routine is fixed at its origin; each wake otherwise read every origin the machine ever held. */
-  readonly #kinds = new Map<string, "chat" | "voice" | null>()
-  /** Conversations with evidence not yet assessed or acknowledged. Live ones are listed on every wake; an ended one
-   * stays here, read by identity, until its evidence is settled. The whole record is listed once per process. */
-  readonly #tracked = new Map<string, Address>()
-  #listedEnded = false
   #unsubscribe: (() => void) | undefined
   #running: Promise<void> | undefined
   /** A failed batch or step waits for this timer; it keeps the machine awake while it stands. */
   #retry: ReturnType<typeof setTimeout> | undefined
   #due = false
-  /** The next instant something comes due without an event: a quiet episode closing, a window reopening. It keeps
-   * nothing awake; a machine that sleeps through it does the work when it wakes. */
+  /** The next instant something comes due without an event: an episode closing, a weak one expiring, the window
+   * reopening. It keeps nothing awake; a machine that sleeps through it does the work when it wakes. */
   #check: ReturnType<typeof setTimeout> | undefined
   readonly memory: Memory
   readonly world: () => World
   readonly reflection: Reflection
-  readonly accepts: (target: Address) => "chat" | "voice" | undefined
+  readonly episodes: Episodes
   readonly classifier: Address | undefined
   readonly logger: Logger | undefined
   readonly policy: ReflectionPolicy
-  readonly now: () => number
   readonly timeoutMs: number
   readonly retryMs: number
   constructor(
     memory: Memory,
     world: () => World,
     reflection: Reflection,
-    accepts: (target: Address) => "chat" | "voice" | undefined,
+    episodes: Episodes,
     classifier: Address | undefined,
-    options: Readonly<{ logger?: Logger; policy?: ReflectionPolicy; now?: () => number; timeoutMs?: number; retryMs?: number }> = {},
+    options: Readonly<{ logger?: Logger; policy?: ReflectionPolicy; timeoutMs?: number; retryMs?: number }> = {},
   ) {
     const policy = options.policy ?? REFLECTION_POLICY
-    for (const bound of [policy.quietMs, policy.captureMs, policy.windowMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection spans must fit positive timer bounds")
+    for (const bound of [policy.captureMs, policy.windowMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection spans must fit positive timer bounds")
     if (!Number.isSafeInteger(policy.daily) || policy.daily < 1) throw new Error("reflection needs a positive daily review bound")
     if (!(policy.salient > 0 && policy.salient <= 1 && policy.sum > 0)) throw new Error("reflection thresholds must be positive, the salient one at most 1")
     if (!Number.isSafeInteger(policy.passages) || policy.passages < 1 || policy.passages > 32 || !Number.isSafeInteger(policy.characters) || policy.characters < 1000) throw new Error("a review reads 1–32 passages and at least 1000 characters")
@@ -117,11 +109,10 @@ export class ReflectionObserver {
     this.memory = memory
     this.world = world
     this.reflection = reflection
-    this.accepts = accepts
+    this.episodes = episodes
     this.classifier = classifier
     this.logger = options.logger
     this.policy = policy
-    this.now = options.now ?? Date.now
     this.timeoutMs = options.timeoutMs ?? 8000
     this.retryMs = retryMs
     this.#records = new RecordedValues(memory, VIA)
@@ -149,7 +140,7 @@ export class ReflectionObserver {
   #recheck(at: number | undefined): void {
     clearTimeout(this.#check); this.#check = undefined
     if (at === undefined || this.#abort.signal.aborted) return
-    this.#check = setTimeout(() => { this.#check = undefined; this.#wake() }, Math.min(Math.max(at - this.now(), 0) + 50, 2_147_483_647))
+    this.#check = setTimeout(() => { this.#check = undefined; this.#wake() }, Math.min(Math.max(at - this.episodes.now(), 0) + 50, 2_147_483_647))
     this.#check.unref?.()
   }
   #wake(): void {
@@ -176,49 +167,6 @@ export class ReflectionObserver {
     })
   }
 
-  #conversations(record: Readonly<Record<string, Json>> | undefined): readonly Conversation[] {
-    const world = this.world()
-    const sessions = world.sessions({ ended: !this.#listedEnded })
-    this.#listedEnded = true
-    const listed = new Set(sessions.map(session => session.sessid.toString()))
-    for (const [key, sessid] of this.#tracked) if (!listed.has(key)) {
-      const state = world.execution(sessid)
-      if (state === undefined) { this.#tracked.delete(key); continue }
-      sessions.push({ sessid, head: state.registers.head, status: state.status, busy: false })
-    }
-    const pending = new Set(pendingOf(record?.pending).map(held => held.conversation))
-    const assessed = strings(record?.assessed), cursors = strings(record?.cursors)
-    return sessions.flatMap(session => {
-      const id = reference(session.sessid)
-      let kind = this.#kinds.get(id)
-      if (kind === undefined) {
-        const target = routineOf(this.memory, session.sessid)?.target
-        this.#kinds.set(id, kind = (target === undefined ? undefined : this.accepts(target)) ?? null)
-      }
-      if (kind === null) return []
-      const conversation = { id, sessid: session.sessid, head: session.head, kind, ended: session.status === "terminal" && kind === "voice" }
-      // An ended call with nothing left to assess or review leaves the watch; new input selects it live again.
-      if (conversation.ended && !pending.has(id) && this.#timeline(conversation, assessed[id] ?? cursors[id] ?? null).passages.every(held => held.passage.role !== "person")) {
-        this.#tracked.delete(session.sessid.toString())
-        this.#timelines.delete(id)
-        return []
-      }
-      this.#tracked.set(session.sessid.toString(), session.sessid)
-      return [conversation]
-    })
-  }
-  #timeline(conversation: Conversation, after: string | null) {
-    const key = `${conversation.head}|${after}`
-    let cached = this.#timelines.get(conversation.id)
-    if (cached?.key !== key) {
-      const scanned = timeline(this.memory, conversation.head, conversation.kind === "voice", after)
-      // A backlog longer than the scan is skipped with a warning rather than blocking review forever.
-      if (!scanned.whole && after !== null) this.logger?.warn("reflection.backlog.skipped", { conversation: conversation.id, after })
-      this.#timelines.set(conversation.id, cached = { key, ...scanned })
-    }
-    return cached
-  }
-
   #work(): Work | undefined {
     const record = this.#record()
     const held = batchOf(record?.batch)
@@ -227,104 +175,113 @@ export class ReflectionObserver {
       const passages = decodeJson(this.memory.get(parseReference(held.passages, "reflection batch"))!.data()) as readonly Passage[]
       return { kind: "resume", batch: held, passages }
     }
-    const now = this.now()
-    const cursors = strings(record?.cursors), assessed = strings(record?.assessed)
-    const pending = pendingOf(record?.pending)
-    const conversations = this.#conversations(record)
+    const reviewed = numberOf(record?.reviewed), assessed = numberOf(record?.assessed)
+    // Reflection begins where it is first started: history before it is not reviewed afresh.
+    if (reviewed === undefined || assessed === undefined) return { kind: "start" }
+    this.episodes.release(reviewed)
+    const now = this.episodes.now()
     let wake: number | undefined
     const later = (at: number): void => { wake = wake === undefined ? at : Math.min(wake, at) }
-    // One cheap classification tags each closed episode. The last episode of a conversation closes after quiet on
-    // the machine's clock, or when its call ended; the chat never ends, so quiet alone closes it.
-    for (const conversation of conversations) {
-      const episodes = segment(this.#timeline(conversation, assessed[conversation.id] ?? cursors[conversation.id] ?? null).passages, this.policy.quietMs)
-      const first = episodes[0]
-      if (first === undefined) continue
-      const last = episodes.at(-1)!
-      const closed = episodes.length > 1 || conversation.ended || last.last !== undefined && now - last.last > this.policy.quietMs
-      if (closed) return { kind: "assess", conversation, episode: first }
-      if (last.last !== undefined) later(last.last + this.policy.quietMs)
-    }
-    // A weak episode nothing salient came for expires, oldest first in its conversation, and costs nothing.
+    // One cheap classification tags each closed episode; one with nothing of the person in it is settled free.
+    const { episodes, closes } = this.episodes.closed(assessed)
+    const next = episodes[0]
+    if (next !== undefined) return heardOrSaid(next) ? { kind: "assess", episode: next } : { kind: "settle", episode: next }
+    if (closes !== undefined) later(closes)
+    // A weak episode nothing salient came for expires, oldest first, and costs nothing.
+    const pending = pendingOf(record?.pending)
     const expired: Pending[] = []
-    for (const [index, held] of pending.entries()) {
-      const earlier = pending.slice(0, index).filter(other => other.conversation === held.conversation)
-      if (held.score >= this.policy.salient) continue
-      if (held.at + this.policy.captureMs <= now && earlier.every(other => expired.includes(other))) expired.push(held)
-      else later(held.at + this.policy.captureMs)
+    for (const held of pending) {
+      if (held.score >= this.policy.salient) break
+      if (held.to + this.policy.captureMs > now) { later(held.to + this.policy.captureMs); break }
+      expired.push(held)
     }
     if (expired.length) return { kind: "expire", expired }
     const reviews = reviewsOf(record?.reviews).filter(at => at + this.policy.windowMs > now)
     const due = pending.some(held => held.score >= this.policy.salient) || pending.reduce((sum, held) => sum + held.score, 0) >= this.policy.sum
     if (due && reviews.length >= this.policy.daily) {
       later(Math.min(...reviews) + this.policy.windowMs)
-      if (record?.status !== "capped") return { kind: "expire", expired: [] }
+      if (record?.status !== "capped") return { kind: "capped" }
     } else if (due) {
-      const batch = this.#batch(conversations, cursors, pending)
+      const batch = this.#batch(reviewed, pending)
       if (batch !== undefined) return batch
     }
     this.#recheck(wake)
     return undefined
   }
 
-  /** The pending episodes, oldest first, within the review's bounds. Responses are cut to their gist; the person's words
-   * stay whole. What does not fit is drained by the next review. */
-  #batch(conversations: readonly Conversation[], cursors: Readonly<Record<string, string>>, pending: readonly Pending[]): Work | undefined {
-    const passages: Passage[] = [], covers: Record<string, string> = {}, done: string[] = []
-    let characters = 0, full = false
-    for (const id of new Set(pending.map(held => held.conversation))) {
-      const conversation = conversations.find(held => held.id === id)
-      if (conversation === undefined || full) continue
-      const ends = pending.filter(held => held.conversation === id).map(held => held.end)
-      const episodes = segment(this.#timeline(conversation, cursors[id] ?? null).passages, this.policy.quietMs)
-      const through = episodes.findLastIndex(episode => ends.includes(episode.end))
-      for (const episode of episodes.slice(0, through + 1)) {
-        for (const { passage } of episode.passages) {
-          const person = passage.role === "person"
-          const text = person || passage.text.length <= RESPONSE_CHARACTERS ? passage.text : passage.text.slice(0, RESPONSE_CHARACTERS)
-          if (passages.length >= this.policy.passages || characters + text.length > this.policy.characters) { full = true; break }
-          passages.push(text === passage.text ? passage : { ...passage, text, complete: false })
-          characters += text.length
-          if (person) covers[id] = passage.source
-        }
-        if (full) break
-        if (ends.includes(episode.end)) done.push(episode.end)
+  /** Everything after the reviewed watermark through the last waiting episode, oldest first, within the review's
+   * bounds. The person's words stay whole; responses are cut to their gist. Passages of one instant are never split,
+   * and what does not fit is drained by the next review. */
+  #batch(reviewed: number, pending: readonly Pending[]): Work | undefined {
+    const last = pending.at(-1)
+    if (last === undefined) return undefined
+    const timeline = this.episodes.timeline(reviewed).filter(held => held.at <= last.to)
+    const passages: Passage[] = []
+    let characters = 0, through: number | undefined
+    for (let index = 0; index < timeline.length;) {
+      const at = timeline[index]!.at
+      let end = index
+      while (end < timeline.length && timeline[end]!.at === at) end++
+      const group = timeline.slice(index, end).map(({ passage }: TimedAt) =>
+        passage.role === "person" || passage.text.length <= RESPONSE_CHARACTERS ? passage : { ...passage, text: passage.text.slice(0, RESPONSE_CHARACTERS), complete: false })
+      const size = group.reduce((sum, passage) => sum + passage.text.length, 0)
+      const fits = passages.length + group.length <= this.policy.passages && characters + size <= this.policy.characters
+      // The first instant always goes in, cut to the bounds, so an oversized instant cannot stall review.
+      if (!fits && through !== undefined) break
+      for (const passage of group) {
+        if (passages.length >= this.policy.passages) break
+        const text = passage.text.slice(0, Math.max(0, this.policy.characters - characters))
+        if (!text) break
+        passages.push(text === passage.text ? passage : { ...passage, text, complete: false })
+        characters += text.length
       }
+      through = at
+      index = end
+      if (!fits) break
     }
-    if (!Object.keys(covers).length) return undefined
-    return { kind: "review", batch: { covers, done, passages: reference(appendValue(this.memory, passagesJson(passages))), attempts: 0 }, passages }
+    if (through === undefined) return undefined
+    const covered = through >= last.to || timeline.every(held => held.at <= through!) ? last.to : through
+    const done = pending.filter(held => held.to <= covered).map(held => held.to)
+    return { kind: "review", batch: { through: covered, done, passages: reference(appendValue(this.memory, passagesJson(passages))), attempts: 0 }, passages }
   }
 
   async #perform(work: Work): Promise<void> {
-    if (work.kind === "assess") return this.#assess(work.conversation, work.episode)
-    if (work.kind === "expire") {
-      if (!work.expired.length) {
+    switch (work.kind) {
+      case "start": {
+        // Watermarks are inclusive: what happened in the very millisecond reflection starts is still new to it.
+        const now = this.episodes.now() - 1
+        return this.#publish(() => ({ reviewed: now, assessed: now, pending: [], reviews: [], status: "started" }))
+      }
+      case "assess": return this.#assess(work.episode)
+      case "settle":
+        // Nothing of the person to learn from: the watermarks pass it, and reviewed too when nothing waits before it.
+        return this.#publish(prior => ({ assessed: work.episode.to, ...(pendingOf(prior?.pending).length ? {} : { reviewed: work.episode.to }), status: "settled" }))
+      case "expire":
+        for (const held of work.expired) this.logger?.info("reflection.episode.expired", { from: held.from, to: held.to, score: held.score })
+        return this.#publish(prior => {
+          const rest = pendingOf(prior?.pending).filter(held => !work.expired.some(gone => gone.to === held.to))
+          return { reviewed: Math.max(numberOf(prior?.reviewed) ?? 0, work.expired.at(-1)!.to), pending: rest, status: "expired" }
+        })
+      case "capped":
         this.logger?.info("reflection.review.capped", { daily: this.policy.daily })
         return this.#publish(() => ({ status: "capped" }))
-      }
-      for (const held of work.expired) this.logger?.info("reflection.episode.expired", { conversation: held.conversation, score: held.score })
-      return this.#publish(prior => ({
-        cursors: { ...strings(prior?.cursors), ...Object.fromEntries(work.expired.map(held => [held.conversation, held.end])) },
-        pending: pendingOf(prior?.pending).filter(held => !work.expired.some(gone => gone.end === held.end)),
-        status: "expired",
-      }))
+      default: return this.#review(work.batch, work.passages, work.kind === "resume")
     }
-    return this.#review(work.batch, work.passages, work.kind === "resume")
   }
 
-  async #assess(conversation: Conversation, episode: Episode): Promise<void> {
+  async #assess(episode: Episode): Promise<void> {
     const people = episode.passages.map(held => held.passage).filter(held => held.role === "person" || held.role === "heard")
-    const shown = (people.length ? people : episode.passages.map(held => held.passage)).slice(-16)
+    const shown = people.slice(-16)
     const snapshot = this.reflection.understanding.read()
     const score = await classify(this.memory, this.world(), this.classifier!, {
       observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}`.slice(0, 8000) })),
       current: jsonText(snapshot.entries).slice(0, 16000),
     }, value => noul(value, "review"), this.timeoutMs, this.#abort.signal)
     if (score === undefined) throw new Error("reflection classifier returned no review decision")
-    this.logger?.info("reflection.episode.assessed", { conversation: conversation.id, score, passages: episode.passages.length })
-    const at = episode.last ?? this.now()
+    this.logger?.info("reflection.episode.assessed", { from: episode.from, to: episode.to, score, passages: episode.passages.length })
     await this.#publish(prior => ({
-      assessed: { ...strings(prior?.assessed), [conversation.id]: episode.end },
-      pending: [...pendingOf(prior?.pending), { conversation: conversation.id, end: episode.end, score, at }],
+      assessed: episode.to,
+      pending: [...pendingOf(prior?.pending), { from: episode.from, to: episode.to, score }],
       status: "assessed",
     }))
   }
@@ -338,10 +295,10 @@ export class ReflectionObserver {
       this.#abort.signal.throwIfAborted()
       return this.#fail({ ...batch, attempts: batch.attempts + 1 }, error)
     }
-    const at = this.now()
+    const at = this.episodes.now()
     await this.#publish(prior => ({
-      cursors: { ...strings(prior?.cursors), ...batch.covers },
-      pending: pendingOf(prior?.pending).filter(held => !batch.done.includes(held.end)),
+      reviewed: Math.max(numberOf(prior?.reviewed) ?? 0, batch.through),
+      pending: pendingOf(prior?.pending).filter(held => !batch.done.includes(held.to)),
       reviews: [...reviewsOf(prior?.reviews).filter(time => time + this.policy.windowMs > at), at],
       status: "reviewed", receipt: reference(result),
     }))
@@ -366,7 +323,7 @@ export class ReflectionObserver {
     // expire. A restart grants it no new round.
     await this.#publish(prior => ({
       status: "failed", batch: exhausted ? null : batch, reason,
-      ...(exhausted ? { pending: pendingOf(prior?.pending).map(held => batch.done.includes(held.end) || Object.values(batch.covers).includes(held.end) ? { ...held, score: 0 } : held) } : {}),
+      ...(exhausted ? { pending: pendingOf(prior?.pending).map(held => held.to <= batch.through ? { ...held, score: 0 } : held) } : {}),
     }))
     if (!exhausted) this.#schedule(batch.attempts)
     else this.logger?.warn("reflection.episode.exhausted", { attempts: batch.attempts })
@@ -379,8 +336,8 @@ export class ReflectionObserver {
       const batch = next.batch !== undefined ? next.batch : next.status === "running" || next.status === "failed" ? prior?.batch ?? null : null
       return { value: appendValue(this.memory, {
         id: "reflection",
-        cursors: next.cursors ?? prior?.cursors ?? {},
-        assessed: next.assessed ?? prior?.assessed ?? {},
+        reviewed: next.reviewed ?? numberOf(prior?.reviewed) ?? null,
+        assessed: next.assessed ?? numberOf(prior?.assessed) ?? null,
         pending: (next.pending ?? pendingOf(prior?.pending)) as unknown as Json,
         reviews: (next.reviews ?? reviewsOf(prior?.reviews)) as unknown as Json,
         status: next.status ?? prior?.status ?? null,
