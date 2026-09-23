@@ -15,6 +15,7 @@ import { readContextDescriptor } from "../processor/context-descriptor.ts"
 import { attributedSources, episodes, passagesJson, type Passage } from "./reflection-evidence.ts"
 import { noul } from "./classification.ts"
 import type { Logger } from "../utils/log.ts"
+import { BYTES_PER_TOKEN, fitPassages } from "./context-fit.ts"
 
 const validate: Validate = (value, schema) => { schemaDefinition(schema); validateSchema(value, schema) }
 const assessmentRules = {
@@ -22,6 +23,26 @@ const assessmentRules = {
   lost: { threshold: 0.5, instruction: "Preserve independent prior information not contradicted or resolved by the observations. A boundary on recommendations does not retract an interest; retain unaffected conditions and facts." },
   unassessed: { threshold: 0.5, instruction: "Actually assess the supplied observations. Address useful explicit statements and corrections; empty operations require a concrete no-change reason, never a promise to load or think later. Keep current refusals active and retain concrete reported help outcomes as scoped lessons." },
 } as const
+/** What one review may read when nothing narrower is configured, the window's share kept for the answer, and the
+ * bytes a routine's own prompt takes beside the argument. */
+export const REVIEW_TOKENS = 131_072
+const OUTPUT_TOKENS = 16_384
+const CLASSIFIER_TOKENS = 32_000
+const PROMPT_BYTES = 16_384
+
+/** The sources a revision is derived from: those its changed entries cite, or every passage read when they cite none
+ * (a removal). The candidate may only cite passages it was given or evidence already standing. */
+const own = (value: Json, key: string): Json => isJsonObject(value) && Object.hasOwn(value, key) ? value[key]! : null
+const cited = (before: Json, after: Json, passages: readonly Passage[]): readonly string[] => {
+  const refs = new Set<string>()
+  for (const key of new Set([...Object.keys(before as object), ...Object.keys(after as object)])) {
+    const entry = own(after, key)
+    if (jsonText(own(before, key)) === jsonText(entry) || !isJsonObject(entry)) continue
+    for (const field of [entry.evidence, entry.counterevidence]) if (Array.isArray(field)) for (const source of field) if (typeof source === "string") refs.add(source)
+  }
+  return refs.size ? [...refs] : passages.map(held => held.source)
+}
+
 export const REFLECT_DEFINITION: ToolDefinition = {
   name: "reflect",
   description: "Update understanding from original evidence. The host loads the current snapshot and sources, runs a private reflection, validates the complete changes, screens their meaning when a classifier is bound and commits them atomically. The receipt reports changed or unchanged, the selected revision and the assessment execution when configured. Pass original conversation input references, never a newly stored paraphrase. A failure is not successful remembering.",
@@ -43,6 +64,10 @@ export class Reflection implements Tool {
   readonly assessmentTarget: () => Address | undefined
   readonly assessmentMs: number
   readonly logger: Logger | undefined
+  /** A routine's context window in tokens, as the catalog names it for the model the routine runs on. */
+  readonly windowOf: (target: Address) => number | undefined
+  /** The most one review may read, whatever the window: the one bound on what a review costs. */
+  readonly reviewTokens: number
   constructor(
     memory: Memory,
     world: () => World,
@@ -52,8 +77,13 @@ export class Reflection implements Tool {
     assessmentTarget: () => Address | undefined = () => undefined,
     assessmentMs = 8000,
     logger?: Logger,
+    context: Readonly<{ windowOf?: (target: Address) => number | undefined; reviewTokens?: number }> = {},
   ) {
     for (const bound of [timeoutMs, assessmentMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection requires a positive execution bound")
+    const reviewTokens = context.reviewTokens ?? REVIEW_TOKENS
+    if (!Number.isSafeInteger(reviewTokens) || reviewTokens < 4096) throw new Error("a review needs at least 4096 tokens")
+    this.windowOf = context.windowOf ?? (() => undefined)
+    this.reviewTokens = reviewTokens
     this.memory = memory
     this.world = world
     this.understanding = understanding
@@ -85,8 +115,14 @@ export class Reflection implements Tool {
   async run(sources: readonly Passage[], focus: string, id: string, invocation?: ToolInvocation, signal?: AbortSignal, current: () => boolean = () => true): Promise<Address> {
     const target = this.target()
     if (target === undefined) throw new Error("reflection routine is unavailable")
-    if (!sources.length || sources.length > 32) throw new Error("reflection requires 1–32 source passages")
-    sources = Object.freeze(sources.map(source => Object.freeze({ ...source })))
+    if (!sources.length) throw new Error("reflection requires source passages")
+    // The whole evidence goes in when the window holds it; otherwise it is fitted, never dropped at random. The
+    // passages are detached here, so generation and admission read the same ones.
+    const reading = Math.min(this.windowOf(target) ?? this.reviewTokens, this.reviewTokens)
+    const room = reading * BYTES_PER_TOKEN - Math.min(OUTPUT_TOKENS, reading / 4) * BYTES_PER_TOKEN - PROMPT_BYTES
+      - Buffer.byteLength(jsonText(prepare({ schema: understandingSchema, state: this.understanding.read().entries, observation: [], instructions: focus }, validate) as unknown as Json))
+    sources = Object.freeze(fitPassages(sources, room).map(source => Object.freeze({ ...source })))
+    if (!sources.length) throw new Error("the understanding leaves no room in the review's window for evidence")
     let feedback: Json = null
     for (let attempt = 0; attempt < 2; attempt++) {
       signal?.throwIfAborted()
@@ -115,9 +151,7 @@ export class Reflection implements Tool {
       }
       if (!current()) throw new Error("reflection superseded by newer conversation evidence")
       const assessmentTarget = this.assessmentTarget()
-      const assessment = assessmentTarget === undefined ? undefined : await this.#execute(assessmentTarget, {
-        id: reference(execution.sessid), previous: snapshot.entries, observations: passagesJson(sources), proposed: result.state, reason: result.reason,
-      }, this.assessmentMs, signal, current)
+      const assessment = assessmentTarget === undefined ? undefined : await this.#execute(assessmentTarget, this.#assessment(assessmentTarget, reference(execution.sessid), snapshot.entries, sources, result.state, result.reason), this.assessmentMs, signal, current)
       if (assessment !== undefined) {
         const answers = assessment.ending()?.data
         const concerns: string[] = []
@@ -133,7 +167,7 @@ export class Reflection implements Tool {
         }
       }
       try {
-        return await this.understanding.finish(snapshot.revision, result.state, sources.map(source => source.source), {
+        return await this.understanding.finish(snapshot.revision, result.state, cited(snapshot.entries, result.state, sources), {
           id, reason: result.reason, prepared: reference(preparedAddress), execution: reference(execution.sessid), trace: reference(execution.head()!), result: reference(ending.value), assessment: assessment === undefined ? null : reference(assessment.head()!),
         }, invocation, signal, current)
       } catch (error) {
@@ -142,6 +176,19 @@ export class Reflection implements Tool {
       }
     }
     throw new Error("reflection did not settle")
+  }
+
+  /** The assessment's argument within its own window. Whole states go when they fit beside the evidence; otherwise
+   * only the entries the candidate changes, which is what the assessment judges. The evidence takes what is left. */
+  #assessment(target: Address, id: string, previous: Json, observations: readonly Passage[], proposed: Json, reason: string): Record<string, Json> {
+    const room = (this.windowOf(target) ?? CLASSIFIER_TOKENS) * BYTES_PER_TOKEN - PROMPT_BYTES
+    let states = { previous, proposed }
+    if (Buffer.byteLength(jsonText(states as unknown as Json)) > room * 0.6) {
+      const keys = [...new Set([...Object.keys(previous as object), ...Object.keys(proposed as object)])].filter(key => jsonText(own(previous, key)) !== jsonText(own(proposed, key)))
+      states = { previous: Object.fromEntries(keys.map(key => [key, own(previous, key)])), proposed: Object.fromEntries(keys.map(key => [key, own(proposed, key)])) }
+    }
+    const left = room - Buffer.byteLength(jsonText(states as unknown as Json)) - Buffer.byteLength(reason)
+    return { id, previous: states.previous, observations: passagesJson(fitPassages(observations, left)), proposed: states.proposed, reason }
   }
 
   #reconsider(id: string, error: string): void {

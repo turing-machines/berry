@@ -1068,9 +1068,14 @@ interface. Reflection prepares the current snapshot, its schema
 and bounded original passages before launching the seed's private
 `reflection-update` routine. Content references resolve through their actual
 conversation events; role, source, speaker uncertainty and excerpt completeness
-are explicit. Passages are detached before the first execution so generation,
-assessment and admission observe the same evidence. Stored paraphrases do not
-acquire user attribution. The routine
+are explicit. Evidence is bounded by the reading model's window, never by a count:
+what the window holds goes whole, and what it does not is fitted (see below).
+Passages are fitted and detached before the first execution so generation and
+admission observe the same evidence; the assessment reads those passages fitted
+to its own window, with the whole previous and proposed states when they fit
+beside them and only the entries the candidate changes when they do not. A
+revision names the sources its changed entries cite, or every passage read when
+they cite none. Stored paraphrases do not acquire user attribution. The routine
 returns llmjson operations and a reason, never a self-reported persistence result.
 The host applies the whole candidate and checks its schema and evidence membership.
 When a classifier and the seed's private `reflection-assessment` program are bound,
@@ -1136,25 +1141,33 @@ episode goes on, and the portrait a conversation reads does not change under it
 from its own words. Both generation and classifier must be available for
 automatic review. Reflection starts from the instant it is first started; history
 before it is not reviewed afresh. The timer that notices quiet keeps nothing awake.
-Each closed episode receives one classification (up to sixteen of its passages,
-the person's first). An episode scoring at least 0.7 is reviewed at once together
+Each closed episode receives one classification over the whole episode and what is
+already understood, within the classifier's window: the understanding takes at
+most a quarter of it, whole when it fits and as its compact portrait otherwise,
+and the episode the rest. An episode scoring at least 0.7 is reviewed at once together
 with the weak episodes waiting; weak episodes are reviewed together once their
 scores add up to 1.5; a weak episode nothing salient came for expires after a day,
 acknowledged without a generation. These are routing thresholds, never truth
 probabilities. At most `BERRY_REFLECTION_DAILY` reviews (six by default) run in
 any day; a salient episode past the bound waits for the window to reopen. One
-review reads at most 24 passages and 32 000 characters, oldest first across
-channels: the person's words stay whole, assistant responses are cut to
-their gist and marked partial, and what does not fit is drained by the next
-review; passages of one instant are never split. A review advances the reviewed
-watermark only through what it included. A line is scanned back to its first
+review reads everything from the reviewed watermark through the last waiting
+episode, across channels, within its model's window and at most
+`BERRY_REFLECTION_TOKENS` (131 072 by default), the one bound on what a review
+costs; nothing is left for a later pass. Fitting to a window drops nothing that
+could fit: whatever fits goes whole; otherwise the assistant's words are shortened
+first, heard voices next and the person's own words last, each tier to one common
+length so the longest give first, and shortened passages are marked partial. Only
+when even the least of every passage cannot fit are passages thinned out, evenly
+across the span and lowest tier first. A token is estimated at four bytes, the
+machine's one estimate. A line is scanned back to its first
 admission at or before a watermark, at most 65 536 events; a longer backlog is
 skipped with a warning rather than blocking review forever. Passive room audio is heard evidence,
 not an attributed user statement. When the snapshot stands past three quarters of
 either host limit, the review is also asked to remove resolved and retracted
 entries and to merge duplicates, since a revision past the limits is refused.
 Cost is thereby bounded per machine: one classifier call per episode and at most
-the daily number of reviews, whatever the traffic.
+the daily number of reviews of at most `BERRY_REFLECTION_TOKENS`, whatever the
+traffic.
 Durable `host:reflection-observer` state records two watermarks on the machine's
 clock (assessed through, reviewed through), waiting episodes with their spans and
 scores, and the day's reviews; nothing assessed is assessed again after restart.

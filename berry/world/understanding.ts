@@ -11,6 +11,9 @@ import type { World } from "./world.ts"
 
 const ref = { type: "string", pattern: REFERENCE_PATTERN }
 const sources = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: ref }
+/** A revision names the passages it was derived from, as many as a review read: a review is bounded by its model's
+ * window, not by a count (2026-09-23: a 24-passage batch of a call was refused three times at a count of 16). */
+const revisionSources = { type: "array", minItems: 1, uniqueItems: true, items: ref }
 const words = (maxLength: number) => ({ type: "string", minLength: 1, maxLength })
 const entry = {
   type: "object", additionalProperties: false,
@@ -33,7 +36,7 @@ export const understandingSchema = { type: "object", additionalProperties: entry
 const revision = {
   type: "object", additionalProperties: false, required: ["expected", "evidence", "changes"],
   properties: {
-    expected: { anyOf: [ref, { type: "null" }] }, evidence: sources,
+    expected: { anyOf: [ref, { type: "null" }] }, evidence: revisionSources,
     changes: { type: "array", minItems: 1, maxItems: 64, items: {
       type: "object", additionalProperties: false, required: ["key", "entry"],
       properties: { key: { type: "string", pattern: "^[a-z][a-z0-9-]{0,79}$" }, entry: { anyOf: [entry, { type: "null" }] } },

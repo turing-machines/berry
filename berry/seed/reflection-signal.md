@@ -10,17 +10,15 @@ parameters:
     observations:
       type: array
       minItems: 1
-      maxItems: 16
       items:
         type: object
         additionalProperties: false
         required: [source, text]
         properties:
           source: {type: string, pattern: '^sha256:[0-9a-f]{12,64}$'}
-          text: {type: string, minLength: 1, maxLength: 8000}
+          text: {type: string, minLength: 1}
     current:
       type: string
-      maxLength: 16000
       description: Relevant current entries and their uncertainty, copied from understanding; empty when none are known. Not the entire history.
 questions:
   review:

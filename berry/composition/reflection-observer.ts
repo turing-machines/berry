@@ -10,14 +10,16 @@ import type { World } from "../world/world.ts"
 import { classify, noul } from "./classification.ts"
 import type { Episodes, TimedAt } from "./episodes.ts"
 import { passagesJson, type Episode, type Passage } from "./reflection-evidence.ts"
+import { BYTES_PER_TOKEN, fitPassages } from "./context-fit.ts"
 import type { Reflection } from "./reflection.ts"
 
 const VIA = "host:reflection-observer"
 /** Reviews of one batch before its episodes stop asking for one. The count is graph data, so neither a restart nor a
  * parked activation grants a poisoned batch a new round. */
 const ATTEMPTS = 3
-/** A response of the assistant is context for what the person said; a review reads its gist. */
-const RESPONSE_CHARACTERS = 1500
+/** The bytes a classifier's own prompt and questions take beside its argument, and its window when none is known. */
+const PROMPT_BYTES = 16_384
+const CLASSIFIER_TOKENS = 32_000
 
 /** When reflection runs and what it may cost. Every rule reads the record and the machine's clock, so a hosted,
  * desktop or self-hosted machine reflects alike; the host only decides when the process is awake to do it, and what
@@ -32,13 +34,10 @@ export type ReflectionPolicy = Readonly<{
   salient: number
   /** Weak episodes are reviewed together once their scores add up to this. */
   sum: number
-  /** Passages and characters one review reads. */
-  passages: number
-  characters: number
 }>
 
 export const REFLECTION_POLICY: ReflectionPolicy = Object.freeze({
-  captureMs: 24 * 3_600_000, windowMs: 24 * 3_600_000, daily: 6, salient: 0.7, sum: 1.5, passages: 24, characters: 32_000,
+  captureMs: 24 * 3_600_000, windowMs: 24 * 3_600_000, daily: 6, salient: 0.7, sum: 1.5,
 })
 
 /** An assessed episode waiting for review, by its span on the machine's clock. */
@@ -103,7 +102,6 @@ export class ReflectionObserver {
     for (const bound of [policy.captureMs, policy.windowMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection spans must fit positive timer bounds")
     if (!Number.isSafeInteger(policy.daily) || policy.daily < 1) throw new Error("reflection needs a positive daily review bound")
     if (!(policy.salient > 0 && policy.salient <= 1 && policy.sum > 0)) throw new Error("reflection thresholds must be positive, the salient one at most 1")
-    if (!Number.isSafeInteger(policy.passages) || policy.passages < 1 || policy.passages > 32 || !Number.isSafeInteger(policy.characters) || policy.characters < 1000) throw new Error("a review reads 1–32 passages and at least 1000 characters")
     const retryMs = options.retryMs ?? 30_000
     if (!Number.isSafeInteger(retryMs) || retryMs < 1 || retryMs * ATTEMPTS > 2_147_483_647) throw new Error("reflection retry delay and its backoff must fit positive timer bounds")
     this.memory = memory
@@ -209,40 +207,14 @@ export class ReflectionObserver {
     return undefined
   }
 
-  /** Everything after the reviewed watermark through the last waiting episode, oldest first, within the review's
-   * bounds. The person's words stay whole; responses are cut to their gist. Passages of one instant are never split,
-   * and what does not fit is drained by the next review. */
+  /** Everything after the reviewed watermark through the last waiting episode, in one review: the review fits it to
+   * its model's window, so nothing waits for a later pass. */
   #batch(reviewed: number, pending: readonly Pending[]): Work | undefined {
     const last = pending.at(-1)
     if (last === undefined) return undefined
-    const timeline = this.episodes.timeline(reviewed).filter(held => held.at <= last.to)
-    const passages: Passage[] = []
-    let characters = 0, through: number | undefined
-    for (let index = 0; index < timeline.length;) {
-      const at = timeline[index]!.at
-      let end = index
-      while (end < timeline.length && timeline[end]!.at === at) end++
-      const group = timeline.slice(index, end).map(({ passage }: TimedAt) =>
-        passage.role === "person" || passage.text.length <= RESPONSE_CHARACTERS ? passage : { ...passage, text: passage.text.slice(0, RESPONSE_CHARACTERS), complete: false })
-      const size = group.reduce((sum, passage) => sum + passage.text.length, 0)
-      const fits = passages.length + group.length <= this.policy.passages && characters + size <= this.policy.characters
-      // The first instant always goes in, cut to the bounds, so an oversized instant cannot stall review.
-      if (!fits && through !== undefined) break
-      for (const passage of group) {
-        if (passages.length >= this.policy.passages) break
-        const text = passage.text.slice(0, Math.max(0, this.policy.characters - characters))
-        if (!text) break
-        passages.push(text === passage.text ? passage : { ...passage, text, complete: false })
-        characters += text.length
-      }
-      through = at
-      index = end
-      if (!fits) break
-    }
-    if (through === undefined) return undefined
-    const covered = through >= last.to || timeline.every(held => held.at <= through!) ? last.to : through
-    const done = pending.filter(held => held.to <= covered).map(held => held.to)
-    return { kind: "review", batch: { through: covered, done, passages: reference(appendValue(this.memory, passagesJson(passages))), attempts: 0 }, passages }
+    const passages = this.episodes.timeline(reviewed).filter(held => held.at <= last.to).map((held: TimedAt) => held.passage)
+    if (!passages.length) return undefined
+    return { kind: "review", batch: { through: last.to, done: pending.map(held => held.to), passages: reference(appendValue(this.memory, passagesJson(passages))), attempts: 0 }, passages }
   }
 
   async #perform(work: Work): Promise<void> {
@@ -269,13 +241,17 @@ export class ReflectionObserver {
     }
   }
 
+  /** The whole episode and what is already understood, within the classifier's window. The understanding takes at
+   * most a quarter of it, whole when it fits and as its compact portrait otherwise; the episode takes the rest and is
+   * fitted, never cut to its last lines. */
   async #assess(episode: Episode): Promise<void> {
-    const people = episode.passages.map(held => held.passage).filter(held => held.role === "person" || held.role === "heard")
-    const shown = people.slice(-16)
-    const snapshot = this.reflection.understanding.read()
+    const room = (this.reflection.windowOf(this.classifier!) ?? CLASSIFIER_TOKENS) * BYTES_PER_TOKEN - PROMPT_BYTES
+    const whole = jsonText(this.reflection.understanding.read().entries)
+    const current = Buffer.byteLength(whole) <= room / 4 ? whole : jsonText(decodeJson(this.memory.get(this.reflection.understanding.portrait())!.data()))
+    const shown = fitPassages(episode.passages.map(held => held.passage), room - Buffer.byteLength(current))
     const score = await classify(this.memory, this.world(), this.classifier!, {
-      observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}`.slice(0, 8000) })),
-      current: jsonText(snapshot.entries).slice(0, 16000),
+      observations: shown.map(held => ({ source: held.source, text: `[${held.role}; ${held.complete ? "complete" : "partial"}; via ${held.via}; from ${held.from}] ${held.text}` })),
+      current,
     }, value => noul(value, "review"), this.timeoutMs, this.#abort.signal)
     if (score === undefined) throw new Error("reflection classifier returned no review decision")
     this.logger?.info("reflection.episode.assessed", { from: episode.from, to: episode.to, score, passages: episode.passages.length })

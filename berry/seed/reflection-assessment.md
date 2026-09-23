@@ -9,7 +9,7 @@ parameters:
   properties:
     id: {type: string}
     previous: {type: object}
-    observations: {type: array, minItems: 1, maxItems: 32, items: {type: object}}
+    observations: {type: array, minItems: 1, items: {type: object}}
     proposed: {type: object}
     reason: {type: string}
 questions:

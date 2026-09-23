@@ -53,12 +53,14 @@ async function fixture(options: {
   assess?: (state: Json, turn: number) => Promise<ClassifierAnswers>
   policy?: Partial<ReflectionPolicy>
   quietMs?: number
+  reviewTokens?: number
 } = {}) {
   const memory = options.memory ?? volatileMemory(), heads = new VolatileHead()
   if (options.head !== undefined) await heads.compareExchange(undefined, options.head)
   let world!: World
   const understanding = new Understanding(memory, () => world, { entries: 256, valueBytes: 65536 })
-  const reflection = new Reflection(memory, () => world, understanding, () => target, options.timeoutMs ?? 2000, () => options.assess === undefined ? undefined : assessmentTarget, 1000)
+  const reflection = new Reflection(memory, () => world, understanding, () => target, options.timeoutMs ?? 2000, () => options.assess === undefined ? undefined : assessmentTarget, 1000, undefined,
+    options.reviewTokens === undefined ? {} : { reviewTokens: options.reviewTokens })
   const source = withReturns(readSource(new URL("../seed", import.meta.url).pathname), "reflection-update", responseSchema)
   const offered = seedOffer(source, [understanding, reflection])
   const target = importBundle(memory, compileSeed(source, "reflection-update", offered))
@@ -299,18 +301,19 @@ test("a timed-out review is retried with the same batch, and the cancelled gener
   release()
 })
 
-test("a long episode is drained across bounded reviews, none of its input skipped", async t => {
-  const f = await fixture({ policy: { passages: 6 }, generate: async () => unchanged }); t.after(f.close)
+test("a long episode is reviewed whole in one review, fitted to the window rather than cut or drained", async t => {
+  const f = await fixture({ reviewTokens: 16_384, generate: async input => proposal(first(input)) }); t.after(f.close)
   f.observer.start()
   const sources: Address[] = []
-  for (let n = 0; n < 10; n++) sources.push(await f.say(`Observation ${n + 1}.`))
+  for (let n = 0; n < 10; n++) sources.push(await f.say(`Observation ${n + 1}: ${"detail ".repeat(700)}`))
   await f.quiet()
-  await until(() => (f.record()?.pending as Json[] | undefined)?.length === 0 && f.record()?.status === "reviewed" && !f.observer.busy)
-  assert.ok(f.reviews() >= 4, "twenty passages at six a review")
-  assert.ok(f.prepared.every(input => input.prepared.input.observation.length <= 6))
-  assert.deepEqual(new Set(f.prepared.flatMap(f.person)), new Set(sources.map(reference)))
-  assert.deepEqual(f.record()!.pending, [])
   assert.equal(f.classifications(), 1, "one episode, one classification")
+  assert.equal(f.reviews(), 1, "one review reads the whole episode")
+  const observation = f.prepared[0]!.prepared.input.observation
+  assert.deepEqual(f.person(f.prepared[0]!), sources.map(reference), "no input of the person is dropped")
+  assert.ok(observation.some(held => (held as unknown as { complete: boolean }).complete === false), "the long passages are shortened to fit")
+  assert.ok(JSON.stringify(observation).length < 16_384 * 4, "within the review's window")
+  assert.deepEqual(f.record()!.pending, [])
 })
 
 test("an exhausted batch stops asking for review, even across a restart, and rides along with the next salient episode", async t => {
@@ -418,7 +421,6 @@ test("passive audio before the first input of the person cannot strand the call'
   await f.quiet()
   await until(() => f.reviews() === 1 && !f.observer.busy)
   assert.ok(f.prepared[0]!.prepared.input.observation.some(held => held.source === reference(source) && held.role === "person"))
-  assert.ok(f.prepared[0]!.prepared.input.observation.length <= f.policy.passages)
   assert.deepEqual(f.record()!.pending, [])
 })
 

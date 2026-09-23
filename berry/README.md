@@ -514,10 +514,12 @@ default; the development Cloud uses one minute, `CLOUD_DEV_EPISODE_QUIET_MS`); o
 classification scores it. A score of at least 0.7 reviews it at once with the weak episodes waiting;
 weak episodes are reviewed together once their scores add up to 1.5, and one that
 nothing salient joins within a day expires without a generation. At most
-`BERRY_REFLECTION_DAILY` reviews run per day (six by default), each over at most
-24 passages and 32 000 characters, the person's words whole and responses cut to
-their gist, so reflection costs a machine at most one classification per episode
-and the daily number of reviews. Hosted, desktop and self-hosted machines follow
+`BERRY_REFLECTION_DAILY` reviews run per day (six by default). Each reads
+everything waiting at once, as much as its model's window holds and at most
+`BERRY_REFLECTION_TOKENS` (131 072); what does not fit is shortened, the
+assistant's words first and the person's last, never dropped at random. So
+reflection costs a machine at most one classification per episode and the daily
+number of bounded reviews. Hosted, desktop and self-hosted machines follow
 the same rules; what came due while a machine slept is done when it wakes.
 Cursors, waiting episodes and the day's reviews survive restart. A batch is
 recorded before its generation, so a restart resumes it and adopts the standing

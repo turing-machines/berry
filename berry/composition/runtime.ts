@@ -61,7 +61,7 @@ import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, t
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
 import { Prospection } from "./prospection.ts"
-import { Reflection } from "./reflection.ts"
+import { Reflection, REVIEW_TOKENS } from "./reflection.ts"
 import { REFLECTION_POLICY, ReflectionObserver } from "./reflection-observer.ts"
 import { EPISODE_QUIET_MS, Episodes } from "./episodes.ts"
 import { responseSchema } from "../llmjson/index.ts"
@@ -400,7 +400,10 @@ class Runtime {
     let reflectionTarget: Address | undefined
     let reflectionAssessment: Address | undefined
     const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
-    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"))
+    // Reflection reads as much as its models' windows hold, within one review's economic bound.
+    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"), {
+      windowOf: target => { try { return this.#catalog.entry(this.#rowOf(readContextDescriptor(memory, target))).context } catch { return undefined } },
+      reviewTokens: this.environment.integer("BERRY_REFLECTION_TOKENS", REVIEW_TOKENS) })
     connected = [
       // The tool stands everywhere so the seed compiles; without an address it refuses, and mail-work is withheld.
       new MailTool(services.mail, files),
