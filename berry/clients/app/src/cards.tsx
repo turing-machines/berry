@@ -24,7 +24,10 @@ const confirmed = (confirm: NonNullable<Binding["confirm"]>): Promise<boolean> =
   return new Promise(resolve => Alert.alert(confirm.title, confirm.message, [{ text: "Cancel", style: "cancel", onPress: () => resolve(false) }, { text: "OK", style: confirm.danger ? "destructive" : "default", onPress: () => resolve(true) }], { cancelable: true, onDismiss: () => resolve(false) }))
 }
 
-export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: CardFace; source(address: string): string; onOpen(link: ReferenceLink): void; onAct?: Act }>) => {
+/** The machine's key store door a secret field sends its key to (`PUT /secrets/:name` {value, uses}). */
+export type SealKey = (name: string, value: string, uses: readonly string[]) => Promise<void>
+
+export const CardFaceView = ({ face, source, onOpen, onAct, onSeal }: Readonly<{ face: CardFace; source(address: string): string; onOpen(link: ReferenceLink): void; onAct?: Act; onSeal?: SealKey }>) => {
   // The state the card runs by stands in `live`, written at once by every act, so a report fired in the same tick
   // as the write it answers reads the written value; React's state mirrors it for the drawing.
   const [state, setState] = useState<State>(() => foldState(face.spec.state, face.answers))
@@ -33,6 +36,7 @@ export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: C
   const folded = useRef(face.answers.length)
   const pending = useRef<string[]>([])
   const checks = useRef(new Map<string, () => string | undefined>())
+  const seals = useRef(new Map<string, () => Promise<string | undefined>>())
   const [problems, setProblems] = useState<Readonly<Record<string, string>>>({})
   const [resting, setResting] = useState(false)
   // A recorded report the card already applied on trust is not applied again; any other is the record's word.
@@ -53,6 +57,7 @@ export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: C
   // A keystroke into a checked input clears what the last report said of it; the next report says it again if it stands.
   const write = useCallback((path: string, value: JsonValue): void => { update(prior => setPath(prior, path, value)); setProblems(prior => path in prior ? Object.fromEntries(Object.entries(prior).filter(([held]) => held !== path)) : prior) }, [update])
   const register = useCallback((path: string, check: () => string | undefined): (() => void) => { checks.current.set(path, check); return () => { if (checks.current.get(path) === check) checks.current.delete(path) } }, [])
+  const seal = useCallback((key: string, store: () => Promise<string | undefined>): (() => void) => { seals.current.set(key, store); return () => { if (seals.current.get(key) === store) seals.current.delete(key) } }, [])
 
   const run = useCallback(async (bindings: readonly Binding[], scope: Scope): Promise<void> => {
     for (const binding of bindings) {
@@ -61,6 +66,11 @@ export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: C
       const found = Object.fromEntries([...checks.current].flatMap(([path, check]) => { const held = check(); return held === undefined ? [] : [[path, held]] }))
       setProblems(found)
       if (Object.keys(found).length > 0) return
+      // Every key a secret field holds is stored before the report leaves, and the report leaves only if all are: the
+      // snapshot then holds `{secret: NAME}` where a bound field stood, never what the person typed.
+      const sealed = await Promise.all([...seals.current].map(async ([key, store]) => [key, await store()] as const))
+      const unsealed = Object.fromEntries(sealed.filter((held): held is readonly [string, string] => held[1] !== undefined))
+      if (Object.keys(unsealed).length > 0) { setProblems(unsealed); return }
       const snapshot = live.current
       const report: Report = { event: resolve(binding.params["event"] ?? null, snapshot, scope), set: marksOf(binding, snapshot, scope) }
       const recorded = { event: report.event, ...(report.set!.length === 0 ? {} : { set: report.set }) }
@@ -85,7 +95,7 @@ export const CardFaceView = ({ face, source, onOpen, onAct }: Readonly<{ face: C
       const held = repeated(element.repeat.statePath, state, scope)
       children = held === undefined ? null : held.items.flatMap((item, index) => element.children.map((child, at) => draw(child, { item, index, basePath: `${held.path}/${index}` }, `${key}.${index}.${at}`)))
     } else children = element.children.map((child, at) => draw(child, scope, `${key}.${at}`))
-    const kit: Kit = { props, bindings, write: (prop, value) => { const path = bindings[prop]; if (path !== undefined) write(path, value) }, emit, emitFor, children, problems, register, source, onOpen, resting }
+    const kit: Kit = { props, bindings, write: (prop, value) => { const path = bindings[prop]; if (path !== undefined) write(path, value) }, emit, emitFor, children, problems, register, seal, storeSecret: onSeal, source, onOpen, resting }
     return <Slot key={key} component={component} kit={kit} />
   }
 

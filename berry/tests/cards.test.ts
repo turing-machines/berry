@@ -167,3 +167,17 @@ test("a chart is one SVG made from the numbers, its marks carrying label and val
   assert.ok(pie.includes("a · 75%") && pie.includes("b · 25%"))
   assert.deepEqual([0, 7, 89, 1500, 12_345, 2_500_000, 0.25, -1200].map(compact), ["0", "7", "89", "1.5k", "12.3k", "2.5M", "0.25", "-1.2k"])
 })
+
+// Stan staging trace 2026-09-23: a card's secret field bound its value into the card's state, and a report carried what
+// the person typed into the record, which keeps every byte for good.
+test("a secret field names the key it sets and where it may be used, and never gives or holds its value", () => {
+  const field = (props: Record<string, unknown>) => card({ root: el("input", { label: "Key", kind: "secret", ...props }) })
+  const spec = field({ name: "GITHUB_TOKEN", uses: ["https://api.github.com/repos", "exec"], value: { $bindState: "/form/key" } })
+  assert.deepEqual(spec.root.props["uses"], ["https://api.github.com/repos", "exec"])
+  assert.throws(() => field({}), /names the key it sets, upper snake case/)
+  assert.throws(() => field({ name: "github token" }), /names the key it sets/)
+  assert.throws(() => field({ name: "GITHUB_TOKEN", value: "ghp_typed_by_the_model" }), /value is never given/)
+  assert.throws(() => field({ name: "GITHUB_TOKEN", uses: ["ftp://example.com"] }), /uses 1: a use is an https origin/)
+  assert.throws(() => card({ root: el("input", { label: "Name", name: "GITHUB_TOKEN" }) }), /name and uses belong to a secret field/)
+  assert.match(catalogPrompt(), /- input \{[^\n]*name: text, uses: \[text\]\}[^\n]*A secret field sets a key of the machine/)
+})

@@ -46,7 +46,7 @@ for (const file of files("processor")) {
 }
 
 permit("model.ts", pureUtility)
-permit("public.ts", specifier => specifier === "./world/world.ts" || ["./world/audio.ts", "./adapters/audio/remote.ts", "./adapters/audio/remote-speech.ts", "./adapters/transport/runtime-executor.ts", "./adapters/transport/runtime-channel.ts", "./adapters/storage/linux-writer-lock.ts", "./adapters/storage/writer-lock.ts", "./composition/machine-host.ts", "./composition/runtime-pool.ts", "./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/voice-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/voice-call.ts", "./world/media-session.ts", "./world/recording.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./server/wire.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/resources/runtime-usage.ts", "./adapters/resources/file-io.ts", "./adapters/storage/machine-checkpoint.ts", "./adapters/storage/checkpoint-archive.ts", "./model.ts", "./world/computer.ts", "./world/files.ts", "./utils/log.ts"].includes(specifier))
+permit("public.ts", specifier => specifier === "./world/world.ts" || ["./world/audio.ts", "./adapters/audio/remote.ts", "./adapters/audio/remote-speech.ts", "./adapters/transport/runtime-executor.ts", "./adapters/transport/runtime-channel.ts", "./adapters/storage/linux-writer-lock.ts", "./adapters/storage/writer-lock.ts", "./composition/machine-host.ts", "./composition/runtime-pool.ts", "./composition/runtime-compatibility.ts", "./world/embedding.ts", "./adapters/embeddings/tei.ts", "./composition/service-access.ts", "./adapters/web/serper-search.ts", "./world/search.ts", "./composition/runtime.ts", "./composition/voice-calls.ts", "./adapters/models/remote/live-socket.ts", "./world/voice-call.ts", "./world/media-session.ts", "./world/recording.ts", "./world/media.ts", "./adapters/media/webrtc-peer.ts", "./server/server.ts", "./server/access.ts", "./server/wire.ts", "./adapters/models/model-catalog.ts", "./adapters/models/model-factory.ts", "./adapters/computer/file-system.ts", "./adapters/computer/docker/docker-sandbox.ts", "./adapters/computer/docker/docker-resources.ts", "./adapters/computer/docker/docker-resolver.ts", "./adapters/computer/docker/docker-workspace.ts", "./adapters/resources/linux-disk.ts", "./adapters/resources/linux-resource-pool.ts", "./adapters/resources/runtime-usage.ts", "./adapters/resources/file-io.ts", "./adapters/storage/machine-checkpoint.ts", "./adapters/storage/checkpoint-archive.ts", "./adapters/secrets/host-custody.ts", "./adapters/secrets/cloud-custody.ts", "./model.ts", "./world/computer.ts", "./world/files.ts", "./utils/log.ts"].includes(specifier))
 // Resolve adapter grants by target, independent of directory depth. Every
 // concrete adapter must have a law; moving a file cannot hide it from review.
 const checkedAdapters = new Set<string>()
@@ -100,6 +100,9 @@ adapter(`${computer}host-platform.ts`, target => node(target) || ["world/compute
 adapter(`${computer}linux-processes.ts`, target => node(target) || target === "world/computer.ts")
 adapter(`${computer}file-system.ts`, target => node(target) || utility(target) || ["world/files.ts", "adapters/resources/file-io.ts", "adapters/resources/file-snapshot.ts"].includes(target))
 for (const file of files("adapters/embeddings")) adapter(file, target => node(target) || utility(target) || ["world/embedding.ts", "openai"].includes(target))
+// A secrets vendor speaks the one port and its own wire: node's crypto and files for the sealed store, fetch for a vault
+// served over HTTP; nothing of the record, the processor or another adapter, so no value can reach them by an import.
+for (const file of files("adapters/secrets")) adapter(file, target => node(target) || ["world/secrets.ts", "utils/parse-json.cjs"].includes(target) || target.startsWith("adapters/secrets/"))
 adapter("adapters/scheduling/host-yield.ts", node)
 adapter("adapters/documents/pdf-text.ts", target => ["pdfjs-dist/legacy/build/pdf.mjs", "utils/media.ts", "world/files.ts"].includes(target))
 adapter("adapters/transport/runtime-channel.ts", target => node(target) || utility(target))
@@ -113,7 +116,9 @@ for (const file of files("adapters/web")) {
   if (file === "adapters/web/remote-mail.ts") { adapter(file, target => utility(target) || ["world/mail.ts", "html-to-text"].includes(target)); continue }
   if (file === "adapters/web/duckduckgo-search.ts") { adapter(file, target => utility(target) || ["htmlparser2", "world/search.ts"].includes(target)); continue }
   adapter(file, target => utility(target) || target.startsWith("adapters/web/") || target.startsWith("memory/") || target.startsWith("processor/")
-    || ["model.ts", "world/files.ts", "world/search.ts", "html-to-text"].includes(target))
+    || ["model.ts", "world/files.ts", "world/search.ts", "html-to-text"].includes(target)
+    // A request's handles are put in on the tool's side, for the request's own origin: the fetch speaks the secrets port.
+    || (file === "adapters/web/web-fetch.ts" && target === "world/secrets.ts"))
 }
 
 permit("composition/governor.ts", specifier => ["../memory/address.ts", "../memory/memory.ts", "../model.ts", "../processor/record.ts", "../processor/registers.ts", "../processor/processor.ts"].includes(specifier) || pureUtility(specifier))

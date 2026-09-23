@@ -566,7 +566,7 @@ export class Machine {
     const conversation = session.sessid.equals(root)
     const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
     const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
-    const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
+    const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read, held === undefined ? {} : { since: { head: held.head, heard: held.view.heard ?? [] } })
     const view: SessionView = { sessid: session.sessid, head: session.head, name, status, busy, ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
       ...(title === undefined ? {} : { title }),
       ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
@@ -639,12 +639,15 @@ export class Machine {
   }
 
   /** UI and model requests share the same independent invocation and launch receipt. */
-  #launchInvocation(head: Address, target: Address, argument: Address, request: Address, slot: number): Readonly<{ head: Address; sessid: Address; receipt: Address }> {
+  #launchInvocation(head: Address, target: Address, argument: Address, request: Address, slot: number, declined = false): Readonly<{ head: Address; sessid: Address; receipt: Address }> {
     const descriptor = readContextDescriptor(this.#memory, target)
     validateSchema(decodeJson(this.#memory.get(argument)!.data()), descriptor.parameters, `${descriptor.name} arguments`)
     const sessid = this.#processor.origin(target, argument, request)
     const selected = this.#processor.selectSession(head, sessid)
-    const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
+    // A request that open work was weighed for and none took runs on its own, and its receipt says so: the line that
+    // asked meant it perhaps as a refinement, and says to the person that it runs separately (Stan staging trace
+    // 2026-09-23: the router doubted between the cancelled page task and new work four times).
+    const receipt = appendValue(this.#memory, { sessid: reference(sessid), ...(declined ? { continued: false } : {}) })
     const launching = this.#processor.registers(request)
     this.#launcher(sessid, launching)
     const owner = computationStart(launching)
@@ -694,7 +697,7 @@ export class Machine {
         how = "continued_session_gone"
       }
       this.#admitSession()
-      const { head: root, sessid, receipt } = this.#launchInvocation(this.head, target, argument, invocation.request, invocation.slot)
+      const { head: root, sessid, receipt } = this.#launchInvocation(this.head, target, argument, invocation.request, invocation.slot, how === "classified_new")
       await this.#commit(root, "result")
       if (this.#observe !== undefined) {
         // Both stand in the log, the person's words the launch binds and what the line made of them, so a task

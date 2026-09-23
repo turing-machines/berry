@@ -8,7 +8,7 @@ import { renderMarkdown } from "./prose.ts"
 import { color, themedStyles } from "./theme"
 import { readCards } from "../../../utils/cards.ts"
 import type { Report } from "../../../utils/card-state.ts"
-import { CardFaceView } from "./cards.tsx"
+import { CardFaceView, type SealKey } from "./cards.tsx"
 import { copyText, displayParts, messageAttachments, replyWords } from "./message-parts.ts"
 import { resolveFile } from "../../../utils/markdown.ts"
 import { replySections } from "./reply-sections.ts"
@@ -60,7 +60,7 @@ const TextPart = ({ part, assistant, html, onOpen, onAttachment, onHold }: Reado
   return <Text selectable={Platform.OS === "web" || onHold === undefined} style={[assistant ? styles.assistantText : styles.userText, breakable]}>{part.text}</Text>
 }
 
-const Content = ({ id, parts, files = [], assistant, sectioned = false, source, onMedia, onOpen, address, answers, onReport, linkPreview, onHold, onSection }: Readonly<{
+const Content = ({ id, parts, files = [], assistant, sectioned = false, source, onMedia, onOpen, address, answers, onReport, onSeal, linkPreview, onHold, onSection }: Readonly<{
   linkPreview: PreviewLoader
   onHold: Hold | undefined
   /** A long press on one section of a reply shown as several bubbles, with that section's words. */
@@ -78,6 +78,7 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
   address?: string
   answers: readonly Report[]
   onReport(address: string, report: Report): void
+  onSeal?: SealKey
 }>) => {
   const published = dataEntries(messageAttachments({ role: assistant ? "assistant" : "user", content: parts, files }), source)
   const media = { resolve: (target: string) => resolveFile(target, published), inline: new Set<string>(), linked: new Set<string>() }
@@ -109,7 +110,7 @@ const Content = ({ id, parts, files = [], assistant, sectioned = false, source, 
       for (const [at, segment] of (assistant ? readCards(text) : [{ kind: "words" as const, text }]).entries()) {
         const key = `${id}:${section}:${at}`
         if (segment.kind === "card") {
-          if (address !== undefined) { settle(); body.push(<CardFaceView key={key} face={{ block: address, spec: segment.spec, answers }} source={source} onOpen={onOpen} onAct={onReport} />) }
+          if (address !== undefined) { settle(); body.push(<CardFaceView key={key} face={{ block: address, spec: segment.spec, answers }} source={source} onOpen={onOpen} onAct={onReport} {...(onSeal === undefined ? {} : { onSeal })} />) }
           continue
         }
         const html = assistant ? renderMarkdown(segment.text, media) : undefined
@@ -167,7 +168,7 @@ function LineSound({ uri }: Readonly<{ uri: string }>) {
     </Pressable>
 }
 
-export const FeedRow = ({ id, message, time, source, sound, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold, delivery }: Readonly<{
+export const FeedRow = ({ id, message, time, source, sound, onMedia, onScreen, onSession, onRecording, answers, onReport, onSeal, linkPreview, spoken = false, onHold, delivery }: Readonly<{
   delivery?: Readonly<{ status: "queued" | "sending" | "failed" | "accepted"; retry(): void; discard(): void }> | undefined
   linkPreview: PreviewLoader
   /** The message's id in the feed. */
@@ -189,6 +190,7 @@ export const FeedRow = ({ id, message, time, source, sound, onMedia, onScreen, o
   onScreen(address: string): void
   answers: readonly Report[]
   onReport(address: string, report: Report): void
+  onSeal?: SealKey
 }>) => {
   const stamp = time === undefined ? "" : timeLabel(time)
   // Words to copy make a message pressable, and nothing else does: a chip, a card, a picture and a day's line have no menu.
@@ -263,7 +265,7 @@ export const FeedRow = ({ id, message, time, source, sound, onMedia, onScreen, o
   if (message.role === "tool") return null
   return (
     <View style={styles.assistantStack}>
-      <Content id={id} parts={displayParts(message)} files={message.files} assistant sectioned={!spoken} source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} linkPreview={linkPreview} onHold={hold} onSection={onHold} />
+      <Content id={id} parts={displayParts(message)} files={message.files} assistant sectioned={!spoken} source={source} onMedia={onMedia} onOpen={open} {...(message.address === undefined ? {} : { address: message.address })} answers={answers} onReport={onReport} {...(onSeal === undefined ? {} : { onSeal })} linkPreview={linkPreview} onHold={hold} onSection={onHold} />
       {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Replied at ${stamp}`} {...copyAction(hold)}>{stamp}</Text>}
     </View>
   )

@@ -22,7 +22,7 @@ import { canonicalized, parseReference, reference, spokenReferences } from "./re
 import { CONTINUATION_RESUMES, continuationAt, continuationJson, continuationMatches, continuationValue, unmetConditions, type ContinuationValue } from "./continuation.ts"
 import { processorTools, toolName, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
-import { sessionCalls, stopLinks, type SessionCall } from "./session-view.ts"
+import { sessionCalls, stopLinks, stopSources, type SessionCall } from "./session-view.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
@@ -490,11 +490,12 @@ export class Processor {
       calls: value => {
         const head = addressOf(value), calls = sessionCalls(bounded, head, address => readEvent(bounded, address), { items: Number.MAX_SAFE_INTEGER, reach: Number.MAX_SAFE_INTEGER })
         for (const call of calls) if (call.result !== undefined) retain(parseReference(call.result.address, "call result"))
-        // First what the stop's own links delivered, the machine's acts at its door; then the acts still open, pending
-        // or failed with nothing later past them; then failures a later call of their tool went past, kept in view
-        // and marked; then the successes, newest first.
+        // First what the stop's own links delivered, the machine's acts at its door, and the web links it names that
+        // no read of the line opened; then the acts still open, pending or failed with nothing later past them; then
+        // failures a later call of their tool went past, kept in view and marked; then the successes, newest first.
         const rank = (call: SessionCall): number => call.outcome === "pending" || (call.outcome === "failed" && call.superseded !== true) ? 0 : call.outcome === "failed" ? 1 : 2
-        return projection([...stopLinks(bounded, head, address => readEvent(bounded, address)), ...[0, 1, 2].flatMap(order => calls.filter(call => rank(call) === order))], 24_576)
+        const stopped = (address: Address) => readEvent(bounded, address)
+        return projection([...stopLinks(bounded, head, stopped), ...stopSources(bounded, head, stopped), ...[0, 1, 2].flatMap(order => calls.filter(call => rank(call) === order))], 24_576)
       },
       inputs: value => {
         const inputs: Json[] = []

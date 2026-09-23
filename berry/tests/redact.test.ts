@@ -16,8 +16,10 @@ import { line } from "../processor/registers.ts"
 const KEY = "sk-or-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 const TOKEN = 'pa"ss\\word-with-quotes-42'
 
-test("the redactor marks every credential-shaped value of the environment and every value of the secrets file, longest first, in text and in JSON-escaped text", () => {
-  const redactor = Redactor.fromEnvironment({ OPENROUTER_API_KEY: KEY, BERRY_CLOUD_TOKEN: "cloud-token-value-1", PORT: "8787", HOME: "/home/someone-long-enough", SHORT_KEY: "abc" }, { DB_PASSWORD: TOKEN, NESTED: `${TOKEN}-and-more` })
+test("the redactor marks every credential-shaped value of the environment and every secret it is taught, longest first, in text and in JSON-escaped text", () => {
+  const redactor = Redactor.fromEnvironment({ OPENROUTER_API_KEY: KEY, BERRY_CLOUD_TOKEN: "cloud-token-value-1", PORT: "8787", HOME: "/home/someone-long-enough", SHORT_KEY: "abc" })
+  redactor.learn("DB_PASSWORD", TOKEN)
+  redactor.learn("NESTED", `${TOKEN}-and-more`)
   assert.deepEqual(redactor.names, ["BERRY_CLOUD_TOKEN", "DB_PASSWORD", "NESTED", "OPENROUTER_API_KEY"], "PORT and HOME are not credentials; a value under the floor is not a needle")
   assert.equal(redactor.text(`Authorization: Bearer ${KEY}`), "Authorization: Bearer [secret:OPENROUTER_API_KEY]")
   assert.equal(redactor.text(`pw=${TOKEN}-and-more`), "pw=[secret:NESTED]", "a value containing another is marked whole")

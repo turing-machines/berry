@@ -239,6 +239,7 @@ const refusalWords = (memory: Memory, read: EventReader, on_stop: Continuation, 
     const said = (value: Json | undefined, bound: number): string => typeof value === "string" ? flat(value, bound) : ""
     for (const call of items("calls")) {
       if (call["tool"] === "publish") facts.push(`- your answer's link delivered the ${said(call["made"], 20)} "${said(call["subject"], 80)}"`)
+      else if (call["tool"] === "cite") facts.push(`- your answer links ${said(call["subject"], 200)}, which no read of this task opened: open it before citing what it says, or say it was seen only in search results`)
       else if (call["outcome"] === "pending" || (call["outcome"] === "failed" && call["superseded"] !== true)) facts.push(`- open: ${said(call["tool"], 40)} "${said(call["subject"], 80)}": ${call["outcome"] === "pending" ? "no receipt yet" : said(call["error"], 160) || "failed"}`)
     }
     for (const input of items("inputs").slice(0, 3)) facts.push(`- said after the request: "${said(input["text"], 200)}"`)

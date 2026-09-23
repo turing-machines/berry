@@ -288,6 +288,7 @@ export function Workspace({ ui, setUi, place, onPlace, profile, endpoint, accoun
                 }}
                 machine={{
                   ...(machine.generation ? { onReset: machine.reset } : {}),
+                  server,
                 }}
                 onDone={() => onPlace("chat")}
               />

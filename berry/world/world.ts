@@ -29,6 +29,9 @@ export type WorldOptions = Readonly<{
   fault?: (error: unknown) => void
   /** The guard at the input door: a person's words and text attachments hold the marks of the secrets they carried. */
   redact?: Pick<Redactor, "text" | "bytes">
+  /** The secret intake before the guard: a key the person pastes is stored and its place marked before their words are
+   * recorded (world/secret-intake.ts); a key that cannot be stored refuses the message whole. */
+  intake?: (content: InputContent) => Promise<InputContent>
 }>
 
 
@@ -39,6 +42,7 @@ export class World {
   readonly #observe: ((event: WorldTrace) => void) | undefined
   readonly #fault: (error: unknown) => void
   readonly #redact: Pick<Redactor, "text" | "bytes"> | undefined
+  readonly #intake: ((content: InputContent) => Promise<InputContent>) | undefined
   readonly #activity = new Set<(busy: boolean) => void>()
   #active: Readonly<{ controller: AbortController; result: Promise<RunResult> }> | undefined
   #wakeVersion = 0
@@ -70,6 +74,14 @@ export class World {
     this.#observe = observeSafely(options.observe)
     this.#fault = observeSafely(options.fault) ?? (() => undefined)
     this.#redact = options.redact
+    this.#intake = options.intake
+  }
+
+  /** The person's own words pass the secret intake; the machine's inputs and words from outside (a letter's sender is
+   * never the person) do not: an outsider never writes this machine's keys, and the guard still marks what they carry. */
+  #intakeOf(metadata: InputOptions): ((content: InputContent) => Promise<InputContent>) | undefined {
+    const person = metadata.source === undefined && (metadata.origin === undefined || metadata.origin.via === "call" || metadata.origin.from === "person")
+    return person ? this.#intake : undefined
   }
 
   /** Text parts and text attachments through the guard; a picture or a document of another kind stands as given. */
@@ -195,7 +207,11 @@ export class World {
   async accept(given: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
     const metadata = inputOptions(options)
-    const content = this.#guarded(given)
+    const intake = this.#intakeOf(metadata)
+    // The intake awaits its store: the barrier is asked again after it, so no input slips past a quiesce begun meanwhile.
+    const taken = intake === undefined ? given : await intake(given)
+    if (intake !== undefined) this.#admit()
+    const content = this.#guarded(taken)
     const head = await this.#accepted(() => this.#machine.input(content, metadata), metadata.wake !== false)
     this.#observe?.({ kind: "world.input", head: head.toString() })
     return head
@@ -204,7 +220,11 @@ export class World {
   async acceptTo(identity: Address, given: InputContent, options: InputOptions = {}): Promise<Address> {
     this.#admit()
     const metadata = inputOptions(options)
-    const content = this.#guarded(given)
+    const intake = this.#intakeOf(metadata)
+    // The intake awaits its store: the barrier is asked again after it, so no input slips past a quiesce begun meanwhile.
+    const taken = intake === undefined ? given : await intake(given)
+    if (intake !== undefined) this.#admit()
+    const content = this.#guarded(taken)
     // Words into a session wake that session: the run they ask for is the sessions' unless the root is the one addressed
     // (desktop 2026-09-17: the person's first words in a call woke a fresh root, which answered the background evidence).
     const delivered = await this.#accepted(() => this.#machine.inputTo(identity, content, metadata), metadata.wake === false ? false : identity.equals(this.#machine.registers.sessid) ? true : "sessions")

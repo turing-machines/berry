@@ -251,17 +251,20 @@ export const sessionMade = (memory: Pick<Memory, "get">, head: Address, read: Re
 }
 
 /** The words a session heard after it was launched, newest first: refinements routed into it, answers to its
- * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one.
- * `sinceCall` reads no further back than the line's last call: words heard after it are words no act has followed,
- * a fact the machine holds without judging anything. */
-export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address), bounds: Readonly<{ items?: number; glimpse?: number; reach?: number; sinceCall?: boolean }> = {}): readonly string[] => {
+ * questions. A task's subject moves with them, so a view that shows only the first request shows a stale one. Its
+ * reach is what it reports, never a count of events: the line is read back until it holds its items or reaches the
+ * origin (Stan staging trace 2026-09-23: task ce41d1ab's refinements stood more than 256 events back, and its view
+ * heard nothing). `since` is the view a reader already holds at an earlier head of the same line: the walk stops
+ * there and the earlier words follow, so a line is read once however often it is viewed. */
+export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address),
+  bounds: Readonly<{ items?: number; glimpse?: number; since?: Readonly<{ head: Address; heard: readonly string[] }> }> = {}): readonly string[] => {
   const heard: string[] = []
-  const items = bounds.items ?? HEARD_ITEMS, reach = bounds.reach ?? HOLDS_REACH
-  let cursor: Address | undefined = head
-  for (let steps = 0; cursor !== undefined && steps < reach && heard.length < items; steps++) {
+  const items = bounds.items ?? HEARD_ITEMS
+  for (let cursor: Address | undefined = head; cursor !== undefined && heard.length < items;) {
+    if (bounds.since !== undefined && cursor.equals(bounds.since.head)) return [...heard, ...bounds.since.heard].slice(0, items)
     let event: Event
     try { event = read(cursor) } catch { break }
-    if (event.kind === "origin" || event.kind === "frame" || (bounds.sinceCall === true && event.kind === "output" && event.items.some(isInvocation))) break
+    if (event.kind === "origin" || event.kind === "frame") break
     if (event.kind === "input" && event.source !== "machine") {
       const words = event.content.flatMap(part => part.kind === "text" ? [part.text] : []).join(" ").trim()
       if (words !== "") heard.push(glimpse(words, bounds.glimpse ?? DOING_GLIMPSE))
@@ -336,6 +339,86 @@ export const stopLinks = (memory: Pick<Memory, "get">, head: Address, read: Read
   const links = [...text.matchAll(ADDRESSED_LINK)].filter(match => memory.get(parseReference(`sha256:${match[3]!}`, "link")) !== undefined)
   return [...new Map(links.map(match => [match[0], match])).values()].map((match, index) => ({ id: `${head}:link:${index}`, tool: "publish" as const,
     subject: glimpse(match[1]!.trim() || match[3]!.slice(0, 12), HOLDS_GLIMPSE), outcome: "returned" as const, made: match[2] === undefined ? "attachment" as const : "page" as const }))
+}
+
+/** Where a web link points, as a source is compared: host without `www.` and path without its trailing slash; the
+ * scheme, a query and a fragment say nothing of which page was read. */
+const sourceKey = (url: string): string | undefined => {
+  let at: URL
+  try { at = new URL(url) } catch { return undefined }
+  if (at.protocol !== "http:" && at.protocol !== "https:") return undefined
+  let path = at.pathname
+  try { path = decodeURI(path) } catch { /* a path that does not decode is compared as spelled */ }
+  return `${at.hostname.toLowerCase().replace(/^www\./, "")}${path.replace(/\/+$/, "")}`
+}
+
+/** The web addresses words name: each Markdown link's destination, balanced parentheses kept, and each bare address,
+ * its closing punctuation dropped. */
+const MARKDOWN_WEB = /\]\((https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)/g
+const BARE_WEB = /https?:\/\/[^\s<>()[\]"'`]+/g
+const webLinks = (text: string): readonly string[] => {
+  const linked = [...text.matchAll(MARKDOWN_WEB)].map(match => match[1]!)
+  const bare = [...text.replace(MARKDOWN_WEB, "]()").matchAll(BARE_WEB)].map(match => match[0].replace(/[.,;:!?]+$/, ""))
+  return [...linked, ...bare]
+}
+
+/** A read that opened a page: a `web_fetch` whose receipt is the page itself or a success status, or a browser step
+ * that did not fail, with the addresses it reached (the argument's, a redirect's, the browser's own `Page URL`). A
+ * search is no opening: its results are what others said a page holds. */
+const opened = (memory: Pick<Memory, "get">, tool: string, argument: Address, receipt: Address): readonly string[] => {
+  if (tool !== "web_fetch" && !tool.startsWith("browser")) return []
+  const reached: string[] = []
+  const argued = argumentOf(memory, argument)
+  if (isJsonObject(argued) && typeof argued["url"] === "string") reached.push(argued["url"])
+  let value: Json | undefined
+  try { value = decodeJson(memory.get(receipt)!.data()) } catch { value = undefined /* a page's text, not a JSON value */ }
+  if (isJsonObject(value)) {
+    if (typeof value["error"] === "string" || value["isError"] === true || value["ok"] === false) return []
+    if (tool === "web_fetch") {
+      // The fetch's own receipt shape carries a numeric status; a JSON body it returned whole is the page itself.
+      const status = value["status"]
+      if ((typeof status === "number" && (status < 200 || status >= 400)) || ["challenged", "timeout", "unreachable"].includes(String(value["outcome"]))) return []
+      if (typeof status === "number" && typeof value["url"] === "string") reached.push(value["url"])
+    }
+  }
+  if (tool.startsWith("browser")) for (const match of resultText(memory, receipt, 8192).text.matchAll(/^- Page URL: (\S+)/gm)) reached.push(match[1]!)
+  return reached
+}
+
+/** How many of a stop's unopened links the check is shown by name; the rest are counted. */
+const UNOPENED_ITEMS = 8
+
+/** The web links the words of a stop name that no read of the session opened, as facts beside its calls: a source is
+ * grounded by opening it, never by a search result's snippet (Stan staging trace 2026-09-23: a task ran 38 searches
+ * and no fetch and cited ratings and pages it had never opened). Whether a link was presented as read is the check's
+ * to judge; that it stands unopened is the machine's own fact. */
+export const stopSources = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address)): readonly Readonly<{ id: string; tool: "cite"; subject: string; outcome: "unopened" }>[] => {
+  let stop: Event
+  try { stop = read(head) } catch { return [] }
+  if (stop.kind !== "output" || stop.items.some(isInvocation)) return []
+  const cited = new Map<string, string>()
+  for (const url of webLinks(stop.items.flatMap(item => item.kind === "text" ? [item.text] : []).join("\n"))) {
+    const key = sourceKey(url)
+    if (key !== undefined && !cited.has(key)) cited.set(key, url)
+  }
+  if (cited.size === 0) return []
+  const reached = new Set<string>(), receipts = new Map<string, Address>()
+  for (let cursor: Address | undefined = head; cursor !== undefined;) {
+    let event: Event
+    try { event = read(cursor) } catch { break }
+    if (event.kind === "origin" || event.kind === "frame") break
+    if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
+    if (event.kind === "output" && event.source !== "machine") {
+      event.items.filter(isInvocation).forEach((call, slot) => {
+        const receipt = receipts.get(requestId(cursor!, slot))
+        if (receipt !== undefined) for (const url of opened(memory, toolLabelAt(memory, call.tool), call.argument, receipt)) { const key = sourceKey(url); if (key !== undefined) reached.add(key) }
+      })
+    }
+    cursor = event.predecessor
+  }
+  const unopened = [...cited].filter(([key]) => !reached.has(key)).map(([, url]) => url)
+  const shown = unopened.slice(0, UNOPENED_ITEMS).map((url, index) => ({ id: `${head}:source:${index}`, tool: "cite" as const, subject: glimpse(url, 2 * HOLDS_GLIMPSE), outcome: "unopened" as const }))
+  return unopened.length > UNOPENED_ITEMS ? [...shown, { id: `${head}:source:more`, tool: "cite" as const, subject: `${unopened.length - UNOPENED_ITEMS} more unopened links`, outcome: "unopened" as const }] : shown
 }
 
 /** What a session is at now, read from its line newest first: its newest words, or the tools its newest step

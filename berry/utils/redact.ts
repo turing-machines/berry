@@ -11,7 +11,7 @@ export const credentialName = (name: string): boolean => CREDENTIAL_NAME.test(na
 /** High-confidence public credential formats: the last quarantine, for a credential minted after birth or read off a
  * program's output that no environment named. Kept narrow, since a redaction is irreversible once the bytes are
  * appended, and a false mark shreds ordinary text. */
-const SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[] = [
+export const SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[] = [
   { name: "anthropic-key", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
   { name: "openai-key", pattern: /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g },
   { name: "openrouter-key", pattern: /\bsk-or-v1-[0-9a-f]{40,}\b/g },
@@ -23,8 +23,9 @@ const SHAPES: readonly Readonly<{ name: string; pattern: RegExp }>[] = [
   { name: "jwt", pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b/g },
   // A labelled secret: a high-entropy value right after its own label, as a printed config or an echoed env shows it.
   // The lookbehind keeps the label out of the mark; the lookaheads demand a digit and a letter, so a port, a word and
-  // a bare hex digest never match, and `sha256:` is not a label.
-  { name: "labelled", pattern: /(?<=\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?)(?=[A-Za-z0-9+/_.-]*\d)(?=[A-Za-z0-9+/_.-]*[A-Za-z])[A-Za-z0-9+/_.-]{12,}/gi },
+  // a bare hex digest never match, and `sha256:` is not a label. Nor is a mark's own `[secret:`: the name after it
+  // (`[secret:PASTED_SECRET_1]`) was marked again on every door it crossed.
+  { name: "labelled", pattern: /(?<=(?<!\[)\b(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?)(?=[A-Za-z0-9+/_.-]*\d)(?=[A-Za-z0-9+/_.-]*[A-Za-z])[A-Za-z0-9+/_.-]{12,}/gi },
 ]
 
 type Needle = Readonly<{ value: string; mark: string }>
@@ -40,18 +41,18 @@ export class Redactor {
   #needles: readonly Needle[] = []
   readonly #names = new Map<string, string>()
 
-  /** Every credential-shaped value of the environment and every value of the secrets file, at the floor or above. */
-  static fromEnvironment(environment: Readonly<Record<string, string | undefined>>, secrets: Readonly<Record<string, string | undefined>> = {}): Redactor {
+  /** Every credential-shaped value of the environment, at the floor or above. The machine's own secrets are taught by
+   * their owner (world/secrets.ts): every stored value at birth, every new one before it is stored. */
+  static fromEnvironment(environment: Readonly<Record<string, string | undefined>>): Redactor {
     const redactor = new Redactor()
     for (const [name, value] of Object.entries(environment)) if (credentialName(name)) redactor.learn(name, value)
-    for (const [name, value] of Object.entries(secrets)) redactor.learn(name, value)
     return redactor
   }
 
   /** The names the redactor knows a value under. */
   get names(): readonly string[] { return [...new Set(this.#names.values())].sort() }
 
-  /** A secret learned after birth: a token minted for a viewer, a value the secrets file gained. One value under
+  /** A secret learned after birth: a token minted for a viewer, a value the machine's secrets were given. One value under
    * several names carries the shortest, the canonical one. Two needles per value: the raw text and its JSON-escaped
    * form, since the doors carry JSON where a value holding a quote or a backslash appears only escaped. */
   learn(name: string, value: string | undefined): void {

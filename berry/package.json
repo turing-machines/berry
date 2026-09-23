@@ -31,6 +31,7 @@
     "start": "node main.ts",
     "console": "node scripts/console.ts",
     "trace": "node scripts/trace.ts",
+    "secret": "node scripts/secret.ts",
     "live:probe": "node scripts/live-probe.ts",
     "live:probe:speaking": "node scripts/live-speaking-probe.ts",
     "indexer": "node indexer/main.ts",

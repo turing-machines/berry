@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, Text, View } from "react-native"
 import { Action, Note, Panel, accountStyles } from "./account-ui.tsx"
 import { notifier } from "./notify"
 import { DesktopUpdates } from "./desktop-updates.tsx"
+import { KeysPanel } from "./keys-pane.tsx"
 import { shellOf, type DesktopPreferences } from "./shell.ts"
 import { color, themedStyles } from "./theme"
 import type { UiState } from "./ui-state.ts"
@@ -25,6 +26,8 @@ export type Appearance = Readonly<{
 /** User actions on the current agent, without exposing runtime configuration. */
 export type MachineSettings = Readonly<{
   onReset?(): Promise<void>
+  /** The agent's door, where its keys are listed and given. */
+  server?: string
 }>
 
 const Choice = <T,>({ value, options, onChange }: Readonly<{ value: T; options: readonly (readonly [T, string])[]; onChange(value: T): void }>) => (
@@ -64,7 +67,7 @@ const DesktopPanel = () => {
 }
 
 /** The settings as a screen of the app, the whole workspace to themselves: grouped cards the way the account page
- * has them, appearance first, then notices, this computer, and agent actions last. */
+ * has them, appearance first, then notices, this computer, the agent's keys, and agent actions last. */
 export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
   appearance: Appearance
   machine?: MachineSettings
@@ -107,6 +110,10 @@ export const SettingsScreen = ({ appearance, machine, onDone }: Readonly<{
         </>}
         <DesktopUpdates />
         {machine && <>
+          {machine.server !== undefined && <>
+            <Text style={styles.section}>KEYS</Text>
+            <KeysPanel server={machine.server} />
+          </>}
           {machine.onReset && <>
             <Text style={styles.section}>RESET AGENT</Text>
             <Panel>

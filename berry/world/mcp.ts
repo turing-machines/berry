@@ -9,6 +9,7 @@ import { toolDefinition } from "../processor/context-descriptor.ts"
 import { reference } from "../processor/references.ts"
 import { appendValue, argumentObject, exactArguments, type Tool, type ToolInvocation } from "../processor/invocation.ts"
 import { requestId } from "../processor/record.ts"
+import type { Secrets } from "./secrets.ts"
 
 /** MCP protocol over an exclusively held ordinary process attachment. Process
  * lifetime, stdio, journal cursors and cancellation remain in the Computer base. */
@@ -97,15 +98,18 @@ export type ConnectionProcesses = Readonly<{
   end(id: string): Promise<Observation>
 }>
 
-/** What a connection may name of the composition: a secret by its name in the secrets file, and the shell's own
- * spelling of a variable, so the server's line carries the name and the process's environment the value. */
+/** What a connection may name of the composition: the machine's secrets, each put in for this connection's use
+ * (`mcp:<name>`) alone, and the shell's own spelling of a variable, so the server's line carries the name and the
+ * process's environment the value. */
 export type ConnectionSecrets = Readonly<{
-  secret?: (name: string) => string | undefined
+  secrets?: Pick<Secrets, "resolve" | "substitute">
   variable?: (name: string) => string
 }>
 
-/** The placeholder a server's line or environment names a secret by: the name in the secrets file, never the value. */
-const PLACEHOLDER = /\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
+/** The handle a server's line or environment names a secret by, never the value: the one spelling every tool reads. */
+const HANDLE = /\{secret:([A-Za-z0-9_]+)\}/g
+/** The spelling that stood before the vault: refused with the road to the one spelling, never read. */
+const RETIRED = /\{env:([A-Za-z_][A-Za-z0-9_]*)\}/
 
 export type ConnectOptions = Readonly<{
   /** Values for the server's process by name; a value may be a placeholder. */
@@ -151,12 +155,12 @@ export class Mcp implements Tool {
   readonly #effects = new Map<string, Promise<Address>>()
   readonly definition = {
     name: "mcp",
-    description: "Connect an MCP server to this machine or disconnect one. connect starts the server from its shell line through the installed MCP client, records its catalog and offers every tool of the server by name, in this frame and every frame that offers mcp, for as long as the connection stands; the receipt names the connection, the catalog Block and the tools bound. A secret the server needs (a token, a key) is never written in the line or in the record: it is named as {env:NAME} in command or in environment, and the value comes from the person's secrets file, which this machine does not read; when the name is not there, the receipt says so, and the person adds it. disconnect ends the connection and its process; its tools are offered no more. list names the standing connections. A browser opened with the browser tool connects its automation itself.",
+    description: "Connect an MCP server to this machine or disconnect one. connect starts the server from its shell line through the installed MCP client, records its catalog and offers every tool of the server by name, in this frame and every frame that offers mcp, for as long as the connection stands; the receipt names the connection, the catalog Block and the tools bound. A secret the server needs (a token, a key) is never written in the line, the record or a message: it is named by its handle {secret:NAME} in command or in environment, and the machine puts the value into the server's process from its keys, for a key the person allowed for this connection (mcp:<name>). A missing key or one not allowed here is refused by name: the person adds it or allows it in Settings → Keys; never ask them to paste it. disconnect ends the connection and its process; its tools are offered no more. list names the standing connections. A browser opened with the browser tool connects its automation itself.",
     parameters: { type: "object", required: ["action"], additionalProperties: false, properties: {
       action: { enum: ["connect", "disconnect", "list"] },
-      command: { type: "string", description: "connect: the server's own shell line, as its documentation gives it; the installed client is put in front of it. A secret is named {env:NAME}, never written" },
+      command: { type: "string", description: "connect: the server's own shell line, as its documentation gives it; the installed client is put in front of it. A secret is named {secret:NAME}, never written" },
       name: { type: "string", description: "connect: a short name for the connection" },
-      environment: { type: "object", additionalProperties: { type: "string" }, description: "connect: variables for the server's process; a secret's value is {env:NAME}" },
+      environment: { type: "object", additionalProperties: { type: "string" }, description: "connect: variables for the server's process; a value names a secret by {secret:NAME}, alone or inside it (\"Bearer {secret:NAME}\")" },
       readOnly: { type: "boolean", description: "connect: bind only the tools the server declares read-only; a server that can change things outside this machine is connected read-only unless the person asked for its changes" },
       connection: { type: "string", description: "disconnect: the connection to end" },
       timeoutMs: { type: "integer", minimum: 1, maximum: 300_000 },
@@ -213,24 +217,29 @@ export class Mcp implements Tool {
     return appendValue(memory, await this.connect(memory, id, args["command"], name, Math.min((timeout as number | undefined) ?? CONNECT_TIMEOUT_MS, invocation.remainingMs ?? Infinity), signal, options))
   }
 
-  /** The placeholders of a line and its environment resolved: each {env:NAME} becomes the shell's own reference to
-   * NAME, and NAME rides the process's environment with the secret's value. The record keeps the placeholders; an
-   * unknown name is a fault that teaches where the value goes. */
-  #resolve(command: string, environment: Readonly<Record<string, string>>): Readonly<{ line: string; environment: Readonly<Record<string, string>> }> {
+  /** The handles of a line and its environment resolved for this connection's use: each {secret:NAME} in the line
+   * becomes the shell's own reference to NAME, and NAME rides the process's environment with the value; a variable's
+   * value has its handles put in. The record keeps the handles; the values reach only the server's process, after the
+   * call's words were recorded. A key missing or not allowed here is refused by name and use (Stan staging trace
+   * 2026-09-23: with no road for a key, the chat told the person to paste it into the chat or `store` it). */
+  async #resolve(command: string, environment: Readonly<Record<string, string>>, name: string): Promise<Readonly<{ line: string; environment: Readonly<Record<string, string>> }>> {
+    const retired = [command, ...Object.values(environment)].map(text => RETIRED.exec(text)).find(match => match !== null)
+    if (retired) throw new Error(`mcp.connect: {env:${retired[1]}} is not a handle; a secret is named {secret:${retired[1]}}`)
+    const use = `mcp:${name}`
+    const secrets = this.#secrets.secrets
+    const absent = (): Error => new Error(`mcp.connect: this machine holds no keys, so {secret:…} names nothing here; the person adds keys in Settings → Keys`)
     const resolved: Record<string, string> = {}
-    const named = (name: string): string => {
-      const value = this.#secrets.secret?.(name)
-      if (value === undefined) throw new Error(`mcp.connect: {env:${name}} names no secret of this composition. A secret is a line NAME=value in the person's secrets file (BERRY_SECRETS, secrets.env beside the record), which this machine never reads: ask the person to add ${name} there, then connect again`)
-      resolved[name] = value
-      return (this.#secrets.variable ?? (held => `"$${held}"`))(name)
-    }
-    const line = command.replace(PLACEHOLDER, (_, name: string) => named(name))
-    for (const [name, value] of Object.entries(environment)) {
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`mcp.environment names a variable as a shell does: ${name} is not one`)
-      const whole = /^\{env:([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value)
-      if (whole !== null) { named(whole[1]!); resolved[name] = resolved[whole[1]!]! }
-      else if (PLACEHOLDER.test(value)) { PLACEHOLDER.lastIndex = 0; throw new Error(`mcp.environment.${name}: a secret's value is the whole placeholder, {env:NAME}, not part of a longer value`) }
-      else resolved[name] = value
+    const names = [...new Set([...command.matchAll(HANDLE)].map(match => match[1]!))]
+    if (names.length > 0 && secrets === undefined) throw absent()
+    for (const held of names) resolved[held] = await secrets!.resolve(held, use)
+    const line = command.replace(HANDLE, (_, held: string) => (this.#secrets.variable ?? (variable => `"$${variable}"`))(held))
+    for (const [variable, value] of Object.entries(environment)) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) throw new Error(`mcp.environment names a variable as a shell does: ${variable} is not one`)
+      HANDLE.lastIndex = 0
+      if (!HANDLE.test(value)) { resolved[variable] = value; continue }
+      HANDLE.lastIndex = 0
+      if (secrets === undefined) throw absent()
+      resolved[variable] = await secrets.substitute(value, use)
     }
     return { line, environment: resolved }
   }
@@ -242,7 +251,7 @@ export class Mcp implements Tool {
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw new Error("mcp connection name is 1 to 32 letters, digits, _ or -")
     const timeout = Math.max(1, Math.floor(Math.min(timeoutMs, 300_000)))
     const readOnly = options.readOnly === true
-    const resolved = this.#resolve(command, options.environment ?? {})
+    const resolved = await this.#resolve(command, options.environment ?? {}, name)
     // The connection's process lives as long as the connection, never as long as the run that made it: the run's
     // cancellation bounds the handshake alone, and a handshake it cuts ends the process (2026-09-16: a prelude's
     // settle run ended right after the browser opened, and the page's automation went down with the run).

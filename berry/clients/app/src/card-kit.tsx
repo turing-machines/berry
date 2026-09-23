@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, useEffect, useState, type ChangeEvent, type ReactNode } from "react"
+import { createElement, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react"
 import { Image, Linking, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useWindowDimensions } from "react-native"
 
 import type { WireJson as JsonValue } from "../../../server/wire.ts"
@@ -31,6 +31,11 @@ export type Kit = Readonly<{
   problems: Readonly<Record<string, string>>
   /** An input registers what would keep a report from leaving, by the path it writes; the report runs every check. */
   register(path: string, check: () => string | undefined): () => void
+  /** A secret field registers how its key is stored: the report stores every key first, and leaves only when all are
+   * stored, so the card never holds a value and the report carries `{secret: NAME}` alone. The answer is what kept it. */
+  seal(key: string, store: () => Promise<string | undefined>): () => void
+  /** The machine's key store door, when this surface has one: `PUT /secrets/:name` {value, uses}. */
+  storeSecret: ((name: string, value: string, uses: readonly string[]) => Promise<void>) | undefined
   source(address: string): string
   onOpen(link: ReferenceLink): void
   /** The card is sending a report: controls rest until it lands or the moment passes. */
@@ -189,14 +194,47 @@ const TableView = ({ kit }: Readonly<{ kit: Kit }>) => {
   </View></ScrollView></View>
 }
 
-const InputView = ({ kit }: Readonly<{ kit: Kit }>) => {
+/** A secret field: what the person types stands in this field alone, never in the card's state, a report or the record.
+ * When the card reports, the key goes to the machine's key store under its name, the field empties, and a bound value
+ * reads `{secret: NAME}`, the one thing the card may tell of it (Stan staging trace 2026-09-23: a secret field reported
+ * what the person typed). */
+const SecretInputView = ({ kit }: Readonly<{ kit: Kit }>) => {
+  const label = str(kit.props["label"]), name = str(kit.props["name"]), uses = list(kit.props["uses"]).map(use => str(use)).filter(use => use !== "")
+  const [value, setValue] = useState("")
+  const current = useRef(value)
+  current.current = value
+  const key = `secret:${name}`, checks = list(kit.props["checks"])
+  const [stored, setStored] = useState<string | undefined>(undefined)
+  useEffect(() => kit.register(key, () => problemOf("secret", checks, current.current)), [kit, key, checks])
+  useEffect(() => kit.seal(key, async () => {
+    const typed = current.current.trim()
+    if (typed === "") return undefined
+    if (kit.storeSecret === undefined) return "Keys are set in the Berry app"
+    try { await kit.storeSecret(name, typed, uses) } catch { return "The key was not stored; try again" }
+    setValue("")
+    current.current = ""
+    setStored(name)
+    if ("value" in kit.bindings) kit.write("value", { secret: name })
+    return undefined
+  }), [kit, key, name, uses])
+  const problem = kit.problems[key]
+  return <View style={styles.field}><Label text={label} />
+    <TextInput accessibilityLabel={label || name} style={styles.input} value={value} onChangeText={next => { setValue(next); setStored(undefined); kit.emit("change") }} onSubmitEditing={() => kit.emit("submit")}
+      secureTextEntry autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="password" placeholder={str(kit.props["placeholder"], stored === undefined ? "" : "Stored")} placeholderTextColor={color.inkFaint} />
+    <Problem text={problem} hint={stored === undefined ? str(kit.props["hint"]) : `Stored as ${stored}`} /></View>
+}
+
+/** A text entry by its kind; a secret field is a component of its own, since it never drafts into the card's state. */
+const InputView = ({ kit }: Readonly<{ kit: Kit }>) => str(kit.props["kind"]) === "secret" ? <SecretInputView kit={kit} /> : <TextFieldView kit={kit} />
+
+const TextFieldView = ({ kit }: Readonly<{ kit: Kit }>) => {
   const kind = str(kit.props["kind"], "text"), label = str(kit.props["label"]), lines = Math.max(1, num(kit.props["lines"]) ?? 1)
   const [value, setValue] = useDraft(kit, "value", str(kit.props["value"]))
   const problem = useCheck(kit, "value", kind, value)
   const change = (next: string): void => { setValue(next); kit.emit("change") }
   const field = Platform.OS === "web" && (kind === "date" || kind === "time") ? webInput(kind, label, value, {}, change)
     : <TextInput accessibilityLabel={label} style={[styles.input, lines > 1 && { minHeight: 20 * lines + 16 }]} value={value} onChangeText={change} onSubmitEditing={() => kit.emit("submit")}
-      secureTextEntry={kind === "secret"} keyboardType={kind in KEYBOARD ? KEYBOARD[kind as keyof typeof KEYBOARD] : "default"} autoCapitalize={kind === "email" || kind === "url" ? "none" : "sentences"}
+      keyboardType={kind in KEYBOARD ? KEYBOARD[kind as keyof typeof KEYBOARD] : "default"} autoCapitalize={kind === "email" || kind === "url" ? "none" : "sentences"}
       multiline={lines > 1} placeholder={str(kit.props["placeholder"], kind === "date" ? "YYYY-MM-DD" : kind === "time" ? "HH:MM" : "")} placeholderTextColor={color.inkFaint} />
   return <View style={styles.field}><Label text={label} />{field}<Problem text={problem} hint={str(kit.props["hint"])} /></View>
 }

@@ -132,7 +132,12 @@ with invented numbers attributed to an analyst.
    into memory and is for handing a tree on, not for looking around.
 6. Keep artifacts as files at their requested paths and learned facts in
    memory with `store`. Never print secrets or host environment values into a
-   result.
+   result. A key a service needs is named by its handle, `{secret:NAME}`, never
+   written: in `exec`/`spawn` `environment`, in `web_fetch` `headers`
+   (`"Authorization": "Bearer {secret:NAME}"`) or in an MCP server's line.
+   The machine puts the value in where the person allowed that key; a missing
+   or disallowed key is refused by name, and the person adds or allows it in
+   Settings → Keys. Never ask for a key in a message, a file or `store`.
 7. Verify with the observable command that proves the requested outcome. Compute
    reported counts, statistics and examples from saved results; distinguish a
    histogram bin from a classification threshold. Do not infer exact quantities

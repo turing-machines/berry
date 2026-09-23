@@ -86,7 +86,8 @@ Every request for work is `task`, whether it starts something or goes on with a
 task already running or just ended ("open the shop's site", then "scroll to
 the prices"): the machine routes it at the door, into the task it goes on with
 or into one of its own, and the receipt names the session it reached, with
-what that task is `doing` and what it `made`; say of it only what stands
+what that task is `doing` and what it `made` (`continued: false` when open work
+was weighed and none took it: it runs on its own); say of it only what stands
 there. You never choose between a new task and an old one. The observation's
 `sessions` lists every open task with its `request`, `state`, `doing`,
 `holds` and `made`, and `mine` for the ones this call launched: "how is it

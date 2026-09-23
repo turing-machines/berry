@@ -3,6 +3,7 @@ const path = require("node:path")
 const { createHash } = require("node:crypto")
 const { LocalRuntime } = require("./local-runtime.cjs")
 const { LocalSettings } = require("./local-settings.cjs")
+const { DesktopKeyCustody } = require("./key-custody.cjs")
 const { AccountLogin } = require("./account-login.cjs")
 const { InstallationClient, InstallationConfigurationError } = require("./installation-client.cjs")
 
@@ -55,6 +56,8 @@ class LocalDesktop {
     this.#open = open
     this.#runtime = runtimeFactory({ directory: this.#directory, executable: this.#executable, environment,
       module: path.join(resources, "runtime", "runtime-child.cjs"),
+      // The machine's secrets are sealed under a data key this shell's keychain keeps; the runtime asks over its IPC.
+      custody: new DesktopKeyCustody(path.join(directory, "secrets-custody.bin"), storage),
       stopped: () => { if (!this.#closed) void this.ensure().catch(() => {}) },
     })
     this.#watchdog = setInterval(() => { if (this.origin) void this.ensure().catch(() => {}) }, 15_000)

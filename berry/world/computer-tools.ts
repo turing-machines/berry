@@ -13,6 +13,7 @@ import type { Computer, ComputerLaunch } from "./computer.ts"
 import { ProcessAttachment, type Until } from "./process-attachment.ts"
 import { livenessWords, sizeWords } from "../processor/liveness.ts"
 import { INLINE_BYTES, STILL_RUNNING, concat, observed, appendReceipt, type Observation } from "./receipt.ts"
+import { secretHandles, type Secrets } from "./secrets.ts"
 
 /** Bounds for a wait the caller did not spell: typed input is expected to echo, an attachment to show its first words. */
 const SPAWN_WAIT_MS = 10_000
@@ -25,6 +26,8 @@ const COMMAND_WALL_MS = 120_000
 const spawnRoad = (persistent: boolean): string => `Any process expected to outlive one foreground wall, a server, a REPL, a watcher, a job whose end is awaited, runs under spawn: its output and its exit are read by stdin {process, waitMs}, which returns when the process exits, its output pauses, or waitMs elapses; nothing but a child frame's result or operator input wakes this machine. ${persistent ? "It stays after this machine stops, as long as the computer stands." : "It ends when this machine shuts down."}`
 const RECEIPT_FIELDS = `The receipt: exitCode and signal, ms, cwd (the directory the line started in), files (the workspace files the line created, changed or removed, a changed or removed file with the address its bytes stand at when the machine had seen them: write_file {path, from} puts them back; the survey does not enter .git, node_modules, caches, or programs' own state at the workspace root: its dot-entries, npm, Chromium profiles, .config), stdout and stderr (inline within ${INLINE_BYTES} bytes together, else the larger rests as its own Block the receipt names with its size, the part shown and the head, so a line never trims its output with head, tail or a redirect to spare this window: the receipt is bounded on its own, the journal keeps the whole, and trimming hides a program's own progress from the journal and the liveness), truncated (output past the bound was dropped), concurrent (how many calls the same generation launched alongside), left (processes alive in the line's group after the shell exited, "pid command" each), note (words on the exit code, the wall or the survivors), liveness (past the wall, the kernel's numbers on the line that goes on: CPU time it used and what its youngest process is doing), journal (the directory on the computer whose out and err files hold the line's whole stdout and stderr, kept after it ends: copy bytes from there, never retype an output); past the wall also outcome released, process and delivered.`
 const ENDED_REMEMBERED = 256
+/** How a line is given a key: by its handle in the environment, never in the line, a file or a message. */
+const ENVIRONMENT_WORDS = "Variables for this process alone. A key a program needs is named by its handle, never written: {\"GITHUB_TOKEN\": \"{secret:GITHUB_TOKEN}\"}; the machine puts the value in when the person allowed that key for commands (exec) in Settings → Keys, and refuses it by name otherwise. Never ask the person to paste a key"
 /** The signals a line most often ends by, spelled so a silent stderr does not hide a crash. */
 const SIGNAL_WORDS: Readonly<Record<string, string>> = { SIGSEGV: " (segmentation fault signal)", SIGABRT: " (abort signal)", SIGKILL: " (kill signal)", SIGBUS: " (bus error signal)", SIGFPE: " (arithmetic fault signal)" }
 const PROCESS_FIELDS = "The receipt: process (the identity stdin and stop take), state (running or exited), events (ordered stdout, stderr and exit, each with its bytes or code; an exit names in left the processes it left alive and in overflow the bytes at which the journal's bound stopped it), delivered (the journal cursor: bytes of each stream delivered so far), liveness (while it runs, the kernel's numbers: CPU time since the last look, and its youngest process with its state, the function it waits in and its stdin), journal (the directory on the computer holding the process's out and err files, readable with exec at any time), cwd, truncated (output past the bound was dropped), note. until names what the wait is for: output (the default, the next pause in output) or exit."
@@ -137,13 +140,16 @@ export class ComputerTools {
   readonly #observe: ((event: ComputerTrace) => void) | undefined
   readonly #persistent: boolean
   readonly #workspace: Workspace | undefined
+  readonly #secrets: Pick<Secrets, "substitute"> | undefined
 
   readonly #revived: Promise<void>
 
-  /** persistent: whether a process this machine lets go outlives it (the shared computer) or ends with it (a sandbox). */
-  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true, workspace?: Workspace) {
+  /** persistent: whether a process this machine lets go outlives it (the shared computer) or ends with it (a sandbox).
+   * secrets: the machine's keys, put into a line's environment where a value names one, for the use `exec`. */
+  constructor(computer: Computer, outputBytes: number, observe?: (event: ComputerTrace) => void, persistent = true, workspace?: Workspace, secrets?: Pick<Secrets, "substitute">) {
     this.#persistent = persistent
     this.#workspace = workspace
+    this.#secrets = secrets
     if (!Number.isSafeInteger(outputBytes) || outputBytes <= 0) throw new Error("outputBytes must be a positive integer")
     this.#computer = computer
     this.#outputBytes = outputBytes
@@ -167,6 +173,20 @@ export class ComputerTools {
         this.#observe?.({ kind: "computer.launch", process: identity, tool: "spawn" })
       } catch { /* a journal whose process is gone is not an attachment */ }
     }
+  }
+
+  /** A line's environment with its keys put in: a value that names {secret:NAME} gets the value for the use `exec`,
+   * after the call's words were recorded, and it reaches that process's environment alone; the journal keeps the
+   * variables' names, never their values, and the redactor marks an echo. A key missing or not allowed for commands
+   * is refused by name before the line starts (Stan staging trace 2026-09-23: with no road for a key, the chat told
+   * the person to paste it into the chat or `store` it). */
+  async #keyed(launch: Omit<ComputerLaunch, "request">): Promise<Omit<ComputerLaunch, "request">> {
+    const environment = launch.environment
+    if (environment === undefined || !Object.values(environment).some(value => secretHandles(value).length > 0)) return launch
+    if (this.#secrets === undefined) throw new Error("environment: this machine holds no keys, so {secret:…} names nothing here; the person adds keys in Settings → Keys")
+    const secrets = this.#secrets
+    const resolved = Object.fromEntries(await Promise.all(Object.entries(environment).map(async ([name, value]) => [name, secretHandles(value).length > 0 ? await secrets.substitute(value, "exec") : value] as const)))
+    return { ...launch, environment: resolved }
   }
 
   /** Resolves once the computer's standing processes are attached; the tools wait for it before naming one. */
@@ -323,7 +343,7 @@ export class ComputerTools {
         properties: {
           command: { type: "string" },
           cwd: { type: "string" },
-          environment: { type: "object", additionalProperties: { type: "string" } },
+          environment: { type: "object", additionalProperties: { type: "string" }, description: ENVIRONMENT_WORDS },
           input: { type: "string" },
           timeoutMs: { type: "integer", minimum: 1 },
         },
@@ -333,7 +353,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, definition)
-        const launch = launchArguments("exec", args, ["input", "timeoutMs"], this.#owners)
+        const launch = await this.#keyed(launchArguments("exec", args, ["input", "timeoutMs"], this.#owners))
         const input = args["input"]
         if (input !== undefined && typeof input !== "string") throw new Error("exec.input must be a string")
         const asked = bound("exec.timeoutMs", args["timeoutMs"], COMMAND_WALL_MS)
@@ -415,7 +435,7 @@ export class ComputerTools {
         properties: {
           command: { type: "string" },
           cwd: { type: "string" },
-          environment: { type: "object", additionalProperties: { type: "string" } },
+          environment: { type: "object", additionalProperties: { type: "string" }, description: ENVIRONMENT_WORDS },
           waitMs: { type: "integer", minimum: 1 },
           until: { type: "string", enum: ["output", "exit"] },
         },
@@ -425,7 +445,7 @@ export class ComputerTools {
       definition,
       execute: (memory, invocation, signal) => this.#once(invocation, async () => {
         const args = argumentObject(memory, invocation.argument, definition)
-        const launch = launchArguments("spawn", args, ["waitMs", "until"], this.#owners)
+        const launch = await this.#keyed(launchArguments("spawn", args, ["waitMs", "until"], this.#owners))
         const waitMs = withinRun(bound("spawn.waitMs", args["waitMs"], SPAWN_WAIT_MS), invocation)
         const until = untilArgument("spawn", args["until"])
         const id = requestId(invocation.request, invocation.slot)

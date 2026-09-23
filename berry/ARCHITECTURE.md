@@ -1808,7 +1808,11 @@ classifier invocation. `calls(head)` projects the existing call view within 24 K
 failed and pending acts first, then recent successes. A failure that a later call of
 the same tool returned past is `superseded` and ranks after open failures. Publication
 by a link in the stop's words is evidence: each `screen:` or `sha256:` destination is a
-`publish` item listed first. It excludes machine maintenance and the machine's own
+`publish` item listed first. Each web link of the stop's words that no read of the
+line opened (a fetch of the page or a success status, a browser step's own address;
+never a search result) is a `cite` item with outcome `unopened`, listed after the
+`publish` items, and a refusal names it (Stan staging trace 2026-09-23: 38 searches,
+no page opened, ratings cited from snippets). It excludes machine maintenance and the machine's own
 check calls, source-code bodies and binary payloads, retaining action subjects and receipts' address,
 full byte size and first 512 characters. `inputs(head)` projects subsequent external
 inputs newest first within 8 KiB and 2048 characters per input. Both declare omitted
@@ -3103,7 +3107,10 @@ machine's own routines) are derived once. A projection advanced by a registers
 fold is kept, so the next observation extends it rather than refolding the line.
 A session's view is a function of its head but for whether it works, which only a
 line an executor drives can be; a listing reads again only the views whose head
-moved. An admission reads the person's latest clock back only to the head it last
+moved. A view's `heard` reads the line back to its origin until it holds its items,
+never a count of events (Stan staging trace 2026-09-23: a task's refinements stood
+past its 256-event reach and its view heard nothing); a reader holding the view at an
+earlier head extends it from there. An admission reads the person's latest clock back only to the head it last
 read it at, and a run's start reads the root line back only to its last decision:
 neither costs a long silent task its line since the person last typed.
 Address text is one flat string. What still grows with the record is a small
@@ -3867,6 +3874,40 @@ identity to an external effect. Delivery across a crash is at least once;
 idempotency follows when the Computer implementation or the addressed external
 system honors equal requests as one effect. Berry cannot manufacture exactly-once
 semantics for an arbitrary outside system that does not accept such an identity.
+
+### Secrets
+
+A secret (an API key, a token, a password) is a value the machine uses at one place
+and holds nowhere else: never in the record, the workspace, the machine's environment,
+a model's window, a log, a receipt or the wire. The record is append-only and keeps
+every byte for good, so a secret that entered it could never leave (Stan staging trace
+2026-09-23: the chat advised pasting API keys into the chat or `store`-ing them).
+`world/secrets.ts` states the law: `Secrets` is its one owner; `SecretStore` is the
+vendor boundary, where values rest; `KeyCustody` holds the data key of a store that
+seals at rest. Vendors differ only in their adapter, chosen by the composition as a
+model's vendor is by the catalog (`BERRY_SECRETS`): a sealed file (one AES-256-GCM
+file per secret, AAD binding version, machine, name and uses, its data key wrapped by
+the host's custody: the platform keychain on Desktop, the Cloud's key on a hosted
+machine, a key file for an operator's own runtime), HashiCorp Vault KV v2, 1Password
+Connect. Every adapter passes one conformance suite.
+
+A secret has a name (upper snake case) and the places it may be used: an https origin,
+`mcp:<connection>` or `exec`. A model names it by its handle, `{secret:NAME}`, in a
+`web_fetch` header, an MCP server's line or environment, or a command's environment;
+the tool puts the value in on its side, after the call's words are recorded, for its
+own use only, and refuses any other use by name before a byte leaves; a keyed request
+never carries the key across origins on a redirect. The redactor learns every stored
+value at birth and every new one before it is stored and never forgets one, so an echo
+is marked `[secret:NAME]` before it reaches the record. A value reaches the store from
+the Settings Keys pane, a card's secret field, or the person's words: the input door
+seals a `NAME=value` line, a known key shape or a labelled password before the input is
+recorded, rewrites the words to `[secret:NAME stored]`, and refuses the input whole when
+the store cannot take it. The intake runs on the person's own words alone (a letter's
+sender or the machine's own inputs never write keys), and a mark is the end of a
+reading, never read again as a key at the intake or the guard. The wire lists names, uses and a four-character hint, never
+values. The keys' door is an operator route under the transport's access policy; it
+parses its body strictly (no repair) and never lets a parser's words, which quote the
+text, reach an answer or a log.
 
 ## 16. Transport
 

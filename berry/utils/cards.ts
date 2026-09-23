@@ -2,6 +2,7 @@ import { errorMessage } from "./errors.cjs"
 import type { Json } from "./json.ts"
 import { record } from "./objects.ts"
 import { parseJson } from "./parse-json.cjs"
+import { normalUse, SECRET_NAME } from "./secret-names.ts"
 
 /** The cards a reply draws in the feed: one grammar, read by one pure reading that serves the composition's model
  * door and Glass alike. A card fence holds one JSON object `{state?, root}`: `state` seeds the card's own model of
@@ -80,7 +81,7 @@ export const CATALOG: Readonly<Record<string, Component>> = {
   steps: { description: "Steps of a plan with their states.", props: { items: { kind: "steps", required: true } } },
   chart: { description: "Bar, line or pie chart drawn from numbers you hold, with their unit; values or series of values over the labels. A tap on a bar or point runs on.press with {label, value, index} as $item.", props: { kind: e(CHART_KINDS), title: s(), unit: s(), labels: { kind: "strings", required: true }, values: { kind: "numbers" }, series: { kind: "series" } }, events: ["press"] },
   rating: { description: "Stars, 1 to max; readonly shows a value, otherwise the person picks. Bind value with $bindState.", props: { value: n({ bind: true, min: 0 }), max: n({ min: 1, max: 10 }), label: s(), readonly: b() }, events: ["change"] },
-  input: { description: "One-line or multi-line text entry by kind: text, number, secret, email, phone, url, date, time. Bind value with $bindState; add checks.", props: { label: s(), kind: e(INPUT_KINDS), value: s({ bind: true }), placeholder: s(), lines: n({ min: 1, max: BOUNDS.lines }), hint: s(), checks: { kind: "checks" } }, events: ["change", "submit"] },
+  input: { description: "One-line or multi-line text entry by kind: text, number, secret, email, phone, url, date, time. Bind value with $bindState; add checks. A secret field sets a key of the machine: name (UPPER_SNAKE, the {secret:NAME} handle) and uses (https origins, mcp:<server>, exec); what the person types goes to the key store when the card reports, never into the card's state or the record, and a bound value then reads {\"secret\": NAME}.", props: { label: s(), kind: e(INPUT_KINDS), value: s({ bind: true }), placeholder: s(), lines: n({ min: 1, max: BOUNDS.lines }), hint: s(), checks: { kind: "checks" }, name: s({ max: 64 }), uses: { kind: "strings" } }, events: ["change", "submit"] },
   chips: { description: "Options as chips; single choice, or several with multiple. Bind value with $bindState (a string, or an array with multiple).", props: { label: s(), options: { kind: "options", required: true }, value: { kind: "string", bind: true }, multiple: b(), hint: s(), checks: { kind: "checks" } }, events: ["change"] },
   switch: { description: "On/off switch with a label. Bind checked with $bindState.", props: { label: s({ required: true }), checked: b({ bind: true }) }, events: ["change"] },
   checkbox: { description: "A checkbox with a label. Bind checked with $bindState or, in a repeat, $bindItem.", props: { label: s({ required: true }), checked: b({ bind: true }) }, events: ["change"] },
@@ -219,6 +220,21 @@ const value_ = (value: Json, where: string, depth = 0): void => {
   for (const [key, member] of Object.entries(value)) value_(member, `${where}.${key}`, depth + 1)
 }
 
+/** A secret field's law, read at the model door: it names the key it sets and where that key may be used, and its value
+ * is never given or held by the card. A value the card held would ride a report into the record, which keeps every
+ * byte for good (Stan staging trace 2026-09-23: a card's secret field reported what the person typed). */
+const secretField = (props: Readonly<Record<string, Json>>, given: Fields, where: string): void => {
+  if (props["kind"] !== "secret") {
+    if ("name" in props || "uses" in props) fault(`${where}.props: name and uses belong to a secret field (kind "secret")`)
+    return
+  }
+  const name = props["name"]
+  if (typeof name !== "string" || !SECRET_NAME.test(name)) fault(`${where}.props.name: a secret field names the key it sets, upper snake case (GITHUB_TOKEN), the word its {secret:NAME} handle uses`)
+  if ("value" in given && !(isObject(given["value"]) && "$bindState" in given["value"])) fault(`${where}.props.value: a secret field's value is never given; bind it with $bindState to learn {"secret": NAME} once the key is stored`)
+  const uses = props["uses"]
+  if (Array.isArray(uses)) uses.forEach((use, at) => { if (typeof use !== "string" || normalUse(use) === undefined) fault(`${where}.props.uses ${at + 1}: a use is an https origin (https://api.example.com), mcp:<server> or exec`) })
+}
+
 const element = (value: Json, where: string, depth: number, count: { n: number }): Element => {
   if (depth > BOUNDS.depth) fault(`${where} nests deeper than ${BOUNDS.depth}`)
   if (++count.n > BOUNDS.elements) fault(`the card holds more than ${BOUNDS.elements} elements`)
@@ -236,6 +252,7 @@ const element = (value: Json, where: string, depth: number, count: { n: number }
   for (const key of Object.keys(given)) if (!(key in component.props)) fault(`${where}.props.${key} is not a prop of ${type}: its props are ${Object.keys(component.props).join(", ") || "none"}`)
   if (type === "chart" && !("values" in props) && !("series" in props)) fault(`${where}.props needs "values" or "series"`)
   if (type === "slider" && typeof props["min"] === "number" && typeof props["max"] === "number" && !(props["max"] > props["min"])) fault(`${where}.props.max must be above min`)
+  if (type === "input") secretField(props, given, where)
   const children = "children" in held ? each(held["children"], `${where}.children`, BOUNDS.elements, (member, at) => element(member, `${where}.children[${at}]`, depth + 1, count)) : []
   if (children.length > 0 && !component.children) fault(`${where}: ${type} holds no children`)
   if (type === "tabs" && children.some(child => child.type !== "tab")) fault(`${where}: the children of tabs are tab elements`)

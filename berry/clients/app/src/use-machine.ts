@@ -59,6 +59,8 @@ export type MachineHandle = Readonly<{
   linkPreview: Api["linkPreview"]
   send(content: readonly WireInputPart[], inputId: string): Promise<string>
   report(address: string, report: Readonly<{ event: WireJson; set?: readonly Readonly<{ statePath: string; value: WireJson }>[] }>): Promise<boolean>
+  /** A key a card's secret field sets goes to the machine's key store, never into the card's report. */
+  putSecret(name: string, value: string, uses: readonly string[]): Promise<void>
   resume(): Promise<void>
   /** The one Stop: the chat's reply, or the session named. */
   interrupt(session?: string): Promise<void>
@@ -282,6 +284,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
       finally { void refresh() }
     },
     report: (address, report) => perform(() => api.screenInput(address, report, AbortSignal.timeout(300_000))),
+    putSecret: async (name, value, uses) => { await api.putSecret(name, { value, uses: [...uses] }) },
     resume: () => command("resume", () => api.resume()),
     interrupt: (session?: string) => command("stop", () => api.interrupt(session)),
     selectModel: async (name) => { await perform(() => api.selectModel(name)) },

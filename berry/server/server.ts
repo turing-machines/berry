@@ -21,6 +21,7 @@ import { personClock, readEvent } from "../processor/record.ts"
 import type { InputContent } from "../processor/processor.ts"
 import type { World } from "../world/world.ts"
 import { answer, fault, headers } from "./answer.ts"
+import { secretDoor, type SecretsPort } from "./secrets.ts"
 import { inputContent } from "./input.ts"
 import { mediaParts, MessageMedia } from "./media.ts"
 import { Screens } from "./screen.ts"
@@ -77,6 +78,8 @@ type SessionProgress = Omit<WireGenerating, "kind" | "root">
 
 type RuntimePort = Readonly<{
   linkPreviews?: LinkPreviews
+  /** The machine's one owner of secrets, for the Settings pane and a card that asks for a key. */
+  secrets?: SecretsPort
   ready: Promise<void>
   identity: string
   world: World
@@ -268,9 +271,12 @@ export class BerryServer {
       this.#handle(request, response).catch((error: unknown) => {
         const hint = errorMessage(error)
         const updating = error instanceof Error && "code" in error && error.code === "machine_updating"
-        if (!updating) this.#logger?.fault("request", { hint })
+        // A key the input door could not store refuses the message whole: nothing of it was recorded, and the client
+        // says so in the words the intake chose, which never carry the value.
+        const unsealed = error instanceof Error && "code" in error && error.code === "secret_not_stored"
+        if (!updating && !unsealed) this.#logger?.fault("request", { hint })
         if (!response.headersSent) {
-          fault(response, updating ? 503 : 400, updating ? "machine_updating" : "request_failed", hint)
+          fault(response, updating ? 503 : unsealed ? 422 : 400, updating ? "machine_updating" : unsealed ? "secret_not_stored" : "request_failed", hint)
         }
         else response.end()
       })
@@ -566,7 +572,7 @@ export class BerryServer {
       return
     }
     if (request.method === "OPTIONS") {
-      response.writeHead(204, headers({ "access-control-allow-methods": "GET, HEAD, POST, OPTIONS", "access-control-allow-headers": "content-type, authorization, range, if-range" }))
+      response.writeHead(204, headers({ "access-control-allow-methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS", "access-control-allow-headers": "content-type, authorization, range, if-range" }))
       response.end()
       return
     }
@@ -603,6 +609,8 @@ export class BerryServer {
       return
     }
     this.#logger?.trace("request", { route })
+    const secret = /^\/secrets(?:\/([^/]+))?$/.exec(url.pathname)
+    if (secret !== null) { await secretDoor(request, response, secret[1] === undefined ? undefined : decodeURIComponent(secret[1]), runtime?.secrets); return }
     const site = /^\/site\/([0-9a-f]{64})\/(.*)$/.exec(url.pathname)
     if (route === "GET /screen/link") {
       const screen = this.#screens.resolve(queryAddress(url.searchParams.get("address")))

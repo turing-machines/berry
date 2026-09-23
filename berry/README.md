@@ -799,15 +799,54 @@ claim task success.
 
 ## Secrets
 
-The composition's secrets never become facts of the record. `BERRY_SECRETS` names
-the secrets file, `secrets.env` beside the record by default: `NAME=value` lines,
-one per secret. Its values reach an MCP server's process by name (`{env:NAME}`)
-and the guard by value; they never join the machine's environment, and the
-Computer never reads the file (it is hidden, like `.env` and the record).
+A machine's secrets rest in one store, never in the record, the workspace, the
+machine's environment, a log or a model's window. `BERRY_SECRETS` names the vendor:
+`sealed-file` by default (one AES-256-GCM file per secret under `BERRY_DIR/secrets`,
+its data key wrapped by the host's key custody), `hashicorp-vault` (KV v2:
+`BERRY_SECRETS_VAULT_ADDR`, `_TOKEN`, `_MOUNT`, `_PREFIX`, `_NAMESPACE`) or
+`1password-connect` (`BERRY_SECRETS_OP_URL`, `_TOKEN`, `_VAULT`, `_PREFIX`). Vendors
+differ only in their adapter, and every adapter passes the same conformance suite
+(`tests/secrets-conformance.ts`). The custody is the host's: the platform keychain on
+Desktop (`safeStorage`; a system without a keychain stores no keys), the Cloud on a
+hosted machine (`BERRY_SECRETS_CUSTODY=cloud`), and for a standalone runtime a 32-byte
+key file, `BERRY_DIR/secrets.key` (`BERRY_SECRETS_KEY_FILE`), which keeps values out of
+the record, the workspace and backups but is no defence against a root on the same
+host. Deleting the store's `data-key` shreds every value at once. On Desktop the
+shell keeps the custody: a key of its own, sealed by the platform keychain, wraps the
+runtime's data key over the runtime's IPC alone; a system with no keychain, or only
+the `basic_text` store, keeps no key. On a hosted machine the Cloud keeps it:
+`/api/services/secrets/{wrap,unwrap}` seals the data key under a key derived from the
+Cloud's privacy key (HKDF, `berry:secret-custody:v1`), bound to the machine its
+placement credential names; the Cloud stores nothing, and deleting the machine's disk
+shreds its secrets.
+
+A secret has a name (upper snake case) and the places it may be used: an https origin
+(`https://api.example.com`), `mcp:<connection>` or `exec`. A tool puts it in by its
+handle, `{secret:NAME}` (a `web_fetch` header, an MCP server's line or environment, a
+command's environment), for its own use only; any other use is refused by name, and a
+keyed request drops its key on a redirect to another origin. The person adds, rotates,
+allows and removes keys in Settings → Keys; a key pasted into the chat as `NAME=value`,
+or in a known shape, is stored by the input door before the words are recorded, which
+then read `[secret:NAME stored]`: a line `NAME=value` under its name, a credential of
+a known shape under its service's name and used at that service alone, a labelled
+value as `PASTED_SECRET_<n>`; a second key of a standing shape is numbered, never
+written over the first. A key that cannot be stored refuses the whole message, and
+nothing of it is recorded; a letter's sender never writes this machine's keys. A
+card's secret field names the key it sets and where it may be used; what the person
+types goes to the store when the card reports, and the card's state and report hold
+`{"secret": NAME}`, never the value. An operator uses `npm run secret -- put NAME --use
+https://api.example.com` (the value from stdin or a hidden prompt, never the command
+line), `list` and `forget NAME`. The machine's door for keys: `GET /secrets` lists
+names, the places each may be used and a hint of the value's last characters;
+`PUT /secrets/<NAME>` `{value, uses}` gives a value or, without one, changes where a
+standing key may be used; `DELETE /secrets/<NAME>` forgets it. A value crosses this
+door inward only: no answer carries one, bodies are never logged or echoed, every
+answer is `no-store`, and a malformed body is refused in fixed words.
 
 The guard is one redactor built at birth from every credential-shaped variable of
 the environment (`*_KEY`, `*_TOKEN`, `*_SECRET`, `*PASSWORD*`, `*_AUTH*` and the
-like, 8 characters or longer) and every value of the secrets file. It stands at
+like, 8 characters or longer), every value the secret store holds and every new one
+before it is stored; it never forgets a value, so a rotated key stays marked. It stands at
 every door bytes cross: the person's words and text attachments at the input
 door, every tool's result (a process's output, an MCP reply, a fetched page, a
 file read) through the guarded record view the tool executes over, a model's
@@ -817,7 +856,7 @@ credential no name holds is caught by its shape (OpenAI, Anthropic, OpenRouter,
 GitHub, Google, Slack and AWS keys, a private key block, a JWT, a labelled
 `password:`/`token=` value) and marked by the shape's name. Bytes that are not
 UTF-8 text stand byte for byte. The model reads the mark and names the secret
-where it is needed, `{env:NAME}`; it never sees the value.
+where it is needed, `{secret:NAME}`; it never sees the value.
 
 ## Host boundaries
 
@@ -1010,11 +1049,11 @@ foreign result with `path` and `bytes` of the saved JSON, `artifacts` and their
 `artifactText` (whole up to the bound, else its head with the byte count); results up to 96 KiB also appear inline. For datasets,
 `browser_evaluate` with `filename` writes plain JSON directly.
 A secret a server needs is never written in its line or in the record: the model
-names it `{env:NAME}` in `command` or in `environment`, the value comes from the
-secrets file, and the shell line carries the shell's own reference (`"$NAME"`,
-`$env:NAME`) while the process's environment carries the value. The catalog Block
-keeps the placeholders. An unknown name is a fault that names the file and the
-line to add. `readOnly: true` binds only the tools the server declares read-only
+names it `{secret:NAME}` in `command` or in `environment`, the value comes from the
+secret store for the use `mcp:<connection>`, and the shell line carries the shell's
+own reference (`"$NAME"`, `$env:NAME`) while the process's environment carries the
+value. The catalog Block keeps the handles. An unknown name, or a key not allowed for
+that connection, is refused by name and points the person to Settings → Keys. `readOnly: true` binds only the tools the server declares read-only
 (`annotations.readOnlyHint`); the rest are listed unbound, and the receipt, the
 catalog and `list` say the connection is read-only.
 MCP is a user-space program, not a Machine operation or tool registry. The agent

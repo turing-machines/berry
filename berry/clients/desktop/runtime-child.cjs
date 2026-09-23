@@ -24,7 +24,7 @@ const stop = () => {
 
 async function boot(configuration) {
   phase = "load-package"
-  const { Composition, BerryServer, ModelCatalog } = await import(pathToFileURL(join(__dirname, "dist", "public.js")).href)
+  const { Composition, BerryServer, ModelCatalog, HostKeyCustody } = await import(pathToFileURL(join(__dirname, "dist", "public.js")).href)
   // The Cloud may be newer than this runtime: a row it projects that this parser cannot read is dropped and said,
   // never a failed boot, as long as the rows that stand carry the account's model.
   const catalog = ModelCatalog.fromProjection(configuration.catalog, (row, reason) => process.stderr.write(`runtime: catalog row ${row} dropped: ${reason}\n`))
@@ -40,7 +40,9 @@ async function boot(configuration) {
   // tells a runtime once when it offers no address, so a Cloud without mail costs nothing more than that answer.
   const services = new URL("/api/services", configuration.gateway).href
   runtime = new Composition({ catalog, services: { default: { mode: "cloud", gateway: configuration.gateway, token: configuration.credentials.BERRY_CLOUD_TOKEN },
-    mail: { mode: "cloud", gateway: services, token: configuration.credentials.BERRY_CLOUD_TOKEN } }, processLifetime: "machine", environment: {
+    mail: { mode: "cloud", gateway: services, token: configuration.credentials.BERRY_CLOUD_TOKEN } }, processLifetime: "machine",
+    // The data key of the machine's secrets is kept by the shell's platform keychain, asked over this IPC alone.
+    secretCustody: HostKeyCustody.overProcess(process), environment: {
     BERRY_DIR: join(configuration.directory, "state"), BERRY_WORKSPACE: join(configuration.directory, "workspace"),
     BERRY_MODEL: configuration.model, BERRY_PORT: String(port), BERRY_WEB: "off", BERRY_COMPUTER_UNSAFE: "1",
     LOG: "info", LOG_FILE: join(configuration.directory, "runtime.log"),

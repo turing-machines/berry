@@ -1,6 +1,9 @@
 /** Supported host integration. Private compositions import only this package surface. */
 export { Composition, type CompositionOptions, type PreludeStep } from "./composition/runtime.ts"
 export { MachineHost, type MachineHostOptions } from "./composition/machine-host.ts"
+// The custodies a host composes for the machine's sealed secrets: the shell's keychain over IPC, the Cloud's door.
+export { HostKeyCustody } from "./adapters/secrets/host-custody.ts"
+export { CloudKeyCustody } from "./adapters/secrets/cloud-custody.ts"
 export { RuntimePool, type RuntimePoolOptions } from "./composition/runtime-pool.ts"
 export { LinuxWriterLocks } from "./adapters/storage/linux-writer-lock.ts"
 export type { WriterLock, WriterLocks } from "./adapters/storage/writer-lock.ts"

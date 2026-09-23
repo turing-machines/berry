@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { ScriptedModel } from "../adapters/models/scripted-model.ts"
 import { readEvent } from "../processor/record.ts"
+import { line } from "../processor/registers.ts"
 import { reference } from "../processor/references.ts"
 import { decodeJson, isJsonObject } from "../utils/json.ts"
 import { parked, scenario, until, words } from "../scripts/sessions-scenario.ts"
@@ -30,6 +31,12 @@ test("a routing classifier in doubt starts work of its own: an answered classifi
   assert.ok(!f.trace.some(event => event.kind === "machine.tool.end" && event.name === "task" && event.outcome === "failure"), "no call was refused")
   assert.equal(f.trace.filter(event => event.kind === "machine.routing").length, 0, "the doubtful request joined no task")
   assert.ok(f.trace.some(event => event.kind === "machine.launch" && event.how === "classified_new"), "the launch says how it was decided")
+  const declined = line(f.memory, f.machine.head).flatMap(({ event }) => {
+    if (event.kind !== "result") return []
+    const value = decodeJson(f.memory.get(event.value)!.data())
+    return isJsonObject(value) && typeof value["sessid"] === "string" ? [value] : []
+  })
+  assert.deepEqual(declined.map(value => value["continued"]), [undefined, false], "the doubted request's receipt says no open work took it; the first, with nothing weighed, says nothing")
 })
 
 // Stan staging trace 2026-09-23: a relaunch copied the first session's argument and delivered the new words as a routed

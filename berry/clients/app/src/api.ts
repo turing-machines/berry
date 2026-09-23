@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireMessage, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording, WireSession } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireMessage, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording, WireSession, WireSecret, WireSecretPut, WireSecrets } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -91,6 +91,29 @@ export class Api {
       const fault = (value as WireFault).fault
       const code = fault?.code ?? `http_${response.status}`
       throw new ApiError(code, fault?.hint)
+    }
+    return value
+  }
+
+  /** The machine's keys by name, where each may be used and a hint of its value; never a value. */
+  secrets(signal?: AbortSignal): Promise<WireSecrets> { return this.#request("/secrets", undefined, signal) as Promise<WireSecrets> }
+
+  /** Gives a key its value (a new key, or a new value for one) or changes where it may be used. The value travels
+   * inward only and is never held by this client after the call. */
+  async putSecret(name: string, put: WireSecretPut): Promise<WireSecret> { return await this.#send("PUT", `/secrets/${encodeURIComponent(name)}`, put) as WireSecret }
+
+  /** Forgets a key; forgetting one that is gone is no error. */
+  async forgetSecret(name: string): Promise<void> { await this.#send("DELETE", `/secrets/${encodeURIComponent(name)}`) }
+
+  /** The keys' door speaks PUT and DELETE, a 204 carries no body, and a fault's words are the door's own. */
+  async #send(method: "PUT" | "DELETE", path: string, body?: unknown): Promise<unknown> {
+    const response = await clientEnvironment.request(`${this.#base}${path}`, { credentials: "same-origin", method, cache: "no-store", signal: AbortSignal.timeout(30_000),
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) } as RequestInit)
+    const text = await response.text()
+    const value = text === "" ? undefined : parseJson(text)
+    if (!response.ok) {
+      const fault = (value as WireFault | undefined)?.fault
+      throw new ApiError(fault?.code ?? `http_${response.status}`, fault?.hint)
     }
     return value
   }

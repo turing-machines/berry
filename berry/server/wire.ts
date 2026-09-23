@@ -4,6 +4,15 @@ export type WireJson = null | boolean | number | string | readonly WireJson[] | 
 
 export type WireLinkPreview = Readonly<{ url: string; title: string; description: string; site: string; image?: string }>
 
+/** A secret as a client may know it, from `GET /secrets`: its name, the places it may be used (an https origin,
+ * `mcp:<server>`, `exec`), the last characters of its value as a hint the person recognizes, and when it was set and
+ * last used. Never its value: a value crosses this door inward only, in `PUT /secrets/<name>`. */
+export type WireSecret = Readonly<{ name: string; uses: readonly string[]; hint: string; updated: string; used?: string }>
+/** The machine's secrets and the vendor they rest with ("sealed-file", "hashicorp-vault", "1password-connect"…). */
+export type WireSecrets = Readonly<{ vendor: string; secrets: readonly WireSecret[] }>
+/** A secret given or changed: a new name needs its value; a standing name without one changes only where it may be used. */
+export type WireSecretPut = Readonly<{ value?: string; uses: readonly string[] }>
+
 export type WireTool = Readonly<{
   name: string
   address?: string

@@ -1,5 +1,9 @@
 import { GenerationActivity } from "./generation-activity.ts"
 import { Environment } from "../utils/env.ts"
+import { Secrets, type KeyCustody, type SecretStore } from "../world/secrets.ts"
+import { secretIntake } from "../world/secret-intake.ts"
+import { composedSecretStore } from "./secret-store.ts"
+import { errorMessage } from "../utils/errors.cjs"
 import { SpendMeter } from "./meter.ts"
 import { Redactor } from "../utils/redact.ts"
 import { guardGeneration, guardTools } from "../world/guard.ts"
@@ -130,6 +134,11 @@ export type CompositionOptions = Readonly<{
   media?: MediaPeers
   /** Host-owned secrets excluded from the default local Computer's filesystem view. */
   computerHidden?: readonly string[]
+  /** Who holds the key the machine's sealed secrets open with: the platform keychain on Desktop, the Cloud on a hosted
+   * machine. Omitted, a standalone runtime keeps a key file beside the record. */
+  secretCustody?: KeyCustody
+  /** A store the host passes whole (a test's, an operator's own adapter), over any vendor BERRY_SECRETS names. */
+  secretStore?: SecretStore
   /** Free filesystem capacity retained for head selection and recovery; the host owns hard disk limits. */
   storageReserve?: Readonly<{ bytes: number; inodes: number }>
   /** Explicit page host in the same resource namespace as Computer; omitted for Desktop-hosted guests. */
@@ -218,8 +227,10 @@ class Runtime {
   /** The guard at every door: the secrets the composition holds are marked, never written, wherever bytes enter
    * the record, the log or a provider. */
   readonly redactor: Redactor
-  /** The secrets file's values, by name: what an MCP server's line may name as {env:NAME}; never the machine's own. */
-  readonly #secrets: Readonly<Record<string, string | undefined>>
+  /** The machine's secrets, one owner over the composed vendor's store: tools resolve `{secret:NAME}` here for one
+   * use at a time, the Settings door and the input door write here, and every value it holds or is given is learned by
+   * the redactor first. */
+  readonly secrets: Secrets
 
   /** The composition's one teller of what generations are making: a reset replaces the runtime and never the watchers. */
   readonly generations: GenerationActivity
@@ -228,13 +239,12 @@ class Runtime {
     const born = performance.now()
     this.generations = generations
     this.environment = new Environment(options.environment)
-    // The secrets file: BERRY_SECRETS, or secrets.env beside the record. Its values reach an MCP server's process by
-    // name and the guard by value; they never join the machine's environment, and the Computer never reads the file.
-    const secretsFile = resolve(this.environment.get("BERRY_SECRETS") ?? join(resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry")), "secrets.env"))
-    const secrets = new Environment({})
-    secrets.load(secretsFile)
-    this.#secrets = secrets.snapshot()
-    this.redactor = Redactor.fromEnvironment(this.environment.snapshot(), this.#secrets)
+    // The secrets rest in the store BERRY_SECRETS names, the sealed file beside the record by default: never in the
+    // record, the workspace or the machine's environment. The redactor is taught the environment's credentials now and
+    // every stored value at birth, before any door opens, so no value it knows can reach the record, a log or a model.
+    this.redactor = Redactor.fromEnvironment(this.environment.snapshot())
+    this.secrets = new Secrets(composedSecretStore(this.environment, resolve(this.environment.get("BERRY_DIR") ?? join(ROOT, ".berry")), this.environment.get("BERRY_MACHINE_ID") ?? "local",
+      { ...(options.secretStore === undefined ? {} : { store: options.secretStore }), ...(options.secretCustody === undefined ? {} : { custody: options.secretCustody }) }), this.redactor, () => new Date().toISOString())
     this.logger = new Logger("berry", new LogConfig(this.environment.get("LOG")), this.redactor.sink(logSink(this.environment.snapshot())))
     this.bind = this.environment.get("BERRY_BIND") ?? "127.0.0.1"
     this.port = this.environment.integer("BERRY_PORT", 8787)
@@ -265,7 +275,7 @@ class Runtime {
       command => windows ? `& $env:BERRY_NODE $env:BERRY_MCP_CLIENT ${command}` : `"$BERRY_NODE" "$BERRY_MCP_CLIENT" ${command}`,
       () => [...connected.map(tool => tool.definition.name), ...PROCESSOR_TOOL_NAMES, CALL_NAME],
       () => performance.now(),
-      { secret: name => this.#secrets[name], variable: name => windows ? `$env:${name}` : `"$${name}"` },
+      { secrets: this.secrets, variable: name => windows ? `$env:${name}` : `"$${name}"` },
     )
     // What the browser server writes on its own, a page snapshot, a console log, a download, stands in a directory of
     // its own beside the MCP client's results, under the workspace's `.mcp`: with `--output-dir .` every such file
@@ -361,7 +371,7 @@ class Runtime {
     const computer = options.computer ?? new HostComputer({
       root: workspace,
       ...(isolated ? { temporary } : {}),
-      hidden: [directory, join(ROOT, "..", ".env"), secretsFile, ...(options.computerHidden ?? [])],
+      hidden: [directory, join(ROOT, "..", ".env"), ...(options.computerHidden ?? [])],
       isolated,
       journal: this.environment.get("BERRY_JOURNAL_DIR") ?? join(directory, "journal"),
       journalBytes: this.environment.integer("BERRY_JOURNAL_BYTES", 64 * 1024 * 1024),
@@ -403,7 +413,7 @@ class Runtime {
     })
     // Attach a rejection handler immediately; ready remains the authoritative startup barrier.
     void retained.catch(() => {})
-    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, options.processLifetime === undefined ? !isolated : options.processLifetime === "computer", worldFiles)
+    this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, options.processLifetime === undefined ? !isolated : options.processLifetime === "computer", worldFiles, this.secrets)
     const fileTools = new FileTools(files, {
       bytes: fileBytes,
       entries: fileEntries,
@@ -454,6 +464,7 @@ class Runtime {
         files,
         timeoutMs: this.environment.integer("BERRY_WEB_TIMEOUT_MS", 30_000),
         maxBytes: this.environment.integer("BERRY_WEB_BYTES", 16 * 1024 * 1024),
+        secrets: this.secrets,
       }),
     ]
     // The tool list is the surface: the seed's descriptors name what they hold, and a name the composition never
@@ -647,6 +658,7 @@ class Runtime {
       maxSteps: this.environment.integer("BERRY_STEPS", 256),
       observe: diagnostics.observe,
       redact: this.redactor,
+      intake: secretIntake(this.secrets, this.redactor),
     })
     this.liveModelNames = this.#factory.openLive === undefined ? [] : catalog.names("live")
     // The live session's own trace goes to the log and no further: why a sound was cut, why a session was rebuilt, how
@@ -697,6 +709,11 @@ class Runtime {
     const stood = (phase: string): void => { phases[phase] = Math.round(performance.now() - born) }
     this.ready = started.then(async () => {
       stood("started")
+      // Every stored value is learned before the first door opens; a store that cannot be read now refuses its values
+      // by name when a tool asks, and the machine stands without them.
+      await this.secrets.birth().then(entries => this.logger.channel("machine").info("secrets.birth", { vendor: this.secrets.vendor, names: entries.length }),
+        error => this.logger.channel("machine").warn("secrets.birth_failed", { vendor: this.secrets.vendor, reason: errorMessage(error) }))
+      stood("secrets")
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions({ ended: true }).map(session => session.head))
       await this.#assistant.retain()
@@ -952,6 +969,9 @@ export class Composition {
     return this.#runtime
   }
   get environment(): Environment { return this.#current.environment }
+  /** The machine's secrets and the guard they teach: the Settings door and the input door write through the owner. */
+  get secrets(): Secrets { return this.#current.secrets }
+  get redactor(): Redactor { return this.#current.redactor }
   get timers(): Timers { return this.#current.timers }
   get recordings(): Recordings { return this.#current.recordings }
   get recall(): SemanticIndex { return this.#current.recall }
