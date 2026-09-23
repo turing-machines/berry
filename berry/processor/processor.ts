@@ -12,17 +12,17 @@ import type { Memory } from "../memory/memory.ts"
 import type { Context, Generation, Usage, GenerationItem } from "../model.ts"
 import { REASONING_WALL_REASON, REASONING_WALL_CAUSE, EMPTY_STOP_CAUSE, CUT_WORDS_CAUSE, bareContent } from "../model.ts"
 import { compile as compileContext, MEDIA_WINDOW_BYTES, type Compiled } from "./compile.ts"
-import { appendContent, appendEvent, decodeContent, eventReader, readEvent, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
+import { appendContent, appendEvent, contentBlock, decodeContent, eventReader, readEvent, inputOptions, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Data, type EventReader, type InputOptions, type Invocation, type OutputItem } from "./record.ts"
 import { contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
 import { ExecutionIndex, standingReturn, type Child, type Session, type PendingTool, type ProcessorStatus } from "./execution.ts"
 import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor.ts"
 import { historyEvents } from "./history.ts"
 import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, parseReference, reference, spokenReferences } from "./references.ts"
-import { continuationAt, continuationJson, continuationMatches, continuationValue, type ContinuationValue } from "./continuation.ts"
+import { CONTINUATION_RESUMES, continuationAt, continuationJson, continuationMatches, continuationValue, unmetConditions, type ContinuationValue } from "./continuation.ts"
 import { processorTools, toolName, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
-import { sessionCalls } from "./session-view.ts"
+import { sessionCalls, stopLinks, type SessionCall } from "./session-view.ts"
 
 /** The empty generation: a generation that carried nothing, no text, no data, no call, is not a decision, whether
  * the output limit cut it or hidden reasoning ended it. It is the reasoning spiral the effort governor reads. */
@@ -261,16 +261,31 @@ export class Processor {
     return this.#return(head, value, "machine")
   }
 
-  #return(head: Address, value: Address, source?: "machine"): Address {
+  #return(head: Address, value: Address, source?: "machine", unconfirmed: readonly string[] = []): Address {
     const state = this.execution(head)
     if (state.children.length > 0 || state.tools.length > 0) throw new Error("finish requires settled invocations")
     const block = this.#memory.get(value)
     if (block === undefined) throw new Error("return value does not stand")
     const content = decodeContent(block)
     const words = content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
-    const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...(source === undefined ? {} : { source }) })
-    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: state.registers.sessid.toString(), ...(state.registers.frame === undefined ? {} : { frame: state.registers.frame.toString() }), ...(source === undefined ? {} : { source }), words: words.slice(0, 300), characters: words.length })
+    const missed = [...new Set(unconfirmed)]
+    const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...(source === undefined ? {} : { source }), ...(missed.length === 0 ? {} : { unconfirmed: missed }) })
+    this.#observe?.({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: state.registers.sessid.toString(), ...(state.registers.frame === undefined ? {} : { frame: state.registers.frame.toString() }), ...(source === undefined ? {} : { source }), words: words.slice(0, 300), characters: words.length, ...(missed.length === 0 ? {} : { unconfirmed: missed.length }) })
     return completed
+  }
+
+  /** The stops of this invocation its declared continuation sent back to work since the input that last woke it: a
+   * resume whose stop stands after that input. A resume an arrival forced is the arrival's, never a refusal. */
+  #resumed(head: Address, read: EventReader): number {
+    const stops = new Set<string>(), resumes: string[] = []
+    for (let cursor: Address | undefined = head; cursor !== undefined;) {
+      const event = read(cursor)
+      if (wakesInput(event) || event.kind === "frame" || event.kind === "origin") break
+      if (event.kind === "control" && event.path === null) resumes.push(event.at.toString())
+      if (event.kind === "output") stops.add(cursor.toString())
+      cursor = predecessor(this.#memory, event, read)
+    }
+    return resumes.filter(at => stops.has(at)).length
   }
 
   /** A host-completed model exchange follows the same declared continuation as a provider stop.
@@ -471,10 +486,13 @@ export class Processor {
         return bounded.get(address)!
       },
       calls: value => {
-        const calls = sessionCalls(bounded, addressOf(value), address => readEvent(bounded, address), { items: Number.MAX_SAFE_INTEGER, reach: Number.MAX_SAFE_INTEGER })
+        const head = addressOf(value), calls = sessionCalls(bounded, head, address => readEvent(bounded, address), { items: Number.MAX_SAFE_INTEGER, reach: Number.MAX_SAFE_INTEGER })
         for (const call of calls) if (call.result !== undefined) retain(parseReference(call.result.address, "call result"))
-        // Unresolved and failed acts have first claim on the finite viewport; successful acts follow newest first.
-        return projection([...calls.filter(call => call.outcome !== "returned"), ...calls.filter(call => call.outcome === "returned")], 24_576)
+        // First what the stop's own links delivered, the machine's acts at its door; then the acts still open, pending
+        // or failed with nothing later past them; then failures a later call of their tool went past, kept in view
+        // and marked; then the successes, newest first.
+        const rank = (call: SessionCall): number => call.outcome === "pending" || (call.outcome === "failed" && call.superseded !== true) ? 0 : call.outcome === "failed" ? 1 : 2
+        return projection([...stopLinks(bounded, head, address => readEvent(bounded, address)), ...[0, 1, 2].flatMap(order => calls.filter(call => rank(call) === order))], 24_576)
       },
       inputs: value => {
         const inputs: Json[] = []
@@ -506,6 +524,10 @@ export class Processor {
             const ending = selected?.kind === "selection" ? read(selected.head) : undefined
             if (contract === undefined || ending?.kind !== "return" || ending.source === "machine") throw new Error(`continuation call failed: ${value["error"]}`)
           }
+          // A classifier answers every question it asks, or it did not answer: a receipt with a question missing is
+          // the check's fault, never a refusal the resume bound would carry an answer past unconfirmed.
+          const silent = contract?.questions === undefined ? [] : Object.keys(contract.questions).filter(name => !isJsonObject(value) || !isJsonObject(value[name]))
+          if (silent.length > 0) throw new Error(`continuation call failed: ${contract!.name} gave no answer to ${silent.join(", ")}`)
           forwarded.set(key(at), receipt.value)
           return value
         }
@@ -521,13 +543,30 @@ export class Processor {
         this.#observe?.({ kind: "processor.branch", head: head.toString(), sessid: snapshot.sessid.toString(), ...(snapshot.frame === undefined ? {} : { frame: snapshot.frame.toString() }), path: branchPath, tested: jsonText(tested).slice(0, 1000), matches: node.matches, selected })
         return checkpoint([...branchPath, selected])
       }
-      if ("resume" in node || since.some(({ event }) => wakesInput(event))) return checkpoint(null)
+      if (since.some(({ event }) => wakesInput(event))) return checkpoint(null)
+      if ("resume" in node) {
+        // The bound: past CONTINUATION_RESUMES refusals since the last waking input, the stop is admitted by its
+        // accepting branch, the `then` of the nearest condition it failed; a bare resume admits the stop's own words.
+        if (this.#resumed(head, read) < CONTINUATION_RESUMES) return checkpoint(null)
+        const failed = branchPath.lastIndexOf("else")
+        if (failed >= 0) {
+          this.#observe?.({ kind: "processor.branch", head: head.toString(), sessid: snapshot.sessid.toString(), ...(snapshot.frame === undefined ? {} : { frame: snapshot.frame.toString() }), path: branchPath.slice(0, failed), tested: `resume bound ${CONTINUATION_RESUMES} reached`, matches: null, selected: "then" })
+          return checkpoint([...branchPath.slice(0, failed), "then"])
+        }
+        return this.#return(head, stop.contentAddress ?? appendContent(this.#memory, []), undefined, ["condition"])
+      }
+      // What the admitted stop still missed: every condition on its path taken as accepted that its tested value
+      // does not meet, which only the bound above does. The return keeps their names for the ending to say.
+      const unconfirmed = branchPath.flatMap((selected, index) => {
+        const condition = continuationAt(continuation, branchPath.slice(0, index))
+        return selected === "then" && "if" in condition ? unmetConditions(continuationJson(evaluate(condition.if, [...branchPath.slice(0, index), "if"])), condition.matches) : []
+      })
       const at = [...branchPath, "return"]
       const evaluated = evaluate(node.return, at)
       if (evaluated instanceof Block) {
         decodeContent(evaluated)
         if (descriptor.returns !== undefined) validateSchema(this.#controlValue(evaluated.address, true, bounded), descriptor.returns, "continuation return")
-        return this.#return(head, evaluated.address)
+        return this.#return(head, evaluated.address, undefined, unconfirmed)
       }
       const value = continuationJson(evaluated)
       if (descriptor.returns !== undefined) validateSchema(value, descriptor.returns, "continuation return")
@@ -535,9 +574,9 @@ export class Processor {
       if (original !== undefined) {
         let content = false
         try { decodeContent(this.#memory.get(original)!); content = true } catch { /* A JSON Block needs a Content envelope. */ }
-        if (content) return this.#return(head, original)
+        if (content) return this.#return(head, original, undefined, unconfirmed)
       }
-      return this.#return(head, appendContent(this.#memory, [{ kind: "text", text: typeof value === "string" && descriptor.returns === undefined ? value : jsonText(value) }]))
+      return this.#return(head, appendContent(this.#memory, [{ kind: "text", text: typeof value === "string" && descriptor.returns === undefined ? value : jsonText(value) }]), undefined, unconfirmed)
     } catch (error) {
       if (error !== suspended) throw error
       if (pending === undefined || state.status !== "ready") return head
@@ -585,15 +624,37 @@ export class Processor {
     let notes: Address | undefined
     const draft = generation.draft === undefined ? undefined : this.#memory.append(generation.draft, [])
     const visible = generation.made === undefined ? compiled.context : { ...compiled.context, addresses: [...compiled.context.addresses, ...generation.made] }
+    // The words' margin is the whole generation's, not each part's: the first words lose what precedes them and the
+    // last what follows them, while a break between two parts ("…in a different order.\n" then a JSON value) stays.
+    const spoken = generation.items.flatMap((item, at) => item.kind === "text" && bareContent(item.text).trim() !== "" ? [at] : [])
+    const wordsAt = (at: number): string | undefined => {
+      const item = generation.items[at]
+      if (item?.kind !== "text" || !spoken.includes(at)) return undefined
+      const text = bareContent(item.text)
+      return at === spoken[0] && at === spoken.at(-1) ? text.trim() : at === spoken[0] ? text.trimStart() : at === spoken.at(-1) ? text.trimEnd() : text
+    }
     try {
       if (generation.finishReason === "yield" && (generation.limit !== undefined || generation.draft !== undefined || compiled.lastGeneration)) throw new Error("yield requires an open invocation with no incomplete generation")
       if (draft !== undefined && (generation.limit === undefined || generation.finishReason === "stop")) throw new Error("incomplete draft requires a cut generation, never an accepted answer")
-      items = generation.items.flatMap((item): OutputItem[] => {
+      // The cut is named before its words are read: a generation the output limit ended with no call is no decision,
+      // so its words are kept as said, never resolved, and the limit is the refusal's cause (Stan staging trace
+      // 2026-09-23: a cut working note spelled an invented `sha256:7c83c25fa89c`, was refused for that reference with
+      // no cause, and the limit that ended it after 40 s went unnamed).
+      if (generation.finishReason === "limit" && !generation.items.some(item => item.kind === "call")) {
+        throw this.#cut(generation, draft, generation.items.flatMap((item, at): Content[number][] => {
+          if (item.kind === "text") { const text = wordsAt(at); return text === undefined ? [] : [{ kind: "text", text }] }
+          return item.kind === "data" ? [{ kind: "data", address: this.#memory.append(item.data, []), mediaType: mediaType(item.mediaType), ...(item.name === undefined ? {} : { name: item.name }) }] : []
+        }))
+      }
+      items = generation.items.flatMap((item, at): OutputItem[] => {
         if (item.kind === "text") {
           // The window's notation the model echoed around its words is stripped: the words are the content, the
-          // record spells their address itself; words that were nothing but notation are no words.
-          const text = bareContent(item.text)
-          if (text.trim() === "") return []
+          // record spells their address itself; words that were nothing but notation are no words. Words stand
+          // canonical, without the blank lines around them: the window shows a model its own words as the record
+          // holds them, and a margin it once emitted is imitated and grown (Stan staging trace 2026-09-23: the
+          // chat's replies opened with 0, then 1, then up to 25 newlines over 30 turns).
+          const text = wordsAt(at)
+          if (text === undefined) return []
           // Every accepted message now stands as Content with bound references, including words beside a call.
           // Reject invented references before appending that Content, so a proposal cannot fault the machine. What
           // the machine itself made of these words before their admission stands beside the window.
@@ -631,18 +692,7 @@ export class Processor {
       // the snapshot. On an idle line, or at the frame's last admitted generation, it is a lapse, whatever ended
       // it: a return carries words.
       const idle = !unread && state.children.length === 0 && state.tools.length === 0
-      if (invocations.length === 0 && (generation.finishReason === "limit" || (generation.finishReason === "stop" && items.length === 0 && (idle || compiled.lastGeneration)))) {
-        // the cut rests: the words a limit cut are no decision, and they stand in the record as data the rejection
-        // names, so a return cycle may reuse them instead of generating them again (circuit-fibsqrt 2026-09-08:
-        // 576 s of cut generations regenerated whole).
-        const words = items.filter(isOutputContent)
-        if (draft !== undefined) words.push({ kind: "data", address: draft, mediaType: "application/json" })
-        // At the reasoning wall the hidden reasoning that streamed is what stands: the next generation reads it by address.
-        const kept = words.length > 0 ? appendContent(this.#memory, words) : generation.hidden === undefined || generation.hidden === "" ? undefined : this.#memory.append(encodeUtf8(generation.hidden), [])
-        // The cause rides as data: the adapter's code, or for a model that spells the wall's words alone, the code they name.
-        const cause = generation.cause ?? (generation.limit === REASONING_WALL_REASON ? REASONING_WALL_CAUSE : generation.limit === undefined ? (items.length === 0 ? EMPTY_STOP_CAUSE : CUT_WORDS_CAUSE) : undefined)
-        throw new Rejected(generation.limit ?? (items.length === 0 ? EMPTY_GENERATION_REASON : CUT_WORDS_REASON), cause, kept, generation.usage)
-      }
+      if (invocations.length === 0 && generation.finishReason === "stop" && items.length === 0 && (idle || compiled.lastGeneration)) throw this.#cut(generation, draft, [])
       if (generation.finishReason === "tool" && invocations.length === 0) {
         throw new Error("model finish reason tool has no invocation")
       } else if (generation.finishReason !== "tool" && invocations.length !== 0) {
@@ -678,12 +728,12 @@ export class Processor {
         const output = this.#output(head, content, continuation, undefined, generation.usage)
         return appendEvent(this.#memory, { kind: "control", predecessor: output, path: [], at: output })
       }
-      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }), ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed }) })
+      const completed = appendEvent(this.#memory, { kind: "return", predecessor: head, value, ...continuation, ...(notes === undefined ? {} : { notes }), ...(generation.usage === undefined ? {} : { usage: generation.usage }) })
       if (this.#observe !== undefined) {
-        // An admitted return in the trace: whose, the head of its words, what it made and what rode unconfirmed.
+        // An admitted return in the trace: whose, the head of its words and what it made.
         const words = content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")
         this.#observe({ kind: "processor.return", address: completed.toString(), value: value.toString(), sessid: before.sessid.toString(), ...(before.frame === undefined ? {} : { frame: before.frame.toString() }),
-          words: words.slice(0, 300), characters: words.length, made: generation.made?.length ?? 0, ...(generation.unconfirmed === undefined ? {} : { unconfirmed: generation.unconfirmed.length }) })
+          words: words.slice(0, 300), characters: words.length, made: generation.made?.length ?? 0 })
       }
       this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: completed.toString() })
       return completed
@@ -693,6 +743,20 @@ export class Processor {
     const after = this.#output(head, items, continuation, undefined, generation.usage, generation.finishReason === "tool" ? generation.limit : undefined, draft, generation.finishReason === "yield" && !unread)
     this.#observe?.({ kind: "processor.step.end", before: before.head.toString(), after: after.toString() })
     return after
+  }
+
+  /** The refusal of a generation that decided nothing, a cut or an empty stop. The cut rests: its words are no
+   * decision and stand in the record as data the rejection names, unresolved, so a return cycle may reuse them instead
+   * of generating them again (circuit-fibsqrt 2026-09-08: 576 s of cut generations regenerated whole); at the
+   * reasoning wall the hidden reasoning that streamed stands instead. The cause always rides as data: the adapter's
+   * code, the wall's, or the cut's or empty stop's own. */
+  #cut(generation: Generation, draft: Address | undefined, words: Content): Rejected {
+    const held: Content[number][] = [...words, ...(draft === undefined ? [] : [{ kind: "data" as const, address: draft, mediaType: "application/json" }])]
+    const block = held.length === 0 ? undefined : contentBlock(held, false)
+    const kept = block !== undefined ? this.#memory.append(block.data(), block.edges) : generation.hidden === undefined || generation.hidden === "" ? undefined : this.#memory.append(encodeUtf8(generation.hidden), [])
+    const said = words.length > 0
+    const cause = generation.cause ?? (generation.limit === REASONING_WALL_REASON ? REASONING_WALL_CAUSE : generation.limit === undefined && !said ? EMPTY_STOP_CAUSE : CUT_WORDS_CAUSE)
+    return new Rejected(generation.limit ?? (said ? CUT_WORDS_REASON : EMPTY_GENERATION_REASON), cause, kept, generation.usage)
   }
 
   #output(head: Address, items: readonly OutputItem[], continuation: Readonly<{ continuation?: Data }>, source?: "machine", usage?: Usage, limit?: string, draft?: Address, awaitInput = false): Address {

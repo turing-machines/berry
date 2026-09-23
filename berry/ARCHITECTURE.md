@@ -881,7 +881,10 @@ arguments may themselves contain calls. There are no
 source instruction labels or model-free routines. A complete model stop retains
 its output and starts that continuation. A call receipt belongs to its invoking
 line and is visible to a resumed model without becoming operator input. `resume`
-keeps the same invocation; its next stop starts the continuation again. JSON
+keeps the same invocation; its next stop starts the continuation again. A declared
+continuation resumes a model at most twice between waking inputs; the next stop is
+admitted by its accepting branch, and the return names the conditions it still
+missed as `unconfirmed`, which its delivery says to the line that asked. JSON
 templates bind arguments explicitly; schemas validate inputs and branch values.
 Unknown data, unavailable targets and execution failure do not select success.
 An expression names an address with `head` and dereferences it with `$head`.
@@ -1410,7 +1413,14 @@ a frame-by-frame look at a video thus fills the window in bytes without
 breaking the request. Two walls, one
 pressure: the model's own token fill and the machine's byte count of the
 projection each start compaction on their own, whichever first; a window of
-pictures is empty in tokens and full in bytes.
+pictures is empty in tokens and full in bytes. The token wall is the catalog's
+`window`, its context less the output a request reserves, and the catalog's
+context is what its pinned host serves (`cloud/scripts/catalog-windows.ts` proves
+each router row live). A provider's refusal of a window's size is `ContextOverflow`
+on every road; the machine narrows that program's window to what fit, compacts at
+the wall and generates again, at most three times in a row with nothing generated
+between (Stan staging trace 2026-09-23: a task grew to 296 602 input tokens under a
+catalog context of 1 048 576 its host did not serve, met HTTP 400 and died).
 
 An output without `source` records a Model generation. `source="machine"`
 records invocations initiated by the Machine; it admits only invocation items,
@@ -1788,8 +1798,11 @@ The task seed declares its completion policy in `on_stop`. A model stop retains
 the candidate; register and projection expressions bind the request, the entire latest
 candidate, subsequent external inputs and paired actions/receipts to an ordinary
 classifier invocation. `calls(head)` projects the existing call view within 24 KiB:
-failed and pending acts first, then recent successes. It excludes machine maintenance,
-source-code bodies and binary payloads, retaining action subjects and receipts' address,
+failed and pending acts first, then recent successes. A failure that a later call of
+the same tool returned past is `superseded` and ranks after open failures. Publication
+by a link in the stop's words is evidence: each `screen:` or `sha256:` destination is a
+`publish` item listed first. It excludes machine maintenance and the machine's own
+check calls, source-code bodies and binary payloads, retaining action subjects and receipts' address,
 full byte size and first 512 characters. `inputs(head)` projects subsequent external
 inputs newest first within 8 KiB and 2048 characters per input. Both declare omitted
 item counts, and inputs declare omitted characters. Partial evidence is unknown,
@@ -1797,13 +1810,18 @@ never proof of absence; raw `history` remains available for flows that need a tr
 The candidate remains separate: a promise of future action at stop is unfinished work.
 The declaration
 requires `covered >= 0.5` and all declared defects below `0.5` to return the
-candidate. Otherwise it resumes the same task, whose context includes the call
-receipt. There is no TypeScript completion gate, completion-off switch, implicit
-unchecked fallback or retry-count success override. Invalid classifier answers,
-unavailable classifiers and provider failures fail the invocation. A failure receipt
+candidate. Otherwise it resumes the same task, and the refusal names each unmet
+question with its value, its instruction and the facts the check read, never a bare
+score, and forbids delivering the answer by `send`. After two refusals the third stop
+is admitted with `unconfirmed` naming the unmet questions: a stochastic verdict bounds
+the work, it never withholds made work forever (Stan staging trace 2026-09-23: a
+finished page was refused 12 times and never reached the person; a search was checked
+63 times for 14.46 M input tokens). There is no TypeScript completion gate or
+completion-off switch. Invalid classifier answers, a receipt that answers none of a
+question, unavailable classifiers and provider failures fail the invocation. A failure receipt
 without a successful child return cannot become branch data, even if it has an `error`
 field just like a valid structured return. Cancellation
-ends the check and its owner. Existing model bounds and a deterministic-transition
+ends the check and its owner. The resume bound, model bounds and a deterministic-transition
 bound of 64 times the run step allowance prevent unbounded continuation work.
 Outside input received after the candidate forces model resumption before return.
 
@@ -2221,7 +2239,13 @@ whose words ask for a short act, and the wall stands above the measured pace.
 The cut words: words a limit cut before any call are no decision and never
 enter the window as one. The cut rests: they stand as a content Block the
 rejection names, with the usage the provider counted, so a return cycle may
-reuse them and a cut is a fact of the record, never a loss. Complete calls are
+reuse them and a cut is a fact of the record, never a loss. Such a rejection
+records its cause (`cut`, the wall's, or `empty`) before any word is read; the
+reference check never reads cut words. Model words are admitted without the
+margin around them as a whole (before the first words, after the last; a break
+between two parts stays), and a native replay gives them back as admitted, its
+hidden parts and citation offsets kept: replayed raw, a margin teaches the next
+turn a longer one (Stan staging trace 2026-09-23: 0 to 25 newlines). Complete calls are
 made under a cut: a call whose argument arrived whole before the limit or the
 wall is an act and is executed. Incomplete arguments remain diagnostic bytes,
 never executable calls. The adapter retains their UTF-8 prefixes and explicit
@@ -2767,6 +2791,8 @@ instead. No comparison infers meaning, version order, or semantic equality.
 `referrers {root, target, offset?, limit?}` returns direct referrers within that
 root's closure. Roots and targets must be visible argument edges; handlers read
 only their explicitly selected closures, never the current Machine head or all
+A head that is no event is refused by what it is (a definition names its tool),
+with `load` as the road to read it, never with a parser's words.
 physical storage. Query results carry those roots and selected row addresses
 as edges. Arbitrary reference-looking text in a preview never grants authority.
 All three operations return ordinary `{scope, offset, items, next?}` values;
@@ -3022,12 +3048,22 @@ of an ended routine; the original session remains terminal. Without this policy,
 arguments with these names have no special execution semantics.
 The continuation argument references the ended execution's last head, not its
 origin: history follows predecessors and cannot read later work from an origin.
-Explicit continuations and classified ones use this same relaunch policy.
+Explicit continuations and classified ones use this same relaunch policy. A relaunch
+the routing chose carries the routed call's own argument (request, title, context)
+with `continues` naming the ended line: a task's subject is its latest request,
+delivered once as its first message, never the first request copied forward (Stan
+staging trace 2026-09-23: three relaunches carried the first words, and the check
+judged a request the person had replaced). A refinement of a running task still
+arrives as its input.
 Routing considers the same routine's work across the machine, including work
 launched by the chat and refined during a call. Client or caller identity does
 not partition related work. A task's `title` is a short model-supplied invocation
-argument. A routing failure or an ambiguous classification refuses the call without starting duplicate work or
-acknowledging delivery. Every projection reads the title field. User input remains
+argument. Routing never refuses a request its classifier answered: a task above the
+threshold takes it, anything else starts new work and says so; only a missing answer
+refuses, without starting duplicate work or acknowledging delivery, and its words name
+the one act left, the same call again. A task's `context` holds references the asking
+window spells; data from a conversation travels by the reference of the message
+holding it. Every projection reads the title field. User input remains
 evidence of the request, never a display title assembled from adjacent messages.
 
 One scheduler runs every selected nonterminal space through the same frame/tool
@@ -3420,11 +3456,22 @@ the journal: every line's receipt names the journal directory whose `out` and
 are copied from there and never retyped. No act on the computer's files is
 irreversible from the record: the world at birth appends the workspace's
 regular files within `BERRY_WORLD_BYTES` (64 MiB in all, `BERRY_FILE_BYTES`
-each) at every power-on, content-addressed so an unchanged file costs nothing;
-a file read_file, write_file or edit_file touched is seen at the address of
-its bytes; and every exec line's receipt names, from a survey of the workspace
-before and after it (`world/workspace.ts`, `Files.survey`, never entering
-.git, node_modules, .tmp or .berry), the files it created, changed or removed.
+each) at every power-on; a birth reads a file's bytes only when its size or
+time differ from what the last birth saw, a view that stands in the record as one
+Block whose edges are the files' bytes, named by `state/workspace-seen` (a pointer
+naming no standing Block costs one full reading); a file read_file, write_file or
+edit_file touched is seen at the address of its bytes; and every exec line's
+receipt names, from a survey of the workspace before and after it
+(`world/workspace.ts`, `Files.survey`), the files it created, changed or removed.
+The workspace is every program's HOME: a dot-entry at its root is a program's own
+state (npm, Chromium profiles and crash reports, `.config`, `.local`, `.cache`,
+shell histories) and is never surveyed, retained at birth or named in a receipt;
+work under a dot name lives inside a project directory. The survey never enters
+.git or node_modules either (Stan staging trace 2026-09-23: 35 MB of browser
+profiles were re-read at every start, a birth took 14–22 s, and the profiles went
+into the append-only record). Each birth logs `machine.ready` with its phases in
+milliseconds from birth and the workspace facts, at warn when it exceeds
+`BERRY_BOOT_BUDGET_MS` (default 10 000).
 Absence proves creation only with a complete before survey, and removal only
 with a complete after survey; an entry bound or inaccessible path makes a
 survey partial. Changes observed on both sides remain reportable. Retention

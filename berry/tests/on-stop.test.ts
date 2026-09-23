@@ -111,8 +111,9 @@ test("a declared loop checks each stop and resumes the same model invocation; on
   assert.equal(windows[0]!.request, windows[1]!.request)
   assert.match(JSON.stringify(windows[1]!.messages), /unfinished/)
   assert.match(JSON.stringify(windows[1]!.messages), /0.1/, "the negative classifier receipt reaches the resumed model")
-  assert.match(JSON.stringify(windows[1]!.messages), /previous answer was NOT returned/, "resumption explicitly denies delivery")
-  assert.match(JSON.stringify(windows[1]!.messages), /matched\\":false/, "a completed child is not mistaken for a matched condition")
+  assert.match(JSON.stringify(windows[1]!.messages), /proposed answer was NOT delivered/, "resumption explicitly denies delivery")
+  assert.match(JSON.stringify(windows[1]!.messages), /refusal 1 of at most 2/, "the refusal is counted against its bound")
+  assert.match(JSON.stringify(windows[1]!.messages), /- ok \(0\.10\): Is the work done\?/, "the refusal names the unmet question with its own words and value")
   assert.equal(windows[1]!.argument!.text, windows[0]!.argument!.text, "feedback does not replace the invocation argument")
   assert.equal(f.machine.status, "terminal")
   const returned = standingReturn(f.memory, f.machine.head)!

@@ -65,7 +65,8 @@ test("a return the record bears out is admitted and delivered once, exactly as w
 
 })
 
-test("negative checks beyond the old retry cap resume one task; application-owner replacement changes nothing", { timeout: 10_000 }, async t => {
+test("negative checks resume one task at most twice, then its answer is delivered unconfirmed; application-owner replacement changes nothing", { timeout: 10_000 }, async t => {
+  // Stan staging trace 2026-09-23: the unbounded resume refused one task 63 times and a finished page 12 times.
   let f!: Scenario, checks = 0, work = 0
   f = await scenario(turn => {
     if (turn.name === "chat") return chat(() => f, "Finish the work")(turn)
@@ -73,7 +74,7 @@ test("negative checks beyond the old retry cap resume one task; application-owne
       checks++
       assert.equal(f.delivered().length, 0)
       if (checks === 2) f.reborn()
-      return checks < 4 ? CLAIMED : PASS
+      return CLAIMED
     }
     return ScriptedModel.say(`Result ${++work}`)
   }, { completion: {} })
@@ -81,11 +82,11 @@ test("negative checks beyond the old retry cap resume one task; application-owne
   await f.say("Finish the work")
   await until(() => f.delivered().length === 1)
   await f.settled()
-  assert.equal(checks, 4)
-  assert.equal(work, 4)
+  assert.equal(checks, 3)
+  assert.equal(work, 3)
   assert.equal(tasks(f).length, 1)
   assert.equal(new Set(f.turns.filter(turn => turn.name === "task").map(turn => turn.context.request)).size, 1)
-  assert.match(text(f.delivered()[0]!), /Result 4/)
+  assert.match(text(f.delivered()[0]!), /Result 3/)
 })
 
 test("malformed checks and provider failures cannot turn into successful task returns", { timeout: 10_000 }, async t => {

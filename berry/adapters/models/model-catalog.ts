@@ -42,6 +42,11 @@ type ModelEntry = Readonly<{
   price?: Price
   /** The model's context length in its own tokens, when the catalog names it: the capacity of its window. */
   context?: number
+  /** The input a request may hold, the window pressure and the byte wall are measured against: the context less the
+   * output a generation may write, since a router refuses a request whose input and max_output together exceed the
+   * context. Stan staging trace 2026-09-23: 296 602 input and 262 144 output tokens over MiniMax's 524 288, measured
+   * against a catalog context of 1 048 576 that no pinned host served, met HTTP 400 and the task died. */
+  window?: number
   reasoningEffort?: ReasoningEffort
   /** Lowest supported wire effort, verified for this model/endpoint. Unknown
    * capabilities leave provider defaults intact rather than guessing. */
@@ -146,6 +151,7 @@ const parseCatalog = (text: string): Parsed => {
     }
     const maxOutput = classifies ? 0 : positiveInteger(`models.${name}.max_output`, held["max_output"])
     const context = held["context"] === undefined ? undefined : positiveInteger(`models.${name}.context`, held["context"])
+    if (context !== undefined && cls === "generation" && maxOutput >= context) refuse(`models.${name}.max_output`, `${maxOutput} leaves no input in a context of ${context}: a request's input and output share it`)
     const reasoningEffort = held["reasoning_effort"]
     if (reasoningEffort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(reasoningEffort)) {
       refuse(`models.${name}.reasoning_effort`, `expected ${REASONING_EFFORTS.join(", ")}`)
@@ -178,7 +184,8 @@ const parseCatalog = (text: string): Parsed => {
       class: cls as ModelClass,
       maxOutput,
       structuredOutput: structuredOutput as boolean,
-      ...(context === undefined ? {} : { context }),
+      // A live session's duplex turn reserves no output in its context: its window is the context.
+      ...(context === undefined ? {} : { context, window: cls === "generation" ? context - maxOutput : context }),
       ...(price === undefined ? {} : { price }),
       modalities: modalities!,
       addressFormat: addressFormat as AddressFormat,

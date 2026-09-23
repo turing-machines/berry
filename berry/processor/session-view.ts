@@ -191,7 +191,10 @@ export const sessionHolds = (memory: Pick<Memory, "get">, head: Address, read: R
     let event: Event
     try { event = read(cursor) } catch { break }
     if (event.kind === "origin" || event.kind === "frame") break
-    if (event.kind === "output") {
+    // The machine's own calls on the line, its checks, are no act of the session: a view of what a task holds or is
+    // at names its work (Stan staging trace 2026-09-23: the chat read `doing: "calling completion"` of a task whose
+    // page was finished, took the check for a stall and cancelled the work).
+    if (event.kind === "output" && event.source !== "machine") {
       for (const item of [...event.items].reverse()) {
         if (!("tool" in item) || held.length >= HOLDS_ITEMS) continue
         // What a session holds is what its calls name outright; a call said by its verb alone tells no request from another.
@@ -271,14 +274,19 @@ export const sessionHeard = (memory: Pick<Memory, "get">, head: Address, read: R
 /** One call of a session's line as its receipt shows it: its identity, `<request>:<slot>`, which a process it started
  * carries too, the tool, what the call was about, and how it came out, `failed` with the head of the fault when the
  * receipt is the machine's failure value or a command's exit other than zero, `pending` while no receipt stands. */
-export type SessionCall = Readonly<{ id: string; tool: string; subject?: string; outcome: "returned" | "failed" | "pending"; error?: string; result?: Readonly<{ address: string; text: string; bytes: number; facts?: Readonly<Record<string, number | boolean | null>> }> }>
+export type SessionCall = Readonly<{ id: string; tool: string; subject?: string; outcome: "returned" | "failed" | "pending"; superseded?: true; error?: string; result?: Readonly<{ address: string; text: string; bytes: number; facts?: Readonly<Record<string, number | boolean | null>> }> }>
 
 /** A session's calls, newest first, each with its outcome read from its receipt: what `holds` says a call was about,
  * this says of how it ended, so a return that speaks of a step can be read against the step (phone 2026-09-19: a
- * task returned that its page was published, and no call of its line had made one). */
+ * task returned that its page was published, and no call of its line had made one). A failure the same tool later
+ * returned past is `superseded`: the record keeps it and a check still sees it, marked, after the open failures
+ * (Stan staging trace 2026-09-23: an `npm install; find` that exited 1 before three commands that rendered and
+ * measured the page held the finished page back as `failed` 0.84). The machine's own calls, its checks, are no act
+ * of the session and are not listed. */
 export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address), bounds: Readonly<{ items?: number; reach?: number }> = {}): readonly SessionCall[] => {
   const calls: SessionCall[] = []
   const receipts = new Map<string, Address>()
+  const returned = new Set<string>()
   const items = bounds.items ?? HOLDS_ITEMS, reach = bounds.reach ?? HOLDS_REACH
   let cursor: Address | undefined = head
   for (let steps = 0; cursor !== undefined && steps < reach && calls.length < items; steps++) {
@@ -286,7 +294,7 @@ export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: R
     if (event.kind === "origin" || event.kind === "frame") break
     if (event.kind === "result") receipts.set(requestId(event.request, event.slot), event.value)
     if (event.kind === "output" && event.source !== "machine") {
-      const invoked = event.items.filter(isInvocation)
+      const invoked = event.items.filter(isInvocation), batch = new Set<string>()
       for (let slot = invoked.length - 1; slot >= 0 && calls.length < items; slot--) {
         const id = requestId(cursor, slot), receipt = receipts.get(id), subject = callSubject(argumentOf(memory, invoked[slot]!.argument))
         let outcome: SessionCall["outcome"] = receipt === undefined ? "pending" : "returned", error: string | undefined
@@ -298,13 +306,36 @@ export const sessionCalls = (memory: Pick<Memory, "get">, head: Address, read: R
           else if (isJsonObject(value) && typeof value["exitCode"] === "number" && value["exitCode"] !== 0) { outcome = "failed"; error = glimpse(`exit ${value["exitCode"]}${typeof value["stderr"] === "string" && value["stderr"].trim() !== "" ? `: ${value["stderr"]}` : ""}`, DOING_GLIMPSE) }
           else if (isJsonObject(value) && (value["ok"] === false || value["isError"] === true)) outcome = "failed"
         } catch { /* A receipt that is no JSON value says nothing of a failure. */ }
-        calls.push({ id, tool: toolLabelAt(memory, invoked[slot]!.tool), ...(subject === undefined ? {} : { subject: glimpse(subject, HOLDS_GLIMPSE) }), outcome, ...(error === undefined ? {} : { error }),
+        const tool = toolLabelAt(memory, invoked[slot]!.tool)
+        // Only a later step goes past a failure: calls of one batch ran side by side.
+        const superseded = outcome === "failed" && returned.has(tool)
+        if (outcome === "returned") batch.add(tool)
+        calls.push({ id, tool, ...(subject === undefined ? {} : { subject: glimpse(subject, HOLDS_GLIMPSE) }), outcome, ...(superseded ? { superseded: true as const } : {}), ...(error === undefined ? {} : { error }),
           ...(receipt === undefined ? {} : { result: { address: `sha256:${receipt}`, ...resultText(memory, receipt, 512), ...(facts === undefined ? {} : { facts }) } }) })
       }
+      for (const tool of batch) returned.add(tool)
     }
     cursor = event.predecessor
   }
   return calls
+}
+
+/** A link the words of a stop name with an address: `screen:` a page the machine's door published from the workspace
+ * as those words were admitted, otherwise a value that stands and opens as the link's attachment. */
+const ADDRESSED_LINK = /(?<!!)\[([^\]\n]*)\]\((screen:)?sha256:([0-9a-f]{64})\)/g
+
+/** What the words of a stop deliver by their links, as the machine's own acts beside the session's calls: each page
+ * the door published and each value the words attach. Publication is the door's act on a link, never a call on the
+ * line, so a check that reads calls alone read "published" as a false claim (Stan staging trace 2026-09-23: a page
+ * published and linked was refused with `claimed` 0.89 twelve times and never reached the person). */
+export const stopLinks = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address)): readonly Readonly<{ id: string; tool: "publish"; subject: string; outcome: "returned"; made: "page" | "attachment" }>[] => {
+  let event: Event
+  try { event = read(head) } catch { return [] }
+  if (event.kind !== "output" || event.items.some(isInvocation)) return []
+  const text = event.items.flatMap(item => item.kind === "text" ? [item.text] : []).join("\n")
+  const links = [...text.matchAll(ADDRESSED_LINK)].filter(match => memory.get(parseReference(`sha256:${match[3]!}`, "link")) !== undefined)
+  return [...new Map(links.map(match => [match[0], match])).values()].map((match, index) => ({ id: `${head}:link:${index}`, tool: "publish" as const,
+    subject: glimpse(match[1]!.trim() || match[3]!.slice(0, 12), HOLDS_GLIMPSE), outcome: "returned" as const, made: match[2] === undefined ? "attachment" as const : "page" as const }))
 }
 
 /** What a session is at now, read from its line newest first: its newest words, or the tools its newest step
@@ -315,7 +346,7 @@ export const sessionDoing = (memory: Pick<Memory, "get">, head: Address, read: R
     let event: Event
     try { event = read(cursor) } catch { return undefined }
     if (event.kind === "origin" || event.kind === "frame") return undefined
-    if (event.kind === "output") {
+    if (event.kind === "output" && event.source !== "machine") {
       const words = event.items.flatMap(item => item.kind === "text" ? [item.text] : []).join(" ").trim()
       if (words !== "") return glimpse(words, DOING_GLIMPSE)
       const calls = event.items.flatMap(item => "tool" in item ? [toolLabelAt(memory, item.tool)] : [])

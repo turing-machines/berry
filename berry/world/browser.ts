@@ -30,6 +30,15 @@ export type BrowserOptions = Readonly<{
  * release, the machine's own work) five opens in a row ended "did not start" with nothing to act on (staging
  * 2026-09-22). The person waits the bound out once; a browser that cannot start says so with its stderr. */
 export const BROWSER_START_MS = 60_000
+/** How long a road's failed start is remembered: an open on it answers at once with the cause instead of waiting the
+ * whole bound again; after it, or on the machine's restart, the next open tries the road afresh. Four opens of the
+ * machine's own page cost a minute each, the same cause every time, before the task npm-installed a browser of its
+ * own (Stan staging trace 2026-09-23). */
+export const BROWSER_FAILURE_MS = 5 * BROWSER_START_MS
+
+/** The two roads a page takes: the machine's own pages through its page door, and the web. A cause of one says
+ * nothing of the other (a host firewall that dropped the door's port let every web page through). */
+type BrowserRoad = "own" | "web"
 
 export class BrowserSession {
   readonly id: string
@@ -207,14 +216,23 @@ export class BrowserSession {
   }
 }
 
+/** A failed start in words that name what still works. The machine's own page is a file it holds and a page the
+ * person opens by its link, so the refusal says so: with no road named, a task that could not open its own page
+ * installed puppeteer-core through npm and drove a Chromium of its own (Stan staging trace 2026-09-23). */
+const failedStart = (road: BrowserRoad, cause: string): string => {
+  const said = `${cause.replace(/[.\s]+$/, "")}.`
+  return road === "own" ? `${said} This machine's own page is out of the browser's reach: read the file itself to check it, and give the person the page by its named Markdown link, which publishes it; do not install another browser or serve the folder.` : said
+}
+
 /** Ephemeral outside capability, never a second machine or execution registry. */
 export class Browsers implements Tool {
   readonly #options: BrowserOptions
   readonly #sessions = new Map<string, BrowserSession>()
   readonly #listeners = new Set<() => void>()
+  readonly #failed = new Map<BrowserRoad, Readonly<{ cause: string; at: number }>>()
   readonly definition = {
     name: "browser",
-    description: "Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open returns once the page stands at its host, Glass or the machine's own browser, so the tools that follow find it; a page nobody hosts within 15 seconds fails and leaves no session. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.",
+    description: `Open, list or close a browser on this machine. Glass shows its live page. Open returns a CDP WebSocket URL: drive the visible page with a CDP client or Playwright 1.60+ chromium.connectOverCDP(driver, {noDefaults:true}) through exec. Use the existing context and page; host-global browser operations are unavailable. Open returns once the page stands at its host, Glass or the machine's own browser, so the tools that follow find it; a page nobody hosts within ${BROWSER_START_MS / 1000} seconds fails and leaves no session, and an open on a road that failed so answers with that cause at once for ${BROWSER_FAILURE_MS / 60_000} minutes. Open connects the page's automation: the receipt's automation names the connection and the browser tools now offered by name (browser_snapshot, browser_click, browser_type, browser_navigate, browser_evaluate and the rest); call them directly, no process to start. Close ends the automation with the page. Browser input is live outside interaction; record observations through ordinary tools. Sessions end on close or machine shutdown, and a disconnected driver must reconnect explicitly.`,
     parameters: { type: "object", properties: { action: { enum: ["open", "list", "close"] }, url: { type: "string", description: "An absolute HTTP(S) URL, or this machine's /workspace/<workspace-relative path> for a file you created, e.g. /workspace/site/index.html. Use that path directly to inspect the published rendering; no file:// URL, guessed host, port or temporary server." }, title: { type: "string" }, session: { type: "string" } }, required: ["action"], additionalProperties: false },
   } as const
 
@@ -287,11 +305,25 @@ export class Browsers implements Tool {
       this.close(args["session"])
       result = { closed: args["session"] }
     } else if (args["action"] === "open" && typeof args["url"] === "string") {
-      const session = this.open(`${invocation.request}:${invocation.slot}`, args["url"], typeof args["title"] === "string" ? args["title"] : "Browser")
+      const url = args["url"], road: BrowserRoad = /^\/(?!\/)/.test(url) ? "own" : "web"
+      const held = this.#failed.get(road)
+      if (held !== undefined && this.#options.clock() - held.at < BROWSER_FAILURE_MS) {
+        const ago = Math.round((this.#options.clock() - held.at) / 1000)
+        throw new Error(`${failedStart(road, held.cause)} This road failed ${ago} s ago; opening it again before ${BROWSER_FAILURE_MS / 60_000} minutes have passed answers the same.`)
+      }
+      const session = this.open(`${invocation.request}:${invocation.slot}`, url, typeof args["title"] === "string" ? args["title"] : "Browser")
       // The receipt lands with the page at its host, so the tools that follow find it (desktop 2026-09-16: the tool
-      // called right after open met "No open pages available"); a page nobody hosts leaves nothing behind.
+      // called right after open met "No open pages available"); a page nobody hosts leaves nothing behind, and its
+      // road keeps the cause for the next open.
       try { await session.ready(signal) }
-      catch (error) { this.close(session.id); throw error }
+      catch (error) {
+        this.close(session.id)
+        if (signal?.aborted) throw error
+        const cause = error instanceof Error ? error.message : String(error)
+        this.#failed.set(road, { cause, at: this.#options.clock() })
+        throw new Error(failedStart(road, cause))
+      }
+      this.#failed.delete(road)
       const driver = `${this.#options.door.replace(/^http/, "ws")}/browser/${session.driveToken}/drive`
       let automation: Json | undefined
       if (this.#options.automation !== undefined) {

@@ -182,3 +182,13 @@ test("a receipt keeps history reachable after base moves, while unrelated roots 
   const second = new Processor(replay, { resultBytes: 4096 })
   assert.deepEqual(second.compile(restored), processor.compile(found.head))
 })
+
+test("history on a Block that is no event refuses by what it is, never with the parser's words", async () => {
+  // Stan staging trace 2026-09-23: history on a compiled descriptor answered "Unexpected token '\u0000'…".
+  const memory = volatileMemory()
+  const main = descriptor(memory)
+  await assert.rejects(query(memory, "history", { head: reference(main) }), (error: Error) =>
+    /is not an event \(it is the definition of main\)/.test(error.message) && /load/.test(error.message) && !/Unexpected token/.test(error.message))
+  const plain = appendValue(memory, { note: "a value" })
+  await assert.rejects(query(memory, "history", { head: reference(plain) }), (error: Error) => /is not an event\. Read it with load/.test(error.message))
+})

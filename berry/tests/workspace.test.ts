@@ -56,7 +56,7 @@ test("retention skips external read races and excess bytes, but does not hide a 
   const memory = volatileMemory()
   for (const birth of [false, true]) {
     const workspace = new Workspace(files, { bytes: 1024, fileBytes: 1024, entries: 10 })
-    if (birth) assert.deepEqual(await workspace.retain(memory), { files: 1, bytes: 1, skipped: 3, partial: false })
+    if (birth) assert.deepEqual(await workspace.retain(memory), { files: 1, bytes: 1, read: 1, skipped: 3, partial: false })
     else await workspace.absorb(memory, { files: [], partial: false }, await files.survey!(10))
     for (const path of ["lookup-race", "read-race", "grown"]) assert.equal(await workspace.seen(path), undefined)
     assert.ok(await workspace.seen("small"))
@@ -106,7 +106,7 @@ test("the world at birth and the file receipt: a line that removes or changes a 
     const workspace = new Workspace(files, { bytes: 8 * 1024 * 1024, fileBytes: 1024 * 1024, entries: 1_000 })
     const memory = volatileMemory()
     const retained = await workspace.retain(memory)
-    assert.deepEqual(retained, { files: 2, bytes: 11, skipped: 1, partial: false }, "the two small files are retained at birth, the big one is surveyed and skipped, .git is not entered")
+    assert.deepEqual(retained, { files: 2, bytes: 11, read: 2, skipped: 1, partial: false }, "the two small files are retained at birth, the big one is surveyed and skipped, .git is not entered")
     const computer = new HostComputer({ root, environment: { PATH: process.env["PATH"] }, isolated: false, terminationGraceMs: 200 })
     const tools = new ComputerTools(computer, 1_048_576, undefined, true, workspace)
     const fileTools = new FileTools(files, { bytes: 16 * 1024 * 1024, entries: 1_000, depth: 32 }, workspace)

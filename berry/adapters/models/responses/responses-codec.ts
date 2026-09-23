@@ -76,9 +76,42 @@ const outputItems = (output: readonly Json[], incomplete: Readonly<Record<string
 const contentSignature = (parts: readonly (MessagePart | GenerationItem)[], spelling: (text: string) => string): string => jsonText(parts.flatMap((part): Json[] => {
   if (part.kind === "call") return []
   if (part.kind === "data") return [{ kind: "data", mediaType: part.mediaType, data: encodeBase64(part.data) }]
-  const text = spelling(bareContent(part.text))
-  return text.trim() === "" ? [] : [{ kind: "text", text }]
+  // The record admits words without their surrounding whitespace; the provider's own output keeps it.
+  const text = spelling(bareContent(part.text)).trim()
+  return text === "" ? [] : [{ kind: "text", text }]
 }))
+
+/** The provider's output as the record admitted it: each part's visible words without their surrounding whitespace,
+ * whatever the dialect hides before them (a thinking block) kept, and citation offsets moved with the words. Replayed
+ * raw, a margin the model wrote teaches the next turn a longer one (Stan staging trace 2026-09-23: the chat's replies
+ * opened with 0, then 2, then up to 25 newlines). */
+const admittedOutput = (output: readonly Json[], dialect: ResponsesDialect): readonly Json[] => {
+  const shown = dialect.text(output)
+  // The margin is the words' as a whole, as the Processor admits them: the first visible part loses what precedes
+  // its words, the last what follows them, and a break between parts stays.
+  const spoken = [...shown].filter(([, word]) => word.trim() !== "").map(([part]) => part)
+  return output.map(value => {
+    const item = jsonObject(value, "Responses item")
+    if (item["type"] !== "message" || !Array.isArray(item["content"])) return value
+    return { ...item, content: item["content"].map(value => {
+      const part = jsonObject(value, "Responses message content"), word = shown.get(part)
+      if (part["type"] !== "output_text" || typeof part["text"] !== "string" || word === undefined || !part["text"].endsWith(word)) return value
+      const first = spoken[0] === value, last = spoken.at(-1) === value
+      const kept = first && last ? word.trim() : first ? word.trimStart() : last ? word.trimEnd() : word
+      if (kept === word) return value
+      const hidden = part["text"].length - word.length, lead = first ? word.length - word.trimStart().length : 0
+      const text = part["text"].slice(0, hidden) + kept
+      const annotations = Array.isArray(part["annotations"]) ? part["annotations"].flatMap((held): Json[] => {
+        const note = jsonObject(held, "Responses annotation")
+        if (typeof note["start_index"] !== "number" || typeof note["end_index"] !== "number") return [held]
+        const shift = (at: number): number => at < hidden ? at : Math.max(hidden, at - lead)
+        const from = shift(note["start_index"]), to = Math.min(shift(note["end_index"]), text.length)
+        return to <= from ? [] : [{ ...note, start_index: from, end_index: to }]
+      }) : undefined
+      return { ...part, text, ...(annotations === undefined ? {} : { annotations }) }
+    }) }
+  })
+}
 
 const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identity: ResponsesIdentity | undefined, visible: readonly string[], dialect: ResponsesDialect): readonly Json[] | undefined => {
   if (identity === undefined || message.continuation?.mediaType !== continuationMediaType) return undefined
@@ -96,7 +129,7 @@ const replay = (message: Extract<ContextMessage, { role: "assistant" }>, identit
   if (contentSignature(projected, spelling) !== contentSignature(message.content, spelling)) return undefined
   const calls = projected.filter(item => item.kind === "call")
   if (calls.length !== (message.calls?.length ?? 0) || calls.some((call, slot) => call.tool !== message.calls?.[slot]?.tool || spelling(jsonText(call.arguments)) !== spelling(jsonText(message.calls[slot]!.args)))) return undefined
-  return output
+  return admittedOutput(output, dialect)
 }
 
 /** Prefix visible native content with a separate part: original text, citation offsets,

@@ -4,6 +4,10 @@ import { isJsonObject } from "../../utils/json.ts"
 import { BROWSER_START_MS, type BrowserSession, type BrowserPeer } from "../../world/browser.ts"
 import { Casts } from "../../world/cast.ts"
 
+/** How much sooner than the machine's wall the host's own start bound falls, so its words about the step it stalled
+ * on reach the machine before the wall says only that the time ran out. */
+const HOST_WORDS_MS = 5_000
+
 /** A host-supplied process renders a page; its pixels bypass process journals and Memory. */
 export class ProcessBrowserHost {
   readonly #command: readonly string[]
@@ -22,7 +26,7 @@ export class ProcessBrowserHost {
     const child: ChildProcessWithoutNullStreams = spawn(this.#command[0]!, this.#command.slice(1), {
       stdio: ["pipe", "pipe", "pipe"], env: { PATH: "/usr/local/bin:/usr/bin:/bin" },
     })
-    let ended = false, connected = false, pending = "", diagnostics = "", detach = (): void => {}
+    let ended = false, connected = false, pending = "", diagnostics = "", step: string | undefined, detach = (): void => {}
     let stop: Promise<void> | undefined
     const commands = new Set<number>()
     const dispose = (): Promise<void> => {
@@ -60,8 +64,9 @@ export class ProcessBrowserHost {
         send({ kind: "command", value })
       },
     }
-    // The bound is the session's; a start that passed it says what stood: whether the host process ran and what it wrote.
-    const startup = setTimeout(() => fail(`Browser did not start within ${BROWSER_START_MS} ms: the host process ${child.pid === undefined ? "was not started" : "ran"} and ${diagnostics.trim() ? `wrote: ${diagnostics.trim().slice(-300)}` : "wrote nothing"}`), BROWSER_START_MS)
+    // The bound is the session's; a start that passed it says what stood: whether the host process ran, the last step
+    // it reached and what it wrote.
+    const startup = setTimeout(() => fail(`Browser did not start within ${BROWSER_START_MS} ms: the host process ${child.pid === undefined ? "was not started" : "ran"}${step === undefined ? "" : `, its last step "${step}"`}, and ${diagnostics.trim() ? `wrote: ${diagnostics.trim().slice(-300)}` : "wrote nothing on stderr"}`), BROWSER_START_MS)
     const heartbeat = setInterval(() => send({ kind: "heartbeat" }), 5000)
     this.#active.add(dispose)
     // A broken stdin is the process ending; its close says how, and a host that lives on unheard ends by its own lease.
@@ -75,7 +80,7 @@ export class ProcessBrowserHost {
     child.once("close", (code, signal) => fail(ending((signal ? `was ended by ${signal}` : `exited with code ${code}`) + (diagnostics.trim() ? `: ${diagnostics.trim().slice(-300)}` : ", its stderr empty"))))
     // Diagnostics are not page output and must not accumulate in host memory.
     child.stderr.on("data", (bytes: Buffer) => { diagnostics = (diagnostics + bytes.toString()).slice(-2048) })
-    send({ kind: "start", url: session.url })
+    send({ kind: "start", url: session.url, within: BROWSER_START_MS - HOST_WORDS_MS })
     const unfeed = cast.attach("feed", { close: () => { if (!ended) fail("Browser display ended") }, send: (event, value) => send({ kind: event, value }) })
     child.stdout.setEncoding("utf8")
     child.stdout.on("data", (chunk: string) => {
@@ -90,7 +95,8 @@ export class ProcessBrowserHost {
           if (value["kind"] === "ready" && !connected) {
             connected = true; clearTimeout(startup)
             detach = session.host(peer, "process")
-          } else if (value["kind"] === "frame") cast.frame(value["value"]!)
+          } else if (value["kind"] === "milestone" && typeof value["value"] === "string") step = value["value"].slice(0, 200)
+          else if (value["kind"] === "frame") cast.frame(value["value"]!)
           else if (value["kind"] === "cdp" && isJsonObject(value["value"])) {
             const cdp = value["value"]
             if ("id" in cdp) {
@@ -98,7 +104,7 @@ export class ProcessBrowserHost {
               if (!commands.size) cast.guard("after")
               session.fromHost(peer, JSON.stringify(cdp))
             } else session.fromHost(peer, JSON.stringify(cdp))
-          } else if (value["kind"] === "fault") throw new Error("Browser page operation failed: " + String(value["message"]).slice(0, 300))
+          } else if (value["kind"] === "fault") throw new Error((connected ? "Browser page operation failed: " : "The browser did not start: ") + String(value["message"]).slice(0, 300))
           else throw new Error("Invalid browser response")
         }
       } catch (error) { fail(error instanceof Error ? error.message : "Invalid browser response") }

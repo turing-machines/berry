@@ -83,10 +83,6 @@ export type Generation = Readonly<{
    * addresses of the Blocks it stored for them (a page published from the link that names its workspace path), which
    * the words may name though no window showed them. */
   made?: readonly string[]
-  /** What the machine could not confirm of these words and admits all the same, never a model's or an adapter's to
-   * set: the findings of a task's last completion check, which refuses no more. A return keeps them beside it in the
-   * record, so the ending that follows says them to the line that asked, in this life of the process or the next. */
-  unconfirmed?: readonly string[]
 }>
 
 export type MessagePart =
@@ -232,6 +228,21 @@ export class ModelUnavailable extends Error {
   constructor(cause: unknown, reason?: string) {
     super(`The AI service is temporarily unavailable${reason === undefined ? "" : ` (${reason})`}. Please try again shortly.`, { cause })
     this.name = "ModelUnavailable"
+  }
+}
+
+/** The provider refused the request because its input did not fit the model's window: no generation happened, the
+ * same bytes meet the same refusal, and the machine's answer is a smaller window, never a retry of the same one.
+ * `window` is the input the provider says fits, when it said; the machine otherwise bounds the window by the last
+ * input it saw fit. Stan staging trace 2026-09-23: a task's window grew to 296 602 tokens under a catalog context
+ * of 1 048 576, the provider refused it with HTTP 400, the gateway named it `provider_outcome_unknown` and the task
+ * died at step 150 with the person told "a technical error of the provider (502)". */
+export class ContextOverflow extends Error {
+  readonly window: number | undefined
+  constructor(message: string, window?: number, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "ContextOverflow"
+    this.window = window !== undefined && Number.isSafeInteger(window) && window > 0 ? window : undefined
   }
 }
 

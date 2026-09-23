@@ -6,7 +6,7 @@ import { edgeSet, type Block } from "./memory/block.ts"
 import { exportBundle, importBundle, type Bundle } from "./memory/bundle.ts"
 import type { Memory } from "./memory/memory.ts"
 import type { Context, Model } from "./model.ts"
-import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
+import { ContextOverflow, REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import type { ProcessorStatus } from "./processor/execution.ts"
 import { computationStart, contextInvocation, latestClock, line, predecessor, type Registers } from "./processor/registers.ts"
@@ -68,7 +68,9 @@ export type MachineTrace =
   /** A cycle's seconds by owner: the model's, the tools' and the machine's own between the generation's end and the
    * next admission, so the harness's share of the pace is a number and not a remainder. */
   | Readonly<{ kind: "machine.cycle"; request: string; run: string; step: number; modelMs: number; toolsMs: number; doorMs: number; overheadMs: number }>
-  | Readonly<{ kind: "machine.model.failed"; head: string; sessid: string; frame?: string; request: string; step: number; cancelled: boolean; reason: string }>
+  /** overflow: the provider refused the window's size; `window` the input tokens the frame's program is measured
+   * against from now on, `compacted` whether a compaction shrank the window so the generation runs again. */
+  | Readonly<{ kind: "machine.model.failed"; head: string; sessid: string; frame?: string; request: string; step: number; cancelled: boolean; reason: string; overflow?: Readonly<{ window?: number; compacted: boolean }> }>
   | Readonly<{ kind: "machine.state.begin"; head: string }>
   | Readonly<{ kind: "machine.state.end"; head: string; status: ProcessorStatus; history: number; children: number; tools: number }>
   | Readonly<{ kind: "machine.tool.begin"; sessid: string; request: string; slot: number; tool: string; name: string; subject?: string; argument: string; argumentBytes: number; facts: Facts }>
@@ -163,8 +165,9 @@ export type MachineOptions = Readonly<{
    * classifications and reports, never sessions a model or a person addresses, so no view lists them. */
   own?: (routine: Address) => boolean
   routing?: (invocation: ToolInvocation) => Promise<InvocationRoute>
-  /** Optional host policy supplies the argument for a new invocation of an ended session's routine. */
-  relaunch?: (sessid: Address) => Address | undefined
+  /** Optional host policy supplies the argument for a new invocation of an ended session's routine; `routed`, the
+   * argument of the call the routing sent there, whose words the new invocation then carries as its own. */
+  relaunch?: (sessid: Address, routed?: Address) => Address | undefined
   /** The compaction mechanisms in order; an empty list disables automatic compaction. */
   compactors?: (root: Address) => readonly Compactor[]
 }>
@@ -206,6 +209,10 @@ const face = (memory: Memory, address: Address): Readonly<{ bytes: number; facts
     return { bytes, facts: {} }
   }
 }
+
+/** Refusals of a window's size in a row, with nothing generated between, that a frame answers by compacting and
+ * generating again; the next one ends it, since compaction that no longer frees room cannot make it fit. */
+const OVERFLOW_RETRIES = 3
 
 /** A trace's head of a text: what a person reads in a log line, never the text. */
 const TRACE_HEAD = 300
@@ -333,6 +340,9 @@ export class Machine {
     this.#contextBytes = options.contextBytes ?? 256 * 1024
     if (!Number.isSafeInteger(this.#contextBytes) || this.#contextBytes < 1 || this.#contextBytes > Math.floor(Number.MAX_SAFE_INTEGER / 2)) throw new Error("contextBytes must be a positive integer with room for one inherited reserve")
     this.#withheld = options.withheld
+  /** The input a provider said fits, by program: below the catalog's window once a refusal of its size proved it
+   * smaller, for this process's life; a restart reads the catalog again and the next refusal narrows it again. */
+  readonly #narrowed = new Map<string, number>()
     this.#own = options.own
     this.#routing = options.routing
     this.#relaunchArgument = options.relaunch
@@ -615,19 +625,19 @@ export class Machine {
       if (continued !== undefined) {
         // The request goes on with a session the line launched: its words land on that line, a session that ended
         // going on in a new one of the same routine, and the receipt names the session the words reached.
-        let head = this.head, sessid = continued.session
+        let head = this.head, sessid = continued.session, relaunched = false
         let route = this.#tree.locate(head, sessid)
         if (route !== undefined && route.state.status === "terminal") {
           // A session that ended goes on in a new one of the same routine, invoked on the line asking now, so its
           // ending returns to that line. Invoked on the line that first asked, it woke a call that had ended twenty
           // minutes earlier: the call spoke to no one, failed after a minute, and the ending went to that call's
-          // parent instead of the call that asked (phone, 2026-09-21).
-          const continued = this.#continued(head, sessid, identity)
-          if (continued !== undefined) { head = continued.head; sessid = continued.sessid; route = this.#tree.locate(head, sessid) }
+          // parent instead of the call that asked (phone, 2026-09-21). The new invocation's argument is the routed
+          // call's own, so the request arrives once, as its first message, never again as a routed input.
+          const next = this.#continued(head, sessid, identity, argument)
+          if (next !== undefined) { head = next.head; sessid = next.sessid; route = this.#tree.locate(head, sessid); relaunched = true }
         }
         if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
-          const delivered = this.#processor.input(route.state.registers.head, continued.content, { origin: { via: "runtime:route", from: reference(identity) } })
-          head = this.#tree.replace(route, delivered)
+          if (!relaunched) head = this.#tree.replace(route, this.#processor.input(route.state.registers.head, continued.content, { origin: { via: "runtime:route", from: reference(identity) } }))
           // The receipt says where the words went and what stands there, as the one view reads the session the
           // request goes on with: a bare `continued` left the line that asked nothing true to say of the task (phone
           // call 2026-09-19).
@@ -896,11 +906,11 @@ export class Machine {
 
   /** A new invocation of an ended session's routine, on the line asking now, or else on the line that first asked
    * while it stands and its nearest standing ancestor when it ended: the new session's ending returns there. */
-  #continued(head: Address, sessid: Address, asker?: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
+  #continued(head: Address, sessid: Address, asker?: Address, routed?: Address): Readonly<{ head: Address; sessid: Address }> | undefined {
     let origin
     try { origin = readEvent(this.#memory, sessid) } catch { return undefined }
     if (origin.kind !== "origin") return undefined
-    const argument = this.#relaunchArgument?.(sessid)
+    const argument = this.#relaunchArgument?.(sessid, routed)
     if (argument === undefined) return undefined
     this.#admitSession()
     const owner = asker ?? this.#standing(head, origin.parent === undefined ? this.#processor.registers(head).sessid : this.#processor.registers(origin.parent).sessid)
@@ -1181,6 +1191,9 @@ export class Machine {
         if (!(settled.error instanceof InvocationFailure)) throw settled.error
         this.#observe?.({ kind: "machine.invocation.failure", request: settled.request.toString(), slot: settled.slot, reason: errorMessage(settled.error) })
         // A refusal that names a repair carries the literal repair: the standing references its words spell are its edges.
+    // Provider refusals of the window's size since the last generation that ran: each is answered by a compaction and
+    // the same generation again, and OVERFLOW_RETRIES in a row with nothing run between end the frame as failed.
+    let overflows = 0
         const spelled = encodeValue({ error: errorMessage(settled.error) }, "failure")
         const value = spelled instanceof Address ? spelled : this.#memory.append(spelled.data(), spelled.edges.filter((edge) => this.#memory.get(edge) !== undefined))
         return this.#processor.result(scope.head(), settled.request, settled.slot, value)
@@ -1421,7 +1434,7 @@ export class Machine {
                 ...(session.caller !== undefined && session.caller.equals(state.registers.sessid) ? { mine: true } : session.launchedBy === undefined ? {} : { launchedBy: session.launchedBy }),
                 ...sessionStanding(session), ...(session.heard === undefined ? {} : { heard: session.heard }) })) }),
               currentGenerationIncluded: true,
-              context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#contextTokens?.(state.compiled.target, state.registers), read) },
+              context: { projectionBytes: contextBytes(state.compiled.context), mediaBytes: mediaBytes(state.compiled.context), limitBytes, pressure: this.#contextPressure, observationIncluded: false, ...windowFill(this.#memory, state.registers.head, this.#windowPolicy(state.compiled.target, state.registers).contextTokens, read) },
             }), edgeSet([...beside.map(session => session.sessid), ...(background === undefined ? [] : [background])]))
             const observed = this.#processor.observation(scope.head(), value)
             state = this.#processor.state(observed, read)
@@ -1452,11 +1465,24 @@ export class Machine {
             cancellation.throwIfAborted()
             if (this.#persistenceFailure) throw this.#persistenceFailure
             return this.#model(compiled.target, registers).generate(compiled.context, cancellation)
-          }).catch((error: unknown) => {
+          }).catch(async (error: unknown): Promise<undefined> => {
+            // A window the provider refused for its size is answered by a smaller window: the frame's program is
+            // measured against what fit from now on, so pressure compacts before the next refusal, and the compaction
+            // at the wall runs now; the generation then runs again. Stan staging trace 2026-09-23: a task grew to
+            // 296 602 input tokens under a catalog window of 1 048 576, met HTTP 400 at step 150 and died.
+            const overflow = error instanceof ContextOverflow && !cancellation.aborted && overflows < OVERFLOW_RETRIES ? error : undefined
+            let compacted = false
+            if (overflow !== undefined) {
+              overflows += 1
+              const window = overflow.window ?? windowFill(this.#memory, decision, this.#windowPolicy(compiled.target, registers).contextTokens).inputTokens
+              if (window !== undefined) this.#narrowed.set(compiled.target.toString(), Math.min(window, this.#narrowed.get(compiled.target.toString()) ?? Infinity))
+              compacted = await this.#compact(scope, true)
+            }
             // Why a generation failed stands in the trace: a task that ends on it is delivered as failed, and the
             // adapter's own line keeps the error's name alone (2026-09-20: a site task ended after 165 s on a failure
             // the log named "Error" and nothing else). The composition's door has redacted the message by here.
-            this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, step, cancelled: cancellation.aborted, reason: traceHead(errorMessage(error)) })
+            this.#observe?.({ kind: "machine.model.failed", head: decision.toString(), sessid: registers.sessid.toString(), ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }), request: compiled.context.request, step, cancelled: cancellation.aborted, reason: traceHead(errorMessage(error)),
+              ...(overflow === undefined ? {} : { overflow: { ...(this.#narrowed.has(compiled.target.toString()) ? { window: this.#narrowed.get(compiled.target.toString())! } : {}), compacted } }) })
             cancellation.throwIfAborted()
             // A child's failure is a result its parent reads, so it names the road; the root's failure is the run's own.
             throw new InvocationFailure(registers.frame === undefined ? error : new Error(`the child's model call failed: ${errorMessage(error)}`, { cause: error }))
@@ -1476,6 +1502,9 @@ export class Machine {
           // A rejected generation is not a cycle of the pace, a wall's or any other's (count-dataset-tokens 2026-09-10:
           // a 4 s rejected generation in the fold lowered the reserve by 90 s and reopened a gate that had said last).
           lastRejected = readEvent(this.#memory, stepped).kind === "rejection"
+          // After a refusal of the window's size the frame waits for its compaction as at the wall: the same window sent
+          // again would meet the same refusal.
+          if (overflows > 0 && state.children.some(child => this.#isCompaction(child.tool))) { await wait(); continue }
           // A productive generation's model time is a sample of the return's cost; a rejected one, walled or not, is no
           // sample, so the reserve a gate was read against does not move while the gate is shut.
           if (!lastRejected && generation.finishReason !== "limit" && now !== undefined && ended !== undefined) this.#returnMs.push(Math.max(0, ended - now))
@@ -1500,9 +1529,12 @@ export class Machine {
     this.#pendingPublications++
     const result = this.#publication.then(() => {
       if (this.#persistenceFailure) throw this.#persistenceFailure
+            if (compacted) return undefined
       return action()
     })
     this.#publication = result.then(() => {}, () => {}).finally(() => { this.#pendingPublications-- })
+          if (generation === undefined) continue
+          overflows = 0
     return result
   }
 
@@ -1577,7 +1609,7 @@ export class Machine {
       const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
       const receiver = this.#tree.locate(head, to)
       if (receiver === undefined) { this.#undelivered.add(key); continue }
-      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
+      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}), ...(end.unconfirmed === undefined ? {} : { unconfirmed: end.unconfirmed }) }))
       deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled })
       this.#settled.add(from)
       this.#undelivered.delete(key)
@@ -1660,7 +1692,8 @@ export class Machine {
   }
 
   #windowPolicy(target: Address, registers: Registers): WindowPolicy {
-    const contextTokens = this.#contextTokens?.(target, registers)
+    const catalog = this.#contextTokens?.(target, registers), narrowed = this.#narrowed.get(target.toString())
+    const contextTokens = narrowed === undefined ? catalog : Math.min(catalog ?? Infinity, narrowed)
     return { contextBytes: this.#contextBytes, contextPressure: this.#contextPressure, ...(contextTokens === undefined ? {} : { contextTokens }) }
   }
 

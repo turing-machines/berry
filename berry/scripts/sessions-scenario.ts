@@ -60,7 +60,7 @@ export const messages = (context: Context): number =>
 
 /** The task program's parameters as the seed declares them: a request, references it rests on, a session it continues. */
 export const TASK_PARAMETERS: Readonly<Record<string, Json>> = { type: "object", additionalProperties: false, required: ["request"],
-  properties: { title: { type: "string" }, request: { type: "string" }, context: { type: "array", items: { type: "string" } }, continues: { type: "string" } } }
+  properties: { title: { type: "string" }, request: { type: "string" }, context: { type: "array", items: { type: "string", pattern: "^sha256:[0-9a-f]{12,64}$" } }, continues: { type: "string" } } }
 
 export type Scenario = Awaited<ReturnType<typeof scenario>>
 
@@ -122,7 +122,7 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
         return appendValue(memory, { sessid: reference(session), interrupted, ...(interrupted ? { ended: "cancelled" } : {}) })
       })],
     routing: invocation => routing!.plan(invocation),
-    relaunch: sessid => routing!.relaunch(sessid),
+    relaunch: (sessid, routed) => routing!.relaunch(sessid, routed),
     model: (target, registers) => ({ generate: (context, signal) => {
       const turn: Turn = { name: readContextDescriptor(memory, target).name, sessid: registers.sessid, context, ...(signal === undefined ? {} : { signal }) }
       turns.push(turn)

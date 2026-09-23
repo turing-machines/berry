@@ -23,8 +23,16 @@ export type FileSystemOptions = Readonly<{
 /** Whether path is directory itself or lies beneath it; the filesystem root has no separator to append. */
 const inside = (directory: string, path: string): boolean => path === directory || path.startsWith(directory.endsWith(sep) ? directory : `${directory}${sep}`)
 
-/** Directories the survey does not enter: the record's own, a version store, dependency trees and caches, whose churn is no act of the model's (2026-09-09: 279 pip-cache files named in one receipt with restore roads). */
+/** Directories the survey does not enter at any depth: the record's own, a version store, dependency trees and caches, whose churn is no act of the model's (2026-09-09: 279 pip-cache files named in one receipt with restore roads). */
 const UNSURVEYED: ReadonlySet<string> = new Set([".git", "node_modules", ".tmp", ".berry", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", ".venv", "venv", ".tox", ".ipynb_checkpoints"])
+
+/** The workspace is every program's HOME (the sandbox, its bridge and the host computer all set HOME to it), so what
+ * stands at its root under a dot is a program's own state, never the person's work: npm's cache, Chromium's profiles
+ * and crash reports, XDG .config/.local/.cache, shell histories. The survey does not enter it, so it is never retained
+ * at birth nor named in a receipt; work under a dot name lives inside a project directory, where it is surveyed
+ * (Stan staging trace 2026-09-23: 690 files / 57 MB surveyed and read at every boot, 2 files / 0.4 MB of them work;
+ * ~34 MB of Chromium probe profiles entered the append-only record and boot grew from 1 s to 14–22 s). */
+const homeState = (name: string, depth: number): boolean => depth === 0 && name.startsWith(".")
 
 export class FileSystem implements Files {
   readonly #root: string
@@ -151,8 +159,8 @@ export class FileSystem implements Files {
     return readFileSnapshot(path, observed)
   }
 
-  /** The workspace's regular files, paths relative to the root, within the entries bound; symbolic links and the
-   * directories a machine never treats as its work (.git, node_modules, .tmp, .berry) are not entered. */
+  /** The workspace's regular files, paths relative to the root, within the entries bound; symbolic links, programs'
+   * own state at the root and the directories a machine never treats as its work (.git, node_modules) are not entered. */
   async survey(entries: number): Promise<Readonly<{ files: readonly FileStat[]; partial: boolean }>> {
     return this.#io.observe(this, () => this.#survey(entries))
   }
@@ -168,7 +176,7 @@ export class FileSystem implements Files {
         for await (const entry of await opendir(directory)) {
           if ((seen += 1) > entries) { partial = true; return }
           const path = spoken === "" ? entry.name : `${spoken}/${entry.name}`
-          if (entry.isSymbolicLink()) continue
+          if (entry.isSymbolicLink() || homeState(entry.name, depth)) continue
           if (entry.name.startsWith(".berry-write-")) continue
           if (entry.isDirectory()) { if (!UNSURVEYED.has(entry.name)) await walk(join(directory, entry.name), path, depth + 1); continue }
           if (!entry.isFile()) continue

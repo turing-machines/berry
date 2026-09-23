@@ -274,3 +274,37 @@ test("the router's schema flavor states a type on every node and items on every 
   assert.deepEqual(list!["items"], { type: every, items: { type: every.filter(type => type !== "array") } }, "a bare array gets the same items")
   assert.deepEqual(names, { type: "array", items: { type: "string" } }, "declared items stand as written")
 })
+
+test("native replay keeps its reasoning and gives back the words as the record admitted them, never their margin", () => {
+  // Stan staging trace 2026-09-23: replayed raw, the chat's own margins grew from 0 to 25 newlines turn by turn.
+  const output = [
+    { type: "reasoning", id: "rs_native", summary: [], content: [{ type: "reasoning_text", text: "plan" }] },
+    { type: "message", id: "msg_native", role: "assistant", status: "completed", content: [{ type: "output_text", text: "\n\nSee [docs](https://example.com) now\n", annotations: [{ type: "url_citation", start_index: 6, end_index: 30, url: "https://example.com", title: "docs" }] }] },
+  ]
+  const generation = response({ status: "completed", output })
+  assert.ok(generation.continuation)
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
+    { role: "assistant", content: [{ kind: "text", text: "See [docs](https://example.com) now" }], continuation: { ...generation.continuation, address: "state" } },
+    { role: "user", content: [{ kind: "text", text: "continue" }] },
+  ] }
+  const wire = responsesInput(context, identity)
+  assert.deepEqual(wire[0], output[0], "the reasoning rides natively")
+  assert.deepEqual(wire[1], { ...output[1], content: [{ type: "output_text", text: "See [docs](https://example.com) now", annotations: [{ type: "url_citation", start_index: 4, end_index: 28, url: "https://example.com", title: "docs" }] }] })
+})
+
+test("native replay trims the words' outer margin only, keeping the break between two parts", () => {
+  const output = [{ type: "message", id: "msg_parts", role: "assistant", status: "completed", content: [
+    { type: "output_text", text: "\n\nAll done in another order.\n", annotations: [] },
+    { type: "output_text", text: "{\"total\":385}\n\n", annotations: [] },
+  ] }]
+  const generation = response({ status: "completed", output })
+  assert.ok(generation.continuation)
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
+    { role: "assistant", content: [{ kind: "text", text: "All done in another order.\n" }, { kind: "text", text: "{\"total\":385}" }], continuation: { ...generation.continuation, address: "state" } },
+    { role: "user", content: [{ kind: "text", text: "continue" }] },
+  ] }
+  assert.deepEqual(responsesInput(context, identity)[0], { ...output[0], content: [
+    { type: "output_text", text: "All done in another order.\n", annotations: [] },
+    { type: "output_text", text: "{\"total\":385}", annotations: [] },
+  ] })
+})

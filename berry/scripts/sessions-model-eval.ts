@@ -177,7 +177,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
     tools: worldTools,
     yield: createHostYield(), clock: () => performance.now(),
     routing: invocation => routing!.plan(invocation),
-    relaunch: sessid => routing!.relaunch(sessid),
+    relaunch: (sessid, routed) => routing!.relaunch(sessid, routed),
     model: target => ({ generate: async (context, signal) => {
       const program = readContextDescriptor(memory, target)
       const name = program.name

@@ -767,7 +767,10 @@ a descriptor holds exactly the tools its `tools` list names beside the
 record's own, so the compactor, naming none, never holds the computer; a picture rides whole for two generations, then by
 reference; every exec receipt names its journal directory on the computer.
 The world at birth: the workspace's files within `BERRY_WORLD_BYTES` (64 MiB)
-are appended to the record at power-on, and every exec line's receipt names
+are appended to the record at power-on (an unchanged file costs a stat; a
+dot-entry at the workspace root is a program's own state and is never surveyed;
+`machine.ready` times the birth's phases, at warn past `BERRY_BOOT_BUDGET_MS`,
+default 10 000), and every exec line's receipt names
 the files it created, changed or removed with the address of what stood, so
 `write_file {path, from}` puts a removed file back.
 Every process the machine starts writes its output to a journal under
@@ -986,6 +989,13 @@ With that door set, a page of the machine's own (`/workspace/…`, `/site/…`,
 `/screen/frame?…`) opens as `<door>/browser/<drive token>/own/<path>`, which the
 server reads as a GET of that page for a live browser's token and nothing else:
 the one HTTP shape a relay before the machine needs to admit.
+A browser start is watched on its steps: the host says `Chromium launched`,
+`page attached` and `navigating to <host:port>`; its own bound, `BROWSER_START_MS`
+less 5 s, falls first and names the step it stalled on, and the machine's wall names
+the last step it heard. A road whose start failed (the machine's own pages, or the
+web) answers the next open at once with the recorded cause for `BROWSER_FAILURE_MS`
+(5 minutes); a failure on an own page names what still works: read the file, and give
+the person its named link.
 The generic [stdio MCP client](seed/mcp/client.ts) and pinned
 `@playwright/mcp@0.0.79` server are supplied with the installation. Opening a
 browser connects the server on the page's driver and attaches it to the page

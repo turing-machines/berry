@@ -8,7 +8,7 @@ import type { Memory } from "../memory/memory.ts"
 import { FOLD_WORDS, shownLines, textLines } from "./text.ts"
 import type { Context, ContextMessage, MessagePart, ToolDefinition } from "../model.ts"
 import { computationStart, contextInvocation, line, predecessor, registers, type Line, type Registers } from "./registers.ts"
-import { decodeContent, contentEdges, invocationAt, isInvocation, isOutputContent, requestId, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
+import { decodeContent, contentEdges, invocationAt, isInvocation, isOutputContent, requestId, wakesInput, type Content, type Event, type EventReader, type Invocation, answerOf, rejectionCause } from "./record.ts"
 import { contextDescriptorAt, readContextDescriptor, routinesOf, toolDefinitionAt } from "./context-descriptor.ts"
 import { callDefinition, encodeInvocation, encodeValue, invocationTargets, CALL_NAME, type ToolSet } from "./invocation.ts"
 import { standingReturn, statesLastGeneration } from "./execution.ts"
@@ -20,7 +20,8 @@ import { PROCESSOR_TOOL_NAMES, toolName } from "./tools.ts"
 import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
-import { continuationAt } from "./continuation.ts"
+import { CONTINUATION_RESUMES, continuationAt, unmetConditions, type Continuation } from "./continuation.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 
 /** Native media bytes one piece carries whole: an input's picture or clip, a result's file. A phone clip of a few
  * seconds runs 5-15 MB (desktop 2026-09-15: a 6.8 MB clip fell past a 5 MiB bound although the model takes video, and
@@ -190,6 +191,67 @@ const contentParts = (memory: Memory, content: Content): readonly MessagePart[] 
   if (block === undefined) throw new Error(`content data does not stand: ${part.address}`)
   return { kind: "data", address: part.address.toString(), data: block.data(), mediaType: part.mediaType, ...(part.name === undefined ? {} : { name: part.name }) }
 })
+
+const flat = (text: string, bound: number): string => {
+  const words = text.replace(/\s+/g, " ").trim()
+  return words.length <= bound ? words : `${words.slice(0, bound - 1)}…`
+}
+
+/** The value a condition tested: a check's receipt read as the Processor reads it, JSON data or JSON words. */
+const testedValue = (memory: Memory, value: Address): Json | undefined => {
+  const block = memory.get(value)
+  if (block === undefined) return undefined
+  try {
+    const content = decodeContent(block)
+    const part = content.length === 1 ? content[0] : undefined
+    if (part?.kind === "data" && part.mediaType === "application/json") return decodeJson(memory.get(part.address)!.data())
+    return parseJson(content.map(item => item.kind === "text" ? item.text : "").join(""), { repair: false }) as Json
+  } catch { return jsonValue(block) }
+}
+
+/** What a declared continuation that sent a stop back to work tells the model: which conditions the stop missed, each
+ * with its question's own words and value, and the facts the machine gave the check (open failures, the inputs after
+ * the request, what the stop's links delivered), so the model fixes a named ground or says what could not be done.
+ * A bare verdict gave it nothing to act on (Stan staging trace 2026-09-23: after "Branch decisions: matched false"
+ * a task sent its unchanged report six times with `send` and called a `return` tool that does not exist). */
+const refusalWords = (memory: Memory, read: EventReader, on_stop: Continuation, path: readonly string[], at: Address, requests: ReadonlyMap<string, Address>, receipts: ReadonlyMap<string, Address>, refusals: number): string | undefined => {
+  const unmet: string[] = [], facts: string[] = []
+  path.forEach((selected, index) => {
+    const node = continuationAt(on_stop, path.slice(0, index))
+    if (selected !== "else" || !("if" in node)) return
+    const request = requests.get(`${at}\n${JSON.stringify([...path.slice(0, index), "if"])}`)
+    const receipt = request === undefined ? undefined : receipts.get(requestId(request, 0))
+    const tested = receipt === undefined ? undefined : testedValue(memory, receipt)
+    let invoked: Invocation | undefined
+    try { invoked = request === undefined ? undefined : invocationAt(memory, request, 0, read) } catch { invoked = undefined }
+    const questions = invoked === undefined ? undefined : contextDescriptorAt(memory, invoked.tool)?.questions
+    for (const name of tested === undefined ? ["condition"] : unmetConditions(tested, node.matches)) {
+      const answer = isJsonObject(tested) ? tested[name] : undefined
+      const number = isJsonObject(answer) ? ["noul", "score", "confidence"].map(key => answer[key]).find((held): held is number => typeof held === "number") : undefined
+      const value = number === undefined ? (answer === undefined ? "" : ` (${flat(jsonText(answer), 80)})`) : ` (${number.toFixed(2)})`
+      unmet.push(`- ${name}${value}${questions?.[name] === undefined ? "" : `: ${questions[name]!.instructions}`}`)
+    }
+    const args = invoked === undefined ? undefined : jsonValue(memory.get(invoked.argument)!)
+    const items = (key: string): readonly Readonly<Record<string, Json>>[] => {
+      const held = isJsonObject(args) ? args[key] : undefined
+      return isJsonObject(held) && Array.isArray(held["items"]) ? held["items"].filter(isJsonObject) : []
+    }
+    const said = (value: Json | undefined, bound: number): string => typeof value === "string" ? flat(value, bound) : ""
+    for (const call of items("calls")) {
+      if (call["tool"] === "publish") facts.push(`- your answer's link delivered the ${said(call["made"], 20)} "${said(call["subject"], 80)}"`)
+      else if (call["outcome"] === "pending" || (call["outcome"] === "failed" && call["superseded"] !== true)) facts.push(`- open: ${said(call["tool"], 40)} "${said(call["subject"], 80)}": ${call["outcome"] === "pending" ? "no receipt yet" : said(call["error"], 160) || "failed"}`)
+    }
+    for (const input of items("inputs").slice(0, 3)) facts.push(`- said after the request: "${said(input["text"], 200)}"`)
+  })
+  if (unmet.length === 0) return undefined
+  const last = refusals >= CONTINUATION_RESUMES
+  return [
+    `Your proposed answer was NOT delivered: the check declared for this invocation did not confirm it (refusal ${refusals} of at most ${CONTINUATION_RESUMES}). The next answer is checked again${last ? " and delivered whatever the check says, with the points still unmet named as unconfirmed" : `; after ${CONTINUATION_RESUMES} refusals the next answer is delivered with the points still unmet named as unconfirmed`}.`,
+    "Unmet:", ...unmet,
+    ...(facts.length === 0 ? [] : ["Facts the check read:", ...[...new Set(facts)].slice(0, 12)]),
+    "Resolve each unmet point with the work it needs, or say plainly in the answer what could not be done and what was tried. Then end the turn with the answer itself: ending the turn is its delivery. Never send the answer or a copy of it with send, and do not repeat it unchanged.",
+  ].join("\n")
+}
 
 const continuationProjection = (memory: Memory, event: Extract<Event, { kind: "output" | "return" }>) => {
   if (event.continuation === undefined) return {}
@@ -581,9 +643,16 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
   // The folds since the base: a folded result stands as its head and its address, the record keeping every byte.
   const folds = new Map<string, number>()
   let previousControl: Extract<Event, { kind: "control" }> | undefined
+  // A declared continuation's checks: the request each condition called, by stop and path, and the receipts, so a
+  // refusal names what the check found; refusals are counted since the input that last woke the invocation.
+  const checkRequests = new Map<string, Address>(), checkReceipts = new Map<string, Address>()
+  let refusals = 0
   for (const { event } of history.slice(base + 1)) if (event.kind === "fold") for (const entry of event.entries) folds.set(requestId(entry.request, entry.slot), entry.head)
   for (let at = base + 1; at < history.length; at += 1) {
     const { address, event } = history[at] as Line[number]
+    if (wakesInput(event)) refusals = 0
+    if (event.kind === "control" && event.request !== undefined && event.path !== null) checkRequests.set(`${event.at}\n${JSON.stringify(event.path)}`, event.request)
+    if (event.kind === "result") checkReceipts.set(requestId(event.request, event.slot), event.value)
     if (address.equals(state.base)) answers.clear()
     if (pending.size === 0 && ((!generating && deferred.length === 0) || event.kind === "output" || event.kind === "return" || event.kind === "rejection")) boundaries.set(address.toString(), messages.length)
     if (event.kind === "base") {
@@ -680,7 +749,9 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         try { text = decodeUtf8(block.data().subarray(0, resultBytes), false) } catch { continue }
         for (const edge of block.edges) if (text.includes(reference(edge))) addresses.add(edge.toString())
       }
-      deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: contentParts(memory, event.content), ...(event.source === undefined ? {} : { source: event.source }),
+      // An ending the bound admitted says so beside its words: the reader never takes it for a confirmed one.
+      const unconfirmed: readonly MessagePart[] = event.unconfirmed === undefined ? [] : [{ kind: "text", text: `The machine delivered this result without confirming it: its declared check still found ${event.unconfirmed.join(", ")} unmet when its refusals ran out. Do not say it was verified; tell the person plainly what may be missing when it matters.` }]
+      deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: [...contentParts(memory, event.content), ...unconfirmed], ...(event.source === undefined ? {} : { source: event.source }),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }) })
     }
     if (event.kind === "rejection") {
@@ -733,15 +804,12 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
       else messages.push({ role: "assistant", address: reference(event.value), content: contentParts(memory, decodeContent(block)), ...continuationProjection(memory, event) })
     }
     if (event.kind === "control" && event.path === null && descriptor.on_stop !== undefined) {
-      // The receipt says what a child returned; the recorded branch says whether
-      // that value met the caller's condition. Do not ask the model to guess it.
+      // The receipt says what a child returned; the recorded branch says whether that value met the caller's
+      // condition, and the refusal names what it missed. Do not ask the model to guess it.
       const path = previousControl?.at.equals(event.at) ? previousControl.path ?? [] : []
-      const branches = path.flatMap((selected, index) => {
-        if (selected !== "then" && selected !== "else") return []
-        const node = continuationAt(descriptor.on_stop!, path.slice(0, index))
-        return "if" in node ? [{ matched: selected === "then", schema: node.matches }] : []
-      })
-      deliver({ role: "user", source: "machine", content: [{ kind: "text", text: `The declared on_stop continuation resumed this invocation. Your previous answer was NOT returned. Branch decisions: ${JSON.stringify(branches)}. Continue this invocation using the returned values and the declared conditions.` }] })
+      const refused = path.includes("else") ? refusalWords(memory, read, descriptor.on_stop, path, event.at, checkRequests, checkReceipts, refusals + 1) : undefined
+      if (refused !== undefined) refusals += 1
+      deliver({ role: "user", source: "machine", content: [{ kind: "text", text: refused ?? "Your proposed answer was NOT delivered: input arrived while it was being checked. Read the input and end the turn with the answer again, as it stands now." }] })
     }
     if (event.kind === "control") previousControl = event
     if (event.kind === "selection") {

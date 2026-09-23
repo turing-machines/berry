@@ -94,6 +94,11 @@ import { pdfText } from "../adapters/documents/pdf-text.ts"
 
 const ROOT = join(import.meta.dirname, "..")
 
+/** A birth past this (BERRY_BOOT_BUDGET_MS) is logged as a warning with its phases: healthy births measured 1–7 s on
+ * staging, and a host's lease must never be the first to learn that one took longer (Stan staging trace 2026-09-23:
+ * 14–22 s). */
+const BOOT_BUDGET_MS = 10_000
+
 /** The machine's log on disk: LOG_FILE, append-only across restarts and resets and bounded by rotation, LOG_FILE_BYTES
  * a generation and LOG_FILE_KEPT of them (32 MiB and three unless named). */
 const positive = (text: string | undefined, otherwise: number): number => { const value = Number(text); return Number.isSafeInteger(value) && value > 0 ? value : otherwise }
@@ -220,6 +225,7 @@ class Runtime {
   readonly generations: GenerationActivity
 
   constructor(options: CompositionOptions, generations: GenerationActivity) {
+    const born = performance.now()
     this.generations = generations
     this.environment = new Environment(options.environment)
     // The secrets file: BERRY_SECRETS, or secrets.env beside the record. Its values reach an MCP server's process by
@@ -381,11 +387,20 @@ class Runtime {
     })
     const computerOutputBytes = this.environment.integer("BERRY_COMPUTER_OUTPUT_BYTES", 1_048_576)
     this.computer = computer
-    // The world at birth: the workspace's files within the bounds are appended to the record at every power-on
-    // (content-addressed, so an unchanged file costs nothing), and every exec line's receipt names what it created,
-    // changed or removed with the address of what stood, so no act on the files is irreversible from the record.
-    const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries })
-    const retained = worldFiles.retain(memory).then(value => { diagnostics.observe({ kind: "computer.files", ...value }) })
+    // The world at birth: the workspace's files within the bounds are appended to the record at every power-on, and
+    // every exec line's receipt names what it created, changed or removed with the address of what stood, so no act on
+    // the files is irreversible from the record. What the last birth saw is named beside the record, so an unchanged
+    // file costs a stat, never its bytes; the pointer is not part of a checkpoint, whose restore reads the files once.
+    const seenAt = join(directory, "workspace-seen")
+    const worldFiles = new Workspace(files, { bytes: this.environment.integer("BERRY_WORLD_BYTES", 64 * 1024 * 1024), fileBytes, entries: fileEntries }, {
+      // A pointer that cannot be read costs one full reading, never a wrong address: the Block it names must stand.
+      read: () => { try { return Address.parse(readFileSync(seenAt, "utf8")) } catch { return undefined } },
+      write: address => writeFileSync(seenAt, address.toString(), { mode: 0o600 }),
+    })
+    const retained = worldFiles.retain(memory).then(value => {
+      diagnostics.observe({ kind: "computer.files", files: value.files, bytes: value.bytes, skipped: value.skipped, partial: value.partial })
+      return { value, ms: Math.round(performance.now() - born) }
+    })
     // Attach a rejection handler immediately; ready remains the authoritative startup barrier.
     void retained.catch(() => {})
     this.#computerTools = new ComputerTools(computer, computerOutputBytes, diagnostics.observe, options.processLifetime === undefined ? !isolated : options.processLifetime === "computer", worldFiles)
@@ -409,7 +424,7 @@ class Runtime {
     const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
     // Reflection reads as much as its models' windows hold, within one review's economic bound.
     const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"), {
-      windowOf: target => { try { return this.#catalog.entry(this.#rowOf(readContextDescriptor(memory, target))).context } catch { return undefined } },
+      windowOf: target => { try { return this.#catalog.entry(this.#rowOf(readContextDescriptor(memory, target))).window } catch { return undefined } },
       reviewTokens: this.environment.integer("BERRY_REFLECTION_TOKENS", REVIEW_TOKENS) })
     connected = [
       // The tool stands everywhere so the seed compiles; without an address it refuses, and mail-work is withheld.
@@ -490,7 +505,7 @@ class Runtime {
     reflectionTarget = own.reflection !== undefined && !this.#withheld.has(own.reflection.toString()) ? own.reflection : undefined
     reflectionAssessment = own.reflectionAssessment !== undefined && !this.#withheld.has(own.reflectionAssessment.toString()) ? own.reflectionAssessment : undefined
     if (services.search) connected.push(new WebSearch(services.search))
-    const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).context)
+    const contextBytes = this.environment.integer("BERRY_CONTEXT_BYTES", 0) > 0 ? this.environment.integer("BERRY_CONTEXT_BYTES", 0) : ((tokens) => tokens === undefined ? 256 * 1024 : 4 * tokens)(catalog.entry(this.#modelName).window)
     const returnReserveMs = this.environment.integer("BERRY_RETURN_RESERVE_MS", 15_000)
     const machine = new Machine({
       memory,
@@ -559,7 +574,7 @@ class Runtime {
               finish: generation.finishReason, characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0), generationMs: Math.round(arrived - began), doorMs: Math.round(performance.now() - arrived),
               pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}) },
               admitted: admitted.finishReason !== "limit", ...(admitted.cause === undefined ? {} : { cause: admitted.cause }), ...(admitted.limit === undefined ? {} : { reason: admitted.limit.slice(0, 300) }),
-              ...(admitted.made === undefined ? {} : { made: admitted.made.length }), ...(admitted.unconfirmed === undefined ? {} : { unconfirmed: admitted.unconfirmed.length }) }
+              ...(admitted.made === undefined ? {} : { made: admitted.made.length }) }
           })
           return admitted
         } }
@@ -578,7 +593,7 @@ class Runtime {
       contextTokens: (target, registers) => {
         const program = readContextDescriptor(memory, target)
         if (program.model?.class === "live" && program.model.role === "speech") return undefined
-        const own = catalog.entry(this.#calls.modelName(registers) ?? this.#rowOf(program)).context
+        const own = catalog.entry(this.#calls.modelName(registers) ?? this.#rowOf(program)).window
         const asked = [this.environment.integer("BERRY_CONTEXT_TOKENS", 0), program.model?.window ?? 0].filter(value => value > 0)
         return own === undefined ? (asked.length === 0 ? undefined : Math.min(...asked)) : Math.min(own, ...asked)
       },
@@ -609,7 +624,7 @@ class Runtime {
       held: registers => this.#assistant.held(registers),
       // Where a request for work lives is the machine's classification at the task's door, by the seed's routing program.
       routing: invocation => this.routing.plan(invocation),
-      relaunch: sessid => this.routing.relaunch(sessid),
+      relaunch: (sessid, routed) => this.routing.relaunch(sessid, routed),
       observe: diagnostics.observe,
       yield: options.yield ?? createHostYield(),
       frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256),
@@ -668,17 +683,27 @@ class Runtime {
     // One line says which code and which switches produced this log: the checkout's commit and the digest of the code
     // as this process read it (a hosted machine runs a build, which may be older than the source beside it), the
     // seed's programs by the addresses they compiled to, and every switch the decisions below are read against.
-    this.logger.channel("machine").info("machine.boot", () => ({ code: codeIdentity(ROOT, this.environment.snapshot()), node: process.version, pid: process.pid, restored, model: this.#modelName,
+    const compiledMs = Math.round(performance.now() - born)
+    this.logger.channel("machine").info("machine.boot", () => ({ code: codeIdentity(ROOT, this.environment.snapshot()), node: process.version, pid: process.pid, restored, model: this.#modelName, compiledMs,
       seed: { chat: chat.toString(), voice: voice.toString(), ...Object.fromEntries(Object.entries(own).flatMap(([name, address]) => address === undefined ? [] : [[name, address.toString()]])) },
       withheld: [...this.#withheld.values()].map(reason => reason.slice(0, 200)),
       switches: { LOG: this.environment.get("LOG") ?? "warn", LOG_FILE: this.environment.get("LOG_FILE") ?? null,
         routing: { offered: this.routing.offered, threshold: Number(this.environment.get("BERRY_ROUTING_THRESHOLD") ?? "0.7") },
         generationWallMs, returnReserveMs, deadline: this.#deadlineAt !== undefined, steps: this.environment.integer("BERRY_STEPS", 256), frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256), compaction: this.environment.get("BERRY_COMPACTION") ?? "classifier", contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75") } }))
+    // Each phase of the birth is stamped with the milliseconds from birth at which it stood; phases run partly side by
+    // side, so the stamps read as a timeline. A birth past its budget is a warning, the level the hosted log keeps
+    // (Stan staging trace 2026-09-23: births of 14–22 s against a lease of 15 s, no line saying where the time went).
+    const phases: Record<string, number> = { compiled: compiledMs }, budgetMs = this.environment.integer("BERRY_BOOT_BUDGET_MS", BOOT_BUDGET_MS)
+    const stood = (phase: string): void => { phases[phase] = Math.round(performance.now() - born) }
     this.ready = started.then(async () => {
+      stood("started")
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
       this.meter.seed(memory, this.world.sessions({ ended: true }).map(session => session.head))
       await this.#assistant.retain()
-      await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover(), this.#accountProfile?.start()])
+      stood("sessions")
+      const [workspaceFiles] = await Promise.all([retained, this.#computerTools.revived.then(() => stood("computer")), this.#calls.recover().then(() => stood("calls")),
+        this.#recorders.recover().then(() => stood("recordings")), this.#accountProfile?.start().then(() => stood("account"))])
+      phases["workspace"] = workspaceFiles.ms
       this.#recall = await SemanticIndex.start({
         source: {
           identity: this.world.sessions()[0]!.sessid.toString(),
@@ -696,11 +721,14 @@ class Runtime {
         scopeBlocks: this.environment.integer("BERRY_RECALL_SCOPE_BLOCKS", 100_000),
         log: { info: (message, data) => this.logger.debug(`recall.${message}`, data), fault: (message, data) => this.logger.fault(`recall.${message}`, data) },
       })
+      stood("recall")
       this.timers.start()
       this.#mailInbox?.start()
       if (restored) void this.world.resumeSessions().catch(error => this.logger.fault("machine.recovery", error))
       this.#prospection.start()
       this.#reflection.start()
+      const ms = Math.round(performance.now() - born)
+      this.logger.channel("machine")[ms > budgetMs ? "warn" : "info"]("machine.ready", { ms, budgetMs, phases, workspace: workspaceFiles.value })
     })
   }
 

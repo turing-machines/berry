@@ -67,7 +67,10 @@ models:
     wire: minimax/minimax-m3
     modalities: {input: [text, image, video], output: [text]}
     address_format: address
-    context: 1048576
+    # the pinned host's window, read from https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints on
+    # 2026-09-23 (Minimax fp8: 524288; CoreWeave fp4 262144; others up to 1048576): the 1048576 written here before let
+    # a task grow to 296 602 input tokens, which with its 262 144 output met HTTP 400 (Stan staging trace 2026-09-23)
+    context: 524288
     # measured 2026-08-22 on one live window: DeepInfra dropped 4 of 12 tool calls (finish `stop`, the words alone); MiniMax 0 of 16
     upstream: [MiniMax]
     max_output: 262144

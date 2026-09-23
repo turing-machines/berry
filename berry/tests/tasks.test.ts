@@ -556,7 +556,7 @@ test("a root that sends to caller before anyone messaged it is told what would w
   assert.match(refusal()!, /invoke the routine that owns it/, "and says the road a refinement takes")
 })
 
-for (const missing of ["timeout", "ambiguous"] as const) test(`a ${missing} route refuses the invocation without launching a duplicate task or claiming delivery`, { timeout: 15_000 }, async t => {
+test("a route with no classifier answer refuses the invocation without launching a duplicate task or claiming delivery", { timeout: 15_000 }, async t => {
   let f!: Awaited<ReturnType<typeof scenario>>
   f = await scenario(turn => {
     if (turn.name === "chat") return ScriptedModel.say("Chat")
@@ -568,7 +568,6 @@ for (const missing of ["timeout", "ambiguous"] as const) test(`a ${missing} rout
     }
     // A classifier that would route the words into the task, but answers after the call's bound has run out.
     if (turn.name === "routing") {
-      if (missing === "ambiguous") return ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.66, new: 0.34 } } }))
       return new Promise(resolve => setTimeout(() => resolve(ScriptedModel.say(JSON.stringify({ route: { type: "choice", choice: "first", probabilities: { first: 0.95, new: 0.05 } } }))), 1500)) as never
     }
     return parked

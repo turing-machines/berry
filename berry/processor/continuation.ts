@@ -237,3 +237,26 @@ export const continuationValue = (value: Json, reader: ExpressionReader, path: r
 export const continuationMatches = (value: Json, schema: Json): boolean => {
   try { validateSchema(value, schema, "continuation condition"); return true } catch { return false }
 }
+
+/** How many times a declared continuation sends a model back to work over stops it did not accept, between two
+ * inputs that wake it; the stop after the last is admitted by its accepting branch, with the conditions it still
+ * missed named on the return. A resume is a retry loop and every retry loop ends (Stan staging trace 2026-09-23:
+ * `else: {resume: true}` refused one research task 63 times, 14.46 M input tokens, until the provider refused its
+ * window, and held a finished page 12 times until the chat cancelled it; the person received neither). */
+export const CONTINUATION_RESUMES = 2
+
+/** The names a tested value misses its condition by: an object's fields read against the schema's own field (or its
+ * additionalProperties), a required field that is absent by its name, and a value that is no object, or a condition
+ * that names no fields, as `condition`. Empty when the value matches. */
+export const unmetConditions = (value: Json, schema: Json): readonly string[] => {
+  if (continuationMatches(value, schema)) return []
+  if (!isJsonObject(value) || !isJsonObject(schema)) return ["condition"]
+  const properties = isJsonObject(schema["properties"]) ? schema["properties"] : {}
+  const others = schema["additionalProperties"]
+  const unmet = (Array.isArray(schema["required"]) ? schema["required"] : []).filter((name): name is string => typeof name === "string" && !Object.hasOwn(value, name))
+  for (const [name, field] of Object.entries(value)) {
+    const rule = Object.hasOwn(properties, name) ? properties[name]! : others
+    if (rule !== undefined && !continuationMatches(field, rule)) unmet.push(name)
+  }
+  return unmet.length === 0 ? ["condition"] : unmet
+}

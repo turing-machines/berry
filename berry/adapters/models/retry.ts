@@ -1,4 +1,4 @@
-import { ModelUnavailable } from "../../model.ts"
+import { ContextOverflow, ModelUnavailable } from "../../model.ts"
 import { isJsonObject } from "../../utils/json.ts"
 import type { Logger } from "../../utils/log.ts"
 
@@ -109,6 +109,30 @@ export const gatewayFailure = (status: number | undefined, error: unknown, heade
 const failureCode = (error: unknown): string =>
   error instanceof Error && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(error.code) ? `, ${error.code}` : ""
 
+/** A refusal of the request's size, in any road's spelling: a Berry gateway's `context_overflow`, OpenAI's
+ * `context_length_exceeded`, or a 400/413/422 whose words say the input exceeds the window (the router: "maximum
+ * context length is M tokens. However, you requested about R tokens (I of text input, O in the output)"; Anthropic:
+ * "prompt is too long: R tokens > M maximum"). One reader for every road, read where the loop ends, so no adapter
+ * spells it; the window it names is the INPUT that fits (the context less the output the request reserved), and is
+ * absent when the refusal did not say. Stan staging trace 2026-09-23: the gateway named such a refusal
+ * `provider_outcome_unknown` and the task that met it died instead of shrinking its window. */
+const OVERFLOW_WORDS = /context[ _-]?length|context window|maximum context|prompt is too long|too many (?:input )?tokens|input (?:is )?too long|exceeds? the (?:model'?s? )?(?:context|maximum)/i
+const OVERFLOW_CODES: ReadonlySet<string> = new Set(["context_overflow", "context_length_exceeded"])
+const said = (value: unknown): readonly unknown[] => isJsonObject(value) ? [value["code"], value["type"], value["message"], ...said(value["error"])] : []
+export const contextOverflow = (error: unknown): ContextOverflow | undefined => {
+  if (error instanceof ContextOverflow) return error
+  if (!(error instanceof Error)) return undefined
+  const status = "status" in error && typeof error.status === "number" ? error.status : undefined
+  const fields = ["code" in error ? error.code : undefined, ...("error" in error ? said(error.error) : [])]
+  const words = [error.message, ...fields].filter((part): part is string => typeof part === "string").join(" ")
+  const typed = fields.some(field => typeof field === "string" && OVERFLOW_CODES.has(field))
+  if (!typed && !((status === 400 || status === 413 || status === 422) && OVERFLOW_WORDS.test(words))) return undefined
+  const routed = /maximum context length is (\d+) tokens[\s\S]*?(\d+) in the output/i.exec(words)
+  const prompt = /too long:\s*\d+ tokens? > (\d+)/i.exec(words)
+  const window = routed !== null ? Number(routed[1]) - Number(routed[2]) : prompt !== null ? Number(prompt[1]) : undefined
+  return new ContextOverflow(`the model provider refused the request: its input does not fit the model's window${window !== undefined && window > 0 ? ` of ${window} input tokens` : ""}`, window, { cause: error })
+}
+
 /** A broken transport, however undici surfaces it: the raw fetch failure, or its cause's code. An SDK's own wrapper
  * is its road's to name. */
 export const brokenTransport = (error: unknown): boolean => {
@@ -143,7 +167,7 @@ export const retried = async <T>(attempt: (n: number, signal: AbortSignal, key: 
       error = caught
       failure = timeout.signal.aborted ? { reason: "timeout" } : policy.failure(caught)
     } finally { over.abort() }
-    if (failure === undefined) throw error
+    if (failure === undefined) throw contextOverflow(error) ?? error
     const waitMs = backoff.delay(n, failure.headers)
     const elapsedMs = clock.now() - started
     const observation: RetryObservation = { attempt: n, maxAttempts: policy.maxAttempts, reason: failure.reason, waitMs, elapsedMs: Math.round(elapsedMs), patienceMs, ...(failure.freshKey === true ? { freshKey: true } : {}) }

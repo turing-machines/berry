@@ -34,6 +34,11 @@ export const ROUTE_NEW = "new"
 /** The routing's answer: the option chosen and the probability of each. */
 export type RouteAnswer = Readonly<{ route: string; probabilities: Readonly<Record<string, number>> }>
 
+/** A call's argument as the object it holds, empty when it holds none. */
+const valueAt = (memory: Memory, argument: Address): Record<string, Json> => {
+  try { const value = decodeJson(memory.get(argument)!.data()); return isJsonObject(value) ? { ...value } : {} } catch { return {} }
+}
+
 /** Which of this machine's tasks a request continues, or none. */
 const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => {
   const held = answers["route"]
@@ -47,9 +52,12 @@ const routeAnswer = (answers: Record<string, Json>): RouteAnswer | undefined => 
  * the model, asked at a session routine's door where a request for work goes. One ask holds every candidate, each
  * under a slot, running first, so the tasks are compared with each other and the request costs one exchange however
  * many stand; the probabilities are read over the slots that hold a task and `new` alone, and a task takes the
- * request only above the threshold, since words in the wrong task cost more than a task too many. The model decides
- * that a request is work and says what; the machine routes it, since a model told to send a refinement to a session
- * started a new task instead (desktop 2026-09-18). */
+ * request only above the threshold, since words in the wrong task cost more than a task too many: below it the
+ * request is work of its own. The model decides that a request is work and says what; the machine routes it, since a
+ * model told to send a refinement to a session started a new task instead (desktop 2026-09-18). An answered
+ * classifier never refuses: the chat may not choose a destination, so a refusal for doubt had no exit (Stan staging
+ * trace 2026-09-23: four `task` calls refused at shares 0.61–0.69 after the person asked for a page, the chat fell
+ * back to a download link and told the person the routing was broken). */
 export class Routing {
   readonly #memory: Memory
   readonly #world: () => RoutingWorld
@@ -135,30 +143,35 @@ export class Routing {
     } catch { return [] }
   }
 
-  /** Assistant continuation is ordinary argument data, never a reserved runtime field. */
-  relaunch(sessid: Address): Address | undefined {
+  /** Assistant continuation is ordinary argument data, never a reserved runtime field. A task's subject is its latest
+   * request: a relaunch the routing chose takes the routed call's own argument, its request, title and context, and
+   * names the ended line in `continues`, so every reader of the argument (the title, the routing's candidates, the
+   * completion check) reads what is asked now. Copied from the first session instead, the chain of three kebab tasks
+   * carried the first request word for word and the check judged the answer to the third against it: `unanswered`
+   * ≈0.8 sixty-three times (Stan staging trace 2026-09-23). Without a routed call (a message sent to an ended
+   * session) the session's own argument goes on. */
+  relaunch(sessid: Address, routed?: Address): Address | undefined {
     const origin = readEvent(this.#memory, sessid)
     if (origin.kind !== "origin") return undefined
     const descriptor = contextDescriptorAt(this.#memory, origin.target)
     if (descriptor === undefined || !continuable(descriptor.parameters)) return undefined
     const head = this.#world().execution(sessid)?.registers.head
     if (head === undefined) return undefined
-    return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(head) })
+    return appendValue(this.#memory, { ...(routed === undefined ? argumentOf(this.#memory, sessid) : valueAt(this.#memory, routed)), continues: reference(head) })
   }
 
-  /** A route is a decision. Missing classifier evidence cannot authorize a new task. */
+  /** A route is a decision the classifier's answer settles: a task above the threshold takes the request, anything
+   * else is new work. Only a missing answer refuses, and its words name the one act left, the same call again. */
   async choose(ask: RoutingAsk): Promise<Address | undefined> {
     if (this.#target === undefined) return undefined
     const candidates = ask.candidates.slice(0, ROUTE_SLOTS.length)
     if (candidates.length === 0) return undefined
     const answer = await this.classify(ask)
-    if (answer === undefined) throw new Error("Task routing is temporarily unavailable. No task was started and no update was delivered. Retry the call before acknowledging it.")
+    if (answer === undefined) throw new Error("Task routing is temporarily unavailable. No task was started and no update was delivered. Retry the same call once before acknowledging it.")
     const standing = candidates.map((candidate, index) => ({ candidate, share: answer.probabilities[ROUTE_SLOTS[index]!] ?? 0 }))
     const total = standing.reduce((sum, held) => sum + held.share, answer.probabilities[ROUTE_NEW] ?? 0)
     const best = standing.reduce((held, next) => next.share > held.share ? next : held)
     const share = total > 0 ? best.share / total : 0
-    const newShare = total > 0 ? (answer.probabilities[ROUTE_NEW] ?? 0) / total : 0
-    if (share < this.#threshold && newShare < this.#threshold) throw new Error("Task destination is ambiguous. No task was started and no update was delivered. Clarify which existing task the request refines or whether it is independent work before acknowledging it.")
     const chosen = share >= this.#threshold ? best.candidate.sessid : undefined
     this.#logger?.info("routing.chosen", { line: ask.line.toString(), request: ask.request.slice(0, 80), candidates: candidates.length, route: answer.route, share, ...(chosen === undefined ? { continued: false } : { continued: true, session: chosen.toString() }) })
     return chosen

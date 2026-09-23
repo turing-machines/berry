@@ -1,9 +1,14 @@
-import type { Address } from "../memory/address.ts"
+import { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
+import { decodeJson, encodeJson, isJsonObject } from "../utils/json.ts"
 import type { Files, FileStat } from "./files.ts"
 
 /** The bounds of what the world keeps of its files: bytes retained at birth in all, bytes per file, entries surveyed. */
 export type WorkspaceBounds = Readonly<{ bytes: number; fileBytes: number; entries: number }>
+
+/** Where the machine keeps, across power-ons, the address of what it last saw of its files. The record holds the
+ * rest: one Block whose edges are every file's bytes, so an address it names stood when it was appended. */
+export type SeenPointer = Readonly<{ read(): Address | undefined; write(address: Address): void }>
 
 /** What one line's changes are retained within: files and bytes per line, the smallest and the seen first. */
 const LINE_FILES = 20
@@ -27,26 +32,67 @@ export type Changes = Readonly<{ created: readonly FileChange[]; changed: readon
 export class Workspace {
   readonly #files: Files
   readonly #bounds: WorkspaceBounds
+  readonly #pointer: SeenPointer | undefined
   readonly #seen = new Map<string, Seen>()
 
-  constructor(files: Files, bounds: WorkspaceBounds) {
+  constructor(files: Files, bounds: WorkspaceBounds, pointer?: SeenPointer) {
     this.#files = files
     this.#bounds = bounds
+    this.#pointer = pointer
   }
 
-  /** The world at birth: every regular file within the bounds is appended to the record, seen as it stands. */
-  async retain(memory: Memory): Promise<Readonly<{ files: number; bytes: number; skipped: number; partial: boolean }>> {
+  /** The world at birth: every regular file within the bounds is appended to the record, seen as it stands. A file
+   * whose size and time stand as the last birth saw them is known by that stat alone, its bytes never read again: the
+   * bytes cross the computer's boundary only when they changed (Stan staging trace 2026-09-23: every boot read 57 MB
+   * through the sandbox bridge to append Blocks that already stood, 14–22 s). `read` counts the files whose bytes
+   * crossed. The same files are retained either way; the pointer only spares the reading. */
+  async retain(memory: Memory): Promise<Readonly<{ files: number; bytes: number; read: number; skipped: number; partial: boolean }>> {
     const surveyed = await this.survey()
-    if (surveyed === undefined) return { files: 0, bytes: 0, skipped: 0, partial: false }
-    let bytes = 0, files = 0, skipped = 0
+    if (surveyed === undefined) return { files: 0, bytes: 0, read: 0, skipped: 0, partial: false }
+    const known = this.#known(memory)
+    let bytes = 0, files = 0, read = 0, skipped = 0
     for (const stat of surveyed.files) {
+      const held = known.get(stat.path)
+      if (held !== undefined && held.size === stat.size && held.mtimeMs === stat.mtimeMs && stat.size <= Math.min(this.#bounds.fileBytes, this.#bounds.bytes - bytes)) {
+        this.#seen.set(stat.path, held)
+        bytes += stat.size
+        files += 1
+        continue
+      }
       const data = await this.#read(stat, this.#bounds.bytes - bytes)
       if (data === undefined) { skipped += 1; continue }
       this.#seen.set(stat.path, { address: memory.append(data, []), size: stat.size, mtimeMs: stat.mtimeMs })
       bytes += data.length
       files += 1
+      read += 1
     }
-    return { files, bytes, skipped, partial: surveyed.partial }
+    this.#remember(memory)
+    return { files, bytes, read, skipped, partial: surveyed.partial }
+  }
+
+  /** What the last birth saw, from the Block the pointer names; nothing when it names no standing, well-formed Block,
+   * which costs one full reading and never a wrong address. A failing Memory is not hidden. */
+  #known(memory: Memory): ReadonlyMap<string, Seen> {
+    const at = this.#pointer?.read()
+    const block = at === undefined ? undefined : memory.get(at)
+    if (block === undefined) return new Map()
+    const edges = new Set(block.edges.map(String))
+    try {
+      const value = decodeJson(block.data())
+      if (!isJsonObject(value) || !Array.isArray(value["files"])) return new Map()
+      return new Map(value["files"].flatMap(entry => {
+        if (!isJsonObject(entry) || typeof entry["path"] !== "string" || typeof entry["size"] !== "number" || typeof entry["mtimeMs"] !== "number" || typeof entry["address"] !== "string" || !edges.has(entry["address"])) return []
+        return [[entry["path"], { address: Address.parse(entry["address"]), size: entry["size"], mtimeMs: entry["mtimeMs"] }] as const]
+      }))
+    } catch { return new Map() }
+  }
+
+  /** The files this birth saw, as one Block whose edges are their bytes, named by the pointer for the next birth. */
+  #remember(memory: Memory): void {
+    if (this.#pointer === undefined) return
+    const files = [...this.#seen].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+      .map(([path, seen]) => ({ path, size: seen.size, mtimeMs: seen.mtimeMs, address: seen.address.toString() }))
+    this.#pointer.write(memory.append(encodeJson({ files }), [...this.#seen.values()].map(seen => seen.address)))
   }
 
   /** The address a file's bytes were last seen at, when the machine has seen them; the road the file's own tools

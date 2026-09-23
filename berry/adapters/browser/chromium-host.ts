@@ -25,6 +25,10 @@ const chromium = spawn(executable, [
 const input = chromium.stdio[3] as Writable, output = chromium.stdio[4] as Readable
 let ended = false, status = 0, serial = 0, mainSession = "", mainTarget = "", protocol: any
 let diagnostics = ""
+// A start says each step as it reaches it, and a start that stalls says the step it stalled on before the machine's
+// wall falls: four opens "ran and wrote nothing" for 60 s each while the navigation to the machine's own page door
+// waited on a SYN the host firewall dropped (Stan staging trace 2026-09-23).
+let step = "starting Chromium", startWall: ReturnType<typeof setTimeout> | undefined
 let geometry = { width: 1280, height: 800 }, revision = 0, viewers = false
 let renderTimer: ReturnType<typeof setTimeout> | undefined
 const pending = new Map<number, { resolve(value: any): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>()
@@ -39,7 +43,7 @@ const close = (): void => {
   // Let Chromium flush cookies and local storage before the terminal bound.
   try { input.write(JSON.stringify({ id: ++serial, method: "Browser.close" }) + "\0") } catch {}
   ended = true
-  clearTimeout(lease); clearTimeout(renderTimer)
+  clearTimeout(lease); clearTimeout(renderTimer); clearTimeout(startWall)
   for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("Browser ended")) }
   pending.clear()
   const finish = (): void => { try { profile.close() } finally { process.exit(status) } }
@@ -47,6 +51,7 @@ const close = (): void => {
   else { chromium.once("exit", finish); setTimeout(() => { try { if (chromium.pid) process.kill(-chromium.pid, "SIGKILL") } catch {}; finish() }, 3000) }
 }
 const fault = (error: unknown): void => { send({ kind: "fault", message: error instanceof Error ? error.message : String(error) }); close() }
+const reach = (value: string): void => { step = value; send({ kind: "milestone", value }) }
 let lease = setTimeout(close, 15_000)
 process.stdin.once("end", close)
 process.stdin.once("error", close)
@@ -57,6 +62,7 @@ process.once("SIGINT", close)
 // stderr. A broken pipe used to close first and silently, so a Chromium that refused its profile (exit 21) reached the
 // machine as an exit 0 with nothing written, and the tool said "open it again" seven times (hosted 2026-09-19).
 const died = (code: number, what: string): void => { status = code; process.stderr.write(what + "\n"); close() }
+chromium.once("spawn", () => reach("Chromium launched"))
 chromium.once("error", error => died(1, `Chromium could not be run: ${error.message}`))
 chromium.once("exit", (code, signal) => { if (!ended || status) died(code || 1, `Chromium exited (${signal ?? code}): ${diagnostics.slice(-1200).trim()}`) })
 chromium.stderr?.on("data", (bytes: Buffer) => { diagnostics = (diagnostics + bytes.toString()).slice(-8192) })
@@ -109,6 +115,7 @@ void receive().catch(fault)
 async function boot(url: string): Promise<void> {
   mainTarget = (await cdp("Target.createTarget", { url: "about:blank" })).targetId
   mainSession = (await cdp("Target.attachToTarget", { targetId: mainTarget, flatten: true })).sessionId
+  reach("page attached")
   const command = (method: string, params?: unknown, sessionId?: string): Promise<any> =>
     cdp(method, params, method === "Browser.getVersion" ? undefined : sessionId ?? mainSession)
   protocol = new PageProtocol({ debugger: { sendCommand: command }, captureScreenshot: async (params: any) => {
@@ -123,8 +130,11 @@ async function boot(url: string): Promise<void> {
   await command("Page.enable")
   // A popup navigates this owned page; it cannot create an unbounded tab tree.
   await command("Page.setWebLifecycleState", { state: "active" })
+  // The address alone: the path of an own page carries the browser's drive capability.
+  reach(`navigating to ${new URL(url).host}`)
   const navigation = await command("Page.navigate", { url })
   if (navigation.errorText) throw new Error(`Browser navigation failed: ${navigation.errorText}`)
+  clearTimeout(startWall)
   send({ kind: "ready" })
   void render()
 }
@@ -183,6 +193,11 @@ process.stdin.on("data", (chunk: string) => {
       if (message.kind === "heartbeat") { clearTimeout(lease); lease = setTimeout(close, 15_000); continue }
       if (!controls) {
         if (message.kind !== "start" || typeof message.url !== "string" || !/^https?:\/\//.test(message.url)) throw new Error("Browser needs an initial HTTP(S) page")
+        if (!Number.isSafeInteger(message.within) || message.within < 1000 || message.within > 600_000) throw new Error("Browser start needs its bound in milliseconds")
+        const within: number = message.within, address = new URL(message.url).host
+        startWall = setTimeout(() => fault(new Error(step.startsWith("navigating")
+          ? `Chromium launched and attached its page, and ${address} did not answer its navigation within ${within} ms`
+          : `The browser start stalled at "${step}" for ${within} ms`)), within)
         controls = new BrowserControls(boot(message.url), control, fault)
       } else if (message.kind === "command") {
         if (++active > 32) throw new Error("Browser command limit reached")

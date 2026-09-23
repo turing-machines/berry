@@ -34,7 +34,9 @@ export type InputOrigin = Readonly<{ via: string; from?: string }>
  * lives in (phone tape 2026-09-19T22:54–23:11Z: a person at UTC+3 was told "the timer is set for 23:08:52 UTC").
  * The admitting host reads it from the client and bounds it; the record keeps it as an admitted fact of the input. */
 export type PersonClock = Readonly<{ offset: number; zone?: string }>
-export type InputOptions = Readonly<{ source?: "machine"; origin?: InputOrigin; wake?: false; clock?: PersonClock; inputId?: string }>
+/** unconfirmed: on the machine's delivery of an ending, the conditions its session's declared check still missed
+ * when the bound admitted it, so the line that reads the ending never takes it for a confirmed one. */
+export type InputOptions = Readonly<{ source?: "machine"; origin?: InputOrigin; wake?: false; clock?: PersonClock; inputId?: string; unconfirmed?: readonly string[] }>
 
 /** Offsets in use run from UTC−12:00 to UTC+14:00; a zone is an IANA name, by its spelling alone here: whether the
  * name is a zone anybody keeps is nothing the record needs, since the offset is what the local time is told from. */
@@ -50,6 +52,9 @@ export const inputOptions = (value: InputOptions): InputOptions => {
   if (value.inputId !== undefined && (typeof value.inputId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value.inputId))) throw new Error("invalid input identity")
   if (value.source !== undefined && value.source !== "machine") throw new Error("invalid input authorship")
   if (value.wake !== undefined && value.wake !== false) throw new Error("input wake must be false or absent")
+  const unconfirmed = value.unconfirmed
+  if (unconfirmed !== undefined && (value.source !== "machine" || !Array.isArray(unconfirmed) || unconfirmed.length === 0 || unconfirmed.length > 16
+    || unconfirmed.some(name => typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(name)))) throw new Error("invalid input unconfirmed: the machine's delivery names 1 to 16 condition names")
   const origin = value.origin
   if (origin !== undefined && (!isJsonObject(origin) || typeof origin.via !== "string" || !origin.via.trim()
     || (origin.from !== undefined && (typeof origin.from !== "string" || !origin.from.trim()))
@@ -60,6 +65,7 @@ export const inputOptions = (value: InputOptions): InputOptions => {
     ...(origin === undefined ? {} : { origin: { via: origin.via, ...(origin.from === undefined ? {} : { from: origin.from }) } }),
     ...(value.wake === undefined ? {} : { wake: value.wake }),
     ...(value.clock === undefined ? {} : { clock: personClock(value.clock) }),
+    ...(unconfirmed === undefined ? {} : { unconfirmed: [...unconfirmed] }),
   }
 }
 
@@ -227,6 +233,7 @@ const parseEvent = (value: Json, edges: readonly Address[], get: (address: Addre
     ...(event["origin"] === undefined ? {} : { origin: event["origin"] as InputOrigin }),
     ...(event["wake"] === undefined ? {} : { wake: event["wake"] as false }),
     ...(event["clock"] === undefined ? {} : { clock: event["clock"] as PersonClock }),
+    ...(event["unconfirmed"] === undefined ? {} : { unconfirmed: event["unconfirmed"] as readonly string[] }),
   }) }
   if (kind === "observation") return { kind, predecessor: edgeAt(edges, event["predecessor"], "observation predecessor"), value: edgeAt(edges, event["value"], "observation value") }
   if (kind === "base") return { kind, predecessor: edgeAt(edges, event["predecessor"], "base predecessor"), value: edgeAt(edges, event["value"], "base value") }

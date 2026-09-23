@@ -8,6 +8,7 @@ import type { ToolDefinition } from "../model.ts"
 import { argumentEdge, argumentObject, exactArguments, type Tool, type ToolInvocation } from "./invocation.ts"
 import { readEvent, isOutputContent } from "./record.ts"
 import { reference } from "./references.ts"
+import { toolLabelAt } from "./context-descriptor.ts"
 import { REFERENCE_PATTERN } from "../utils/reference-text.ts"
 
 const addressSchema = { type: "string", pattern: REFERENCE_PATTERN } as const
@@ -81,6 +82,14 @@ class History implements Tool {
     const head = argumentEdge(memory, invocation.argument, args.head, "history.head")
     if (args.text !== undefined && typeof args.text !== "string") throw new Error("history.text must be a string")
     const read = inspectionReader(memory, this.#limits, signal)
+    // A head that is no event is refused by what it is, before the walk: a compiled descriptor's bytes open with a
+    // binary index, and the parser's words ("Unexpected token '\u0000'…") reached the model as the call's failure
+    // (Stan staging trace 2026-09-23, task ce41d1ab).
+    try { readEvent(read, head) } catch (error) {
+      if ((error as Error).name === "AbortError" || /^inspection exceeds/.test((error as Error).message)) throw error
+      const named = toolLabelAt(read, head)
+      throw new Error(`history reads an execution line from one of its events; ${reference(head)} is not an event${named === reference(head) ? "" : ` (it is the definition of ${named})`}. Read it with load, or give history a head from a result, a session receipt or the observation`)
+    }
     function* rows(): Generator<Row> {
       let cursor: Address | undefined = head
       while (cursor !== undefined) {
