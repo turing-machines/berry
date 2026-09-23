@@ -23,9 +23,9 @@ jobs:
       native: ${{ steps.plan.outputs.native }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 24.13.1 }
       - run: npm --prefix berry ci --ignore-scripts --no-audit --no-fund
       - id: plan
@@ -39,9 +39,9 @@ jobs:
     defaults:
       run: { working-directory: berry }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.13.1
           cache: npm
@@ -69,9 +69,9 @@ jobs:
     defaults:
       run: { working-directory: berry }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.13.1
           cache: npm
@@ -86,7 +86,7 @@ jobs:
           tar -czf runtime.tgz package.json package-lock.json dist
       - id: runtime
         if: needs.plan.outputs.runtime-id == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: berry-runtime-${{ needs.plan.outputs.runtime }}
           path: berry/runtime.tgz
@@ -103,7 +103,7 @@ jobs:
           tar -czf glass.tgz -C web-export .
       - id: glass
         if: needs.plan.outputs.glass-id == ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: berry-glass-${{ needs.plan.outputs.glass }}
           path: berry/glass.tgz
@@ -122,9 +122,9 @@ jobs:
         working-directory: berry
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 24.13.1 }
       - name: Restore the exact shared packages
         env:
@@ -151,7 +151,7 @@ jobs:
           BERRY_VERIFY_DESKTOP_UPDATE: '1'
           LOG: 'off'
         run: node --test tests/desktop-candidate.integration.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: berry-desktop-${{ matrix.key }}-${{ matrix.hash }}
           path: |

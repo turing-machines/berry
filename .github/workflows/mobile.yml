@@ -24,9 +24,9 @@ jobs:
       android-hash: ${{ steps.plan.outputs.android-hash }}
       ios-hash: ${{ steps.plan.outputs.ios-hash }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 24.13.1 }
       - run: npm --prefix berry ci --ignore-scripts --no-audit --no-fund
       - id: plan
@@ -39,22 +39,22 @@ jobs:
     timeout-minutes: 40
     defaults: { run: { working-directory: berry } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 24.13.1, cache: npm, cache-dependency-path: berry/clients/app/package-lock.json }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '17' }
       # The SDK repository no longer carries the legacy "tools" package the action installs by default (2026-09-16:
       # "Failed to find package 'tools'"); Gradle fetches the platforms and build tools the app declares.
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with: { packages: platform-tools }
       - uses: gradle/actions/setup-gradle@v4
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run mobile:android
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: berry-mobile-android-${{ needs.plan.outputs.android-hash }}
           path: berry/clients/app/build/android/Berry-Android-preview.apk
@@ -70,15 +70,15 @@ jobs:
     timeout-minutes: 60
     defaults: { run: { working-directory: berry } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with: { node-version: 24.13.1, cache: npm, cache-dependency-path: berry/clients/app/package-lock.json }
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
       - run: npm run mobile:ios
       - run: tar -czf clients/app/build/Berry-iOS-simulator.tgz -C clients/app/build/ios/Build/Products/Release-iphonesimulator BerryPreview.app
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: berry-mobile-ios-${{ needs.plan.outputs.ios-hash }}
           path: berry/clients/app/build/Berry-iOS-simulator.tgz
