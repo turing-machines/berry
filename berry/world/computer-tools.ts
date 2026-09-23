@@ -133,6 +133,9 @@ export class ComputerTools {
   readonly #computer: Computer
   readonly #outputBytes: number
   readonly #attachments = new Map<string, ProcessAttachment>()
+  /** The machine's own module processes (a protocol connection: an MCP server, the browser's automation): restartable,
+   * awaited by no call, so they are the machine's furniture, not work in flight. */
+  readonly #modules = new Set<string>()
   readonly #borrowed = new WeakSet<ProcessAttachment>()
   readonly #foreground = new Set<ProcessAttachment>()
   readonly #ended = new Set<string>()
@@ -201,6 +204,7 @@ export class ComputerTools {
     if (this.#attachments.has(id)) throw new Error(`process already stands: ${id}`)
     const attachment = await this.#launch(id, "spawn", { command, ...(environment === undefined ? {} : { environment }) }, signal)
     this.#attachments.set(id, attachment)
+    this.#modules.add(id)
     return attachment
   }
 
@@ -242,6 +246,13 @@ export class ComputerTools {
   /** A read-only count; unlike the model ledger it consumes no exit observations. */
   get running(): number {
     return [...new Set([...this.#attachments.values(), ...this.#foreground])].filter(attachment => !attachment.exited).length
+  }
+
+  /** The processes work started, a line a call awaits or a process a session spawned: what a restart would cut. The
+   * machine's own module processes are not among them (Stan staging trace 2026-09-23: the automation of a browser a
+   * finished task had opened held the update barrier for nine minutes, "Commands are still running on this computer"). */
+  get commands(): number {
+    return [...new Set([...[...this.#attachments].filter(([id]) => !this.#modules.has(id)).map(([, attachment]) => attachment), ...this.#foreground])].filter(attachment => !attachment.exited).length
   }
 
   /** The processes that live now, each by its identity, the `<request>:<slot>` of the call that started it, and its
@@ -328,6 +339,7 @@ export class ComputerTools {
   #settle(id: string, state: Observation["state"]): void {
     if (state !== "exited") return
     this.#attachments.delete(id)
+    this.#modules.delete(id)
     this.#ended.add(id)
     if (this.#ended.size > ENDED_REMEMBERED) this.#ended.delete(this.#ended.values().next().value as string)
   }

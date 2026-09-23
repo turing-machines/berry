@@ -1135,3 +1135,19 @@ test("the stop's receipt names the files the process wrote since its launch, as 
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test("the machine's own module processes are no commands a restart waits for; a process work spawned is", async () => {
+  // Stan staging trace 2026-09-23: the browser automation a finished task had opened held the update barrier nine minutes.
+  const module = new ChunkedProcess(), spawned = new ChunkedProcess()
+  let next = module
+  const tools = new ComputerTools({ spawn: async () => next }, 1024, undefined, false)
+  await tools.launch("mcp:browser", "playwright-client")
+  assert.equal(tools.running, 1, "the ledger holds the module")
+  assert.equal(tools.commands, 0, "a restart does not wait for it")
+  next = spawned
+  await observe(tools, volatileMemory(), "spawn", { command: "server", waitMs: 1 })
+  assert.equal(tools.commands, 1, "work in flight is waited for")
+  await tools.end("mcp:browser")
+  assert.equal(tools.running, 1)
+  await tools.shutdown()
+})

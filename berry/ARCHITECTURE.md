@@ -1313,7 +1313,11 @@ cancels waits, not obligations. On restart overdue occurrences are eligible once
 no timer promises real-time deadlines or wakes a powered-off host. Composition
 keeps hosts with pending timers active rather than allowing automatic idle
 parking. An explicit update barrier defers admission and preserves obligations.
-Recurrence, local-calendar policy and chains of work are ordinary routine policy.
+It waits for work in flight (an active call, a busy line, a command a call awaits or
+a process a session spawned), never for the machine's own module processes (an MCP
+server, a browser's automation), which a restart ends and restores (Stan staging trace
+2026-09-23: the automation of a browser a finished task had opened held a deployment
+for nine minutes). Recurrence, local-calendar policy and chains of work are ordinary routine policy.
 
 A passive recording is an immutable manifest identifying an ordered chain of
 material Blocks. It owns neither a session nor a frame. Admission uses an explicit

@@ -912,7 +912,7 @@ class Runtime {
   prepareUpdate(): Readonly<{ ready: boolean; reason?: string }> {
     if (this.#calls.active) return { ready: false, reason: "Your call is still active." }
     if (this.world.busy) return { ready: false, reason: "Berry is finishing your work." }
-    if (this.#computerTools.running) return { ready: false, reason: "Commands are still running on this computer." }
+    if (this.#computerTools.commands) return { ready: false, reason: "Commands are still running on this computer." }
     const trace = this.world.trace()
     // Background facts do not activate the root. Retaining application bindings at boot must not make an
     // otherwise dormant computation look like unfinished model work.
