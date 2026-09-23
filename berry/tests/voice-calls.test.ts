@@ -297,6 +297,9 @@ test("voice setup, returned media and load keep file references without uploadin
     { kind: "data", address: text, mediaType: "text/plain" },
   ], { source: "machine", wake: false })
   const call = await f.calls.start({ model: "test", sessid: `sha256:${sessid}`, onEvent: () => {} })
+  // The session was launched without a run: resuming drives it into the call. The run lasts as long as the call, so
+  // it is not awaited; the world's shutdown ends it.
+  void f.world.resume().catch(() => undefined)
   await call.ready
   await tick()
   const setup = session.options.context

@@ -107,8 +107,9 @@ public wire. Run the checker after moving an import or responsibility.
 User preference (2026-09-13): do not test iOS builds or run iOS simulators.
 Focus mobile testing on Android unless the user explicitly changes this instruction.
 
-User preference (2026-09-23): `npm test` runs eight files at a time
-(`--test-concurrency=8`). Never raise that concurrency, run the suite in loops,
+User preference (2026-09-23): `npm test` runs at most eight files at a time
+(`--test-concurrency` is the smaller of 8 and the machine's cores minus one, so a
+two-core CI runner keeps its one). Never raise that bound, run the suite in loops,
 or start several suites at once. This laptop reboots under sustained all-core
 load: a saturated WSL VM ended in bugcheck 0x1CA (SYNTHETIC_WATCHDOG_TIMEOUT),
 and whole test files died with SIGSEGV only while the host was contended.
