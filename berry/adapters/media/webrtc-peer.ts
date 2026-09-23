@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads"
 import type { Json } from "../../utils/json.ts"
-import type { AudioRates, IceServer, MediaPeer, MediaPeerOptions, MediaPeers } from "../../world/media.ts"
+import { AUDIO_SOURCES, type AudioRates, type AudioSource, type IceServer, type MediaPeer, type MediaPeerOptions, type MediaPeers } from "../../world/media.ts"
 import type { WebRtcOptions } from "./webrtc-road.ts"
 
 export type { WebRtcOptions } from "./webrtc-road.ts"
@@ -54,12 +54,12 @@ class WebRtcPeer implements MediaPeer {
     // Node 24 runs the source worker as TypeScript and the packaged one as JavaScript; the parent's CLI modes do not
     // describe a file-backed worker.
     this.#worker = new Worker(new URL(`./webrtc-worker.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url), { execArgv: [], workerData: config, resourceLimits: { maxOldGenerationSizeMb: 256 } })
-    this.#worker.on("message", (value: Readonly<{ kind: string; id?: number; message?: Json | string; pcm?: ArrayBuffer; value?: Record<string, number> }>) => {
+    this.#worker.on("message", (value: Readonly<{ kind: string; id?: number; message?: Json | string; pcm?: ArrayBuffer; source?: AudioSource; value?: Record<string, number> }>) => {
       if (this.#stopped && value.kind !== "done" && value.kind !== "failed" && value.kind !== "stats") return
       try {
         if (value.kind === "ready") this.#resolve()
         else if (value.kind === "signal") events.onSignal(value.message as Json)
-        else if (value.kind === "audio" && value.pcm !== undefined) events.onAudio(new Uint8Array(value.pcm))
+        else if (value.kind === "audio" && value.pcm !== undefined && value.source !== undefined && AUDIO_SOURCES.includes(value.source)) events.onAudio(new Uint8Array(value.pcm), value.source)
         else if (value.kind === "stats" && value.value !== undefined) this.#stats = value.value
         else if (value.kind === "done" && value.id !== undefined) { this.#replies.get(value.id)?.resolve(); this.#replies.delete(value.id) }
         else if (value.kind === "failed" && value.id !== undefined) { this.#replies.get(value.id)?.reject(new Error(typeof value.message === "string" ? value.message : "media transport failed")); this.#replies.delete(value.id) }

@@ -1,6 +1,7 @@
 import { AccountClient, AccountError, type VoiceProfileStatus } from "./account-client.ts"
 import { SPEECH_RATE } from "./pcm.ts"
 import type { VoiceCapture } from "./voice-capture-port.ts"
+import type { VoiceDevice } from "./voice-device.ts"
 
 export type VoiceEnrollmentPhase = "loading" | "idle" | "listening" | "captured" | "saving" | "removing"
 export type VoiceEnrollmentState = Readonly<{
@@ -18,19 +19,22 @@ export type VoiceEnrollmentState = Readonly<{
  * the revision that was read, or remove the profile under it. Cloud alone judges the sound; a refusal comes back
  * as words. The state is one snapshot the screen renders. */
 export class VoiceEnrollment {
-  /** How long the microphone stays open at most, and how much the worker needs at least. */
-  static readonly LISTEN_SECONDS = 12
-  static readonly MINIMUM_SECONDS = 5
+  /** How long the microphone stays open at most, and how long the person speaks at least: 10 to 15 seconds is what
+   * people will give, and the profile grows from their confirmed speech in recordings after that. */
+  static readonly LISTEN_SECONDS = 15
+  static readonly MINIMUM_SECONDS = 10
   readonly #client: AccountClient
   readonly #capture: VoiceCapture
   readonly #changed: (state: VoiceEnrollmentState) => void
+  readonly #device: VoiceDevice
   #state: VoiceEnrollmentState = { phase: "loading" }
   #sample: Uint8Array | undefined
   #listening: AbortController | undefined
   #ended = false
 
-  constructor(client: AccountClient, capture: VoiceCapture, changed: (state: VoiceEnrollmentState) => void) {
+  constructor(client: AccountClient, capture: VoiceCapture, changed: (state: VoiceEnrollmentState) => void, device: VoiceDevice) {
     this.#client = client
+    this.#device = device
     this.#capture = capture
     this.#changed = changed
   }
@@ -83,7 +87,7 @@ export class VoiceEnrollment {
     if (this.#state.phase !== "captured" || sample === undefined || revision === undefined) return
     this.#change({ phase: "saving", profile: this.#state.profile })
     try {
-      const profile = await this.#client.enrollVoice(sample, revision)
+      const profile = await this.#client.enrollVoice(sample, revision, this.#device)
       this.#sample = undefined
       this.#change({ phase: "idle", profile, notice: "Your voice is saved. Recordings can now tell your words from others'." })
     } catch (error) {

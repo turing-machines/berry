@@ -284,7 +284,8 @@ export class Conversation {
 /** A recording's transcript as the feed reads it: each chunk of its manifest is one line, in sequence, with the
  * wall time its span takes on the capture's clock. The window law is the conversation's: `limit` newest chunks,
  * `before` a chunk the reader holds; the `older` cursor names the next page. The head is the manifest itself. */
-export function transcriptPage(world: Pick<World, "read" | "head">, recording: WireRecording, window: Readonly<{ limit?: number; before?: Address; since?: Address }> = {}): WireConversation {
+export function transcriptPage(world: Pick<World, "read" | "head">, recording: WireRecording, window: Readonly<{ limit?: number; before?: Address; since?: Address }> = {},
+  kept: (source: "microphone" | "system") => boolean = () => false): WireConversation {
   if (window.before !== undefined && window.since !== undefined) throw new Error("a window reads before a chunk or since one, not both")
   const value = (address: Address): Readonly<Record<string, unknown>> | undefined => {
     const block = world.read(address)
@@ -309,19 +310,22 @@ export function transcriptPage(world: Pick<World, "read" | "head">, recording: W
     addresses.add(contentAddress.toString())
     const time = began !== undefined && Number.isFinite(began) && typeof content?.["start"] === "number" ? new Date(began + content["start"] / rate * 1000).toISOString() : undefined
     const owner = content?.["owner"] as Readonly<Record<string, unknown>> | undefined
-    const speaker = owner?.["label"] === "owner" || owner?.["label"] === "other" || owner?.["label"] === "unknown" ? owner["label"] as "owner" | "other" | "unknown" : undefined
+    const speaker = content?.["played"] === true ? "computer" as const
+      : owner?.["label"] === "owner" || owner?.["label"] === "other" || owner?.["label"] === "unknown" ? owner["label"] as "owner" | "other" | "unknown" : undefined
     const base = { role: "user" as const, source: "machine" as const, address: contentAddress.toString(), origin: { via: "host:recordings" }, wake: false as const, id: address.toString(), ...(time === undefined ? {} : { time }) }
     if (content?.["kind"] === "gap" && typeof content["start"] === "number" && typeof content["end"] === "number") {
       entries.push({ ...base, content: [], gap: { start: content["start"], end: content["end"], reason: typeof content["reason"] === "string" ? content["reason"] : "unknown" } })
     } else {
       const text = typeof content?.["text"] === "string" ? content["text"] : JSON.stringify(content ?? null)
-      entries.push({ ...base, content: [{ kind: "text", text }], ...(speaker === undefined ? {} : { speaker }) })
+      const source = content?.["played"] === true ? "system" as const : "microphone" as const
+      const sound = typeof content?.["start"] === "number" && typeof content["end"] === "number" && kept(source) ? { sound: { source, start: content["start"], end: content["end"] } } : {}
+      entries.push({ ...base, content: [{ kind: "text", text }], ...(speaker === undefined ? {} : { speaker }), ...sound })
     }
     cursor = chunk["previous"] as string | undefined
     if (met && window.since !== undefined) break
   }
   // A since the chain does not show: the reader's memory is of another recording, and it starts over from the tail.
-  if (!met) return { ...transcriptPage(world, recording, { ...(window.limit === undefined ? {} : { limit: window.limit }) }), stale: true }
+  if (!met) return { ...transcriptPage(world, recording, { ...(window.limit === undefined ? {} : { limit: window.limit }) }, kept), stale: true }
   const messages = entries.reverse()
   // The page's head is the machine's, the same one `/state` names, so a reader joins pages read under one head.
   return { head: world.head.toString(), messages, addresses: [...addresses], ...(window.since === undefined && cursor !== undefined && messages.length > 0 ? { older: messages[0]!.id } : {}) }

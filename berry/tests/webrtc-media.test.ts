@@ -117,6 +117,40 @@ test("WebRTC exchanges real Opus through ICE/DTLS/SRTP at the provider's two nat
   } finally { await peer.close(); await client.close(); encoder.delete(); decoder.delete() }
 })
 
+test("a second audio line, sent only, is the computer's sound: each line decodes on its own and says its source", { timeout: 15_000 }, async () => {
+  // One transport for both lines, as browsers bundle them.
+  const client = new RTCPeerConnection({ iceServers: [], bundlePolicy: "max-bundle", codecs: {
+    audio: [new RTCRtpCodecParameters({ mimeType: "audio/opus", clockRate: 48000, channels: 2, payloadType: 109 })], video: [],
+  } })
+  const microphone = new MediaStreamTrack({ kind: "audio" }), system = new MediaStreamTrack({ kind: "audio" })
+  const heard = client.addTransceiver(microphone, { direction: "sendrecv" }), played = client.addTransceiver(system, { direction: "sendonly" })
+  const encoder = new OpusScript(48000, 1, OpusScript.Application.VOIP)
+  const signals: Json[] = [], inbound: { source: string; bytes: number }[] = []
+  const peer = new WebRtcPeers({ setupMs: 10_000 }).create({ onSignal: signal => { signals.push(signal) }, onAudio: (data, source) => { inbound.push({ source, bytes: data.byteLength }) }, onClose: () => {} })
+  const wait = async (predicate: () => boolean) => {
+    const end = Date.now() + 5000
+    while (!predicate()) { if (Date.now() > end) throw new Error("media observation timed out"); await new Promise(resolve => setTimeout(resolve, 10)) }
+  }
+  try {
+    await client.setLocalDescription(await client.createOffer())
+    await peer.signal({ type: "offer", sdp: client.localDescription!.sdp })
+    const answer = signals.find(signal => isJsonObject(signal) && signal["type"] === "answer")
+    assert.ok(isJsonObject(answer) && typeof answer["sdp"] === "string")
+    await client.setRemoteDescription({ type: "answer", sdp: answer["sdp"] })
+    await peer.ready
+    peer.configure({ input: 16000, output: 16000 })
+    const tone = Buffer.alloc(1920)
+    for (let n = 0; n < 960; n++) tone.writeInt16LE(Math.round(Math.sin(n * 2 * Math.PI * 440 / 48000) * 10_000), n * 2)
+    const payload = encoder.encode(tone, 960)
+    microphone.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 109, sequenceNumber: 7, timestamp: 960, ssrc: heard.sender.ssrc }), payload))
+    system.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 109, sequenceNumber: 7, timestamp: 960, ssrc: played.sender.ssrc }), payload))
+    system.writeRtp(new RtpPacket(new RtpHeader({ payloadType: 109, sequenceNumber: 8, timestamp: 1920, ssrc: played.sender.ssrc }), payload))
+    await wait(() => inbound.length >= 3)
+    assert.deepEqual(inbound.map(frame => frame.source).sort(), ["microphone", "system", "system"], "the same sequence number on two lines is two lines' sound, not a replay")
+    assert.ok(inbound.every(frame => frame.bytes === 640))
+  } finally { await peer.close(); await client.close(); encoder.delete() }
+})
+
 test("WebRTC refuses excess candidates and releases an unfinished handshake", async () => {
   const peer = new WebRtcPeers().create({ onSignal: () => {}, onAudio: () => {}, onClose: () => {} })
   try {

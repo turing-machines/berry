@@ -30,12 +30,15 @@ import type { AttentionPort, NoticeDelivery } from "../world/attention.ts"
 
 /** The most messages one page of a feed carries: a reader pages, never pulls a line whole through one answer. */
 const CONVERSATION_PAGE_LIMIT = 500
+/** One line's sound at most: ten minutes of samples, a line the stream's own bound never reaches. */
+const SOUND_SPAN = 16_000 * 600
 import { SCREEN_SANDBOX, SCREEN_REPORT_BYTES } from "./wire.ts"
 import type { Browsers, BrowserPeer } from "../world/browser.ts"
 import type { Casts } from "../world/cast.ts"
 import type { VoiceCallHost } from "../world/voice-call.ts"
 import type { RecordingHost } from "../world/recording.ts"
-import type { MediaPeers } from "../world/media.ts"
+import { AUDIO_SOURCES, type AudioSource, type MediaPeers } from "../world/media.ts"
+import type { RecordingSounds } from "../world/audio.ts"
 import { VoiceCallSocket } from "./voice-call-socket.ts"
 import { RecordingSocket } from "./recording-socket.ts"
 /** What the server holds of a media socket, a call's or a recording's: its end and its finish. */
@@ -59,6 +62,8 @@ export type ServerOptions = Readonly<{
   casts?: Casts
   calls?: VoiceCallHost
   recordings?: RecordingHost
+  /** A captured recording's kept sound, where the host keeps it without a composed runtime. */
+  sounds?: RecordingSounds
   media?: MediaPeers
   /** What the machine's generations have cost, where the host meters spend without a composed runtime. */
   usage?: () => UsagePage
@@ -95,6 +100,8 @@ type RuntimePort = Readonly<{
   interrupt?(session?: Address): Promise<boolean>
   /** Whether the composition can transcribe a microphone into a recording; absent means as `startRecording` says. */
   recordingOffered?: boolean
+  /** Each captured recording's sound, lane by lane, where the composition keeps it. */
+  sounds?: RecordingSounds
   mediaRequests?: readonly Readonly<{ sessid: string; kind: "call" | "recording" }>[]
   /** What the machine's generations have cost, and the budget they stand under. */
   usage?(): UsagePage
@@ -688,7 +695,22 @@ export class BerryServer {
       if (limit !== null && !(/^[1-9]\d{0,3}$/.test(limit) && Number(limit) <= CONVERSATION_PAGE_LIMIT)) { fault(response, 400, "window_invalid", `limit is 1..${CONVERSATION_PAGE_LIMIT}`); return }
       if (url.searchParams.has("before") && url.searchParams.has("since")) { fault(response, 400, "window_invalid", "a window reads before a chunk or since one, not both"); return }
       const window = { ...(limit === null ? {} : { limit: Number(limit) }), ...(url.searchParams.has("before") ? { before: queryAddress(url.searchParams.get("before")) } : {}), ...(url.searchParams.has("since") ? { since: queryAddress(url.searchParams.get("since")) } : {}) }
-      answer(response, 200, transcriptPage(this.#world, recording, window), { "cache-control": "no-store" })
+      const sounds = this.#sounds()
+      answer(response, 200, transcriptPage(this.#world, recording, window, source => sounds?.has(recording.id, source) === true), { "cache-control": "no-store" })
+      return
+    }
+    if (route === "GET /recording/sound") {
+      // A line heard again: its lane's kept sound over its span, the samples the speech stream heard, as a WAV.
+      const recording = resolveRecording(this.#world, this.#recordings(), url.searchParams.get("id") ?? "")
+      if (recording === undefined) { fault(response, 404, "recording_absent"); return }
+      const source = url.searchParams.get("source") ?? "", start = Number(url.searchParams.get("start")), end = Number(url.searchParams.get("end"))
+      if (!AUDIO_SOURCES.includes(source as AudioSource) || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start || end - start > SOUND_SPAN) {
+        fault(response, 400, "sound_window_invalid", `source is microphone or system; start and end are samples, at most ${SOUND_SPAN} apart`); return
+      }
+      const wav = this.#sounds()?.read(recording.id, source as AudioSource, start, end)
+      if (wav === undefined) { fault(response, 404, "sound_absent", "this recording kept no sound there"); return }
+      response.writeHead(200, headers({ "content-type": "audio/wav", "content-length": String(wav.byteLength), "cache-control": "private, no-store" }))
+      response.end(wav)
       return
     }
     if (route === "GET /usage") {
@@ -873,6 +895,7 @@ export class BerryServer {
   }
 
   #recordings(): readonly WireRecording[] { return recordingsAt(this.#world) }
+  #sounds(): RecordingSounds | undefined { return this.#options.runtime?.sounds ?? this.#options.sounds }
 
   #state(sessid?: Address): StatePage {
     const { execution: selected, working } = this.#world.observe(sessid)

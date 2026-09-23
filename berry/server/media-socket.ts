@@ -1,11 +1,22 @@
 import { monitorEventLoopDelay } from "node:perf_hooks"
 import type { WebSocket } from "ws"
 import { LiveFault, type LiveEvent } from "../model.ts"
-import type { MediaPeer, MediaPeers } from "../world/media.ts"
+import type { AudioSource, MediaPeer, MediaPeers } from "../world/media.ts"
 import type { MediaSession } from "../world/media-session.ts"
 import { isJsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Logger } from "../utils/log.ts"
+
+/** Below this a frame holds no speech a recognizer can hear: a room's floor sits near -60 dBFS, speech well above -45. */
+const QUIET_DBFS = -55
+
+/** A PCM16 frame's RMS level in whole dBFS, -100 for digital silence. */
+const level = (pcm: Uint8Array): number => {
+  const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength), count = pcm.byteLength >> 1
+  let energy = 0
+  for (let index = 0; index < count; index++) energy += view.getInt16(index * 2, true) ** 2
+  return count === 0 || energy === 0 ? -100 : Math.max(-100, Math.round(10 * Math.log10(energy / count / 32768 ** 2)))
+}
 
 /** A signaling connection owns media, never a machine head or scheduler. What the road serves, a call with a
  * live model or a recording, is the subclass's: it greets, reads the start line into a request, asks its host
@@ -33,6 +44,8 @@ export abstract class MediaSocket<S extends MediaSession, R> {
   #report: Readonly<Record<string, number>> | undefined
   #reportedAt = 0
   #trace: ReturnType<typeof setInterval> | undefined
+  /** Each 20 ms frame of sound the road delivered, by its level in whole dBFS, per source, since the last report. */
+  #levels = new Map<AudioSource, number[]>()
   #closing: Promise<void> | undefined
 
   /** The kind names the codes and the log lines: `call_setup_timeout`, `recording.ready`. */
@@ -104,7 +117,13 @@ export abstract class MediaSocket<S extends MediaSession, R> {
       this.#started = true
       this.#peer = this.#media.create({
         onSignal: signal => this.#send({ type: "signal", signal }),
-        onAudio: pcm => { if (this.#configured && !this.#closing) this.#session?.input(pcm) },
+        onAudio: (pcm, source) => {
+          if (!this.#configured || this.#closing) return
+          const levels = this.#levels.get(source) ?? []
+          if (levels.length < 4096) levels.push(level(pcm))
+          this.#levels.set(source, levels)
+          this.#session?.input(pcm, source)
+        },
         onClose: () => { void this.close(`${this.kind}_media_failed`) },
       })
       void this.#open(request).catch(error => {
@@ -168,7 +187,17 @@ export abstract class MediaSocket<S extends MediaSession, R> {
     // closed upstream with no cause in this log while the worker's loop read a steady 16 ms).
     const loop = { maxMs: Math.round(this.#loop.max / 1e6), p99Ms: Math.round(this.#loop.percentile(99) / 1e6) }
     this.#loop.reset()
-    return { ...(this.#session === undefined ? {} : this.identity(this.#session)), ...(peer === undefined ? {} : { peer }), loop,
+    // What the microphone gave, as the machine received it: a transcript that lost speech the road carried whole
+    // could not say whether the device had delivered silence (desktop 2026-09-23: 16 s windows of a cast missing,
+    // every packet received, the speech pipeline whole on the same speech offline).
+    const summary = (levels: number[]) => {
+      levels.sort((a, b) => a - b)
+      const at = (share: number) => levels[Math.min(levels.length - 1, Math.floor(levels.length * share))]!
+      return { frames: levels.length, p10Dbfs: at(0.1), p50Dbfs: at(0.5), p90Dbfs: at(0.9), maxDbfs: levels[levels.length - 1]!, quiet: levels.filter(value => value < QUIET_DBFS).length }
+    }
+    const input = this.#levels.size === 0 ? undefined : Object.fromEntries([...this.#levels].filter(([, levels]) => levels.length > 0).map(([source, levels]) => [source, summary(levels)]))
+    this.#levels = new Map()
+    return { ...(this.#session === undefined ? {} : this.identity(this.#session)), ...(peer === undefined ? {} : { peer }), ...(input === undefined ? {} : { input }), loop,
       ...(this.#report === undefined ? {} : { browser: this.#report, browserAgeMs: Math.round(performance.now() - this.#reportedAt) }) }
   }
 

@@ -19,12 +19,15 @@ function useForeground(player: { pause(): void }) {
   }, [player])
 }
 
-function AudioPlayer({ source, name }: { source: Source; name: string }) {
+function AudioPlayer({ source, name, autoplay }: { source: Source; name: string; autoplay: boolean }) {
   const player = useAudioPlayer(source)
   const status = useAudioPlayerStatus(player)
   const [width, setWidth] = useState(1)
   const [failed, setFailed] = useState(false)
+  const [started, setStarted] = useState(false)
   useForeground(player)
+  // A sound someone asked to hear plays once it is loaded: the tap that opened it was the gesture.
+  useEffect(() => { if (autoplay && status.isLoaded && !started) { setStarted(true); player.play() } }, [autoplay, status.isLoaded, started, player])
   const seek = (seconds: number) => { void player.seekTo(Math.max(0, Math.min(status.duration, seconds))).catch(() => setFailed(true)) }
   return <View style={{ gap: 6 }}>
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44 }}>
@@ -74,5 +77,5 @@ export function MediaPlayer({ uri, mediaType, name, autoplay = false }: MediaPla
   }, [uri])
   if (failed) return <Failure />
   if (source?.uri !== uri) return <ActivityIndicator accessibilityLabel="Loading media" color={color.inkMuted} />
-  return mediaType.startsWith("video/") ? <VideoPlayer key={uri} source={source} name={name ?? "Video attachment"} autoplay={autoplay} /> : <AudioPlayer key={uri} source={source} name={name ?? "Audio attachment"} />
+  return mediaType.startsWith("video/") ? <VideoPlayer key={uri} source={source} name={name ?? "Video attachment"} autoplay={autoplay} /> : <AudioPlayer key={uri} source={source} name={name ?? "Audio attachment"} autoplay={autoplay} />
 }

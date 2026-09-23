@@ -8,7 +8,7 @@ const port = parentPort!
 const message = (error: unknown): string => (error instanceof Error ? error.message : "media transport failed").slice(0, 2048)
 const road = new WebRtcRoad(workerData as WebRtcOptions, {
   onSignal: value => port.postMessage({ kind: "signal", message: value }),
-  onAudio: pcm => { const copy = new Uint8Array(pcm).slice(); port.postMessage({ kind: "audio", pcm: copy.buffer }, [copy.buffer]) },
+  onAudio: (pcm, source) => { const copy = new Uint8Array(pcm).slice(); port.postMessage({ kind: "audio", pcm: copy.buffer, source }, [copy.buffer]) },
   onClose: error => port.postMessage({ kind: "close", ...(error === undefined ? {} : { message: message(error) }) }),
 })
 void road.ready.then(() => port.postMessage({ kind: "ready" }), () => undefined)

@@ -125,17 +125,30 @@ sample clock. Its model identity includes weights and preprocessing. Independent
 utterance requests do not promise streaming state or cross-request continuity.
 Cloud service routing reuses the existing admission and monetary journal;
 owner labels remain observations, never authentication or permission to execute.
-Cloud stores one versioned owner profile per account. Human account authority
-alone may enroll, replace or delete it; machine installation authority may ask
-for a decision. Enrollment derives vectors from bounded PCM through the trusted
-worker, checks sufficient consistent speech, and requires the observed profile
-revision. Profile publication and its paid receipt share one SQL transaction.
-Deletion advances a tombstone revision under the same account lock, fencing late
-enrollment and stale recognition replay across Cloud replicas. Recognition uses
-an explicitly calibrated policy bound to the exact acoustic model identity and
-returns unknown when the profile or compatible evidence is absent. Enrollment
-and identification receipts contain metadata or decisions, not voice vectors or
-PCM. Derived profile vectors participate in account export and erasure.
+Cloud stores one versioned owner profile per account: a bank of exemplars, each
+tagged with the device it was captured on (desktop, phone, web). Human account
+authority alone may enroll, replace or delete it; machine installation authority
+may ask for a decision. Enrollment derives vectors from 10–15 s of bounded PCM
+through the trusted worker, each speech part its own exemplar, asks only for
+enough speech (the person records alone, so every part is theirs), and requires
+the observed profile revision. Profile publication and
+its paid receipt share one SQL transaction. Deletion advances a tombstone
+revision under the same account lock, fencing late enrollment and stale
+recognition replay across Cloud replicas. The worker embeds a speech span up to
+8 s whole and longer ones in equal parts of at most 6 s, never a part under 1 s
+alone. Recognition takes each part's best cosine against the bank, weights the
+parts by duration, and turns that similarity and the utterance's length into a
+probability by a logistic calibration fitted per acoustic model
+(cloud/audio/calibrate.py) and bound to its exact identity; no evidence is
+unknown, never a guess. A stream judges each utterance by its own sound, never by
+a belief carried from the one before; the owner's long, sure utterances that no
+other voice came within ten seconds of refine the profile at the stream's end
+under the same revision, per device, the newest twenty beside every enrolled
+exemplar. While the computer plays a call, the machine moves the microphone's
+belief toward the owner in log-odds and keeps the move beside the evidence.
+Enrollment, identification and refinement receipts contain metadata or
+decisions, not voice vectors or PCM. Derived profile vectors participate in
+account export and erasure.
 A speech stream is a machine-authority WebSocket into Cloud. The acoustic
 worker segments it with per-stream recurrent state that ends with the socket;
 Cloud retains no audio and turns each settled utterance into the same paid
@@ -844,8 +857,11 @@ Processor refuses a malformed return before joining it, feeding the field error
 and expected schema back to the same invocation for correction under its bounds.
 Catalog `structured_output` is a model/endpoint capability, false when omitted.
 With a response schema, true enables Responses `text.format` (strict JSON Schema)
-or Messages `output_config.format`; the original schema and runtime validation
-remain authoritative. Native schema incompatibility is an explicit error, never
+or Messages `output_config.format` on a turn that cannot call a tool (none
+offered, or `toolChoice: none`). A strict schema binds the whole output, and a
+routed host that decodes under it leaves no road for a tool call, so a turn
+with tools carries the schema in its instructions alone. The original schema
+and runtime validation remain authoritative. Native schema incompatibility is an explicit error, never
 implicit contract rewriting. Cloud projections preserve this capability.
 Omission of `returns` retains ordinary
 free-form output. Schema validation establishes shape, never semantic correctness.
@@ -1056,6 +1072,20 @@ restart retain both provenance and the selected view. Archiving removes an entry
 from that view, not from the append-only history. Entry count and snapshot bytes
 are bounded by explicit host limits; no eviction silently drops an obligation.
 
+The same snapshot may contain `account`: the authenticated account service's id,
+registered name and email. Its schema is `world/account-profile.schema.json`.
+Cloud-backed compositions read their own `/api/services/profile` at startup and
+every thirty seconds, with one request at a time and a five-second request bound.
+The first attempt settles before recovered conversations resume; failures retain
+the last recorded value and retry in the background. BYOK has no implied account.
+Equal reads append nothing. Changed fields replace the selected account value
+under writer admission, preserving learned entries and historical snapshots.
+This is passive input and never triggers a reply or model call. Reflection gets
+account data as read-only context outside its reducer state; its publication
+preserves account fields, and a concurrent account update rejects a stale revision.
+The portrait renders account fields before learned entries from the same graph.
+An account name and a learned preferred form of address remain distinct facts.
+
 Entries describe beliefs, situations, intentions or lessons, with a contextual
 claim, stated/observed/inferred basis, active/resolved/retracted status, supporting
 and contrary evidence, and a condition for revisiting the claim. An intention
@@ -1206,11 +1236,11 @@ with the observation; it assigns no application meaning. The ordinary context
 projection presents string values directly as readable text under the same
 data-not-instructions boundary, retaining their source address. Other JSON values
 retain their structural presentation. The model does not need to choose a memory
-read first. `world/understanding.schema.json` is the one domain schema: field
+read first. `world/understanding.schema.json` is the schema for learned entries: field
 titles, descriptions and constraints reach both the llmjson reducer and the
 generic Markdown renderer. Topic-key constraints are validated in this schema
 as well as in explicit revision commands. The portrait selects complete active
-entries within an 8000-byte rendered-body budget, including the field meanings,
+entries within an 8000-byte rendered-body budget, including account data and field meanings,
 prioritizing stated claims, and states its revision and omitted
 count. The full snapshot remains readable. No separate portrait file or mutable
 user-profile store exists; the addressed Markdown string is a derived view, not
@@ -1294,7 +1324,36 @@ not carry is appended as a gap under the next sequence, so the source timeline i
 never compressed in silence. The manifest is the only durable state: open means a
 capture owns it; the person's stop flushes the stream and closes it with the
 host's clock, a lost road closes it the same way, and recovery closes what a
-dead process left open, while the model's own recordings are untouched. One
+dead process left open, while the model's own recordings are untouched. A
+speech stream lost to its transport (a restarted Cloud, a lost wire, a worker
+gone) is not a lost road: the capture keeps the sound since its last settled
+span (a minute), reopens a stream with a bounded backoff, hands it that sound at
+a pace under the Cloud's input bound and places its spans where it began on
+the capture's clock; sound that outgrew the keeping is a `speech_reconnect`
+gap. A refusal on its merits (access, budget, not offered, duration) and a
+bounded run of consecutive losses end the capture with their cause.
+The capture keeps each lane's sound beside the graph, in the machine's
+directory (`sound/<recording>/<lane>.wav`, mono 16 kHz PCM16 whose sample index
+is the capture's clock): the samples its streams heard, so a transcript line,
+which names its lane and span, is heard again from `GET /recording/sound`, and a
+recording can be replayed through another pipeline. The sound stays outside
+Memory, so it can be let go while the transcript stands, and keeping never fails
+the recording: a disk under its floor or a refused write ends the keeping alone.
+A road carries one or two sources: the microphone, duplex on the offer's first
+audio line, and, where the client gives it (the desktop shell's loopback on
+Windows), what the computer itself plays, sent only on a second line. Each
+source is a lane of its own speech stream on the capture's clock; the
+computer's lane asks no owner decision and its chunks carry `played: true`,
+rendered as `computer`, never as the person. Where the loopback stands, the
+client opens the microphone with `echoCancellation: "all"` (every process's
+playback as the reference; gain control off), so the speakers are cancelled
+before the microphone is heard. On the machine, a microphone utterance is held
+a few seconds, then dropped as echo when its loudness follows the computer's
+lane or its words are the computer's of the same moment. A call hears the
+microphone alone. A recording's microphone adapts nothing (no gain control, no
+noise suppression, no echo cancellation beyond the loopback's), so it sounds as
+the owner's voice profile was captured; on Android the profile reaches native
+WebRTC as its `goog*` switches, the only names the engine reads. One
 hierarchy carries calls and recordings: the `MediaSession` port with `Call` and
 `Recording`, one composition owner with one active session and one duration law,
 one socket law, and one client. The feed shows a recording's opening publication
@@ -1764,6 +1823,14 @@ It includes source events and the snapshot head for ordinary addressed recall;
 it is quoted past conversation, never a new request or an inherited tool grant.
 An oversized recent message contributes an explicitly marked UTF-8-safe excerpt
 within that same byte window; it cannot erase the entire recent conversation.
+Before opening or advancing a live provider, voice-call composition projects every
+binary content part to its type, size, name and standing address. Text and JSON
+evidence stay readable; microphone audio uses the separate live input port.
+This applies equally to inputs, task returns and tool results, including `load`,
+regardless of a provider's visual capabilities. File contents remain in Memory
+and available to delegated tasks and clients; a call neither uploads them nor
+claims to have inspected them. Projection precedes transport encoding and request
+size admission, so a returned attachment cannot end the call by inflating its request.
 Redial creates a new `sessid` and media owner without resurrecting an old session.
 Hangup records the media outcome and enters the routine's declared continuation.
 The summary routine receives the call's history through the same register/range

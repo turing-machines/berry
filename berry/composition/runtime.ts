@@ -33,10 +33,12 @@ import { InterruptTool } from "../world/interrupt-tool.ts"
 import { Timers } from "../world/timers.ts"
 import { MailInbox, MailTool } from "../world/mail.ts"
 import { Recordings } from "../world/recordings.ts"
+import type { RecordingSounds } from "../world/audio.ts"
+import { SoundFiles } from "../adapters/audio/sound-files.ts"
 import { Understanding } from "../world/understanding.ts"
+import { AccountProfileSync } from "./account-profile.ts"
 import { Recall } from "../world/recall.ts"
 import { SemanticIndex } from "../indexer/semantic.ts"
-import { AccountProfileSync } from "./account-profile.ts"
 import { Address } from "../memory/address.ts"
 import { encodeHex } from "../utils/hex.ts"
 import { Memory } from "../memory/memory.ts"
@@ -150,9 +152,11 @@ class Runtime {
   readonly timers: Timers
   /** The machine's subscription to its own inbox, where its host gave it an address. */
   readonly #mailInbox: MailInbox | undefined
-  readonly recordings: Recordings
-  readonly pages: Pages
   readonly #accountProfile: AccountProfileSync | undefined
+  readonly recordings: Recordings
+  /** Each captured recording's sound, lane by lane, beside the graph in the machine's directory. */
+  readonly sounds: RecordingSounds
+  readonly pages: Pages
   #recall: SemanticIndex | undefined
   get recall(): SemanticIndex {
     if (!this.#recall) throw new Error("Recall index is not ready; use load or history by address meanwhile")
@@ -399,11 +403,11 @@ class Runtime {
     }, { entries: this.environment.integer("BERRY_PENDING_TIMERS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     this.recordings = new Recordings(memory, () => this.world, { entries: this.environment.integer("BERRY_OPEN_RECORDINGS", 128), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
     const understanding = new Understanding(memory, () => this.world, { entries: this.environment.integer("BERRY_UNDERSTANDING_ENTRIES", 256), valueBytes: this.environment.integer("BERRY_RETAINED_VALUE_BYTES", 64 * 1024) })
+    this.#accountProfile = services.profile ? new AccountProfileSync(services.profile, understanding, this.logger.channel("account-profile")) : undefined
     let reflectionTarget: Address | undefined
     let reflectionAssessment: Address | undefined
     const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
     // Reflection reads as much as its models' windows hold, within one review's economic bound.
-    this.#accountProfile = services.profile ? new AccountProfileSync(services.profile, understanding, this.logger.channel("account-profile")) : undefined
     const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"), {
       windowOf: target => { try { return this.#catalog.entry(this.#rowOf(readContextDescriptor(memory, target))).context } catch { return undefined } },
       reviewTokens: this.environment.integer("BERRY_REFLECTION_TOKENS", REVIEW_TOKENS) })
@@ -645,7 +649,9 @@ class Runtime {
         liveTimeoutMs: this.environment.integer("BERRY_ROUTING_CALL_CLASSIFY_MS", 2500), live: line => this.#assistant.isCall(line) })
     // Assistant policy binds compiled programs explicitly. Execution itself has no chat/task/classifier subclasses.
     this.#assistant = new AssistantSessions(memory, () => this.world, { chat, voice, ...(own.task === undefined ? {} : { task: own.task }), classifications: [own.attention, own.routing, own.completion, own.intention, own.reflectionSignal, own.reflectionAssessment].filter((target): target is Address => target !== undefined), summaries: [own.recording, own.prospect, own.callSummary, own.reflection].filter((target): target is Address => target !== undefined) }, { logger: this.logger })
-    this.#recorders = new Recorders(this.recordings, services.speech, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
+    const recordingLog = this.logger.channel("recording")
+    this.sounds = new SoundFiles(join(directory, "sound"), (event, data) => recordingLog.warn(event, data))
+    this.#recorders = new Recorders(this.recordings, services.speech, this.sounds, memory, this.world, () => new Date().toISOString(), this.logger, own.recording)
     // Attention stands where the seed has the program and the catalog binds a classifier row to it.
     this.attention = new Attention(memory, () => this.world, own.attention !== undefined && !this.#withheld.has(own.attention.toString()) ? own.attention : undefined, this.logger.channel("attention"))
     this.#prospection = new Prospection(memory, () => this.world, understanding,
@@ -791,13 +797,13 @@ class Runtime {
   }
 
   async shutdown(force = false): Promise<void> {
+    await this.#accountProfile?.close()
     await this.#prospection.close()
     await this.#reflection.close()
     await this.#mailInbox?.close()
     await this.timers.close()
     await this.#recall?.close()
     await this.#calls.shutdown()
-    await this.#accountProfile?.close()
     await this.#recorders.shutdown()
     await this.world.shutdown()
     this.browsers.shutdown()

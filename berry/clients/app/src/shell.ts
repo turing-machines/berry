@@ -24,6 +24,8 @@ export type DesktopPreferences = Readonly<{ background: boolean; automaticUpdate
 
 export type BerryShellApi = Readonly<{
   shell: string
+  /** The shell hands Glass what the computer plays (its loopback) beside the microphone, for a recording. */
+  systemAudio?: boolean
   accountRequest?: (request: ShellAccountRequest) => Promise<ShellAccountResponse>
   /** Posts a notice as the system's own notification; tapping it brings the window back and reports the notice. */
   notify?: (notice: WireNotice) => Promise<void>

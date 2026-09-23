@@ -63,7 +63,8 @@ class RemoteSpeechStream implements SpeechStream {
     wire.on("error", () => this.#end(this.#model === undefined ? new SpeechFault("speech_unreachable") : new Error("speech connection failed")))
     wire.on("close", () => this.#end(this.#model === undefined ? new SpeechFault("speech_unreachable") : new Error("speech connection closed")))
     wire.on("open", () => {
-      try { wire.send(JSON.stringify({ type: "open", operation: randomUUID(), owner: options.owner === true, ...(options.maxDurationMs === undefined ? {} : { maxDurationMs: options.maxDurationMs }) })) }
+      try { wire.send(JSON.stringify({ type: "open", operation: randomUUID(), owner: options.owner === true, ...(options.device === undefined ? {} : { device: options.device }),
+        ...(options.maxDurationMs === undefined ? {} : { maxDurationMs: options.maxDurationMs }) })) }
       catch { this.#end(new SpeechFault("speech_unreachable")) }
     })
     wire.on("message", (data, binary) => {

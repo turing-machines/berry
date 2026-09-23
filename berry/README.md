@@ -80,7 +80,8 @@ declared continuations and the remaining static-recursion work. `parameters` and
 contracts; structured output needs no separate routine mode flag. Catalog
 `structured_output: true` declares native JSON Schema support on a model's
 endpoint; omission means false. Adapters enable that native mode when `returns`
-is present, and the runtime validates results in either case.
+is present on a turn that cannot call a tool, and the runtime validates results
+in either case.
 
 An unwindowed `load` of a descriptor exposes its direct callable interface while
 the read receipt remains in the current Context. A moved base removes those
@@ -475,7 +476,10 @@ store an existing Screen descriptor, and return structured `text` and `artifact`
 fields. These are application contracts, not language keywords. The interface
 renders the artifact chip from that reference; the initiating chat receives the
 result and generates its reply. Empty recordings return empty content.
-No media callback chooses or launches a summary.
+No media callback chooses or launches a summary. A capture also keeps each
+lane's sound under `BERRY_DIR/sound/<recording>/<lane>.wav` (mono 16 kHz PCM16,
+about 115 MB an hour per lane, sample index = the transcript's clock); a
+transcript line carries its `sound` span and `GET /recording/sound` plays it.
 
 Host limits are `BERRY_PENDING_TIMERS` (128), `BERRY_OPEN_RECORDINGS` (128), and
 `BERRY_RETAINED_VALUE_BYTES` (65536). Large material belongs in referenced Blocks.
@@ -532,9 +536,16 @@ Chat and voice automatically receive a readable Markdown portrait from the curre
 graph snapshot on each generation. [world/understanding.schema.json](world/understanding.schema.json)
 defines the field names, descriptions and constraints used by reflection,
 validation and llmjson's generic renderer. Complete active entries and their
-field guide fit an 8000-byte rendered-body budget; omitted entries remain
+field guide share an 8000-byte rendered-body budget with account data; omitted entries remain
 available through `understanding`. The portrait names its source snapshot and
 retains evidence references. There is no separate mutable profile file.
+
+For a signed-in Cloud account, the same snapshot includes the registered name
+and email automatically. The machine refreshes these at startup and every thirty
+seconds through its authenticated account service, without calling a model or
+waking the conversation. An outage retains the last saved data. Reflection sees
+these fields but cannot edit them; a preferred form of address is learned
+separately. BYOK without an account supplies no registration profile.
 
 Entries carry claim, scope, basis (`stated`, `observed`, `inferred`), status
 (`active`, `resolved`, `retracted`), evidence, counterevidence and revisit; an
@@ -1057,6 +1068,11 @@ actions, not evaluator-injected events. Results include the actual root Address,
 initial Context, complete record Bundle, diagnostic trace, routine calls, report
 shape and independent artifact correctness. These small synthetic tasks are not
 a Terminal-Bench score or a comparison against a system without routines.
+
+`npm test` runs eight files at a time and disables V8 Maglev for the test
+processes. This contains host contention and works around intermittent Node 24
+process crashes observed during the suite; it does not disable assertions or
+change the runtime's model settings.
 
 ```sh
 npm run arch

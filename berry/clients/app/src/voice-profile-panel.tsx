@@ -5,6 +5,7 @@ import { Action, Message, Note, Panel, accountStyles as styles } from "./account
 import { color, themedStyles } from "./theme"
 import { captureVoice } from "./voice-capture"
 import { VoiceEnrollment, type VoiceEnrollmentState } from "./voice-enrollment.ts"
+import { voiceDevice } from "./voice-device.ts"
 
 const clock = (ms: number): string => `0:${String(Math.floor(ms / 1000)).padStart(2, "0")}`
 
@@ -14,7 +15,7 @@ export function VoiceProfilePanel({ client }: { client: AccountClient }) {
   const held = useRef<VoiceEnrollment | undefined>(undefined)
   const [state, setState] = useState<VoiceEnrollmentState>({ phase: "loading" })
   useEffect(() => {
-    const enrollment = new VoiceEnrollment(client, captureVoice, setState)
+    const enrollment = new VoiceEnrollment(client, captureVoice, setState, voiceDevice())
     held.current = enrollment
     void enrollment.refresh()
     return () => { enrollment.end(); held.current = undefined }
@@ -24,7 +25,8 @@ export function VoiceProfilePanel({ client }: { client: AccountClient }) {
   const seconds = enrollment?.capturedSeconds ?? 0
   return <Panel>
     <Text style={styles.subheading}>Your voice</Text>
-    <Note>Berry learns your voice so a recording can tell your words from other people's. Speak naturally for about ten seconds, alone and in a quiet place. Berry keeps a voice signature, never the sound.</Note>
+    <Note>Berry learns your voice so a recording can tell your words from other people's. Speak for 10 to 15 seconds, alone, as you would in a meeting: read the lines below, or say anything you like. Berry keeps a voice signature, never the sound, and refines it from your own speech in later recordings.</Note>
+    {(state.phase === "idle" || state.phase === "listening") && <Text style={local.passage}>{READING}</Text>}
     <Note>{state.phase === "loading" ? "Checking your voice profile…" : state.profile?.enrolled ? "Berry knows your voice." : "Berry does not know your voice yet."}</Note>
     {state.phase === "listening" && <View style={local.meter} accessibilityRole="progressbar" accessibilityLabel="Listening">
       <View style={[local.level, { width: `${Math.min(100, Math.round((state.level ?? 0) * 400))}%` }]} />
@@ -46,7 +48,11 @@ export function VoiceProfilePanel({ client }: { client: AccountClient }) {
   </Panel>
 }
 
+/** Something to read, so no one freezes wondering what to say; any speech serves as well. */
+const READING = "I am recording my voice so Berry can tell my words from other people's. Most mornings I check my calendar, answer a few messages and plan the one piece of work that matters most. When a meeting starts, I like to agree on the goal first and write down who will do what, and by when."
+
 const local = themedStyles(() => ({
+  passage: { color: color.ink, fontSize: 15, lineHeight: 22, paddingVertical: 6 },
   meter: { gap: 6, paddingVertical: 4 },
   level: { height: 6, borderRadius: 3, backgroundColor: color.accent, minWidth: 6 },
   clock: { color: color.inkSecondary, fontSize: 12, fontVariant: ["tabular-nums"] },

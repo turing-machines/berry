@@ -45,10 +45,13 @@ export type WireMessage = (
   session?: WireSession
   /** A recording opened on this line, shown the way a messenger shows a call. */
   recording?: WireRecording
-  /** In a recording's transcript: the speaker the owner-voice evidence names, when there is any. */
-  speaker?: "owner" | "other" | "unknown"
+  /** Whose words a recording heard: the owner's voice, another, one not judged, or the sound the computer played. */
+  speaker?: "owner" | "other" | "unknown" | "computer"
   /** In a recording's transcript: a span of the capture that could not be carried, with its reason. */
   gap?: Readonly<{ start: number; end: number; reason: string }>
+  /** In a recording's transcript: where a line's own sound was kept, the lane and its span in samples on the capture's
+   * clock, to be heard again from `GET /recording/sound`. Absent where the recording kept no sound of that lane. */
+  sound?: Readonly<{ source: "microphone" | "system"; start: number; end: number }>
   /** Display references from the standing message value, outside model media limits. */
   media?: readonly Extract<WirePart, { kind: "data" }>[]
   /** Observed file versions available to explicit links in this message. */

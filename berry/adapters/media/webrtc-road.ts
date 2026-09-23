@@ -3,7 +3,7 @@ import { monitorEventLoopDelay } from "node:perf_hooks"
 import type OpusScript from "opusscript"
 import type { MediaStreamTrack, RTCPeerConnection, RTCIceCandidateInit, RTCRtpSender } from "werift"
 import { isJsonObject, type Json } from "../../utils/json.ts"
-import type { AudioRates, IceServer, MediaPeer, MediaPeerOptions } from "../../world/media.ts"
+import type { AudioRates, AudioSource, IceServer, MediaPeer, MediaPeerOptions } from "../../world/media.ts"
 import { PcmPacer } from "./pcm-pacer.ts"
 import { ConnectionGrace } from "../../utils/connection-grace.ts"
 
@@ -31,7 +31,11 @@ export class WebRtcRoad implements MediaPeer {
   readonly #connection: ConnectionGrace
   #tick: ReturnType<typeof setInterval> | undefined
   #encoder: OpusScript | undefined
-  #decoder: OpusScript | undefined
+  /** One decoder and one packet order per inbound lane: the offer's first audio line is the microphone (duplex), a
+   * second one, sent only, is what the client's computer plays. */
+  readonly #decoders = new Map<AudioSource, OpusScript>()
+  readonly #sequences = new Map<AudioSource, number>()
+  #lanes: readonly AudioSource[] = ["microphone"]
   #pacer: PcmPacer | undefined
   #sender: RTCRtpSender | undefined
   #track: MediaStreamTrack | undefined
@@ -39,7 +43,6 @@ export class WebRtcRoad implements MediaPeer {
   #remote = false
   #candidates: RTCIceCandidateInit[] = []
   #candidateCount = 0
-  #sequence: number | undefined
   // The road's counters: what went out and in what bursts, what came in and what was refused, and how late the
   // loop that paces it ran; together with the pacer's and the browser's, the call's log says where speech broke.
   readonly #loop = monitorEventLoopDelay({ resolution: 10 })
@@ -47,6 +50,7 @@ export class WebRtcRoad implements MediaPeer {
   #bursts = 0
   #maxBurst = 0
   #received = 0
+  #receivedSystem = 0
   #refused = 0
   #undecodable = 0
   #tickMax = 0
@@ -81,16 +85,22 @@ export class WebRtcRoad implements MediaPeer {
     })
     this.#peer.onTrack.subscribe(track => {
       if (track.kind !== "audio") return
+      // The lane is the audio line the track arrived on, in the offer's order.
+      const source = this.#lanes[this.#peer.getTransceivers().findIndex(transceiver => transceiver.receiver.tracks.includes(track))]
+      if (source === undefined) return
       track.onReceiveRtp.subscribe(packet => {
-        if (this.#stopped || !this.#decoder) return
-        const difference = this.#sequence === undefined ? 1 : (packet.header.sequenceNumber - this.#sequence + 65536) % 65536
+        const decoder = this.#decoders.get(source)
+        if (this.#stopped || !decoder) return
+        const last = this.#sequences.get(source)
+        const difference = last === undefined ? 1 : (packet.header.sequenceNumber - last + 65536) % 65536
         if (!difference || difference >= 32768 || packet.payload.byteLength > 3828) { this.#refused += 1; return }
-        this.#sequence = packet.header.sequenceNumber
+        this.#sequences.set(source, packet.header.sequenceNumber)
         this.#received += 1
+        if (source === "system") this.#receivedSystem += 1
         let pcm: Buffer
-        try { pcm = this.#decoder.decode(packet.payload) }
+        try { pcm = decoder.decode(packet.payload) }
         catch { this.#undecodable += 1; return } // Corrupt network packets are loss, not application calls.
-        try { events.onAudio(pcm) } catch (error) { this.#fail(error) }
+        try { events.onAudio(pcm, source) } catch (error) { this.#fail(error) }
       })
     })
   }
@@ -102,7 +112,7 @@ export class WebRtcRoad implements MediaPeer {
       const candidate = message["candidate"]
       if (!isJsonObject(candidate) || typeof candidate["candidate"] !== "string" || candidate["candidate"].length > 4096
         || (candidate["sdpMid"] !== undefined && candidate["sdpMid"] !== null && typeof candidate["sdpMid"] !== "string")
-        || (candidate["sdpMLineIndex"] !== undefined && candidate["sdpMLineIndex"] !== null && candidate["sdpMLineIndex"] !== 0)) throw new Error("invalid ICE candidate")
+        || (candidate["sdpMLineIndex"] !== undefined && candidate["sdpMLineIndex"] !== null && candidate["sdpMLineIndex"] !== 0 && candidate["sdpMLineIndex"] !== 1)) throw new Error("invalid ICE candidate")
       if (++this.#candidateCount > 64) throw new Error("ICE candidate bound exceeded")
       const value: RTCIceCandidateInit = { candidate: candidate["candidate"], sdpMid: candidate["sdpMid"] as string | null ?? null, sdpMLineIndex: candidate["sdpMLineIndex"] as number | null ?? null }
       if (this.#remote) await this.#peer.addIceCandidate(value)
@@ -112,9 +122,12 @@ export class WebRtcRoad implements MediaPeer {
     if (message["type"] !== "offer" || typeof message["sdp"] !== "string" || message["sdp"].length > 65_536 || this.#offered) throw new Error("expected one bounded WebRTC offer")
     this.#offered = true
     const description = this.#rtc.SessionDescription.parse(message["sdp"])
-    const media = description.media[0]
-    if (description.media.length !== 1 || media?.kind !== "audio" || media.direction !== "sendrecv" || !media.rtcpMux
-      || !media.rtp.codecs.some(codec => codec.mimeType.toLowerCase() === "audio/opus" && codec.clockRate === 48000)) throw new Error("call requires one duplex Opus audio track")
+    const opus = (media: (typeof description.media)[number] | undefined) => media?.kind === "audio" && media.rtcpMux
+      && media.rtp.codecs.some(codec => codec.mimeType.toLowerCase() === "audio/opus" && codec.clockRate === 48000)
+    const [microphone, system] = description.media
+    if (description.media.length > 2 || !opus(microphone) || microphone!.direction !== "sendrecv"
+      || (system !== undefined && (!opus(system) || system.direction !== "sendonly"))) throw new Error("call requires one duplex Opus audio track, and at most one sent-only track of the computer's sound beside it")
+    this.#lanes = system === undefined ? ["microphone"] : ["microphone", "system"]
     await this.#peer.setRemoteDescription({ type: "offer", sdp: message["sdp"] })
     if (this.#stopped) return
     this.#remote = true
@@ -131,7 +144,7 @@ export class WebRtcRoad implements MediaPeer {
     if (this.#stopped || this.#pacer) throw new Error("media rates can be configured once on an open peer")
     const input = rate(rates.input), output = rate(rates.output)
     const OpusScript: typeof import("opusscript") = require("opusscript")
-    this.#decoder = new OpusScript(input, 1, OpusScript.Application.VOIP)
+    for (const source of this.#lanes) this.#decoders.set(source, new OpusScript(input, 1, OpusScript.Application.VOIP))
     this.#encoder = new OpusScript(output, 1, OpusScript.Application.VOIP)
     this.#encoder.setBitrate(32_000)
     this.#pacer = new PcmPacer(output)
@@ -172,7 +185,7 @@ export class WebRtcRoad implements MediaPeer {
   stats(): Readonly<Record<string, number>> {
     const ms = (nanoseconds: number): number => Number.isFinite(nanoseconds) ? Math.round(nanoseconds / 100_000) / 10 : 0
     const value = { ...(this.#pacer?.stats() ?? {}), sent: this.#sent, bursts: this.#bursts, maxBurst: this.#maxBurst,
-      received: this.#received, refused: this.#refused, undecodable: this.#undecodable, tickMaxMs: Math.round(this.#tickMax * 10) / 10,
+      received: this.#received, ...(this.#lanes.length > 1 ? { receivedSystem: this.#receivedSystem } : {}), refused: this.#refused, undecodable: this.#undecodable, tickMaxMs: Math.round(this.#tickMax * 10) / 10,
       loopP50Ms: ms(this.#loop.percentile(50)), loopP99Ms: ms(this.#loop.percentile(99)), loopMaxMs: ms(this.#loop.max) }
     this.#loop.reset()
     return value
@@ -206,7 +219,7 @@ export class WebRtcRoad implements MediaPeer {
       this.#candidates = []
       this.#track?.stop()
       try { await this.#peer.close() }
-      finally { this.#encoder?.delete(); this.#decoder?.delete() }
+      finally { this.#encoder?.delete(); for (const decoder of this.#decoders.values()) decoder.delete() }
     })
     return this.#closing
   }

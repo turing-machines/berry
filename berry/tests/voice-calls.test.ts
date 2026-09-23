@@ -281,6 +281,67 @@ test("chat and voice delivery use the same parent and tools; send exposes its pa
   } finally { await f.world.shutdown() }
 })
 
+test("voice setup, returned media and load keep file references without uploading binary content or ending the call", { timeout: 5000 }, async t => {
+  let session!: TestLiveSession
+  const f = await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) })
+  t.after(() => f.world.shutdown())
+  const jpeg = new Uint8Array(945_256).fill(0xab)
+  jpeg.set([0xff, 0xd8, 0xff])
+  const picture = f.memory.append(jpeg, [])
+  const json = f.memory.append(Buffer.from('{"sent":true}'), [])
+  const text = f.memory.append(Buffer.from("The attachment was sent."), [])
+  const sessid = await f.machine.launch(f.voice, appendValue(f.memory, {}))
+  await f.machine.inputTo(sessid, [
+    { kind: "data", address: picture, mediaType: "image/jpeg", name: "beach.jpg" },
+    { kind: "data", address: json, mediaType: "application/json" },
+    { kind: "data", address: text, mediaType: "text/plain" },
+  ], { source: "machine", wake: false })
+  const call = await f.calls.start({ model: "test", sessid: `sha256:${sessid}`, onEvent: () => {} })
+  await call.ready
+  await tick()
+  const setup = session.options.context
+  const parts = setup.messages.flatMap(message => message.content)
+  assert.ok(Buffer.byteLength(JSON.stringify(setup)) < 65_536, "the JPEG cannot inflate setup admission")
+  assert.ok(parts.some(part => part.kind === "text" && part.text.includes(`image/jpeg, 945256 bytes, at sha256:${picture}`)))
+  assert.ok(parts.some(part => part.kind === "data" && part.address === json.toString()))
+  assert.ok(parts.some(part => part.kind === "data" && part.address === text.toString()))
+
+  const loaded = deferred<Context>()
+  let asked = false
+  session.respond = async context => {
+    if (!asked) { asked = true; return ScriptedModel.call("load", { from: `sha256:${picture}` }) }
+    if (context.messages.some(message => message.role === "tool")) loaded.resolve(context)
+    return parked
+  }
+  await session.options.onInput("Inspect that attachment")
+  const afterLoad = await loaded.promise
+  assert.ok(afterLoad.messages.some(message => message.role === "tool" && message.content.some(part => part.kind === "text" && part.text.includes("Contents are not included in this voice call"))))
+
+  const returned = deferred<Context>()
+  session.respond = async context => { returned.resolve(context); return parked }
+  await f.world.acceptTo(sessid, [
+    { kind: "text", text: "The task returned its files." },
+    ...["image/jpeg", "audio/wav", "video/mp4", "application/pdf", "application/octet-stream"].map(mediaType => ({ kind: "data" as const, address: picture, mediaType })),
+  ], { source: "machine" })
+  const afterReturn = await returned.promise
+  for (const mediaType of ["image/jpeg", "audio/wav", "video/mp4", "application/pdf", "application/octet-stream"]) {
+    assert.ok(afterReturn.messages.some(message => message.content.some(part => part.kind === "text" && part.text.includes(mediaType))))
+  }
+  for (const context of [setup, ...session.generations]) {
+    assert.ok(Buffer.byteLength(JSON.stringify(context)) < 65_536)
+    assert.ok(context.messages.every(message => message.content.every(part => part.kind === "text" || part.mediaType === "application/json" || part.mediaType.startsWith("text/"))))
+  }
+  assert.deepEqual(f.memory.get(picture)!.data(), jpeg, "the original file remains available to tasks and clients")
+  assert.ok(f.world.compile(sessid).messages.some(message => message.content.some(part => part.kind === "data" && part.mediaType === "image/jpeg")), "the provider projection never mutates the graph's compiled window")
+  assert.equal(session.closed, 0)
+  const next = deferred<Context>()
+  session.respond = async context => { next.resolve(context); return parked }
+  await session.options.onInput("Are you still there?")
+  await next.promise
+  assert.equal(session.closed, 0, "speech continues on the same session after the files and load")
+  await call.close()
+})
+
 test("call uses an independent sessid, addressed speech and no polling; hangup preserves the chat", { timeout: 5000 }, async () => {
   let session!: TestLiveSession
   const f = (await fixture({ openLive: async (_name, options) => session = new TestLiveSession(options) }))
@@ -320,7 +381,7 @@ test("call uses an independent sessid, addressed speech and no polling; hangup p
     assert.equal(session.closed, 1)
     assert.equal(events.filter(event => event.kind === "end").length, 1)
     await assert.rejects(async () => session.options.onInput("Late speech"), /closed/)
-    assert.throws(() => call.input(new Uint8Array(2)), /closed/)
+    assert.throws(() => call.input(new Uint8Array(2), "microphone"), /closed/)
     assert.equal(f.world.status, "terminal")
     assert.equal(f.machine.registers.sessid.toString(), sessid.toString())
     assert.equal(readEvent(f.memory, f.world.execution(origin.address)!.registers.head).kind, "return")
@@ -601,7 +662,7 @@ for (const remote of [false, true]) test(`public composition binds calls with ${
     await runtime.reset()
     assert.notEqual(runtime.generation, generation)
     assert.equal(session.closed, 1)
-    assert.throws(() => call.input(new Uint8Array(2)), /closed/)
+    assert.throws(() => call.input(new Uint8Array(2), "microphone"), /closed/)
     assert.equal(runtime.world.trace().events.filter(entry => entry.event.kind === "frame").length, 0)
   } finally { await runtime.shutdown(); rmSync(root, { recursive: true, force: true }) }
 })

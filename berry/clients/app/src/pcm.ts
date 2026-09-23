@@ -52,33 +52,16 @@ export const level = (samples: Float32Array): number => {
   return Math.sqrt(sum / samples.length)
 }
 
-/** A RIFF WAVE file's samples as mono 16 kHz PCM16: 16-bit integer or 32-bit float samples, any rate, channels
- * averaged. Anything else is not a voice sample this client can offer. */
-export function wavToPcm16(bytes: Uint8Array): Uint8Array {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const ascii = (at: number) => String.fromCharCode(bytes[at]!, bytes[at + 1]!, bytes[at + 2]!, bytes[at + 3]!)
-  if (bytes.length < 44 || ascii(0) !== "RIFF" || ascii(8) !== "WAVE") throw new Error("The recording is not a WAV file.")
-  let at = 12, format: { kind: number; channels: number; rate: number; bits: number } | undefined, data: { offset: number; length: number } | undefined
-  while (at + 8 <= bytes.length) {
-    const id = ascii(at), size = view.getUint32(at + 4, true)
-    if (id === "fmt ") format = { kind: view.getUint16(at + 8, true), channels: view.getUint16(at + 10, true), rate: view.getUint32(at + 12, true), bits: view.getUint16(at + 22, true) }
-    else if (id === "data") { data = { offset: at + 8, length: Math.min(size, bytes.length - at - 8) }; break }
-    at += 8 + size + (size % 2)
-  }
-  if (!format || !data) throw new Error("The recording carries no sound.")
-  const { kind, channels, rate, bits } = format
-  if (channels < 1 || rate < 8000 || !((kind === 1 && bits === 16) || (kind === 3 && bits === 32))) throw new Error("The recording's format is not supported.")
-  const width = bits / 8, frames = Math.floor(data.length / (width * channels))
-  const mono = new Float32Array(frames)
-  for (let frame = 0; frame < frames; frame++) {
+/** Interleaved samples of any channel count as mono: the channels averaged. */
+export function monoOf(samples: Float32Array, channels: number): Float32Array {
+  if (channels <= 1) return samples
+  const mono = new Float32Array(Math.floor(samples.length / channels))
+  for (let frame = 0; frame < mono.length; frame++) {
     let sum = 0
-    for (let channel = 0; channel < channels; channel++) {
-      const offset = data.offset + (frame * channels + channel) * width
-      sum += kind === 1 ? view.getInt16(offset, true) / 32768 : view.getFloat32(offset, true)
-    }
+    for (let channel = 0; channel < channels; channel++) sum += samples[frame * channels + channel]!
     mono[frame] = sum / channels
   }
-  return pcm16FromFloat(resample(mono, rate, SPEECH_RATE))
+  return mono
 }
 
 export function base64Of(bytes: Uint8Array): string {

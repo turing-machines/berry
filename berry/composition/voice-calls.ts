@@ -3,9 +3,10 @@ import { contextDescriptorAt, readContextDescriptor } from "../processor/context
 import { historyEvents, spokenIn } from "../processor/history.ts"
 import type { Json } from "../utils/json.ts"
 import type { Memory } from "../memory/memory.ts"
-import type { Context, Generation, LiveOptions, LiveSession, Model } from "../model.ts"
+import type { Context, Generation, LiveOptions, LiveSession, MessagePart, Model } from "../model.ts"
 import { LiveFault } from "../model.ts"
 import type { VoiceCall, VoiceCallOptions } from "../world/voice-call.ts"
+import type { AudioSource } from "../world/media.ts"
 import { appendValue } from "../processor/invocation.ts"
 import { appendContent, readEvent } from "../processor/record.ts"
 import { parseReference, reference } from "../processor/references.ts"
@@ -24,6 +25,20 @@ const callResult = (memory: Memory, head: Address, sessid: Address, reason: stri
 export type LiveModels = Readonly<{
   openLive(name: string, options: LiveOptions): Promise<LiveSession>
 }>
+
+/** A voice call receives words and file references; media inspection belongs to its tasks.
+ * Project before opening or advancing any local/remote provider: a returned 945 KB JPEG
+ * expanded past the JSON request bound and ended a phone call (2026-09-23). */
+const voiceContext = (context: Context): Context => ({
+  ...context,
+  messages: context.messages.map(message => ({
+    ...message,
+    content: message.content.map((part): MessagePart => part.kind === "text" || part.mediaType === "application/json" || part.mediaType.startsWith("text/") ? part : {
+      kind: "text",
+      text: `[File: ${part.name === undefined ? "" : `${part.name}, `}${part.mediaType}, ${part.data.byteLength} bytes, at sha256:${part.address}. Contents are not included in this voice call. Delegate inspection to a task.]`,
+    }),
+  })),
+})
 
 /** Owns ephemeral media resources, never a second writable computation head. */
 export class VoiceCalls extends MediaSessions<BoundVoiceCall, VoiceCallOptions> {
@@ -149,14 +164,17 @@ class BoundVoiceCall implements VoiceCall, Model {
 
   get modelName(): string { return this.#options.model }
 
-  input(pcm16: Uint8Array): void {
+  input(pcm16: Uint8Array, source: AudioSource): void {
     if (this.#retired || this.#ending !== undefined) throw new Error("call is closed")
     if (this.#session === undefined) throw new Error("call is not ready")
+    // A call hears the person; what their computer plays is no turn of theirs.
+    if (source !== "microphone") return
     this.#session.input(pcm16)
   }
 
   async generate(context: Context, signal?: AbortSignal): Promise<Generation> {
     if (this.#retired) throw new Error("call is closed")
+    context = voiceContext(context)
     this.#opening ??= this.#open(context, signal)
     const session = await this.#opening
     return session.generate(context, signal)

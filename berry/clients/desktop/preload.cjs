@@ -7,6 +7,8 @@ const { contextBridge, ipcRenderer } = require("electron")
 
 contextBridge.exposeInMainWorld("berryShell", {
   shell: "berry-desktop",
+  // Windows gives the computer's own sound (loopback) to a display request; the shell grants it to Glass alone.
+  systemAudio: process.platform === "win32",
   resetPresentation: () => ipcRenderer.invoke("machine:reset-presentation"),
   themePreference: () => ipcRenderer.invoke("chrome:preference"),
   desktopPreferences: value => ipcRenderer.invoke("desktop:preferences", value),

@@ -5,6 +5,8 @@ import { ConnectionGrace } from "../../../utils/connection-grace.ts"
 export class RtcCallMedia implements CallMedia {
   readonly #peer: RTCPeerConnection
   readonly #stream: MediaStream
+  readonly #played: MediaStream | undefined
+  readonly echoCancelled: boolean
   readonly #send: (signal: CallSignal) => void
   readonly #play: (stream: MediaStream) => () => void
   readonly #fail: (error: Error) => void
@@ -13,10 +15,13 @@ export class RtcCallMedia implements CallMedia {
   #closed = false
   readonly #connection: ConnectionGrace
 
-  constructor(peer: RTCPeerConnection, stream: MediaStream, send: (signal: CallSignal) => void, play: (stream: MediaStream) => () => void, fail: (error: Error) => void) {
-    this.#peer = peer; this.#stream = stream; this.#send = send; this.#play = play; this.#fail = fail
+  /** `played`, where given, is what the computer plays: a second audio line, sent only, after the microphone's. */
+  constructor(peer: RTCPeerConnection, stream: MediaStream, send: (signal: CallSignal) => void, play: (stream: MediaStream) => () => void, fail: (error: Error) => void, played?: MediaStream, echoCancelled = false) {
+    this.#peer = peer; this.#stream = stream; this.#played = played; this.#send = send; this.#play = play; this.#fail = fail; this.echoCancelled = echoCancelled
     this.#connection = new ConnectionGrace(() => fail(new Error("The call connection was lost. Please call again.")))
     for (const track of stream.getAudioTracks()) peer.addTrack(track, stream)
+    const system = played?.getAudioTracks()[0]
+    if (system !== undefined) peer.addTransceiver(system, { direction: "sendonly", streams: [played!] })
     peer.addEventListener("icecandidate", event => { if (event.candidate && !this.#closed) send({ type: "candidate", candidate: event.candidate.toJSON() }) })
     peer.addEventListener("track", event => {
       if (this.#closed || !event.streams[0]) return
@@ -49,7 +54,8 @@ export class RtcCallMedia implements CallMedia {
       }
     } else throw new Error("Invalid call response")
   }
-  mute(muted: boolean): void { for (const track of this.#stream.getAudioTracks()) track.enabled = !muted }
+  /** Muted, nothing is heard: the microphone and the computer's sound alike. */
+  mute(muted: boolean): void { for (const track of [...this.#stream.getAudioTracks(), ...this.#played?.getAudioTracks() ?? []]) track.enabled = !muted }
   /** The inbound audio as WebRTC accounts for it: loss, jitter, what the jitter buffer concealed or stretched, and the
    * round trip; the machine logs it beside its own pacing so a call that sounded wrong can say where it broke. */
   async stats(): Promise<Readonly<Record<string, number>>> {
@@ -78,7 +84,7 @@ export class RtcCallMedia implements CallMedia {
     if (this.#closed) return
     this.#closed = true
     this.#connection.close()
-    for (const track of this.#stream.getTracks()) track.stop()
+    for (const track of [...this.#stream.getTracks(), ...this.#played?.getTracks() ?? []]) track.stop()
     this.#playback?.()
     this.#peer.close()
     this.#candidates = []

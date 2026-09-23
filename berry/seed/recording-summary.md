@@ -32,7 +32,10 @@ parameters:
 The argument carries the closed recording as `transcript` lines in the order they
 were heard, each opening with its offset from the start as `m:ss`. `you` is
 the person who made the recording, where the machine recognized their voice;
-`someone` is another voice; `unknown voice` is one it could not judge. A line
+`someone` is another voice; `unknown voice` is one it could not judge;
+`computer` is sound the computer itself played while recording: the other side
+of a call, a video. It is never the person, and whoever speaks in it is "someone"
+unless the words name them. A line
 `[not heard: reason]` is a span the machine heard but could not transcribe.
 Attribute words to the person only on a `you` line; call other voices
 "someone" unless the words themselves name the speaker. Say what was not heard.

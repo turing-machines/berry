@@ -1,4 +1,5 @@
 import { RECORDING_CAPTURE } from "./call-media-port.ts"
+import { voiceDevice } from "./voice-device.ts"
 import { MediaSessionClient, type MediaDependencies, type MediaSessionState } from "./media-session-client.ts"
 
 export type RecordingState = MediaSessionState & Readonly<{ recording?: string }>
@@ -28,7 +29,8 @@ export class RecordingClient extends MediaSessionClient<RecordingState> {
 
   protected async start(offer: Record<string, any>): Promise<void> {
     const media = await this.capture(offer.iceServers ?? [])
-    this.send({ type: "start", ...(this.#sessid === undefined ? {} : { sessid: this.#sessid }) })
+    // The machine judges echo only where the microphone does not already cancel the computer's sound.
+    this.send({ type: "start", device: voiceDevice(), ...(this.#sessid === undefined ? {} : { sessid: this.#sessid }), ...(media.echoCancelled === true ? { echo: "cancelled" } : {}) })
     await media.offer()
   }
 

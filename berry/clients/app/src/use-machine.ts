@@ -52,6 +52,8 @@ export type MachineHandle = Readonly<{
   control: "stop" | "resume" | undefined
   controlNotice: string | undefined
   data(address: string): string
+  /** Where a line of the recording this handle reads is heard again. */
+  recordingSound: Api["recordingSound"]
   linkPreview: Api["linkPreview"]
   send(content: readonly WireInputPart[], inputId: string): Promise<string>
   report(address: string, report: Readonly<{ event: WireJson; set?: readonly Readonly<{ statePath: string; value: WireJson }>[] }>): Promise<boolean>
@@ -305,6 +307,7 @@ export const useMachine = (url: string, sessid?: string, recording?: string, hal
     control,
     controlNotice,
     data: (address) => api.data(address),
+    recordingSound: api.recordingSound,
     linkPreview: api.linkPreview,
     send: async (content, inputId) => {
       setControlNotice(undefined)

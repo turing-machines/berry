@@ -44,13 +44,13 @@ export class Services {
     this.embeddings = embeddings ? embeddingService(embeddings, fetch) : undefined
     const audio = access.audio ?? (access.default?.mode === "cloud" ? access.default : undefined)
     if (audio?.mode === "byok") throw new Error("audio_byok_not_supported")
-    this.audio = audio ? new RemoteAcousticFeatures(audio.mode === "cloud" ? `${cloudGateway(audio)}/audio/features` : audio.endpoint, audio.mode === "cloud" ? audio.token : audio.key, fetch) : undefined
-    this.ownerVoice = audio?.mode === "cloud" ? new RemoteOwnerVoice(`${cloudGateway(audio)}/audio/identify`, audio.token, fetch) : undefined
+    this.audio = audio ? new RemoteAcousticFeatures([audio.mode === "cloud" ? `${cloudGateway(audio)}/audio/features` : audio.endpoint], audio.mode === "cloud" ? audio.token : audio.key, fetch) : undefined
+    this.ownerVoice = audio?.mode === "cloud" ? new RemoteOwnerVoice([`${cloudGateway(audio)}/audio/identify`], audio.token, fetch) : undefined
     const transcription = access.transcription ?? (access.default?.mode === "cloud" ? access.default : undefined)
     if (transcription?.mode === "byok") throw new Error("transcription_byok_not_supported")
     // A stream is segmented and paid for in Cloud; a self-hosted ASR endpoint answers bounded utterances only.
     this.speech = transcription?.mode === "cloud" ? new RemoteSpeechStreams(`${cloudGateway(transcription)}/audio/stream`, transcription.token) : undefined
-    this.transcription = transcription ? new RemoteTranscription(transcription.mode === "cloud" ? `${cloudGateway(transcription)}/audio/transcribe` : transcription.endpoint, transcription.mode === "cloud" ? transcription.token : transcription.key, fetch) : undefined
+    this.transcription = transcription ? new RemoteTranscription([transcription.mode === "cloud" ? `${cloudGateway(transcription)}/audio/transcribe` : transcription.endpoint], transcription.mode === "cloud" ? transcription.token : transcription.key, fetch) : undefined
     this.notices = access.notices ? new RemoteNotices(`${cloudGateway(access.notices, "/api/services")}/notices`, access.notices.token, fetch) : undefined
     // Never taken from `default`: only a Cloud that gives machines addresses names this, and a BYOK machine has none.
     this.mail = access.mail ? new RemoteMail(cloudGateway(access.mail, "/api/services"), access.mail.token, fetch) : undefined

@@ -69,7 +69,8 @@ export const recordingTranscript = (memory: Memory, source: Address): Record<str
     const value = jsonObject(decodeJson(memory.get(parseReference(chunk["value"], "chunk value"))!.data()), "capture chunk")
     if (value["kind"] === "utterance" && typeof value["text"] === "string" && typeof value["start"] === "number") {
       const who = isJsonObject(value["owner"]) ? value["owner"]["label"] : undefined
-      lines.push(spokenLine(who === "owner" ? "you" : who === "other" ? "someone" : "unknown voice", value["text"], value["start"] / SPEECH_RATE))
+      // What the computer played (the other side of a call, a video) is never the person, whoever speaks in it.
+      lines.push(spokenLine(value["played"] === true ? "computer" : who === "owner" ? "you" : who === "other" ? "someone" : "unknown voice", value["text"], value["start"] / SPEECH_RATE))
     } else if (value["kind"] === "gap" && typeof value["reason"] === "string" && typeof value["start"] === "number" && typeof value["end"] === "number") lines.push(unheardLine(value["reason"], value["start"] / SPEECH_RATE, value["end"] / SPEECH_RATE))
     tail = chunk["previous"]
   }

@@ -1,11 +1,17 @@
 import { concatFloat, level, pcm16FromFloat, resample, SPEECH_RATE } from "./pcm.ts"
 import type { VoiceCapture } from "./voice-capture-port.ts"
+import { microphoneConstraints, RECORDING_CAPTURE } from "./call-media-port.ts"
+import { shellOf } from "./shell.ts"
 
 /** The browser's microphone through the audio graph at the speech rate: a frame at a time, no playback of
  * one's own voice, the level of each frame for the meter, and the sound ends with the bound or the person's stop. */
 export const captureVoice: VoiceCapture = async ({ seconds, signal, onLevel }) => {
   if (!globalThis.navigator?.mediaDevices?.getUserMedia) throw new Error("Recording your voice requires microphone access in a secure window.")
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
+  // The voice is taken through the same processing a recording takes it through, so the profile matches what it
+  // will be compared with: the desktop's echo-cancelled microphone, elsewhere the room as it sounds.
+  const audio = shellOf()?.systemAudio === true ? { echoCancellation: "all", noiseSuppression: false, autoGainControl: false } as unknown as MediaTrackConstraints
+    : microphoneConstraints(RECORDING_CAPTURE)
+  const stream = await navigator.mediaDevices.getUserMedia({ audio, video: false })
   const Context = globalThis.AudioContext ?? (globalThis as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
   if (Context === undefined) { for (const track of stream.getTracks()) track.stop(); throw new Error("This browser cannot record your voice.") }
   const context = new Context({ sampleRate: SPEECH_RATE })

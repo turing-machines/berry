@@ -25,11 +25,11 @@ test("audio uses Cloud authority, bounded PCM and no fallback or redirect", asyn
   await assert.rejects(services.audio!.extract(new Uint8Array(480_002)), /invalid_audio_pcm/)
   await assert.rejects(services.audio!.extract(new Uint8Array(3)), /invalid_audio_pcm/)
   assert.equal(calls, 1)
-  assert.throws(() => new RemoteAcousticFeatures("https://user:secret@example.com"), /invalid_audio_endpoint/)
+  assert.throws(() => new RemoteAcousticFeatures(["https://user:secret@example.com"]), /invalid_audio_endpoint/)
 })
 
 test("acoustic observations retain source ranges and reject fabricated vector evidence", async () => {
-  const provider = new RemoteAcousticFeatures("http://localhost:8610/v1/features", "worker", async () => Response.json(observation))
+  const provider = new RemoteAcousticFeatures(["http://localhost:8610/v1/features"], "worker", async () => Response.json(observation))
   assert.deepEqual(await provider.extract(new Uint8Array(32_000)), observation)
   for (const invalid of [
     { ...observation, samples: 20 },
@@ -64,24 +64,72 @@ test("transcription and owner decisions use distinct Cloud routes; audio overrid
 test("ASR validates sample identity and text bounds; cancellation and worker failure never return empty success", async () => {
   const pcm = new Uint8Array(32000), good = { model: observation.model, samples: 16000, text: "Hello" }
   for (const value of [null, { ...good, samples: 0 }, { ...good, text: "x".repeat(65537) }, { ...good, text: 1 }, { ...good, model: "latest" }, { ...good, user: "owner" }]) {
-    await assert.rejects(new RemoteTranscription("http://localhost/v1/transcribe", undefined, async () => Response.json(value)).transcribe(pcm), /invalid_transcription_response/)
+    await assert.rejects(new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async () => Response.json(value)).transcribe(pcm), /invalid_transcription_response/)
   }
   const controller = new AbortController()
-  const adapter = new RemoteTranscription("http://localhost/v1/transcribe", undefined, async (_, options) => {
+  const adapter = new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async (_, options) => {
     controller.abort()
     options!.signal!.throwIfAborted()
     return Response.json(good)
   })
   await assert.rejects(adapter.transcribe(pcm, controller.signal), { name: "AbortError" })
-  await assert.rejects(new RemoteTranscription("http://localhost/v1/transcribe", undefined, async () => new Response(null, { status: 503 })).transcribe(pcm), /audio_http_503/)
+  await assert.rejects(new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async () => new Response(null, { status: 503 })).transcribe(pcm), /audio_http_503/)
 })
 
-test("owner evidence requires a profile revision and calibrated model/policy metadata", async () => {
-  const good = { label: "owner", revision: randomUUID(), model: observation.model, policy: "b".repeat(64), similarity: 0.9 }
-  for (const value of [{ ...good, revision: "none" }, { ...good, similarity: 2 }, { ...good, policy: "default" }, { ...good, model: "latest" }, { ...good, label: "unknown" }, { ...good, centroid: [1, 0] }]) {
-    await assert.rejects(new RemoteOwnerVoice("http://localhost/identify", undefined, async () => Response.json(value)).identify(new Uint8Array(32000)), /invalid_owner_voice_response/)
+test("a full pool is a turn to wait for: six utterances at once on a one-slot worker are all transcribed, one at a time; the caller's abort and a refusal of another kind still end the wait", async () => {
+  const pcm = new Uint8Array(32000), good = { model: observation.model, samples: 16000, text: "Hello" }
+  let busy = 0, most = 0, refused = 0
+  const adapter = new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async () => {
+    if (busy >= 1) { refused++; return Response.json({ error: "audio_at_capacity" }, { status: 503 }) }
+    busy++; most = Math.max(most, busy)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    busy--
+    return Response.json(good)
+  })
+  const results = await Promise.all(Array.from({ length: 6 }, () => adapter.transcribe(pcm)))
+  assert.deepEqual(results.map(result => result.text), Array(6).fill("Hello"))
+  assert.equal(most, 1)
+  assert.ok(refused < 12, "a waiter asks when a request ends, not in a spin")
+  const full = new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async () => Response.json({ error: "audio_at_capacity" }, { status: 503 }))
+  const controller = new AbortController()
+  setTimeout(() => controller.abort(), 50)
+  await assert.rejects(full.transcribe(pcm, controller.signal), { name: "AbortError" })
+  await assert.rejects(new RemoteTranscription(["http://localhost/v1/transcribe"], undefined, async () => Response.json({ error: "unauthorized" }, { status: 503 })).transcribe(pcm), /audio_http_503/)
+})
+
+test("a door over several instances spreads utterances by load, lets a full instance's work go to a free one, and leaves out an instance that does not answer", async () => {
+  const pcm = new Uint8Array(32000), good = { model: observation.model, samples: 16000, text: "Hello" }
+  const served = new Map<string, number>(), busy = new Map<string, number>()
+  const adapter = new RemoteTranscription(["http://a/v1/transcribe", "http://b/v1/transcribe"], undefined, async url => {
+    const host = new URL(String(url)).host
+    if ((busy.get(host) ?? 0) >= 1) return Response.json({ error: "audio_at_capacity" }, { status: 503 })
+    busy.set(host, 1)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    busy.set(host, 0)
+    served.set(host, (served.get(host) ?? 0) + 1)
+    return Response.json(good)
+  })
+  assert.equal((await Promise.all(Array.from({ length: 6 }, () => adapter.transcribe(pcm)))).length, 6)
+  assert.ok((served.get("a") ?? 0) >= 2 && (served.get("b") ?? 0) >= 2, `both instances served: ${JSON.stringify([...served])}`)
+  let asked = 0
+  const survivor = new RemoteTranscription(["http://down/v1/transcribe", "http://up/v1/transcribe"], undefined, async url => {
+    if (new URL(String(url)).host === "down") { asked++; throw new TypeError("fetch failed") }
+    return Response.json(good)
+  })
+  for (let n = 0; n < 4; n++) assert.equal((await survivor.transcribe(pcm)).text, "Hello")
+  assert.equal(asked, 1, "an instance that did not answer is left out of the next choices")
+})
+
+test("owner evidence requires a profile revision, and a decided label the calibrated belief with the model and policy behind it", async () => {
+  const good = { label: "owner", revision: randomUUID(), model: observation.model, policy: "b".repeat(64), probability: 0.93, similarity: 0.61, seconds: 3.2 }
+  const { probability: _probability, ...unbelieved } = good
+  for (const value of [{ ...good, revision: "none" }, { ...good, similarity: 2 }, { ...good, policy: "default" }, { ...good, model: "latest" }, { ...good, probability: 1.5 },
+    unbelieved, { ...good, centroid: [1, 0] }, { ...good, reason: "guessed" }, { ...good, seconds: -1 }]) {
+    await assert.rejects(new RemoteOwnerVoice(["http://localhost/identify"], undefined, async () => Response.json(value)).identify(new Uint8Array(32000)), /invalid_owner_voice_response/)
   }
-  assert.deepEqual(await new RemoteOwnerVoice("http://localhost/identify", undefined, async () => Response.json(good)).identify(new Uint8Array(32000)), good)
+  assert.deepEqual(await new RemoteOwnerVoice(["http://localhost/identify"], undefined, async () => Response.json(good)).identify(new Uint8Array(32000)), good)
+  const unsure = { label: "unknown", revision: good.revision, model: good.model, policy: good.policy, probability: 0.45 }
+  assert.deepEqual(await new RemoteOwnerVoice(["http://localhost/identify"], undefined, async () => Response.json(unsure)).identify(new Uint8Array(32000)), unsure, "an undecided label may still say its belief")
 })
 
 import { createServer } from "node:http"

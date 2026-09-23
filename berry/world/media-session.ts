@@ -1,11 +1,12 @@
 import type { LiveEvent } from "../model.ts"
-import type { AudioRates } from "./media.ts"
+import type { AudioRates, AudioSource } from "./media.ts"
 
 /** What an owner of a media road promises its signaling socket: readiness with the rates the road is configured
  * by, the sound going in until the close, and one close. A call names its session, a recording its recording. */
 export interface MediaSession {
   readonly ready: Promise<AudioRates>
-  input(pcm16: Uint8Array): void
+  /** Sound from one of the road's sources; an owner takes what it serves. */
+  input(pcm16: Uint8Array, source: AudioSource): void
   close(): Promise<boolean>
 }
 

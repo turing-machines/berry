@@ -9,7 +9,7 @@
 // know: the client hands its resolved appearance (scheme + chrome colors
 // from the one palette) and the shell paints verbatim — until the first
 // report it wears its two BOOT literals, guessed by the system.
-const { app, BrowserWindow, Menu, Notification, Tray, nativeImage, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
+const { app, BrowserWindow, Menu, Notification, Tray, desktopCapturer, nativeImage, ipcMain, nativeTheme, net, protocol, screen, session, shell, webContents, safeStorage, dialog } = require("electron")
 const fs = require("node:fs")
 const path = require("node:path")
 const { pathToFileURL } = require("node:url")
@@ -149,10 +149,21 @@ app.whenReady().then(() => {
   appSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const trusted = contents.getURL().startsWith("berry://app/")
     // Glass copies a message's text on the person's gesture: a sanitized clipboard write, never a read.
-    callback(trusted && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")))
+    // A display request asks for media with no media types (Electron 44, probed 2026-09-23): on Windows it is Glass
+    // asking for what the computer plays, which the display handler below answers with the loopback alone.
+    callback(trusted && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaTypes?.length === 1 && details.mediaTypes[0] === "audio")
+      || (permission === "media" && details.mediaTypes?.length === 0 && process.platform === "win32")))
   })
   appSession.setPermissionCheckHandler((contents, permission, origin, details) =>
     !!contents && contents.getURL().startsWith("berry://app/") && origin === "berry://app" && (permission === "clipboard-sanitized-write" || (permission === "media" && details.mediaType === "audio")))
+  // A recording in Glass hears what the computer plays, digitally, beside the microphone: the display request is
+  // answered with the system's loopback, and the screen Chromium requires beside it, which Glass drops unseen. Only
+  // Glass's own page is answered, and only on Windows, where the loopback is the system's; a guest never is.
+  if (process.platform === "win32") appSession.setDisplayMediaRequestHandler((request, callback) => {
+    // The request's origin is spelled with its trailing slash, "berry://app/".
+    if (!request.frame?.url?.startsWith("berry://app/") || !request.securityOrigin?.startsWith("berry://app") || !request.audioRequested) { callback({}); return }
+    desktopCapturer.getSources({ types: ["screen"] }).then(sources => callback(sources[0] ? { video: sources[0], audio: "loopback" } : {}), () => callback({}))
+  })
   appSession.protocol.handle("berry", (request) => {
     const url = new URL(request.url)
     if (url.hostname !== "app") return new Response("Not found", { status: 404 })

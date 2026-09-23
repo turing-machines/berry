@@ -33,7 +33,7 @@ case "${1:-provision}" in
 provision)
   command -v uv >/dev/null || { echo "dev-audio: install uv first (https://docs.astral.sh/uv/)" >&2; exit 1; }
   fetch "$(field cloud/audio/models.json silero.onnx url)" "$MODELS/audio/silero.onnx" "$(field cloud/audio/models.json silero.onnx sha256)"
-  fetch "$(field cloud/audio/models.json wespeaker.onnx url)" "$MODELS/audio/wespeaker.onnx" "$(field cloud/audio/models.json wespeaker.onnx sha256)"
+  fetch "$(field cloud/audio/models.json speaker.onnx url)" "$MODELS/audio/speaker.onnx" "$(field cloud/audio/models.json speaker.onnx sha256)"
   fetch "$(field cloud/asr/models.json parakeet.nemo url)" "$MODELS/asr/parakeet.nemo" "$(field cloud/asr/models.json parakeet.nemo sha256)"
   if [[ ! -f "$MODELS/asr/tokenizer.model" ]]; then
     member=$(tar tf "$MODELS/asr/parakeet.nemo" | grep -E 'tokenizer\.model$' | head -1)

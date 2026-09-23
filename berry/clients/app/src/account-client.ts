@@ -1,3 +1,4 @@
+import type { VoiceDevice } from "./voice-device.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import { base64Of } from "./pcm.ts"
 
@@ -104,8 +105,7 @@ export class AccountClient {
         account_data_unavailable: "Your data could not be prepared right now. Please try again shortly.",
         voice_route_absent: "Voice recognition is not available on this Berry yet.",
         service_not_offered: "Voice recognition is not available on this Berry yet.",
-        voice_enrollment_needs_five_seconds: "Berry heard too little speech. Talk for about ten seconds and try again.",
-        voice_enrollment_inconsistent_speakers: "Berry heard more than one voice. Record alone, in a quiet place, and try again.",
+        voice_enrollment_needs_more_speech: "Berry heard too little speech. Talk for 10 to 15 seconds and try again.",
         voice_profile_changed: "Your voice profile changed elsewhere. Look again and try once more.",
         voice_model_changed: "Berry's voice recognition was updated. Record your voice again.",
         voice_enrollment_cancelled: "The recording was cancelled before it was saved.",
@@ -140,8 +140,8 @@ export class AccountClient {
   methods(): Promise<AccountMethods> { return this.request("/api/account/providers") }
   /** The voice profile: read, replaced by a sample under the revision read, or removed under it. */
   voiceProfile(): Promise<VoiceProfileStatus> { return this.request("/api/account/voice") }
-  enrollVoice(pcm16: Uint8Array, revision: string): Promise<VoiceProfileStatus> {
-    return this.request("/api/account/voice/enroll", { pcm16: base64Of(pcm16), revision }, "POST", { "idempotency-key": operationKey() })
+  enrollVoice(pcm16: Uint8Array, revision: string, device: VoiceDevice): Promise<VoiceProfileStatus> {
+    return this.request("/api/account/voice/enroll", { pcm16: base64Of(pcm16), revision, device }, "POST", { "idempotency-key": operationKey() })
   }
   removeVoice(revision: string): Promise<VoiceProfileStatus> { return this.request("/api/account/voice", { revision }, "DELETE") }
   /** This sign-in's device at the Cloud's push door. The Cloud binds the device to the sign-in, so forgetting names no

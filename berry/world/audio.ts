@@ -1,3 +1,5 @@
+import type { AudioSource } from "./media.ts"
+
 /** Acoustic evidence, never account identity or permission to act. Offsets are
  * half-open sample ranges in the supplied mono 16 kHz PCM, including silence. */
 export type AcousticObservation = Readonly<{
@@ -17,9 +19,22 @@ export interface SpeechTranscription {
   transcribe(pcm16: Uint8Array, signal?: AbortSignal): Promise<Transcript>
 }
 
-export type OwnerVoiceObservation =
-  | Readonly<{ label: "owner" | "other"; revision: string; model: string; policy: string; similarity: number }>
-  | Readonly<{ label: "unknown"; revision: string; reason?: string; model?: string; policy?: string }>
+/** The kind of device a person records on: its microphone and processing shape their voice's embedding. */
+export type VoiceDevice = "desktop" | "phone" | "web"
+export const VOICE_DEVICES: readonly VoiceDevice[] = ["desktop", "phone", "web"]
+
+/** Whose voice an utterance is, as Cloud judged it against the owner's profile from the utterance's own sound. A
+ * decided label carries the calibrated belief behind it. */
+export type OwnerVoiceObservation = Readonly<{
+  label: "owner" | "other" | "unknown"
+  revision: string
+  reason?: "not_enrolled" | "not_offered" | "model_changed" | "profile_changed" | "policy_changed" | "too_short"
+  model?: string
+  policy?: string
+  probability?: number
+  similarity?: number
+  seconds?: number
+}>
 export interface OwnerVoiceRecognition {
   identify(pcm16: Uint8Array, signal?: AbortSignal): Promise<OwnerVoiceObservation>
 }
@@ -34,6 +49,8 @@ export type SpeechEvent =
   | Readonly<{ kind: "end"; error?: Error }>
 export type SpeechStreamOptions = Readonly<{
   onEvent: (event: SpeechEvent) => void
+  /** The device the sound is captured on: the owner's profile keeps each device's voice apart. */
+  device?: VoiceDevice
   signal?: AbortSignal
   /** Ask for an owner decision beside each utterance; without a profile it is unknown. */
   owner?: boolean
@@ -49,4 +66,22 @@ export interface SpeechStream {
 }
 export interface SpeechStreams {
   open(options: SpeechStreamOptions): Promise<SpeechStream>
+}
+
+/** A captured recording's sound, lane by lane, kept beside its transcript on the capture's clock: the same samples
+ * its speech streams heard, so a line can be heard again and a recording replayed through another pipeline. Outside
+ * the graph, so a recording's sound can be let go while its transcript stands. */
+export interface RecordingSounds {
+  /** A lane's keeping from the capture clock's zero; the lane's sound before `origin` is silence. */
+  keep(recording: string, source: AudioSource, origin: number): SoundKeeping
+  /** Whether any of a lane's sound was kept. */
+  has(recording: string, source: AudioSource): boolean
+  /** The lane's sound over [start, end) on the capture's clock as a mono 16 kHz PCM16 WAV, cut to what was kept, or
+   * nothing where none of it was. */
+  read(recording: string, source: AudioSource, start: number, end: number): Uint8Array | undefined
+}
+/** Keeping never fails the recording: a disk that fills or refuses ends the keeping alone. */
+export interface SoundKeeping {
+  write(pcm16: Uint8Array): void
+  close(): void
 }

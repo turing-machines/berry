@@ -1,5 +1,5 @@
 import { parseJson } from "../../../utils/parse-json.cjs"
-import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording, WireSession } from "../../../server/wire.ts"
+import type { StatePage, WireContext, WireConversation, WireFault, WireInputPart, WireMessage, WireScreen, WireJson, NoticesPage, UsagePage, WireRecording, WireSession } from "../../../server/wire.ts"
 import type { WireBrowser } from "../../../server/wire.ts"
 import { clientEnvironment } from "./client-environment"
 import { PreviewCache, type PreviewLoader } from "./preview-cache.ts"
@@ -54,6 +54,11 @@ export class Api {
   data(address: string): string {
     return `${this.#base}/data?address=${encodeURIComponent(address)}`
   }
+
+  /** Where a recording's line is heard again: its lane's kept sound over its span, as a WAV. Only a recording's
+   * transcript names one. */
+  readonly recordingSound = (sound: NonNullable<WireMessage["sound"]>): string | undefined => this.#recording === undefined ? undefined
+    : `${this.#base}/recording/sound?id=${encodeURIComponent(this.#recording)}&source=${sound.source}&start=${sound.start}&end=${sound.end}`
 
   screenData(address: string, frame = false): string {
     return `${this.#base}/screen/${frame ? "frame" : "data"}?address=${encodeURIComponent(address)}`

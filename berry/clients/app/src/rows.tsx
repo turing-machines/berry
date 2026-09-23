@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { createElement, type MouseEvent, type ReactNode } from "react"
+import { createElement, useState, type MouseEvent, type ReactNode } from "react"
 import { Platform, Pressable, Text, View, type AccessibilityActionEvent, type TextStyle, type ViewProps } from "react-native"
 import type { WireMessage, WirePart } from "../../../server/wire.ts"
 import { dataEntries, Gallery } from "./attachments.tsx"
@@ -17,6 +17,7 @@ import { sessionStanding, timeLabel } from "./feed-rows.ts"
 import { ProseView } from "./prose-view"
 import type { ReferenceLink } from "./screen-link.ts"
 import { LinkPreviews } from "./link-previews"
+import { MediaPlayer } from "./media-player"
 import type { PreviewLoader } from "./preview-cache.ts"
 
 const breakable: TextStyle & Readonly<{ overflowWrap?: "anywhere"; wordBreak?: "break-word" }> = Platform.OS === "web"
@@ -157,7 +158,16 @@ const SessionChip = ({ glyph, title, detail, label, stamp, stampLabel, onPress, 
   )
 }
 
-export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold, delivery }: Readonly<{
+/** A recording's line heard again: a tap opens the line's own sound under its words and plays it. */
+function LineSound({ uri }: Readonly<{ uri: string }>) {
+  const [open, setOpen] = useState(false)
+  return open ? <View style={styles.lineSound}><MediaPlayer uri={uri} mediaType="audio/wav" name="This line's sound" autoplay /></View>
+    : <Pressable accessibilityRole="button" accessibilityLabel="Hear this line" hitSlop={8} onPress={() => setOpen(true)} style={styles.hear}>
+      <Ionicons name="play-circle-outline" size={18} color={color.inkMuted} />
+    </Pressable>
+}
+
+export const FeedRow = ({ id, message, time, source, sound, onMedia, onScreen, onSession, onRecording, answers, onReport, linkPreview, spoken = false, onHold, delivery }: Readonly<{
   delivery?: Readonly<{ status: "queued" | "sending" | "failed" | "accepted"; retry(): void; discard(): void }> | undefined
   linkPreview: PreviewLoader
   /** The message's id in the feed. */
@@ -173,6 +183,8 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
   onSession?(sessid: string): void
   onRecording?(id: string): void
   source(address: string): string
+  /** Where a recording's line is heard again, in a recording's transcript. */
+  sound?(sound: NonNullable<WireMessage["sound"]>): string | undefined
   onMedia(entries: readonly MediaEntry[], index: number): void
   onScreen(address: string): void
   answers: readonly Report[]
@@ -210,13 +222,18 @@ export const FeedRow = ({ id, message, time, source, onMedia, onScreen, onSessio
   if (message.origin?.via === "host:recordings" && "source" in message && message.source === "machine") {
     // A heard line: the owner's words stand on their side, anyone else's on the other, an unknown voice unlabelled.
     const mine = message.speaker === "owner"
+    const heard = message.sound === undefined ? undefined : sound?.(message.sound)
     return (
       <View style={mine ? styles.userStack : styles.assistantStack}>
         {message.speaker === "other" && <Text style={styles.speaker}>Someone else</Text>}
+        {message.speaker === "computer" && <Text style={styles.speaker}>From the computer</Text>}
         <Bubble mine={mine} onHold={hold}>
           <Text style={mine ? styles.userText : styles.assistantText}>{message.content.flatMap(part => part.kind === "text" ? [part.text] : []).join("\n")}</Text>
         </Bubble>
-        {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Heard at ${stamp}`}>{stamp}</Text>}
+        {(stamp !== "" || heard !== undefined) && <View style={styles.heard}>
+          {stamp !== "" && <Text style={styles.time} accessibilityLabel={`Heard at ${stamp}`}>{stamp}</Text>}
+          {heard !== undefined && <LineSound key={heard} uri={heard} />}
+        </View>}
       </View>
     )
   }
@@ -258,6 +275,9 @@ const styles = themedStyles(() => ({
   userStack: { maxWidth: "86%", minWidth: 0, gap: 6, alignSelf: "flex-end", alignItems: "flex-end", marginBottom: 10 },
   assistantStack: { maxWidth: "92%", minWidth: 0, gap: 6, alignSelf: "flex-start", alignItems: "flex-start", marginBottom: 10 },
   time: { color: color.inkMuted, fontSize: 11, lineHeight: 14, paddingHorizontal: 4 },
+  heard: { flexDirection: "row", alignItems: "center", gap: 4, flexWrap: "wrap" },
+  hear: { padding: 2 },
+  lineSound: { width: 280, maxWidth: "100%" },
   bubbleOut: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-end", backgroundColor: color.bubbleOut, borderRadius: 18, borderBottomRightRadius: 5, paddingHorizontal: 14, paddingVertical: 9 },
   bubbleIn: { maxWidth: "100%", minWidth: 0, alignSelf: "flex-start", backgroundColor: color.bubbleIn, borderRadius: 18, borderBottomLeftRadius: 5, paddingHorizontal: 14, paddingVertical: 9, boxShadow: `0 1px 2px ${color.shadowSoft}` },
   userText: { maxWidth: "100%", minWidth: 0, flexShrink: 1, color: color.bubbleOutInk, fontSize: 15, lineHeight: 21 },

@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate } from "node:timers/promises"
 import { RecordingClient, type RecordingState } from "../clients/app/src/recording-client.ts"
-import type { CallMedia } from "../clients/app/src/call-media-port.ts"
+import { CALL_CAPTURE, nativeMicrophoneConstraints, RECORDING_CAPTURE, type CallMedia } from "../clients/app/src/call-media-port.ts"
 
 class Wire {
   readyState = 1
@@ -23,7 +23,7 @@ test("capture attaches to a model-invoked recording by its existing session iden
   await setImmediate()
   wire.receive({ type: "available", iceServers: [] })
   await setImmediate()
-  assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start", sessid }])
+  assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start", device: "phone", sessid }], "the device names where the voice was captured (Node, like a phone, has no document)")
   wire.receive({ type: "ready", recording: "sha256:recording" })
   client.close()
   assert.equal(wire.sent.filter(value => value.type === "start").length, 1)
@@ -40,8 +40,11 @@ test("a recording starts on the offer without a model, names its recording when 
   await setImmediate()
   wire.receive({ type: "available", iceServers: [] })
   await setImmediate()
-  assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start" }], "a recording start names no model")
-  assert.deepEqual(profile, { echoCancellation: false, noiseSuppression: false, autoGainControl: true }, "a recording keeps the room as it sounds, what the computer plays included")
+  assert.deepEqual(wire.sent.filter(value => value.type === "start"), [{ type: "start", device: "phone" }], "a recording start names no model, only the device it captures on")
+  assert.deepEqual(profile, { echoCancellation: false, noiseSuppression: false, autoGainControl: false, system: true }, "a recording keeps the room as it sounds, adapts no gain, and takes what the computer plays where the platform gives it")
+  assert.deepEqual(nativeMicrophoneConstraints(RECORDING_CAPTURE), { googEchoCancellation: false, googNoiseSuppression: false, googAutoGainControl: false },
+    "native WebRTC reads only the goog* switches: under the standard names Android kept its echo canceller and noise suppressor on")
+  assert.deepEqual(nativeMicrophoneConstraints(CALL_CAPTURE), { googEchoCancellation: true, googNoiseSuppression: true, googAutoGainControl: true })
   wire.receive({ type: "ready", recording: "sha256:recording" })
   assert.deepEqual(states.at(-1), { phase: "active", recording: "sha256:recording" })
   assert.equal(client.recording, "sha256:recording")
