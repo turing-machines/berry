@@ -105,6 +105,9 @@ test("messages survive delivery uncertainty and task controls preserve correctio
     await controlResponse
     await route.fulfill({ status: controls === 1 ? 503 : 200, contentType: "application/json", body: "{}" })
   })
+  // The fixture's busy state is invented at the route, so no machine word announces it, and a heartbeat wakes no
+  // reading: the page reads the state again when it opens.
+  await page.reload()
   await page.getByRole("button", { name: "Stop", exact: true }).waitFor()
   await input.fill("Keep this correction")
   assert.ok(await page.getByRole("button", { name: "Stop", exact: true }).isVisible(), "a draft cannot hide Stop")

@@ -290,8 +290,12 @@ export class ExecutionIndex {
       const missing = [...projection.unresolved.keys()].find((key) => !projection.children.has(key) && !projection.tools.has(key))
       throw new Error(`unresolved invocation ${missing} has neither a connected handler nor a selected context frame`)
     }
+    // A pending call's target is read as a descriptor when it is one; a tool no binding offers and no descriptor is an
+    // orphan, which recovery answers on the record. Requiring a descriptor here refused a held session projection
+    // whose pending `run` named the shell tool's former definition, and the machine could not start at all (dev
+    // phone, 2026-09-24: the tool's description changed, and with it its address).
     for (const [key, target] of projection.targets) if (!targets.has(key)) {
-      targets.set(key, readContextDescriptor(this.#memory, target.address))
+      targets.set(key, contextDescriptorAt(this.#memory, target.address))
     }
   }
 

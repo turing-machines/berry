@@ -206,6 +206,29 @@ test("a call to a tool of a connection that ended with the machine is answered a
   assert.ok(heads.read()!.equals(before))
 })
 
+// Dev phone, 2026-09-24: the shell tool's description changed, and with it its address; a session held a pending
+// call to the former `run`, and the index refused that session's held projection as "invalid context descriptor", so
+// the machine could not start at all. A pending call's target is a descriptor only when it is one.
+test("a session's pending call to a tool whose definition changed is an orphan the held projection keeps, never a refusal", () => {
+  const memory = volatileMemory()
+  const former: Tool = { definition: { name: "run", description: "Run one shell line.", parameters: schema }, execute: () => new Promise(() => {}) }
+  const changed: Tool = { definition: { name: "run", description: "Run one shell line; the survey skips dot-entries.", parameters: schema }, execute: () => new Promise(() => {}) }
+  const root = descriptor(memory, "root", [toolDefinitionAddress(memory, former.definition)])
+  const task = descriptor(memory, "task", [toolDefinitionAddress(memory, former.definition)])
+  const before = new Processor(memory, { ...processorOptions, tools: [former] })
+  const origin = before.origin(root, memory.append(encodeJson({}), []))
+  const session = before.origin(task, memory.append(encodeJson({}), []), origin)
+  const launched = before.selectSession(origin, session)
+  const pending = before.step(before.state(session), ScriptedModel.call("run", { line: "sleep 60" }))
+  assert.equal(before.state(pending).status, "waiting")
+  const selected = before.selectSession(launched, pending)
+  const after = new Processor(memory, { ...processorOptions, tools: [changed] })
+  // The first fold holds the session's projection; the second reads it held, with no fold of its output to vouch for it.
+  assert.deepEqual(after.orphans(selected), [])
+  assert.deepEqual(after.orphans(selected), [])
+  assert.deepEqual(after.orphans(pending).map(orphan => orphan.name), ["run"], "the former call stands as an orphan recovery answers")
+})
+
 // The law since 2026-09-16: a completed call keeps its name from the definition the record holds, and the tool's
 // address stays visible, so a call made through a connection that is gone reads as what it was.
 test("completed tool history does not require its former handler", async () => {
