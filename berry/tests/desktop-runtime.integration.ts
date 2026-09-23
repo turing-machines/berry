@@ -17,6 +17,13 @@ test("installed runtime performs a native file task, isolates provider credentia
   const provider = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
+    // The machine's own services on its Cloud (the mail inbox's long poll, a GET with no body, and the account profile
+    // read) are offered by no fixture here, as a Cloud without them answers; neither is a generation.
+    if (request.url?.includes("/api/services/")) {
+      response.writeHead(404, { "content-type": "application/json" })
+      response.end('{"error":{"code":"service_not_offered"}}')
+      return
+    }
     const body = JSON.parse(Buffer.concat(chunks).toString())
     assert.equal(request.headers.authorization, "Bearer fixture-account-token")
     // The recall index embeds the record through the same gateway before the first generation (graph recall,
