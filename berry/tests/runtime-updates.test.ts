@@ -100,3 +100,39 @@ test("a finishing session blocks activation until its asynchronous result has se
   assert.equal(world.quiesce(), true)
   await assert.rejects(world.finish(address, address), /preparing to restart/)
 })
+
+// Staging, 2026-09-24: every deployment stopped the service while each machine's disk was inspected, and the
+// inspection folded each selection's line again from its origin, so a task of n steps cost n² reads.
+test("compatibility inspection reads each line once: a long task costs what its steps are, not their square", async t => {
+  const fs = await import("node:fs")
+  const { Memory } = await import("../memory/memory.ts")
+  const { FileStorage, FileHead } = await import("../adapters/storage/file-storage.ts")
+  const { Processor } = await import("../processor/processor.ts")
+  const { contextDescriptorData } = await import("../processor/context-descriptor.ts")
+  const { edgeSet } = await import("../memory/block.ts")
+  const { encodeJson } = await import("../utils/json.ts")
+  const reads = (steps: number): number => {
+    const directory = mkdtempSync(join(tmpdir(), "berry-inspection-"))
+    t.after(() => rmSync(directory, { recursive: true, force: true }))
+    const memory = new Memory(new FileStorage(join(directory, "blocks")))
+    const descriptor = (name: string): Address => {
+      const entry = memory.append(new TextEncoder().encode(name), [])
+      const edges = edgeSet([entry])
+      return memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, edges.findIndex(edge => edge.equals(entry))), edges)
+    }
+    const processor = new Processor(memory, { resultBytes: 1_000_000 })
+    const origin = processor.origin(descriptor("root"), memory.append(encodeJson({}), []))
+    let session = processor.origin(descriptor("task"), memory.append(encodeJson({}), []), origin)
+    let root = processor.selectSession(origin, session)
+    for (let step = 0; step < steps; step++) {
+      session = processor.input(session, [{ kind: "text", text: `step ${step}` }])
+      root = processor.selectSession(root, session)
+    }
+    assert.ok(new FileHead(directory).compareExchange(undefined, root))
+    let count = 0
+    new RuntimeCompatibility(directory, path => { count++; return fs.existsSync(path) ? fs.readFileSync(path) : undefined }).inspect()
+    return count
+  }
+  const short = reads(20), long = reads(60)
+  assert.ok(long < short * 4, `inspection reads ${short} for 20 steps and ${long} for 60: linear, not quadratic`)
+})

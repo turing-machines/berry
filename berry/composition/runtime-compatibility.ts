@@ -9,9 +9,14 @@ import { parseJson } from "../utils/parse-json.cjs"
 /** Host format policy; it never rewrites addressed data or selects a machine head. */
 export const RUNTIME_COMPATIBILITY = Object.freeze({ storage: 4, protocol: 1 })
 
+/** How the inspection reads one stored file; the probe reads the machine's disk. */
+export type StoredFile = (path: string) => Uint8Array | undefined
+const storedFile: StoredFile = path => existsSync(path) ? readFileSync(path) : undefined
+
 export class RuntimeCompatibility {
   readonly #directory: string
-  constructor(directory: string) { this.#directory = directory }
+  readonly #read: StoredFile
+  constructor(directory: string, read: StoredFile = storedFile) { this.#directory = directory; this.#read = read }
 
   #requirement(): number | undefined {
     const file = join(this.#directory, "runtime-format.json")
@@ -29,22 +34,25 @@ export class RuntimeCompatibility {
     const head = !existsSync(join(this.#directory, "reset-pending")) && existsSync(join(this.#directory, "heads")) ? new FileHead(this.#directory).read() : undefined
     if (!head) return { storage: RUNTIME_COMPATIBILITY.storage }
     const memory = new Memory({
-      read: address => {
-        const path = join(this.#directory, "blocks", address.toString())
-        return existsSync(path) ? readFileSync(path) : undefined
-      },
+      read: address => this.#read(join(this.#directory, "blocks", address.toString())),
       write: () => { throw new Error("Compatibility inspection is read-only") },
     })
     // Verify closure without running a Model, installing tools, or booting Composition.
     for (const _block of walk(memory, head)) { /* Memory revalidates addressed bytes. */ }
-    const pending = [head], seen = new Set<string>()
+    // A head that stands on a line already folded is a prefix of that fold and passed with it. Each selection's line was
+    // folded again from its origin, so a task of n steps cost n² reads, every deployment stopped the service for that
+    // long, and the stop grew with the machine's age (staging, 2026-09-24: six machines, 28 s). Selections are pushed
+    // oldest first and taken newest first, so a session's latest head is folded before the prefixes it covers.
+    const pending = [head], walked = new Set<string>()
     while (pending.length) {
       const selected = pending.pop()!
-      if (seen.has(selected.toString())) continue
-      seen.add(selected.toString())
+      if (walked.has(selected.toString())) continue
       const history = line(memory, selected)
       registers(memory, history)
-      for (const { event } of history) if (event.kind === "session" || event.kind === "selection") pending.push(event.head)
+      for (const { address, event } of history) {
+        walked.add(address.toString())
+        if (event.kind === "session" || event.kind === "selection") pending.push(event.head)
+      }
     }
     return { storage: RUNTIME_COMPATIBILITY.storage, head: head.toString() }
   }
