@@ -2,7 +2,7 @@ import OpenAI from "openai"
 import type { Response, ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses"
 import { isJsonObject, type Json } from "../../../utils/json.ts"
 import type { Logger, WireSink } from "../../../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
+import { REASONING_EFFORTS, contextInstructions, nativeSchema, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { assertRequestBytes, responsesGeneration, responsesInput, responsesTool, ResponsesError, type ResponsesIdentity, GENERATION_WALL, STREAM_IDLE } from "./responses-codec.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
 import type { ModalityDefinition } from "../../../model.ts"
@@ -165,7 +165,7 @@ export class ResponsesModel implements Model {
     const options = this.#options
     {
       log.debug("model.reasoning.effort", { requested: requested ?? "default", applied: reasoningEffort ?? "default", floor: options.reasoningFloor ?? "unknown" })
-      const schema = options.structuredOutput === true ? context.responseSchema : undefined
+      const schema = nativeSchema(context, options.structuredOutput)
       if (schema !== undefined && !isJsonObject(schema)) throw new Error("native structured output requires an object JSON Schema")
       const request = dialect.request({
         model: options.model, instructions: contextInstructions(context, options.addressFormat), input: responsesInput(context, this.#identity, options.addressFormat, dialect),

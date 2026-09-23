@@ -3,7 +3,7 @@ import type { MessageStreamParams } from "@anthropic-ai/sdk/resources/messages/m
 import { isJsonObject, type Json } from "../../../utils/json.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { Logger, WireSink } from "../../../utils/log.ts"
-import { REASONING_EFFORTS, contextInstructions, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, type ModalityDefinition, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
+import { REASONING_EFFORTS, contextInstructions, nativeSchema, type AddressFormat, type ReasoningEffort, type Context, type Generation, type Model, type GenerationOptions, type ModalityDefinition, REASONING_WALL_REASON, REASONING_WALL_CAUSE } from "../../../model.ts"
 import { ANTHROPIC_ENDPOINT, AnthropicMedia, anthropicGeneration, anthropicMessages, anthropicTool, type AnthropicIdentity, type AssembledMessage } from "./anthropic-codec.ts"
 import { assertRequestBytes, GENERATION_WALL, STREAM_IDLE, type LostCall } from "../generation-cuts.ts"
 import { observeGeneration, type GenerationExchange } from "../model-diagnostics.ts"
@@ -117,7 +117,7 @@ export class AnthropicModel implements Model {
     const format = options.addressFormat ?? "line"
     const tools = context.tools.map(tool => anthropicTool(tool, context.addresses, format))
     const depth = effort === undefined ? undefined : EFFORTS[effort]
-    const schema = options.structuredOutput === true ? context.responseSchema : undefined
+    const schema = nativeSchema(context, options.structuredOutput)
     if (schema !== undefined && !isJsonObject(schema)) throw new Error("native structured output requires an object JSON Schema")
     return {
       model: options.model, max_tokens: options.maxOutput,

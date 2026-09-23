@@ -184,6 +184,13 @@ export type Context = Readonly<{
   addresses: readonly string[]
 }>
 
+/** The schema a provider may enforce natively: only on a turn that cannot call a tool. A strict schema binds the whole
+ * output, and a router host that decodes under it has no road left for a tool call (desktop 2026-09-23: a recording
+ * summary reasoned "let me write the file", then answered `{"text": "No such file path."}` in the schema's shape and
+ * never called write_file). A turn with tools keeps the schema in its instructions; Processor validates the return. */
+export const nativeSchema = (context: Pick<Context, "responseSchema" | "tools" | "toolChoice">, capable: boolean | undefined): Json | undefined =>
+  capable === true && (context.tools.length === 0 || context.toolChoice === "none") ? context.responseSchema : undefined
+
 export const contextInstructions = (context: Pick<Context, "system" | "systemAddress" | "argument" | "addresses" | "responseSchema">, format: AddressFormat = "line"): string => [
   ...(context.systemAddress === undefined ? [context.system] : [...(context.argument?.message === true ? [] : [MEMORY_CONTEXT_INSTRUCTIONS]), renderBlock(context.systemAddress, context.system, context.addresses, format)]),
   ...(context.argument === undefined || context.argument.message === true ? [] : [`${context.argument.notice}\n${renderBlock(context.argument.address, shortened(shortSpellings(context.addresses), context.argument.text), context.addresses, format)}`]),

@@ -15,9 +15,10 @@ const message = { type: "message", role: "assistant", status: "completed", conte
 const call = { type: "function_call", call_id: "native", status: "completed", name: "store", arguments: '{"value":1}' }
 const response = (value: unknown) => responsesGeneration(identity, value as Response)
 
-test("catalog capability enables native Responses output only for a declared schema, through both endpoints", async () => {
+test("catalog capability enables native Responses output only for a declared schema on a turn that cannot call a tool, through both endpoints", async () => {
   const schema = { type: "object", required: ["answer"], additionalProperties: false, properties: { answer: { type: "integer" } } }
-  for (const protocol of ["openai", "openrouter"]) for (const capability of [undefined, false, true]) for (const structured of [false, true]) {
+  const store = { name: "store", description: "Store a value", parameters: { type: "object", properties: {} } }
+  for (const protocol of ["openai", "openrouter"]) for (const capability of [undefined, false, true]) for (const structured of [false, true]) for (const turn of ["bare", "tools", "return"] as const) {
     const catalog = ModelCatalog.fromText(JSON.stringify({ providers: { p: { protocol, auth_env: "TEST_KEY" } }, models: {
       m: { provider: "p", wire: "fixture", max_output: 100, modalities: { input: ["text"], output: ["text"] }, structured_output: capability,
         ...(protocol === "openrouter" ? { upstream: ["TestHost"] } : {}) },
@@ -29,8 +30,10 @@ test("catalog capability enables native Responses output only for a declared sch
         return new globalThis.Response(JSON.stringify({ id: "ok", status: "completed", output: [message] }), { headers: { "content-type": "application/json" } })
       },
     })
-    const enabled = capability === true && structured
-    await factory.create("m").generate({ request: "structured", system: "Answer", messages: [], tools: [], addresses: [], ...(structured ? { responseSchema: schema } : {}) })
+    // A strict schema binds the whole output: a turn that can call a tool keeps the schema in its instructions alone.
+    const enabled = capability === true && structured && turn !== "tools"
+    await factory.create("m").generate({ request: "structured", system: "Answer", messages: [], tools: turn === "bare" ? [] : [store], addresses: [],
+      ...(turn === "return" ? { toolChoice: "none" as const } : {}), ...(structured ? { responseSchema: schema } : {}) })
     assert.deepEqual(request["text"], enabled ? { format: { type: "json_schema", name: "result", schema, strict: true } } : undefined)
     if (protocol === "openrouter") assert.deepEqual(request["provider"], { order: ["TestHost"], allow_fallbacks: true, require_parameters: true })
     assert.equal(String(request["instructions"]).includes(JSON.stringify(schema)), structured, "runtime's schema instructions remain on either path")
