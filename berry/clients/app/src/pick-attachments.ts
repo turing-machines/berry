@@ -9,6 +9,16 @@ export const ATTACHMENT_HINT = "Up to 8 files · 8 MB each · 16 MB total"
 
 type Picked = Readonly<{ uri: string; name: string; size?: number; mimeType?: string }>
 type Files = Readonly<{ readFile(uri: string, maximum: number): Promise<ArrayBuffer>; releaseFile(uri: string): void }>
+const uris = new WeakMap<DraftAttachment, string>()
+/** The draft's own bytes as a picture's source, one string an attachment: a picture drawn from them needs no network,
+ * and a source handed again unchanged is not sent to the platform anew. */
+export const draftUri = (file: DraftAttachment): string => {
+  const held = uris.get(file)
+  if (held !== undefined) return held
+  const uri = `data:${file.mediaType};base64,${file.data}`
+  uris.set(file, uri)
+  return uri
+}
 const decodedSize = (data: string): number => Math.floor(data.length * 3 / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0)
 
 export function checkAttachmentSelection(assets: readonly Picked[], held: readonly DraftAttachment[]): void {

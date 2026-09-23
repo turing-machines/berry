@@ -3,6 +3,7 @@ import type { WireConversation, WireInputPart } from "../../../server/wire.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context"
 import { CustomerContext, productEvent } from "./customer-panel"
 import type { MachineHandle } from "./use-machine.ts"
+import { draftUri } from "./pick-attachments.ts"
 
 /** Local intent becomes a graph message only when its delivery identity is acknowledged. */
 export function useOutbox(machine: MachineHandle, enabled: boolean) {
@@ -63,7 +64,7 @@ export function useOutbox(machine: MachineHandle, enabled: boolean) {
     },
     source: (address: string) => {
       for (const message of outbox) for (const [index, file] of message.draft.attachments.entries()) {
-        if (address === `${message.id}/${index}`) return `data:${file.mediaType};base64,${file.data}`
+        if (address === `${message.id}/${index}`) return draftUri(file)
       }
       return machine.data(address)
     },

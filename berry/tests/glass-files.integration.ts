@@ -113,8 +113,29 @@ test("Glass previews documents and plays uploaded media without restoring accept
     { name: "picture.png", mimeType: "image/png", buffer: Buffer.from(thumbnail.split(",")[1]!, "base64") },
   ])
   await page.getByLabel("Remove voice.wav", { exact: true }).waitFor()
+  // Pictures and clips wait in the composer as thumbnails of their own bytes, before anything is sent.
+  await page.waitForFunction(`[...document.querySelectorAll('video[aria-label="clip.webm"]')].some(video => video.currentSrc.startsWith("data:video/webm") && video.readyState >= 2)`)
+  await page.getByLabel("picture.png", { exact: true }).waitFor()
+  // The served copies are held back: the acknowledged message keeps drawing the local frames until they arrive.
+  const held: string[] = []
+  let serve!: () => void
+  const served = new Promise<void>(resolve => { serve = resolve })
+  await page.route("**/data?address=*", async route => { held.push(route.request().url()); await served; await route.continue() })
+  const frames = (name: string) => page.evaluate(`[...document.querySelector('[aria-label="Open ${name}"]')?.querySelectorAll("[style*='background-image'], video") ?? []].map(node => {
+    let shown = 1
+    for (let at = node; at; at = at.parentElement) shown *= Number(getComputedStyle(at).opacity)
+    return { source: (node.currentSrc || node.style.backgroundImage.replace(/^url\\("?/, "")).slice(0, 5), shown, ready: node.readyState ?? 4 }
+  })`) as Promise<{ source: string; shown: number; ready: number }[]>
+  const drawn = async (name: string, source: string) => (await frames(name)).some(frame => frame.shown === 1 && frame.ready >= 2 && frame.source === source)
   await page.getByRole("textbox", { name: "Message", exact: true }).fill("See https://example.org/shared")
   await page.getByLabel("Send", { exact: true }).click()
+  for (const deadline = Date.now() + 20_000; held.length < 3;) { assert.ok(Date.now() < deadline, "the acknowledged message names its served copies"); await new Promise(resolve => setTimeout(resolve, 50)) }
+  for (const name of ["picture.png", "clip.webm"]) assert.ok(await drawn(name, "data:"), `${name} keeps its local frame while the served copy loads`)
+  serve()
+  for (const name of ["picture.png", "clip.webm"]) {
+    for (const deadline = Date.now() + 20_000; !(await drawn(name, "http:") && (await frames(name)).length === 1);) { assert.ok(Date.now() < deadline, `${name} shows the served copy alone`); await new Promise(resolve => setTimeout(resolve, 50)) }
+  }
+  await page.unroute("**/data?address=*")
   await page.locator("audio").waitFor()
   await page.locator("video").waitFor()
   // Tool work stays out of the feed: the machine's stores are visible through the API, never as feed rows.

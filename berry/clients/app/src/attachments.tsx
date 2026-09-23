@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { ActivityIndicator, Modal, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native"
 import { ContentViewer } from "./content-viewer"
 import { ImageView as Image, imageSize } from "./image-view"
@@ -20,6 +20,7 @@ import { ScreenContent } from "./screen-content"
 import { Api } from "./api.ts"
 import { transferWords, type TransferResult } from "./transfer-result.ts"
 import type { DraftAttachment, MediaEntry } from "./presentation-types.ts"
+import { draftUri } from "./pick-attachments.ts"
 
 export const downloadUri = (entry: MediaEntry): string => {
   const directory = entry.screen !== undefined && entry.mediaType === "application/vnd.berry.directory"
@@ -48,13 +49,24 @@ const GAP = 3
 const size = (bytes: number): string => bytes < 1024 ? `${bytes} B` : bytes < 1048576 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1048576).toFixed(1)} MB`
 
 /** A picture fills its tile at its own aspect ratio; in a mosaic the tile crops it like a messenger does. */
-const PhotoTile = ({ entry, onAspect }: Readonly<{ entry: MediaEntry; onAspect?(aspect: number): void }>) => (
-  <Image source={{ uri: entry.uri }} resizeMode="cover" style={styles.fill} accessibilityLabel={attachmentName(entry)}
+const PhotoTile = ({ uri, name, onAspect, onReady }: Readonly<{ uri: string; name: string; onAspect?(aspect: number): void; onReady(): void }>) => (
+  <Image source={{ uri }} resizeMode="cover" style={styles.fill} accessibilityLabel={name}
     onLoad={event => {
       const source = (event.nativeEvent as { source?: { width?: number; height?: number } }).source
       if (source?.width && source.height) onAspect?.(source.width / source.height)
+      onReady()
     }} />
 )
+
+/** A tile whose source moves keeps the frame it shows until the next source has loaded. A sent picture is drawn from
+ * the local bytes at once; the acknowledged message names the served copy instead, which comes over the network, and
+ * the tile stood empty while it came. */
+const HeldTile = ({ uri, render }: Readonly<{ uri: string; render(uri: string, onReady: () => void): ReactNode }>) => {
+  const [shown, setShown] = useState(uri)
+  return <>{[...new Set([shown, uri])].map(layer => (
+    <View key={layer} pointerEvents="none" style={[styles.layer, layer !== shown && styles.waiting]}>{render(layer, () => setShown(layer))}</View>
+  ))}</>
+}
 
 /** Pictures and clips stand as tiles without frames: one at its natural shape, several as a mosaic. */
 const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: MediaEntry; index: number }>[]; onOpen(index: number): void }>) => {
@@ -76,10 +88,13 @@ const Mosaic = ({ items, onOpen }: Readonly<{ items: readonly Readonly<{ entry: 
           const wide = count === 3 && at === 0
           const box = single ?? { width: wide ? width : cell, height: wide ? Math.round(width * 9 / 16) : cell }
           const video = entry.mediaType.startsWith("video/")
+          const name = attachmentName(entry)
+          const aspect = single ? { onAspect: setAspect } : {}
+          // Keyed by place: the address moves from the local copy to the served one when the message is acknowledged.
           return (
-            <Pressable key={`${entry.address}:${index}`} accessibilityRole="button" accessibilityLabel={`Open ${attachmentName(entry)}`} onPress={() => onOpen(index)} style={[styles.tile, box]}>
-              {video ? <VideoTile uri={entry.uri} name={attachmentName(entry)} {...(single ? { onAspect: setAspect } : {})} />
-                : <PhotoTile entry={entry} {...(single ? { onAspect: setAspect } : {})} />}
+            <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name}`} onPress={() => onOpen(index)} style={[styles.tile, box]}>
+              <HeldTile uri={entry.uri} render={(uri, onReady) => video ? <VideoTile uri={uri} name={name} onReady={onReady} {...aspect} />
+                : <PhotoTile uri={uri} name={name} onReady={onReady} {...aspect} />} />
               {video && <View pointerEvents="none" style={styles.play}><Ionicons name="play" size={22} color="#fff" style={styles.playGlyph} /></View>}
             </Pressable>
           )
@@ -307,25 +322,40 @@ export const Viewer = ({ entries, index, onIndex, onClose, onDock }: Readonly<{
   </ContentViewer>
 }
 
-export const ComposerStrip = ({ attachments, onRemove }: Readonly<{
+/** Pictures and clips wait in the composer as thumbnails drawn from the draft's own bytes, the way a messenger shows
+ * what is about to be sent; other files as named chips. It draws again only when the attachments change: a keystroke
+ * must not hand every picture's bytes to the platform anew. */
+export const ComposerStrip = memo(({ attachments, onRemove }: Readonly<{
   attachments: readonly DraftAttachment[]
   onRemove(index: number): void
 }>) => attachments.length === 0 ? null : (
   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
-    {attachments.map((attachment, index) => (
-      <View key={`${attachment.name}:${index}`} style={styles.draft}>
-        <Ionicons name={glyph(attachment.mediaType)} size={16} color={color.inkMuted} />
-        <View style={styles.draftText}>
-          <Text numberOfLines={1} style={styles.draftName}>{attachment.name}</Text>
-          <Text numberOfLines={1} style={styles.draftType}>{attachment.mediaType}</Text>
+    {attachments.map((attachment, index) => {
+      const visual = VISUAL.test(attachment.mediaType)
+      const remove = <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${attachment.name}`} onPress={() => onRemove(index)} hitSlop={7} style={visual ? styles.thumbRemove : undefined}>
+        <Ionicons name="close" size={14} color={visual ? "#fff" : color.inkMuted} />
+      </Pressable>
+      if (visual) return (
+        <View key={`${attachment.name}:${index}`} style={styles.thumb}>
+          {attachment.mediaType.startsWith("video/")
+            ? <><VideoTile uri={draftUri(attachment)} name={attachment.name} /><View pointerEvents="none" style={styles.play}><Ionicons name="play" size={14} color="#fff" style={styles.thumbPlay} /></View></>
+            : <Image source={{ uri: draftUri(attachment) }} resizeMode="cover" style={styles.fill} accessibilityLabel={attachment.name} />}
+          {remove}
         </View>
-        <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${attachment.name}`} onPress={() => onRemove(index)} hitSlop={7}>
-          <Ionicons name="close" size={14} color={color.inkMuted} />
-        </Pressable>
-      </View>
-    ))}
+      )
+      return (
+        <View key={`${attachment.name}:${index}`} style={styles.draft}>
+          <Ionicons name={glyph(attachment.mediaType)} size={16} color={color.inkMuted} />
+          <View style={styles.draftText}>
+            <Text numberOfLines={1} style={styles.draftName}>{attachment.name}</Text>
+            <Text numberOfLines={1} style={styles.draftType}>{attachment.mediaType}</Text>
+          </View>
+          {remove}
+        </View>
+      )
+    })}
   </ScrollView>
-)
+))
 
 const styles = themedStyles(() => ({
   gallery: { alignSelf: "stretch", gap: 6 },
@@ -333,6 +363,8 @@ const styles = themedStyles(() => ({
   mosaic: { flexDirection: "row", flexWrap: "wrap", gap: GAP, borderRadius: 14, overflow: "hidden" },
   tile: { overflow: "hidden", backgroundColor: color.fill },
   fill: { width: "100%", height: "100%" },
+  layer: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
+  waiting: { opacity: 0 },
   play: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center" },
   playGlyph: { width: 46, height: 46, borderRadius: 23, backgroundColor: "rgba(0,0,0,0.45)", textAlign: "center", lineHeight: 46, paddingLeft: 3, overflow: "hidden" },
   audio: { alignSelf: "stretch", maxWidth: MOSAIC_WIDTH, borderRadius: 14, backgroundColor: color.fill, paddingHorizontal: 10, paddingVertical: 6 },
@@ -357,4 +389,7 @@ const styles = themedStyles(() => ({
   draftText: { flex: 1, minWidth: 0 },
   draftName: { color: color.ink, fontSize: 11, fontWeight: "600" },
   draftType: { color: color.inkMuted, fontSize: 9 },
+  thumb: { width: 54, height: 54, borderRadius: 11, overflow: "hidden", backgroundColor: color.fill },
+  thumbPlay: { width: 24, height: 24, borderRadius: 12, backgroundColor: "rgba(0,0,0,0.45)", textAlign: "center", lineHeight: 24, paddingLeft: 2, overflow: "hidden" },
+  thumbRemove: { position: "absolute", top: 3, right: 3, width: 20, height: 20, borderRadius: 10, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center" },
 }))

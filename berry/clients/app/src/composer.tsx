@@ -1,15 +1,16 @@
 import { Ionicons } from "@expo/vector-icons"
 import * as DocumentPicker from "expo-document-picker"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ActivityIndicator, Platform, Pressable, Text, TextInput, View } from "react-native"
+import { ActivityIndicator, Platform, Pressable, Text, TextInput, View, type TextStyle } from "react-native"
 import { ComposerStrip } from "./attachments.tsx"
 import { ATTACHMENT_HINT, checkAttachmentSelection, pickAttachments } from "./pick-attachments.ts"
 import { usePresentationSnapshot, useWorkspacePresentation } from "./presentation-context.tsx"
 import { color, layout, themedStyles } from "./theme"
 import { clientEnvironment } from "./client-environment"
 
-const INPUT_MIN_HEIGHT = 44
-const INPUT_MAX_HEIGHT = 148
+/** Layout sizes the input to its words, whoever placed them: a height held in state followed only typing, so an
+ * example or a restored draft kept the old height and the web textarea never shrank. */
+const fitsWords: TextStyle & Readonly<{ fieldSizing?: "content" }> = Platform.OS === "web" ? { fieldSizing: "content" } : {}
 
 export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<{
   busy: boolean
@@ -20,7 +21,6 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
   const store = useWorkspacePresentation()
   const state = usePresentationSnapshot(store)
   const { text: draft, attachments } = state.draft
-  const [inputHeight, setInputHeight] = useState(INPUT_MIN_HEIGHT)
   const [picking, setPicking] = useState(false)
   const pickerActive = useRef(false)
   const [attachmentError, setAttachmentError] = useState<string>()
@@ -29,6 +29,11 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
 
   const holdDraft = useCallback((text: string) => {
     if (store) store.draft({ ...store.snapshot().draft, text })
+  }, [store])
+  const removeAttachment = useCallback((index: number) => {
+    if (!store) return
+    const held = store.snapshot().draft
+    store.draft({ ...held, attachments: held.attachments.filter((_, at) => at !== index) })
   }, [store])
 
   const attach = useCallback(async () => {
@@ -61,7 +66,7 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
 
   const submit = useCallback(() => {
     if (pickerActive.current || stopping) return
-    if (store?.enqueue(clientEnvironment.identity(), new Date().toISOString())) setInputHeight(INPUT_MIN_HEIGHT)
+    store?.enqueue(clientEnvironment.identity(), new Date().toISOString())
   }, [store, stopping])
 
   const editable = state.ready && !state.locked
@@ -70,7 +75,7 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
   return (
     <View style={styles.float} onLayout={(event) => onHeight(event.nativeEvent.layout.height)}>
       <View style={styles.card}>
-        <ComposerStrip attachments={attachments} onRemove={(index) => store?.draft({ text: draft, attachments: attachments.filter((_, at) => at !== index) })} />
+        <ComposerStrip attachments={attachments} onRemove={removeAttachment} />
         <View style={styles.row}>
           <Pressable accessibilityRole="button" accessibilityLabel="Attach files" accessibilityHint={ATTACHMENT_HINT} disabled={!editable || picking} onPress={() => void attach()} style={styles.attach}>
             {picking ? <ActivityIndicator size="small" color={color.inkSecondary} /> : <Ionicons name="add" size={22} color={color.inkSecondary} />}
@@ -80,7 +85,6 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
             editable={editable}
             multiline
             onChangeText={holdDraft}
-            onContentSizeChange={(event) => setInputHeight(Math.min(INPUT_MAX_HEIGHT, Math.max(INPUT_MIN_HEIGHT, event.nativeEvent.contentSize.height)))}
             onKeyPress={(event) => {
               const key = event.nativeEvent as { key?: string; shiftKey?: boolean }
               if (Platform.OS === "web" && key.key === "Enter" && key.shiftKey !== true) {
@@ -90,7 +94,7 @@ export const Composer = ({ busy, stopping = false, onStop, onHeight }: Readonly<
             }}
             placeholder="Message berry"
             placeholderTextColor={color.inkFaint}
-            style={[styles.input, { height: inputHeight }]}
+            style={[styles.input, fitsWords]}
             value={draft}
           />
           {(busy || stopping) && <Pressable accessibilityRole="button" accessibilityLabel={stopping ? "Stopping" : "Stop"} accessibilityState={{ disabled: stopping, busy: stopping }} disabled={stopping} onPress={() => void onStop()} style={[styles.action, styles.stop, stopping && styles.disabled]}>
@@ -111,7 +115,7 @@ const styles = themedStyles(() => ({
   float: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center", paddingHorizontal: 16, paddingBottom: 14, pointerEvents: "box-none" },
   card: { width: "100%", maxWidth: layout.contentMaxWidth, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadowSoft}` },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  input: { flex: 1, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: "transparent" },
+  input: { flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: "transparent" },
   attach: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.fill, alignItems: "center", justifyContent: "center" },
   action: { width: 44, height: 44, borderRadius: 22, backgroundColor: color.accent, alignItems: "center", justifyContent: "center" },
   stop: { backgroundColor: color.danger },
