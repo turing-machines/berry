@@ -18,6 +18,10 @@ export class ExecutionTree {
       const { head, parents } = pending.pop()!
       const state = this.#processor.execution(head, read)
       if (computationStart(state.registers).equals(identity)) return { state, parents }
+      // A session, live or ended, is found by its identity; only frames need the walk below, and frames stand
+      // only under live lines.
+      const session = this.#processor.session(head, identity, read)
+      if (session !== undefined) return { state: this.#processor.execution(session.head, read), parents: [...parents, head] }
       for (const child of state.children) pending.push({ head: child.head, parents: [...parents, head] })
       for (const session of state.sessions) pending.push({ head: session.head, parents: [...parents, head] })
     }

@@ -125,7 +125,7 @@ for (const trigger of ["interface", "model"] as const) test(`${trigger} invocati
   await world.accept([{ kind: "text", text: "Keep the reply short" }])
   release()
   await world.resume()
-  const session = world.sessions()[1]!
+  const session = world.sessions({ ended: true })[1]!
   const origin = readEvent(memory, session.sessid)
   assert.equal(origin.kind, "origin")
   if (origin.kind !== "origin") throw new Error("missing origin")

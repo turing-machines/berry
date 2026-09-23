@@ -184,7 +184,8 @@ export class ToolSet {
   readonly #connected: () => readonly Tool[]
   readonly #bound = new WeakMap<Tool, ToolBinding>()
   readonly #launch: ((invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) | undefined
-  /** Address-keyed projection, including negative matches. It owns no execution state. */
+  /** Address-keyed projection of routine descriptors, including those that are not sessions. It owns no execution
+   * state. Addresses that name no routine are not kept: every head the machine ever asked about stayed here. */
   readonly #sessions = new Map<string, ToolBinding | undefined>()
 
   constructor(memory: Memory, tools: readonly Tool[], connected: () => readonly Tool[] = () => [], launch?: (invocation: ToolInvocation, target: Address, argument: Address) => Promise<Address>) {
@@ -230,7 +231,8 @@ export class ToolSet {
     const key = address.toString()
     if (this.#sessions.has(key)) return this.#sessions.get(key)
     const descriptor = contextDescriptorAt(this.#memory, address)
-    const binding: ToolBinding | undefined = descriptor?.session !== true ? undefined : Object.freeze({ address, definition: { name: descriptor.name, description: descriptor.description, parameters: descriptor.parameters },
+    if (descriptor === undefined) return undefined
+    const binding: ToolBinding | undefined = descriptor.session !== true ? undefined : Object.freeze({ address, definition: { name: descriptor.name, description: descriptor.description, parameters: descriptor.parameters },
       execute: (_memory: Memory, invocation: ToolInvocation) => launch(invocation, address, invocation.argument) })
     this.#sessions.set(key, binding)
     return binding

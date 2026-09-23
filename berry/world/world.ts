@@ -109,7 +109,8 @@ export class World {
 
   execution(identity?: Address) { return this.#machine.execution(identity) }
   observe(identity?: Address) { return this.#machine.observe(identity) }
-  sessions() { return this.#machine.sessions() }
+  /** The root, then the live sessions; with `ended`, the ended ones after them, the latest ending first. */
+  sessions(options: Readonly<{ ended?: boolean }> = {}) { return this.#machine.sessions(options) }
   /** The one view of the sessions, as the machine reads it for its models, its classifiers and its clients. */
   sessionsView(options: Readonly<{ ended?: boolean }> = {}) { return this.#machine.sessionsView(options) }
   /** The computation a head of the record belongs to. */

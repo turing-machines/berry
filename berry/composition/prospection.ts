@@ -10,7 +10,7 @@ import type { Logger } from "../utils/log.ts"
 import { RecordedValues } from "../world/recorded-values.ts"
 import type { Understanding } from "../world/understanding.ts"
 import { answers, noul } from "./classification.ts"
-import { argumentOf, IndependentExecution, routineOf, type ExecutionWorld } from "./execution.ts"
+import { executionsOf, IndependentExecution, type ExecutionWorld } from "./execution.ts"
 
 const VIA = "host:prospection"
 type State = Readonly<{ revision: string | null; entries: Json; observations: readonly Record<string, Json>[]; event: Json; reply: string | null }>
@@ -116,7 +116,7 @@ export class Prospection {
   #wake(): void {
     if (this.#running !== undefined || this.#abort.signal.aborted) return
     // Let the current conversation finish first: its answer may already help.
-    if (this.world().sessions()[0]?.status !== "terminal") { this.#seen = undefined; return }
+    if (this.world().execution()?.status !== "terminal") { this.#seen = undefined; return }
     const state = this.#state(), signature = `${state.revision}:${state.event}:${state.reply}`
     if (this.#seen === signature) return
     this.#seen = signature
@@ -127,7 +127,7 @@ export class Prospection {
 
   #current(state: State, head = this.world().head): boolean {
     const current = this.#state(head)
-    return current.revision === state.revision && current.event === state.event && current.reply === state.reply && this.world().sessions()[0]?.status === "terminal"
+    return current.revision === state.revision && current.event === state.event && current.reply === state.reply && this.world().execution()?.status === "terminal"
   }
 
   async #check(state: State): Promise<void> {
@@ -180,7 +180,7 @@ export class Prospection {
 
   async #execute(target: Address, argument: Record<string, Json>, timeoutMs: number): Promise<IndependentExecution> {
     this.#abort.signal.throwIfAborted()
-    const existing = this.world().sessions().slice(1).find(session => routineOf(this.memory, session.sessid)?.target.equals(target) && argumentOf(this.memory, session.sessid).id === argument.id)
+    const existing = executionsOf(this.memory, this.world(), { target }, argument.id!)[0]
     const sessid = existing?.sessid ?? await this.world().launch(target, appendValue(this.memory, argument))
     const execution = new IndependentExecution(this.memory, this.world, sessid)
     try { await execution.ended(timeoutMs, this.#abort.signal); this.#abort.signal.throwIfAborted(); return execution }

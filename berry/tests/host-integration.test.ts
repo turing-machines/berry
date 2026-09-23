@@ -62,13 +62,13 @@ models:
   await runtime.world.accept([{ kind: "text", text: "Build a website" }])
   void runtime.world.resume().catch(() => undefined)
   await waitForTurn(1)
-  const task = runtime.world.sessions()[1]!.sessid
+  const task = runtime.world.sessions({ ended: true })[1]!.sessid
   await runtime.shutdown()
   runtime = new Composition(options)
   await runtime.ready
   await waitForTurn(2)
-  assert.ok(runtime.world.sessions().find(session => session.sessid.equals(task))?.busy)
-  assert.equal(runtime.world.sessions().length, 2, "restoration does not launch another task")
+  assert.ok(runtime.world.sessions({ ended: true }).find(session => session.sessid.equals(task))?.busy)
+  assert.equal(runtime.world.sessions({ ended: true }).length, 2, "restoration does not launch another task")
 })
 
 const fixture = async (t: { after(fn: () => Promise<void>): void }, access?: AccessPolicy, configured: Record<string, string> = {}, extra: Readonly<{ returns?: Json; answer?: string }> = {}) => {
@@ -111,7 +111,7 @@ test("host timers retain residency and survive update shutdown with passive reco
   assert.equal(generated, 1)
   await runtime.timers.cancel(scheduled.id as string)
   assert.equal(runtime.activity.busy, false)
-  assert.equal(runtime.world.sessions().length, 1)
+  assert.equal(runtime.world.sessions({ ended: true }).length, 1)
 })
 
 test("a fresh shell launches tasks and does no web work of its own: configured search and page reads are the task program's, offered without loading a descriptor", async t => {

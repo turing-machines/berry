@@ -76,7 +76,7 @@ test("passive recordings use no computation and retain ordered, idempotent chunk
   assert.equal(valueAt(f.memory, parseReference(tail.previous, "previous")).sequence, 0)
   assert.equal(f.contexts.length, 1)
   assert.equal(f.world.status, "terminal")
-  assert.equal(f.world.sessions().length, 1)
+  assert.equal(f.world.sessions({ ended: true }).length, 1)
   const closed = await f.recordings.close(id)
   assert.equal(valueAt(f.memory, closed).status, "closed")
   await assert.rejects(f.recordings.append(id, 2, "Late"), /closed/)
@@ -98,7 +98,7 @@ test("recording reconstruction needs only the exported graph and processing uses
   await g.recordings.append(id, 1, { text: "Later evidence" })
   await g.world.invoke(g.worker, appendValue(memory, { source: reference(snapshot) }))
   await g.world.resume()
-  assert.equal(g.world.sessions().length, 1, "a child call is not a new recording session")
+  assert.equal(g.world.sessions({ ended: true }).length, 1, "a child call is not a new recording session")
   assert.ok(g.world.trace().events.some(({ event }) => event.kind === "selection"))
   assert.equal(valueAt(memory, snapshot).count, 1)
   assert.equal(valueAt(memory, g.recordings.snapshot(id)).count, 2)
@@ -137,12 +137,12 @@ test("overdue launch recovers without a second queue and creates one independent
   g.timers.start(); g.clock()
   await until(() => g.timers.pending().length === 0)
   await g.world.resume()
-  const session = g.world.sessions().find(item => !item.sessid.equals(g.machine.registers.sessid))!
-  assert.equal(g.world.sessions().length, 2)
+  const session = g.world.sessions({ ended: true }).find(item => !item.sessid.equals(g.machine.registers.sessid))!
+  assert.equal(g.world.sessions({ ended: true }).length, 2)
   assert.equal(g.world.execution(session.sessid)?.registers.frame, undefined)
   assert.equal(g.contexts.length, 2, "the returned result wakes its initiating conversation")
   await g.timers.fire(state.id as string)
-  assert.equal(g.world.sessions().length, 2)
+  assert.equal(g.world.sessions({ ended: true }).length, 2)
 })
 
 test("background timer and recorder collection do not start a model; invoke uses the real connected tool", async t => {
@@ -229,7 +229,7 @@ test("failed publication cannot claim a fire or create an executable effect; rec
   const g = await fixture({ memory: f.memory, heads: disk }); t.after(g.close)
   assert.equal(g.timers.pending().length, 1)
   await g.timers.fire(id); await g.world.resume()
-  assert.equal(g.world.sessions().length, 2)
+  assert.equal(g.world.sessions({ ended: true }).length, 2)
   assert.equal(g.timers.pending().length, 0)
 })
 

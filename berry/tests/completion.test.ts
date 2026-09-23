@@ -19,7 +19,7 @@ const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; tex
 const answers = (covered: number, claimed: number, unfinished: number): Generation => ScriptedModel.say(JSON.stringify({ covered: { type: "noul", noul: covered }, claimed: { type: "noul", noul: claimed }, unfinished: { type: "noul", noul: unfinished } }))
 const PASS = answers(0.95, 0.03, 0.02), CLAIMED = answers(0.9, 0.93, 0.05)
 const asked = (turn: Turn): Record<string, Json> => parseJson(turn.context.argument?.text ?? "{}") as Record<string, Json>
-const tasks = (f: Scenario) => f.world.sessions().slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task")
+const tasks = (f: Scenario) => f.world.sessions({ ended: true }).slice(1).filter(session => f.sessions.kindOf(session.sessid) === "task")
 const endings = (f: Scenario): Record<string, Json>[] => f.world.compile().messages.flatMap(message => message.role === "user" && "source" in message && message.source === "machine" && message.origin?.via === RETURN_VIA
   ? message.content.flatMap(part => { if (part.kind === "text") return [{ text: part.text }]; const value = decodeJson(part.data); return isJsonObject(value) ? [value] : [] }) : [])
 const chat = (f: () => Scenario, request: string) => (turn: Turn): Generation => launched(turn.context).length ? ScriptedModel.say("Underway") : f().launch(request)

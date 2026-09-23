@@ -9,7 +9,7 @@ import type { Context, Model } from "./model.ts"
 import { REASONING_WALL_REASON, contextInstructions } from "./model.ts"
 import { Processor, type ExecutionTrace, type InputContent, type ProcessorOptions, type ProcessorTrace, type StandingState } from "./processor/processor.ts"
 import type { ProcessorStatus } from "./processor/execution.ts"
-import { computationStart, contextInvocation, latestClock, line, type Registers } from "./processor/registers.ts"
+import { computationStart, contextInvocation, latestClock, line, predecessor, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
 import { appendValue, encodeValue, RETURN_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
@@ -287,6 +287,20 @@ export class Machine {
   #rootIdle = false
   readonly #inputWakes = new Map<string, () => void>()
   readonly #executors = new Map<string, Readonly<{ controller: AbortController; ended: Promise<void> }>>()
+  /** Returned sessions whose ending needs no further delivery: already delivered, or launched by the host rather than
+   * called by a line. Receipts and origins are append-only, so membership never lapses. Rescanning every line on each
+   * commit for sessions that ended long ago made every commit grow with the machine's age. */
+  readonly #settled = new Set<string>()
+  /** Whether the record's earlier deliveries were read into `#settled`: once per process, at the first ending. */
+  #deliveredRead = false
+  /** Endings an earlier commit could not hand to any line; each later commit tries them again. */
+  readonly #undelivered = new Set<string>()
+  /** Whether a session's routine is the machine's own, decided once from its immutable origin: listing ended work
+   * newest first otherwise reread every classification's origin on its way to the tasks. */
+  readonly #own_ = new Map<string, boolean>()
+  /** Who launched a session is fixed at its origin; folding the launching line's historic head again on every
+   * listing grew with that line's length. */
+  readonly #launchers = new Map<string, Readonly<{ launcher?: Address; caller?: Address; launchedBy?: string }>>()
   readonly #deadlineAt: number | undefined
   readonly #returnReserveMs: number
   /** The pace: the round trip from one admission to the next, the model's time with its tools and the machine's own,
@@ -452,18 +466,24 @@ export class Machine {
   /** The computation a head of the record belongs to: the identity a launch's parent head names. */
   identityOf(head: Address): Address { return computationStart(this.#processor.registers(head)) }
 
-  /** The machine's lines: the root at the head, then every session the record holds. */
+  /** The machine's working lines: the root at the head, then every live session. Ended sessions are found by identity
+   * or listed on request; nothing that runs per event walks the record's whole history. */
   #lines(read?: EventReader): readonly Readonly<{ sessid: Address; head: Address }>[] {
     const root = this.#processor.execution(this.head, read)
     return [{ sessid: root.registers.sessid, head: this.head }, ...root.sessions]
   }
 
-  sessions() {
+  /** The root, then the live sessions; with `ended`, then the ended ones, the latest ending first. */
+  sessions(options: Readonly<{ ended?: boolean }> = {}) {
     const read = eventReader(this.#memory)
-    return this.#lines(read).map(session => {
+    const lines = this.#lines(read).map(session => {
       const state = this.#processor.execution(session.head, read)
-      return { ...session, status: state.status, busy: this.working(session.sessid, read) }
+      return { ...session, status: state.status, busy: this.#working(state, read) }
     })
+    if (options.ended !== true) return lines
+    // An ended line with an executor may still be closing its open children.
+    return [...lines, ...this.#processor.ended(this.head, read).map(session => ({ ...session, status: "terminal" as const,
+      busy: this.#executors.has(session.sessid.toString()) && this.#working(this.#processor.execution(session.head, read), read) }))]
   }
 
   /** The one view of the machine's sessions, read from the record: each by its identity and routine, what it was
@@ -475,52 +495,69 @@ export class Machine {
     const read = eventReader(this.#memory)
     const lines = this.#lines(read)
     const views: SessionView[] = []
-    for (const session of lines) {
-      const status = this.#processor.status(session.head)
-      if (status === "terminal" && options.ended !== true) continue
-      let origin
-      try { origin = read(session.sessid) } catch { continue }
-      if (origin.kind !== "origin") continue
-      if (this.#own?.(origin.target) === true || this.#withheld?.(origin.target) !== undefined) continue
-      let name = "session"
-      try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable routine keeps the plain name. */ }
-      let launcher: Address | undefined, caller: Address | undefined, launchedBy: string | undefined
-      if (origin.parent !== undefined) {
-        try {
-          const registers = this.#processor.registers(origin.parent)
-          launcher = computationStart(registers)
-          caller = registers.sessid
-          const parent = read(caller)
-          if (parent.kind === "origin") launchedBy = readContextDescriptor(this.#memory, parent.target).name
-        } catch { launcher = undefined; caller = undefined }
-      }
-      const request = sessionRequest(this.#memory, origin.argument)
-      const title = sessionTitle(this.#memory, origin.argument)
-      const asked = sessionAsked(this.#memory, session.sessid, read)
-      // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
-      // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
-      // follow-up about the same thing at another source fell just under the threshold and began the search again).
-      const doing = this.#processor.execution(session.head, read).control !== undefined ? "finishing" : sessionDoing(this.#memory, session.head, read)
-      const end = status === "terminal" ? sessionEnd(this.#memory, session.head, read) : undefined
-      // The root's own line is the conversation: what it holds and heard is its window, never a view's.
-      const conversation = session.sessid.equals(lines[0]!.sessid)
-      const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
-      const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
-      const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
-      views.push({ sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
-        ...(title === undefined ? {} : { title }),
-        ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
-        ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) })
+    // Live work is always shown; ended work fills what is left, the latest endings, shown in the order they ended.
+    const ended = options.ended === true ? this.#processor.ended(this.head, read) : []
+    const listed = [...lines, ...ended]
+    for (const session of listed) {
+      const view = this.#view(session, lines[0]!.sessid, read)
+      if (view === undefined || view.status === "terminal" && options.ended !== true) continue
+      views.push(view)
       if (views.length >= 33) break
     }
-    return views
+    const live = views.filter(view => view.status !== "terminal" || view.sessid.equals(lines[0]!.sessid))
+    return [...live.slice(0, 1), ...views.filter(view => !live.includes(view)).reverse(), ...live.slice(1)]
+  }
+
+  /** One session as every reader sees it; undefined for the machine's own routines and withheld ones. */
+  #view(session: Readonly<{ sessid: Address; head: Address }>, root: Address, read: EventReader): SessionView | undefined {
+    const key = session.sessid.toString()
+    let own = this.#own_.get(key)
+    if (own === undefined) {
+      try {
+        const origin = read(session.sessid)
+        own = origin.kind !== "origin" || this.#own?.(origin.target) === true
+      } catch { own = true }
+      this.#own_.set(key, own)
+    }
+    if (own) return undefined
+    const origin = read(session.sessid)
+    if (origin.kind !== "origin" || this.#withheld?.(origin.target) !== undefined) return undefined
+    const status = this.#processor.status(session.head)
+    let name = "session"
+    try { name = readContextDescriptor(this.#memory, origin.target).name } catch { /* A session without a readable routine keeps the plain name. */ }
+    let known = this.#launchers.get(session.sessid.toString())
+    if (known === undefined && origin.parent !== undefined) {
+      try { known = this.#launcher(session.sessid, this.#processor.registers(origin.parent)) } catch { known = undefined }
+    }
+    const { launcher, caller, launchedBy } = known ?? {}
+    const request = sessionRequest(this.#memory, origin.argument)
+    const title = sessionTitle(this.#memory, origin.argument)
+    const asked = sessionAsked(this.#memory, session.sessid, read)
+    // An ended session says how it ended, the head of its words: a request that goes on with what a task found is
+    // routed by that (desktop 2026-09-19: an ended task stood in the routing's ask with nothing under `doing`, and a
+    // follow-up about the same thing at another source fell just under the threshold and began the search again).
+    const doing = this.#processor.execution(session.head, read).control !== undefined ? "finishing" : sessionDoing(this.#memory, session.head, read)
+    const end = status === "terminal" ? sessionEnd(this.#memory, session.head, read) : undefined
+    // The root's own line is the conversation: what it holds and heard is its window, never a view's.
+    const conversation = session.sessid.equals(root)
+    const holds = conversation ? [] : sessionHolds(this.#memory, session.head, read)
+    const made = conversation ? [] : sessionMade(this.#memory, session.head, read)
+    const heard = conversation ? [] : sessionHeard(this.#memory, session.head, read)
+    return { sessid: session.sessid, head: session.head, name, status, busy: this.working(session.sessid, read), ...(request === undefined ? {} : { request }), ...(asked === undefined ? {} : { asked }),
+      ...(title === undefined ? {} : { title }),
+      ...(launcher === undefined ? {} : { launcher }), ...(caller === undefined ? {} : { caller }), ...(launchedBy === undefined ? {} : { launchedBy }), ...(doing === undefined ? {} : { doing }), ...(holds.length === 0 ? {} : { holds }), ...(made.length === 0 ? {} : { made }), ...(heard.length === 0 ? {} : { heard }),
+      ...(end !== undefined && "cancelled" in end ? { cancelled: end } : {}), ...(end !== undefined && "failed" in end ? { failed: end } : {}) }
   }
 
   working(identity?: Address, read: EventReader = eventReader(this.#memory)): boolean {
     const state = this.execution(identity, read)
-    if (state === undefined) return false
+    return state !== undefined && this.#working(state, read)
+  }
+
+  /** Children are read at their own heads: locating each from the root made listing every session quadratic. */
+  #working(state: StandingState, read: EventReader): boolean {
     if (!this.#executors.has(computationStart(state.registers).toString())) return false
-    return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.working(child.frame, read))
+    return state.status === "ready" || state.tools.length > 0 || state.children.some(child => this.#working(this.#processor.execution(child.head, read), read))
   }
 
   /** One synchronous observation: the selected computation and its working
@@ -537,7 +574,8 @@ export class Machine {
     return this.#serialize(async () => {
       parent ??= this.head
       this.#admitSession()
-      const owner = computationStart(this.#processor.registers(parent))
+      const launching = this.#processor.registers(parent)
+      const owner = computationStart(launching)
       const route = this.#tree.locate(this.head, owner)
       if (route === undefined) throw new Error("session initiator is outside this machine")
       if (readContextDescriptor(this.#memory, target).session === true) {
@@ -547,6 +585,7 @@ export class Machine {
         return launched.sessid
       }
       const sessid = this.#processor.origin(target, argument, parent)
+      this.#launcher(sessid, launching)
       await this.#commit(this.#processor.selectSession(this.head, sessid), "selection")
       return sessid
     })
@@ -559,7 +598,9 @@ export class Machine {
     const sessid = this.#processor.origin(target, argument, request)
     const selected = this.#processor.selectSession(head, sessid)
     const receipt = appendValue(this.#memory, { sessid: reference(sessid) })
-    const owner = computationStart(this.#processor.registers(request))
+    const launching = this.#processor.registers(request)
+    this.#launcher(sessid, launching)
+    const owner = computationStart(launching)
     const sender = this.#tree.locate(selected, owner)!
     return { head: this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, request, slot, receipt)), sessid, receipt }
   }
@@ -590,7 +631,8 @@ export class Machine {
           // The receipt says where the words went and what stands there, as the one view reads the session the
           // request goes on with: a bare `continued` left the line that asked nothing true to say of the task (phone
           // call 2026-09-19).
-          const stands = this.sessionsView({ ended: true }).find(view => view.sessid.equals(continued.session))
+          const standing = this.#processor.session(this.head, continued.session)
+          const stands = standing === undefined ? undefined : this.#view(standing, this.registers.sessid, eventReader(this.#memory))
           const receipt = appendValue(this.#memory, { sessid: reference(sessid), continued: true, ...(sessid.equals(continued.session) ? {} : { continues: reference(continued.session) }), ...(stands === undefined ? {} : sessionStanding(stands)) })
           const sender = this.#tree.locate(head, identity)!
           head = this.#tree.replace(sender, this.#processor.result(sender.state.registers.head, invocation.request, invocation.slot, receipt))
@@ -617,9 +659,17 @@ export class Machine {
     }, false))
   }
 
+  /** Recorded while the launching head is current and its fold is held; a restart derives it once per session. */
+  #launcher(sessid: Address, registers: Registers): Readonly<{ launcher: Address; caller: Address; launchedBy?: string }> {
+    const caller = registers.sessid, parent = readEvent(this.#memory, caller)
+    const known = { launcher: computationStart(registers), caller, ...(parent.kind === "origin" ? { launchedBy: readContextDescriptor(this.#memory, parent.target).name } : {}) }
+    this.#launchers.set(sessid.toString(), known)
+    return known
+  }
+
   #admitSession(): void {
     const sessions = this.#processor.execution(this.head).sessions
-    if (1 + sessions.filter(session => this.#processor.status(session.head) !== "terminal").length >= this.#maxSessions) throw Object.assign(new Error("machine concurrent computation limit reached"), { code: "effect_busy" })
+    if (1 + sessions.length >= this.#maxSessions) throw Object.assign(new Error("machine concurrent computation limit reached"), { code: "effect_busy" })
   }
 
   /** Stop this exchange durably. The empty lifecycle return closes owned calls;
@@ -640,7 +690,7 @@ export class Machine {
     if (this.#stopping) throw new Error("machine is stopping")
     if (this.#persistenceFailure) throw this.#persistenceFailure
     if (this.#driving) throw new Error("machine is already running")
-    if (this.#processor.execution(this.head).sessions.some(session => this.#processor.status(session.head) !== "terminal")) throw new Error("settle requires the root alone")
+    if (this.#processor.execution(this.head).sessions.length > 0) throw new Error("settle requires the root alone")
     const budgets: RunBudget[] = []
     this.#driving = true
     this.#paused.clear()
@@ -1484,31 +1534,53 @@ export class Machine {
   #deliverReturns(head: Address): Readonly<{ head: Address; deliveries: readonly Readonly<{ from: string; to: string; value: string; wake: boolean }>[] }> {
     const deliveries: { from: string; to: string; value: string; wake: boolean }[] = []
     const read = eventReader(this.#memory)
-    const state = this.#processor.execution(head)
-    const completed = state.sessions.filter(session => read(session.head).kind === "return")
+    // An ending can only appear where a session was selected: the selections this commit adds, and the endings an
+    // earlier commit could not yet hand to a line.
+    const candidates = new Set<string>(this.#undelivered)
+    const before = this.#head
+    for (let cursor: Address | undefined = head; cursor !== undefined && (before === undefined || !cursor.equals(before));) {
+      const event = read(cursor)
+      if (event.kind === "session") candidates.add(this.#processor.registers(event.head, read).sessid.toString())
+      if (event.kind === "origin") break
+      cursor = predecessor(this.#memory, event, read)
+    }
+    const completed = [...candidates].flatMap(key => {
+      const session = this.#processor.session(head, Address.parse(key), read)
+      const from = session === undefined ? undefined : reference(session.sessid)
+      if (session === undefined || from === undefined || this.#settled.has(from) || read(session.head).kind !== "return") { this.#undelivered.delete(key); return [] }
+      const origin = read(session.sessid)
+      const request = origin.kind === "origin" && origin.parent !== undefined ? read(origin.parent) : undefined
+      if (origin.kind === "origin" && request?.kind === "output" && request.items.some(item => isInvocation(item) && item.tool.equals(origin.target) && item.argument.equals(origin.argument))) return [session]
+      this.#settled.add(from)
+      this.#undelivered.delete(key)
+      return []
+    })
     if (completed.length === 0) return { head, deliveries }
-    const delivered = new Set<string>()
-    for (const selected of [head, ...state.sessions.map(session => session.head)]) {
-      for (const { event } of line(this.#memory, selected, read, "computation")) {
-        if (event.kind === "input" && event.source === "machine" && event.origin?.via === RETURN_VIA && event.origin.from !== undefined) delivered.add(event.origin.from)
+    // A session continued after its ending was delivered is not delivered again. What this process has not yet seen
+    // delivered is read from the record once, then kept as deliveries are made.
+    if (!this.#deliveredRead) {
+      for (const selected of [head, ...this.#processor.execution(head, read).sessions.map(session => session.head), ...this.#processor.ended(head, read).map(session => session.head)]) {
+        for (const { event } of line(this.#memory, selected, read, "computation")) {
+          if (event.kind === "input" && event.source === "machine" && event.origin?.via === RETURN_VIA && event.origin.from !== undefined) this.#settled.add(event.origin.from)
+        }
       }
+      this.#deliveredRead = true
     }
     for (const session of completed) {
-      const from = reference(session.sessid)
-      if (delivered.has(from)) continue
+      const from = reference(session.sessid), key = session.sessid.toString()
+      if (this.#settled.has(from)) { this.#undelivered.delete(key); continue }
       const origin = read(session.sessid), end = read(session.head)
       if (origin.kind !== "origin" || origin.parent === undefined || end.kind !== "return") continue
-      const request = read(origin.parent)
-      if (request.kind !== "output" || !request.items.some(item => isInvocation(item) && item.tool.equals(origin.target) && item.argument.equals(origin.argument))) continue
       const to = this.#standing(head, this.#processor.registers(origin.parent).sessid)
       const content = decodeContent(this.#memory.get(end.value)!)
-      if (content.every(part => part.kind === "text" && part.text.trim() === "")) continue
+      if (content.every(part => part.kind === "text" && part.text.trim() === "")) { this.#settled.add(from); this.#undelivered.delete(key); continue }
       const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
       const receiver = this.#tree.locate(head, to)
-      if (receiver === undefined) continue
+      if (receiver === undefined) { this.#undelivered.add(key); continue }
       head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}) }))
       deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled })
-      delivered.add(from)
+      this.#settled.add(from)
+      this.#undelivered.delete(key)
     }
     return { head, deliveries }
   }

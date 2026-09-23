@@ -110,6 +110,7 @@ export type InputContent = readonly (
   | Readonly<{ kind: "data"; data: Uint8Array; mediaType: string; name?: string }>
 )[]
 
+/** `sessions` are the live ones; an ended session is found by identity or listed through `Processor.ended`. */
 export type StandingState = Readonly<{ historyLength: number; registers: Registers; status: ProcessorStatus; awaitingInput: boolean; control?: Address; children: readonly Child[]; sessions: readonly Session[]; tools: readonly PendingTool[] }>
 
 export type ProcessorState = StandingState & (
@@ -196,6 +197,9 @@ export class Processor {
   readonly #mediaBytes: number
   readonly #observe: ProcessorObserver | undefined
   readonly #execution: ExecutionIndex
+  /** The frozen view of a projection at its head. A projection advances in place, so
+   * the view is keyed by both; observation still reverifies the head every time. */
+  readonly #standing = new WeakMap<object, StandingState>()
 
   constructor(memory: Memory, options: ProcessorOptions) {
     if (!Number.isSafeInteger(options.resultBytes) || options.resultBytes <= 0) throw new Error("resultBytes must be a positive integer")
@@ -317,7 +321,7 @@ export class Processor {
   }
 
   registers(head: Address, read: EventReader = eventReader(this.#memory)) {
-    return registers(this.#memory, line(this.#memory, head, read), read)
+    return this.#execution.registers(head, read)
   }
 
   /** The address of a tool this processor offers by name: the record's own, the machine's and a standing connection's. */
@@ -344,8 +348,12 @@ export class Processor {
 
   execution(head: Address, read: EventReader = eventReader(this.#memory)): StandingState {
     const projection = this.#execution.observe(head, read)
+    const held = this.#standing.get(projection)
+    if (held !== undefined && held.registers === projection.current && held.historyLength === projection.length && held.status === projection.status) return held
     const { current, length: historyLength, status } = projection
-    return Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, ...(projection.control === undefined ? {} : { control: projection.control }), children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.sessions.values()]), tools: Object.freeze([...projection.tools.values()]) })
+    const standing: StandingState = Object.freeze({ historyLength, registers: current, status, awaitingInput: projection.awaitingInput, ...(projection.control === undefined ? {} : { control: projection.control }), children: Object.freeze([...projection.children.values()]), sessions: Object.freeze([...projection.live.values()]), tools: Object.freeze([...projection.tools.values()]) })
+    this.#standing.set(projection, standing)
+    return standing
   }
 
   /** One admission may share its reader with the decisions taken on the same
@@ -366,6 +374,16 @@ export class Processor {
     const context = compileContext(this.#memory, history, state, this.#tools, this.#resultBytes, read, this.#mediaBytes, this.#withheld).context
     this.#observe?.({ kind: "processor.context", head: state.head.toString(), messages: context.messages.length, visibleAddresses: context.addresses.length })
     return context
+  }
+
+  /** A session selected at a root head, by identity, whether it still works or ended. */
+  session(head: Address, identity: Address, read: EventReader = eventReader(this.#memory)): Session | undefined {
+    return this.#execution.session(head, identity, read)
+  }
+
+  /** The sessions ended at a root head, the latest ending first; `execution().sessions` lists the live ones. */
+  ended(head: Address, read: EventReader = eventReader(this.#memory)): readonly Session[] {
+    return this.#execution.ended(head, read)
   }
 
   status(head: Address): ProcessorStatus {

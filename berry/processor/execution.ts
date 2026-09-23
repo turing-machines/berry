@@ -44,6 +44,8 @@ type Execution = Readonly<{
   unresolved: ReadonlyMap<string, ToolInvocation>
   children: ReadonlyMap<string, Child>
   sessions: ReadonlyMap<string, Session>
+  live: ReadonlyMap<string, Session>
+  ended: readonly Session[]
   tools: ReadonlyMap<string, PendingTool>
 }>
 
@@ -61,7 +63,12 @@ class Projection {
   control: Address | undefined
   readonly unresolved = new Map<string, ToolInvocation>()
   readonly children = new Map<string, Child>()
+  /** Every session ever selected, by identity: the selection law and lookups read it, never a listing. */
   readonly sessions = new Map<string, Session>()
+  /** Sessions whose selected head is not terminal. Scheduling, admission and listing iterate these alone. */
+  readonly live = new Map<string, Session>()
+  /** Each selection that left its session terminal, in order; append-only, so a view holds it with its length. */
+  readonly ended: Session[] = []
   readonly tools = new Map<string, PendingTool>()
   readonly blocking = new Set<string>()
   readonly selected = new Map<string, string>()
@@ -81,6 +88,18 @@ class Projection {
   }
 }
 
+/** A strict extension: the later head reaches the earlier one through predecessors, within the line. */
+const extends_ = (memory: Memory, later: Address, earlier: Address, read: EventReader): boolean => {
+  if (later.equals(earlier)) return false
+  for (let cursor: Address | undefined = later; cursor !== undefined;) {
+    if (cursor.equals(earlier)) return true
+    const event = read(cursor)
+    if (event.kind === "origin") return false
+    cursor = predecessor(memory, event, read)
+  }
+  return false
+}
+
 /** Disposable folds, indexed by their exact head and computation base. No bytes,
  * Blocks, decoded history, or independently authoritative state are retained. */
 export class ExecutionIndex {
@@ -95,7 +114,32 @@ export class ExecutionIndex {
   }
 
   observe(head: Address, read: EventReader): Execution {
-    return this.#fold(head, read, true)
+    return this.#fold(head, read, true, true)
+  }
+
+  /** Any session selected at this head, ended or live, by identity. */
+  session(head: Address, identity: Address, read: EventReader): Session | undefined {
+    return this.#fold(head, read, true, true).sessions.get(identity.toString())
+  }
+
+  /** Sessions ended at this head, the latest ending first. Linear in the record's endings: only an explicit
+   * request for ended work reads it, never scheduling, admission or a waiter. */
+  ended(head: Address, read: EventReader): readonly Session[] {
+    const projection = this.#fold(head, read, true, true)
+    const seen = new Set<string>(projection.live.keys()), ended: Session[] = []
+    for (let index = projection.ended.length - 1; index >= 0; index--) {
+      const session = projection.ended[index]!, key = session.sessid.toString()
+      if (seen.has(key)) continue
+      seen.add(key)
+      ended.push(session)
+    }
+    return ended
+  }
+
+  /** The registers at any head, folded from the nearest projection already held; nothing new is remembered.
+   * Folding each launch's whole parent line again made every launch grow with the machine's age. */
+  registers(head: Address, read: EventReader): Registers {
+    return this.#fold(head, read, false, "advanced").current
   }
 
   /** The calls a line holds open that nothing can answer: pending invocations of tools no standing binding offers and
@@ -103,21 +147,24 @@ export class ExecutionIndex {
    * with the machine. The fold is the same, read without the law that refuses such a line, so the machine can answer
    * them itself; nothing of it is remembered. */
   orphans(head: Address, read: EventReader): readonly ToolInvocation[] {
-    const projection = this.#fold(head, read, false)
+    const projection = this.#fold(head, read, false, false)
     return [...projection.unresolved].filter(([key]) => !projection.children.has(key) && !projection.tools.has(key)).map(([, invocation]) => invocation)
   }
 
-  #fold(head: Address, read: EventReader, strict: boolean): Projection {
+  /** A held projection advances in place, so a fold that advanced one keeps the result or loses the prefix it consumed.
+   * A fold from the origin (a historic head) is not kept: it would displace its computation's current projection. */
+  #fold(head: Address, read: EventReader, strict: boolean, keep: boolean | "advanced"): Projection {
     try {
       const path: Line[number][] = []
       const targets = new Map<string, ContextDescriptor | undefined>()
       let cursor: Address | undefined = head
       let projection: Projection | undefined
+      let held = false
       while (cursor !== undefined) {
         projection = this.#heads.get(cursor.toString())
         // A projected head is reverified as bytes through Memory; its event and
         // held content were decoded when the projection was folded.
-        if (projection !== undefined) { read.verify(cursor); break }
+        if (projection !== undefined) { read.verify(cursor); held = true; break }
         const event = read(cursor)
         path.push({ address: cursor, event })
         cursor = predecessor(this.#memory, event, read)
@@ -126,7 +173,7 @@ export class ExecutionIndex {
       for (const entry of path.reverse()) projection = this.#advance(projection, entry, read, targets)
       if (projection === undefined) throw new Error("execution line is empty")
       this.#verify(projection, read, targets, strict)
-      if (strict) this.#remember(projection)
+      if (keep === true || keep === "advanced" && held && path.length > 0) this.#remember(projection)
       return projection
     } catch (error) {
       // A rejected suffix must never leave a partly advanced cached prefix.
@@ -197,22 +244,19 @@ export class ExecutionIndex {
     if (event.kind === "selection") this.#select(prior, event.head, read)
     if (event.kind === "session") {
       if (current.frame !== undefined) throw new Error("session selection belongs to the machine root")
-      const history = []
-      let cursor = event.head
-      for (;;) {
-        const entry = read(cursor)
-        history.push({ address: cursor, event: entry })
-        if (entry.kind === "origin") {
-          if (entry.parent === undefined || cursor.equals(current.sessid)) throw new Error("session selection requires a distinct originated session")
-          const previous = prior.sessions.get(cursor.toString())
-          if (previous === undefined ? !event.head.equals(cursor) : event.head.equals(previous.head) || !history.some(item => item.address.equals(previous.head))) throw new Error("session selection must extend its standing trajectory")
-          prior.sessions.set(cursor.toString(), { sessid: cursor, head: event.head })
-          break
-        }
-        const parent = predecessor(this.#memory, entry, read)
-        if (parent === undefined) throw new Error("session has no origin")
-        cursor = parent
-      }
+      // The session's own fold names it and says whether it ended. It extends the projection held at its previous
+      // head, so a step costs its own events: walking each selection back to its origin made every task quadratic.
+      const selected = this.#fold(event.head, read, false, true)
+      const sessid = selected.current.sessid
+      const origin = read(sessid)
+      if (origin.kind !== "origin" || origin.parent === undefined || sessid.equals(current.sessid) || selected.current.frame !== undefined) throw new Error("session selection requires a distinct originated session")
+      const key = sessid.toString()
+      const previous = prior.sessions.get(key)
+      if (previous === undefined ? !event.head.equals(sessid) : !extends_(this.#memory, event.head, previous.head, read)) throw new Error("session selection must extend its standing trajectory")
+      const session = { sessid, head: event.head }
+      prior.sessions.set(key, session)
+      if (selected.status === "terminal") { prior.live.delete(key); prior.ended.push(session) }
+      else prior.live.set(key, session)
     }
     // The machine's own invocation returning (the compactor's summary, most of all) is no reason for a computation
     // waiting for input to step: a call waiting for the next words stays waiting, and the summary is adopted at the

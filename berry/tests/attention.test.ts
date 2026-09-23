@@ -56,7 +56,7 @@ test("attention is the machine's own classification, once per reply the person h
     const again = await notices.page(composition.world.head, seen, false, composition.attention)
     assert.equal(again.notices[0]!.interrupt, 0.9)
     assert.equal(asked.length, 1, "the record holds the classification: a second page, a second client, never asks twice")
-    const sessions = composition.world.sessions()
+    const sessions = composition.world.sessions({ ended: true })
     const spelled = sessions.map(session => `${session.sessid.toString().slice(0, 8)}:${session.status}`).join(", ")
     assert.equal(sessions.slice(1).filter(session => session.status === "terminal" && routineOf({ get: address => composition.world.read(address) }, session.sessid)?.name === "attention").length, 1, `one attention classification session ended: ${spelled}`)
     const window = JSON.stringify(composition.world.compile().messages)

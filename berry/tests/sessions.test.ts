@@ -52,14 +52,14 @@ test("request and continues are ordinary arguments without a composed routing po
   const f = await fixture(async name => {
     if (name === "worker") { workers++; return parked }
     if (++rootTurns === 1) return ScriptedModel.call("worker", { request: "First" })
-    if (rootTurns === 2) return ScriptedModel.call("worker", { request: "Second", continues: reference(f.world.sessions()[1]!.sessid) })
+    if (rootTurns === 2) return ScriptedModel.call("worker", { request: "Second", continues: reference(f.world.sessions({ ended: true })[1]!.sessid) })
     return ScriptedModel.say("Launched")
   })
   t.after(() => f.world.shutdown())
   void f.world.resume()
   await until(() => workers === 2)
-  assert.equal(f.world.sessions().length, 3, "the second invocation has its own origin")
-  for (const session of f.world.sessions().slice(1)) await f.finish(session.sessid)
+  assert.equal(f.world.sessions({ ended: true }).length, 3, "the second invocation has its own origin")
+  for (const session of f.world.sessions({ ended: true }).slice(1)) await f.finish(session.sessid)
   await f.world.resume()
 })
 
@@ -118,7 +118,7 @@ test("launch records one independent origin and receipt atomically and never joi
     const running = f.world.resume()
     await until(() => rootTurns === 2 && workerTurns === 1)
     await tick()
-    const session = f.world.sessions().find(session => !session.sessid.equals(f.machine.registers.sessid))!
+    const session = f.world.sessions({ ended: true }).find(session => !session.sessid.equals(f.machine.registers.sessid))!
     assert.equal(f.world.status, "terminal")
     assert.equal(f.world.working(), false)
     const launch = f.world.trace().events.find(entry => entry.event.kind === "session")!
@@ -195,7 +195,7 @@ test("the Stop road: a world alone keeps the chat's Stop and refuses a named ses
     assert.equal(await f.world.interrupt(sessid, { by: "person" }), true, "the machine ends the session cancelled")
     const listed = (await (await fetch(`${base}/sessions`)).json() as WireSession[]).find(session => session.sessid === sessid.toString())!
     assert.equal(listed.status, "terminal")
-    assert.equal(listed.caller, f.world.sessions()[0]!.sessid.toString(), "the public session keeps its caller after interruption")
+    assert.equal(listed.caller, f.world.sessions({ ended: true })[0]!.sessid.toString(), "the public session keeps its caller after interruption")
     assert.equal(listed.cancelled, true, "the list says the session ended interrupted, not with a result")
     assert.equal(await f.world.interrupt(sessid, { by: "person" }), false, "a session that ended is not interrupted again")
   } finally { await server.close(); await f.world.shutdown() }
@@ -218,7 +218,7 @@ test("the sessions list says which of the three ways a session ended, failed tol
   const listed = async (): Promise<WireSession[]> => (await (await fetch(`${base}/sessions`)).json() as WireSession[]).filter(session => session.kind === "task")
   try {
     await f.world.input([{ kind: "text", text: "make a site like an old film" }])
-    await until(() => f.world.sessions().slice(1).every(session => session.status === "terminal") && !f.world.busy)
+    await until(() => f.world.sessions({ ended: true }).slice(1).every(session => session.status === "terminal") && !f.world.busy)
     const [failed] = await listed()
     assert.equal(failed!.status, "terminal")
     assert.equal(failed!.failed, true, "the list says the session failed")
@@ -227,7 +227,7 @@ test("the sessions list says which of the three ways a session ended, failed tol
     const chip = (await (await fetch(`${base}/conversation`)).json() as WireConversation).messages.find(message => message.session)!
     assert.equal(chip.session!.failed, true, "the feed's chip carries the same fact")
     await f.world.input([{ kind: "text", text: "and the three latest quotes" }])
-    await until(() => f.world.sessions().length === 3 && f.world.sessions().slice(1).every(session => session.status === "terminal") && !f.world.busy)
+    await until(() => f.world.sessions({ ended: true }).length === 3 && f.world.sessions({ ended: true }).slice(1).every(session => session.status === "terminal") && !f.world.busy)
     const returned = (await listed()).find(session => session.sessid !== failed!.sessid)!
     assert.equal(returned.status, "terminal")
     assert.equal(returned.failed, undefined, "a session that returned reads as before")
@@ -280,7 +280,7 @@ test("session admission bounds residency without charging ended history or mutat
     await until(() => turns === 2)
     await f.finish(second)
     await f.world.resume()
-    assert.equal(f.world.sessions().length, 3, "both ended histories remain selected")
+    assert.equal(f.world.sessions({ ended: true }).length, 3, "both ended histories remain selected")
   } finally { await f.world.shutdown() }
 })
 

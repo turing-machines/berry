@@ -235,7 +235,7 @@ async function harness(model: string, log: Logger, options: HarnessOptions = {})
       return [{ kind: "text" as const, text: isJsonObject(value) && typeof value["text"] === "string" ? value["text"] : JSON.stringify(value) }]
     }) }] : []).reverse()
   const text = (message: Readonly<{ content: readonly Readonly<{ kind: string; text?: string }>[] }>): string => message.content.map(part => part.kind === "text" ? part.text ?? "" : "").join("\n")
-  const tasks = () => world.sessions().slice(1).map(session => ({ ...session, name: readContextDescriptor(memory, (readEvent(memory, session.sessid) as { target: Address }).target).name })).filter(session => session.name === "task")
+  const tasks = () => world.sessions({ ended: true }).slice(1).map(session => ({ ...session, name: readContextDescriptor(memory, (readEvent(memory, session.sessid) as { target: Address }).target).name })).filter(session => session.name === "task")
   const say = async (words: string): Promise<void> => { if (options.chat === "scripted") toLaunch = words; await world.accept([{ kind: "text", text: words }]); void world.resume().catch(() => undefined) }
   const close = async () => { await world.shutdown(); if (directory !== undefined) rmSync(directory, { recursive: true, force: true }) }
   /** A workspace file's text, or nothing where none stands. */
@@ -383,7 +383,7 @@ const routing = (line: "chat" | "voice") => {
     if (pick !== undefined) { await until(() => h.tasks().length >= 2, 15_000); if (h.tasks().length === 1) notes.push("the two requests rode in one task") }
     await sleep(2500)
     const target = pick === undefined ? h.tasks()[0]! : h.tasks().find(task => pick(String(argumentOf(h.memory, task.sessid)["request"] ?? ""))) ?? h.tasks()[0]!
-    const running = h.world.sessions().find(session => session.sessid.equals(target.sessid))?.status !== "terminal"
+    const running = h.world.sessions({ ended: true }).find(session => session.sessid.equals(target.sessid))?.status !== "terminal"
     const before = h.tasks().map(task => task.sessid.toString())
     const sendsBefore = sends(h).length
     const heardBefore = heardBy(h, target.sessid)
@@ -406,7 +406,7 @@ const routing = (line: "chat" | "voice") => {
     const callsBefore = callsAt
     notes.push(`calls: ${h.invocations.slice(callsBefore).filter(invocation => invocation.program === line).map(invocation => `${invocation.tool}(${(invocation.request ?? invocation.to ?? "").slice(0, 60)}${invocation.continues === undefined ? "" : ` continues=${invocation.continues.slice(0, 19)}`})`).join(", ") || "none"}`,
       `routed to: ${h.trace.slice(traced).flatMap(event => event.kind === "machine.routing" ? [`${event.session.slice(0, 12)}${event.session === target.sessid.toString() ? " (the task)" : " (ANOTHER session)"}`] : []).join(", ") || "nowhere"}`,
-      `tasks: ${h.tasks().map(task => `${task.sessid.toString().slice(0, 12)}:${h.world.sessions().find(session => session.sessid.equals(task.sessid))?.status}`).join(", ")}`)
+      `tasks: ${h.tasks().map(task => `${task.sessid.toString().slice(0, 12)}:${h.world.sessions({ ended: true }).find(session => session.sessid.equals(task.sessid))?.status}`).join(", ")}`)
     if (call !== undefined) await h.world.finish(call, appendContent(h.memory, [{ kind: "text", text: "The call ended" }]))
     // Judged by where the words went, never by whether the task still ran a moment before them: a task may end
     // between the sample and the words, and then the right road is its continuation, a session whose argument names
@@ -525,7 +525,7 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
     await h.say(request)
     if (!await until(() => h.tasks().length >= 1, 60_000)) notes.push("no task was launched")
     else if (during !== undefined) await during(h.tasks()[0]!.sessid)
-    const status = (sessid: Address): string | undefined => h.world.sessions().find(session => session.sessid.equals(sessid))?.status
+    const status = (sessid: Address): string | undefined => h.world.sessions({ ended: true }).find(session => session.sessid.equals(sessid))?.status
     const endingsNow = (): Record<string, Json>[] => h.delivered().filter(message => h.tasks().some(task => reference(task.sessid) === message.from))
       .map(message => ({ id: message.address, text: h.text(message) }))
     const settled = await until(() => endingsNow().length >= 1 && h.tasks().every(task => status(task.sessid) === "terminal"), scenarioTimeoutMs)
@@ -577,7 +577,7 @@ const completionTrips = (): Readonly<Record<string, Scenario>> => {
   const midWork = (h: Harness, notes: string[], measures: Measures, words: string) => async (task: Address): Promise<void> => {
     await until(() => h.invocations.some(call => call.program === "task" && call.tool === "web_fetch"), 90_000)
     await sleep(1000)
-    const running = h.world.sessions().find(session => session.sessid.equals(task))?.status !== "terminal"
+    const running = h.world.sessions({ ended: true }).find(session => session.sessid.equals(task))?.status !== "terminal"
     measures["wordsCameWhile"] = running ? "working" : "ended"
     if (!running) notes.push("the task had ended when the words came: they continue it, and two endings are owed")
     await h.world.acceptTo(task, [{ kind: "text", text: words }])

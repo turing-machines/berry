@@ -49,7 +49,7 @@ export class AssistantSessions {
   }
 
   get chat(): Address {
-    const root = this.#world().sessions()[0]?.sessid
+    const root = this.#world().execution()?.registers.sessid
     if (root === undefined) throw new Error("the machine has no root execution yet")
     return root
   }
@@ -88,7 +88,7 @@ export class AssistantSessions {
     const by = cause?.by ?? "person"
     try {
       const routine = routineOf(this.#memory, identity)
-      if (routine === undefined || this.hidden(routine.target) || !this.#world().sessions().some(session => session.sessid.equals(identity))) {
+      if (routine === undefined || this.hidden(routine.target) || this.#world().execution(identity) === undefined) {
         throw new InterruptRefused("no session a person or a line can interrupt stands at that address")
       }
       if (this.isCall(identity)) throw new InterruptRefused("a call ends when the person hangs up and is never interrupted")
@@ -104,7 +104,8 @@ export class AssistantSessions {
   }
 
   open(identity: Address): boolean {
-    return this.#world().sessions().some(session => session.sessid.equals(identity) && session.status !== "terminal")
+    const state = this.#world().execution(identity)
+    return state !== undefined && state.status !== "terminal"
   }
 
   /** Pin application bindings in the same graph as their executions. Updating source must not reinterpret an

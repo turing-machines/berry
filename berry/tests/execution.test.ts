@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { volatileMemory, VolatileStorage } from "../adapters/storage/volatile-storage.ts"
+import { ScriptedModel } from "../adapters/models/scripted-model.ts"
+import { Memory } from "../memory/memory.ts"
 import { VolatileHead } from "../adapters/storage/volatile-head.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
@@ -50,22 +52,22 @@ test("bounded host invocation refuses an invalid wait before launch and cancels 
   for (const bound of [0, -1, NaN, Infinity, 2 ** 31]) await assert.rejects(executeIndependent(f.memory, f.world, target, {}, bound), /timer bound/)
   const cancelled = AbortSignal.abort(new Error("already stopped"))
   await assert.rejects(executeIndependent(f.memory, f.world, target, {}, 1000, cancelled), /already stopped/)
-  assert.equal(f.world.sessions().length, 1)
+  assert.equal(f.world.sessions({ ended: true }).length, 1)
   const controller = new AbortController()
   const pending = executeIndependent(f.memory, f.world, target, {}, 1000, controller.signal)
   const rejected = assert.rejects(pending, /stop caller/)
-  for (let n = 0; f.world.sessions().length === 1 && n < 100; n++) await tick()
+  for (let n = 0; f.world.sessions({ ended: true }).length === 1 && n < 100; n++) await tick()
   controller.abort(new Error("stop caller"))
   await rejected
-  for (let n = 0; f.world.sessions()[1]?.status !== "terminal" && n < 100; n++) await tick()
-  assert.equal(f.world.sessions()[1]?.status, "terminal")
+  for (let n = 0; f.world.sessions({ ended: true })[1]?.status !== "terminal" && n < 100; n++) await tick()
+  assert.equal(f.world.sessions({ ended: true })[1]?.status, "terminal")
 })
 
 test("execution wait closes a synchronously notified subscription and observes abort during subscription", async t => {
   const f = await fixture(t)
-  const identity = f.world.sessions()[0]!.sessid
+  const identity = f.world.sessions({ ended: true })[0]!.sessid
   let terminal = false, removed = 0
-  const port = { sessions: () => [{ sessid: identity, status: terminal ? "terminal" : "waiting" }],
+  const port = { execution: () => ({ status: terminal ? "terminal" : "waiting" }),
     subscribe: (notify: () => void) => { terminal = true; notify(); return () => { removed++ } } } as unknown as ExecutionWorld
   await new IndependentExecution(f.memory, () => port, identity).ended(1000)
   assert.equal(removed, 1)
@@ -118,4 +120,35 @@ test("return delivery belongs to Machine and survives replacement of assistant p
   assert.equal(f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA).length, 1)
   await assistant.retain()
   assert.equal(f.world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA).length, 1)
+})
+
+test("ended sessions cost nothing per listing, lookup or launch as the record grows", async t => {
+  let reads = 0
+  const memory = new Memory(new VolatileStorage(), trace => { if (trace.kind === "memory.get") reads++ })
+  const routine = (name: string) => memory.append(contextDescriptorData({ name, description: name, parameters: { type: "object" } }, 0), [memory.append(Buffer.from(name), [])])
+  const root = routine("conversation"), check = routine("check")
+  const machine = new Machine({ memory, heads: new VolatileHead(), resultBytes: 16000,
+    model: target => ({ generate: async () => target.equals(check) ? ScriptedModel.say("done") : { items: [], finishReason: "yield" as const } }) })
+  await machine.start(exportBundle(memory, root), appendValue(memory, {}))
+  const world = new World(machine, { maxSteps: 100 })
+  t.after(() => world.shutdown())
+  const launch = async () => {
+    const identity = await world.launch(check, appendValue(memory, {}))
+    await new IndependentExecution(memory, () => world, identity).ended(5000)
+    return identity
+  }
+  const measure = async () => {
+    for (let n = 0; n < 60; n++) await launch()
+    const probe = await launch()
+    world.sessions()
+    reads = 0; world.sessions(); const listing = reads
+    reads = 0; world.execution(probe); const lookup = reads
+    reads = 0; await launch(); const launched = reads
+    return { listing, lookup, launched }
+  }
+  const small = await measure(), large = await measure()
+  // Reads are the observation cost: an ended line's status is a function of its head and is not reread.
+  assert.ok(large.listing <= small.listing + 4, `listing reads grew from ${small.listing} to ${large.listing}`)
+  assert.ok(large.lookup <= small.lookup + 4, `lookup reads grew from ${small.lookup} to ${large.lookup}`)
+  assert.ok(large.launched <= small.launched + 16, `launch reads grew from ${small.launched} to ${large.launched}`)
 })

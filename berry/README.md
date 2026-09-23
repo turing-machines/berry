@@ -514,9 +514,10 @@ Recent assistant responses are included to learn from actual
 outcomes. Passive room audio stays attributed as heard, not as the person's own
 statement. Review cursors survive restart. New input accumulates while the current
 batch finishes; bounded batches drain the oldest unacknowledged inputs instead
-of skipping to the latest window. Failure does not advance the cursor. Two
-background retries wait 30 and 60 seconds; exhausted work remains available for
-a later input or restart. Reflection uses `BERRY_GENERATION_WALL_MS` (ten minutes
+of skipping to the latest window. Failure does not advance the cursor. A batch is recorded before its
+generation, so a restart resumes it and adopts the standing execution. Two
+background retries wait 30 and 60 seconds and their count survives restart;
+exhausted work waits for the next input from its conversation. Reflection uses `BERRY_GENERATION_WALL_MS` (ten minutes
 by default), with no separate 60-second generation cutoff, and never sends a
 message itself. This is an episode cadence,
 not a timer or an external monitoring subscription.

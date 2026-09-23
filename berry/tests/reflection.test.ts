@@ -22,6 +22,8 @@ import { decodeContent, readEvent } from "../processor/record.ts"
 import { classifierFrame, type ClassifierAnswers, type Context } from "../model.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { decodeJson, type Json } from "../utils/json.ts"
+import { argumentOf } from "../composition/execution.ts"
+import { sessionEnd } from "../processor/session-view.ts"
 import type { Address } from "../memory/address.ts"
 import type { Memory } from "../memory/memory.ts"
 
@@ -157,7 +159,7 @@ test("weak signals accumulate across chat and voice rather than restarting the c
   await f.say("Start from the principle.")
   await f.say("Implementation can wait.")
   const call = await f.world.launch(f.voice, appendValue(f.memory, {}))
-  await until(() => f.world.sessions().find(session => session.sessid.equals(call))?.status === "waiting")
+  await until(() => f.world.sessions({ ended: true }).find(session => session.sessid.equals(call))?.status === "waiting")
   for (const text of ["How do the parts fit together?", "What assumption does that depend on?"]) {
     const input = await f.world.acceptTo(call, [{ kind: "text", text }], { origin: { via: "voice", from: "person" } })
     await until(() => {
@@ -199,7 +201,7 @@ test("a slow background review does not block chat or voice and finishes before 
   const second = await f.world.accept([{ kind: "text", text: "Only discuss that topic when I ask." }])
   await until(() => f.contexts.length === 2 && f.world.status === "terminal")
   const voice = await f.world.launch(f.voice, appendValue(f.memory, {}))
-  await until(() => f.world.sessions().find(session => session.sessid.equals(voice))?.status === "waiting")
+  await until(() => f.world.sessions({ ended: true }).find(session => session.sessid.equals(voice))?.status === "waiting")
   assert.equal(f.observer.busy, true)
   assert.equal(f.prepared.length, 1, "new conversation input must not cancel and restart the held review")
   assert.equal(f.understanding.read().revision, null)
@@ -251,28 +253,103 @@ test("a long background review drains every intervening input across bounded bat
   assert.equal(f.contexts.length, sources.length, "background catch-up does not create unsolicited replies")
 })
 
-test("exhausted background failures leave the cursor available for recovery after restart", async t => {
+test("an exhausted batch waits for new input, even across a restart", async t => {
   const first = await fixture({ generate: async () => { throw new Error("Provider unavailable") } }); t.after(first.close)
   first.observer.start()
   const source = await first.say("Keep this preference.")
   const record = first.records().get("reflection")!.value
   assert.equal(record.status, "failed")
   assert.deepEqual(record.cursors, {})
+  assert.equal(record.batch, null)
+  assert.deepEqual(record.exhausted, { [reference(first.world.sessions({ ended: true })[0]!.sessid)]: reference(source) })
   assert.equal(record.pending, 0, "retrying does not repeatedly count the same unread episode")
-  assert.equal(first.reviews(), 6, "three background attempts each have at most one reducer reconsideration")
+  assert.equal(first.reviews(), 3, "a failed execution is no candidate: three attempts, no reconsideration of a provider fault")
   const memory = volatileMemory(), head = importBundle(memory, first.world.export())
   const restored = await fixture({ memory, head, generate: async input => proposal(input.prepared.input.observation.find(held => held.role === "person")!.source) }); t.after(restored.close)
   restored.observer.start()
   await restored.settled()
+  assert.equal(restored.reviews(), 0, "an activation grants a poisoned batch no new round")
+  await restored.say("Another note.")
   assert.equal(restored.reviews(), 1)
+  assert.ok(restored.prepared[0]!.prepared.input.observation.some(held => held.source === reference(source)), "unacknowledged evidence joins the next batch")
   assert.deepEqual(restored.understanding.read().entries, { interest: claim(reference(source)) })
+  assert.deepEqual(restored.records().get("reflection")!.value.exhausted, {})
+})
+
+test("a restart during a review resumes its recorded batch and the standing execution", async t => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.after(() => release())
+  const first = await fixture({ generate: async () => { await gate; return unchanged } })
+  first.observer.start()
+  const source = await first.world.accept([{ kind: "text", text: "I am interested in AI agents." }])
+  await until(() => first.prepared.length === 1)
+  // A later reply moves every recomputed window; the recorded batch stays whole.
+  await first.world.accept([{ kind: "text", text: "Also mention the budget." }])
+  await until(() => first.world.status === "terminal")
+  assert.equal(first.records().get("reflection")!.value.status, "running")
+  const memory = volatileMemory(), head = importBundle(memory, first.world.export())
+  const restored = await fixture({ memory, head, generate: async input => proposal(input.prepared.input.observation.find(held => held.role === "person")!.source) }); t.after(restored.close)
+  // As the runtime does on a restored record: standing sessions continue.
+  void restored.world.resumeSessions()
+  restored.observer.start()
+  await until(() => restored.records().get("reflection")?.value.status === "reviewed" && !restored.observer.busy)
+  const updates = restored.world.sessions({ ended: true }).filter(session => argumentOf(restored.memory, session.sessid).prepared !== undefined)
+  assert.equal(updates.length, 2, "one execution per reviewed batch; none launched beside the standing one")
+  assert.deepEqual(restored.prepared[0]!.prepared.input.observation.filter(held => held.role === "person").map(held => held.source), [reference(source)])
+  assert.deepEqual(restored.understanding.read().entries, { interest: claim(reference(source)) })
+  await restored.settled()
+  assert.equal(restored.reviews(), 2, "the later input is reviewed in its own batch")
+  release()
+  await first.close()
+})
+
+test("a failed batch keeps its remaining attempts across a restart", async t => {
+  const first = await fixture({ retryMs: 60_000, generate: async () => { throw new Error("Provider unavailable") } }); t.after(first.close)
+  first.observer.start()
+  const source = await first.world.accept([{ kind: "text", text: "Keep this preference." }])
+  await until(() => first.records().get("reflection")?.value.status === "failed")
+  const batch = first.records().get("reflection")!.value.batch as Record<string, Json>
+  assert.equal(batch.attempts, 1)
+  const memory = volatileMemory(), head = importBundle(memory, first.world.export())
+  const restored = await fixture({ memory, head, generate: async input => proposal(input.prepared.input.observation.find(held => held.role === "person")!.source) }); t.after(restored.close)
+  restored.observer.start()
+  await until(() => restored.records().get("reflection")?.value.status === "reviewed" && !restored.observer.busy)
+  assert.equal(restored.classifications(), 0, "a classified batch is not classified again")
+  assert.equal(restored.reviews(), 1)
+  const returned = restored.world.sessions({ ended: true }).filter(session => argumentOf(restored.memory, session.sessid).prepared !== undefined && (() => { const end = sessionEnd(restored.memory, session.head); return end !== undefined && "returned" in end })())
+  assert.deepEqual(returned.map(session => JSON.parse(argumentOf(restored.memory, session.sessid).id as string).attempt), [1], "the retry continues the recorded attempt count")
+  assert.deepEqual(restored.understanding.read().entries, { interest: claim(reference(source)) })
+})
+
+test("one reflection identity keeps one live execution; other input supersedes the standing one", async t => {
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  t.after(() => release())
+  const f = await fixture({ generate: async (input, turn) => {
+    if (turn === 0) await gate
+    return proposal(input.prepared.input.observation[0]!.source)
+  } }); t.after(f.close)
+  const source = await f.say("A direct statement.")
+  const other = await f.say("Another statement.")
+  const id = reference(source)
+  void f.reflection.run([passage(f.memory, other)], "Review", id).catch(() => undefined)
+  await until(() => f.prepared.length === 1)
+  const stale = f.world.sessions({ ended: true }).find(session => argumentOf(f.memory, session.sessid).prepared !== undefined)!.sessid
+  await f.reflection.run([passage(f.memory, source)], "Review", id)
+  // A scripted provider ignores abort; the cut lands when its step returns.
+  release()
+  await until(() => f.world.sessions({ ended: true }).find(session => session.sessid.equals(stale))!.status === "terminal")
+  const end = f.world.sessions({ ended: true }).find(session => session.sessid.equals(stale))!
+  assert.ok(sessionEnd(f.memory, end.head) !== undefined && "cancelled" in sessionEnd(f.memory, end.head)!, "the superseded execution is interrupted, not left to generate unread")
+  assert.deepEqual(f.understanding.read().entries, { interest: claim(reference(source)) })
 })
 
 test("passive audio before the first person input cannot strand the background cursor", async t => {
   const f = await fixture({ voiceReply: true }); t.after(f.close)
   f.observer.start()
   const call = await f.world.launch(f.voice, appendValue(f.memory, {}))
-  await until(() => f.world.sessions().find(session => session.sessid.equals(call))?.status === "waiting")
+  await until(() => f.world.sessions({ ended: true }).find(session => session.sessid.equals(call))?.status === "waiting")
   for (let n = 0; n < 20; n++) await f.world.acceptTo(call, [{ kind: "text", text: `Room audio ${n}.` }], { wake: false })
   assert.equal(f.reviews(), 0)
   const source = await f.world.acceptTo(call, [{ kind: "text", text: "Keep explanations concrete for this project." }])
@@ -450,7 +527,7 @@ test("a real no-change assessment is retained without creating an understanding 
 test("an unavailable assessment cannot silently admit the candidate", async t => {
   const f = await fixture({ assess: async () => { throw new Error("Assessment unavailable") }, generate: async input => proposal(input.prepared.input.observation[0]!.source) }); t.after(f.close)
   const source = await f.say("I am interested in AI agents.")
-  await assert.rejects(f.reflection.run([passage(f.memory, source)], "Review", reference(source)), /reflection assessment returned no/)
+  await assert.rejects(f.reflection.run([passage(f.memory, source)], "Review", reference(source)), /reflection execution failed: Assessment unavailable/)
   assert.equal(f.reviews(), 1)
   assert.equal(f.understanding.read().revision, null)
 })
@@ -511,12 +588,12 @@ test("writer admission retains the assessed data despite caller mutation", async
 test("voice Content references retain event attribution and passive room audio stays heard", async t => {
   const f = await fixture(); t.after(f.close)
   const call = await f.world.launch(f.voice, appendValue(f.memory, {}))
-  await until(() => f.world.sessions().find(session => session.sessid.equals(call))?.status === "waiting")
+  await until(() => f.world.sessions({ ended: true }).find(session => session.sessid.equals(call))?.status === "waiting")
   const input = await f.world.acceptTo(call, [{ kind: "text", text: "A broadcast claims to be my personal preference." }], { wake: false, origin: { via: "voice", from: "microphone" } })
   const event = readEvent(f.memory, input)
   assert.equal(event.kind, "input")
   if (event.kind !== "input") return
-  const head = f.world.sessions().find(session => session.sessid.equals(call))!.head
+  const head = f.world.sessions({ ended: true }).find(session => session.sessid.equals(call))!.head
   const selected = attributedSources(f.memory, [{ head, voice: true }], [event.contentAddress ?? input])
   assert.equal(selected[0]!.role, "heard")
   assert.equal(selected[0]!.source, reference(input))

@@ -54,12 +54,12 @@ test("explicit continuation exposes the previous task's completed history from e
     await f.say("Prepare evidence")
     await until(() => f.delivered().length === 1)
     await f.settled()
-    const prior = f.world.sessions()[1]!
+    const prior = f.world.sessions({ ended: true })[1]!
     destination = at === "origin" ? prior.sessid : prior.head
     if (at === "head") await f.world.accept([{ kind: "data", address: prior.head, mediaType: "application/json" }])
     await f.say("Continue from that evidence")
     await until(() => f.delivered().length === 2)
-    const next = f.world.sessions()[2]!
+    const next = f.world.sessions({ ended: true }).slice(1).find(session => !session.sessid.equals(prior.sessid))!
     const origin = readEvent(f.memory, next.sessid)
     assert.equal(origin.kind, "origin")
     if (origin.kind !== "origin") return
@@ -121,16 +121,16 @@ test("a task returns once to the chat that launched it; the chat consumes its re
   const ended = f.world.sessionsView({ ended: true }).find(session => session.name === "task")!
   assert.equal(ended.request, "Find the three latest quotes")
   assert.equal(ended.launchedBy, "chat")
-  assert.ok(ended.launcher!.equals(f.world.sessions()[0]!.sessid), "launched by the chat's line")
+  assert.ok(ended.launcher!.equals(f.world.sessions({ ended: true })[0]!.sessid), "launched by the chat's line")
   assert.equal(ended.status, "terminal")
   assert.ok(!f.world.sessionsView().some(session => session.name === "task"), "an ended task is not listed: its ending names it")
   assert.equal(f.world.sessionsView({ ended: true })[0]!.name, "chat", "the chat itself stands first (the scenario's chat returns after its word; the seed's never does)")
-  assert.equal(message!.to, reference(f.world.sessions()[0]!.sessid), "return names the originating chat")
+  assert.equal(message!.to, reference(f.world.sessions({ ended: true })[0]!.sessid), "return names the originating chat")
   await f.settled()
   assert.equal(f.delivered().length, 1, "delivered once")
   assert.ok(f.turns.some(turn => turn.name === "chat" && heardResults(turn.context).length > 0), "the caller consumed the returned result")
-  assert.equal(f.world.sessions().slice(1).length, 1)
-  assert.equal(f.world.sessions()[1]!.status, "terminal")
+  assert.equal(f.world.sessions({ ended: true }).slice(1).length, 1)
+  assert.equal(f.world.sessions({ ended: true })[1]!.status, "terminal")
 })
 
 test("a task launched from a call returns to that call; the call speaks the result without waking chat", { timeout: 10_000 }, async t => {
@@ -183,20 +183,20 @@ test("a message to a running task refines it, and a message to a task that ended
   t.after(() => f.close())
   await f.say("Draft the letter")
   // The task parks for a word; the world stays busy while it waits, so the wait itself is waited for.
-  await until(() => f.turns.some(turn => turn.name === "task") && f.world.sessions().slice(1).length === 1)
-  assert.notEqual(f.world.sessions()[1]!.status, "terminal", "the task waits for a word")
-  const first = f.world.sessions()[1]!.sessid
+  await until(() => f.turns.some(turn => turn.name === "task") && f.world.sessions({ ended: true }).slice(1).length === 1)
+  assert.notEqual(f.world.sessions({ ended: true })[1]!.status, "terminal", "the task waits for a word")
+  const first = f.world.sessions({ ended: true })[1]!.sessid
   phase = "refine"
   await f.say("Make it shorter")
   await until(() => f.delivered().length === 1)
   await f.settled()
   assert.match(text(f.delivered()[0]!), /^Draft, shorter$/, "the refinement reached the running task, which finished with it")
-  assert.equal(f.world.sessions()[1]!.status, "terminal")
+  assert.equal(f.world.sessions({ ended: true })[1]!.status, "terminal")
   phase = "continue"
   await f.say("Add a closing line")
   await f.settled()
   await until(() => f.delivered().length === 2)
-  const sessions = f.world.sessions().slice(1)
+  const sessions = f.world.sessions({ ended: true }).slice(1)
   assert.equal(sessions.length, 2, "the ended task went on as a new session")
   assert.ok(sessions.every(session => session.status === "terminal"))
   assert.match(taskArguments.at(-1) ?? "", /"continues":"sha256:/, "the continuation's argument names the session it continues")
@@ -226,8 +226,8 @@ test("a program that declares itself a session runs as one however it is invoked
   await f.say("Count the chairs")
   await until(() => f.delivered().length === 1)
   await f.settled()
-  assert.equal(f.world.sessions().slice(1).length, 1, "the call made a session, not a child")
-  assert.equal(f.world.sessions()[1]!.status, "terminal")
+  assert.equal(f.world.sessions({ ended: true }).slice(1).length, 1, "the call made a session, not a child")
+  assert.equal(f.world.sessions({ ended: true })[1]!.status, "terminal")
   assert.match(text(f.delivered()[0]!), /^Twelve chairs$/)
   const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
   assert.match(words(receipt.context), /sessid\W+sha256:[0-9a-f]+/, "the receipt of the call is the launch's: the session's identity")
@@ -333,7 +333,7 @@ test("the machine routes a request at the task's door: words that go on with a r
   const origin = readEvent(f.memory, continuation.sessid)
   assert.ok(origin.kind === "origin")
   const argument = parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }
-  assert.equal(argument.continues, ref(f.world.sessions().find(session => session.sessid.equals(flights.sessid))!.head), "the continuation carries the completed history")
+  assert.equal(argument.continues, ref(f.world.sessions({ ended: true }).find(session => session.sessid.equals(flights.sessid))!.head), "the continuation carries the completed history")
   assert.match(text(f.delivered()[2]!), /Baggage: 25 EUR/)
   assert.equal(asks.length, 3, `one ask per request, however many tasks stand: ${asks.join(" | ")}`)
   assert.ok(/baggage/.test(asks[2]!) && /flights/i.test(asks[2]!) && /Porto/.test(asks[2]!), "the baggage words were asked over both tasks of the line at once, the ended flights task among them")
@@ -409,11 +409,11 @@ test("a line interrupts a task on the person's word: the task ends cancelled at 
   await f.say("Never mind the flights.")
   await until(() => f.world.sessionsView({ ended: true }).some(session => session.sessid.equals(task.sessid) && session.status === "terminal"), 6000)
   const ended = f.world.sessionsView({ ended: true }).find(session => session.sessid.equals(task.sessid))!
-  assert.deepEqual(ended.cancelled, { cancelled: true, by: ref(f.world.sessions()[0]!.sessid), reason: "the person no longer wants it" }, "cancelled by the chat line, with its reason")
+  assert.deepEqual(ended.cancelled, { cancelled: true, by: ref(f.world.sessions({ ended: true })[0]!.sessid), reason: "the person no longer wants it" }, "cancelled by the chat line, with its reason")
   assert.ok(!f.world.sessionsView().some(session => session.sessid.equals(task.sessid)), "an interrupted task leaves the open sessions")
-  await until(() => holds(f.world.compile(f.world.sessions()[0]!.sessid), "cancelled"), 6000)
+  await until(() => holds(f.world.compile(f.world.sessions({ ended: true })[0]!.sessid), "cancelled"), 6000)
   assert.equal(f.delivered().length, 0, "a cancelled task reports nothing to the person's feed")
-  assert.ok(holds(f.world.compile(f.world.sessions()[0]!.sessid), "interrupted"), "the receipt names what ended")
+  assert.ok(holds(f.world.compile(f.world.sessions({ ended: true })[0]!.sessid), "interrupted"), "the receipt names what ended")
   await assert.rejects(f.sessions.interrupt(task.sessid), /ended already/, "a task that ended is not interrupted again")
 })
 
@@ -512,13 +512,13 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   assert.equal(first.status, "terminal", "the task ended and its ending stands on the chat line")
   await f.say("Only morning departures, please.")
   await until(() => f.delivered().length === 2, 6000)
-  const errors = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])
+  const errors = machineValues(f.world.compile(f.world.sessions({ ended: true })[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])
   assert.match(errors[0] ?? "", /invoke the routine that owns it with its declared arguments/, "a delivered ending is no message to answer: the refusal says the road")
   const tasks = f.world.sessionsView({ ended: true }).filter(session => session.name === "task")
   assert.equal(tasks.length, 2, "asked with task, the words went on in a continuation of the task that ended")
   const continuation = tasks.find(session => !session.sessid.equals(first.sessid))!
   const argument = parseJson(new TextDecoder().decode(f.memory.get((readEvent(f.memory, continuation.sessid) as { argument: Address }).argument)!.data())) as { continues?: string }
-  assert.equal(argument.continues, ref(f.world.sessions().find(session => session.sessid.equals(first.sessid))!.head), "its argument names the last head of the task it continues")
+  assert.equal(argument.continues, ref(f.world.sessions({ ended: true }).find(session => session.sessid.equals(first.sessid))!.head), "its argument names the last head of the task it continues")
   // A task the person interrupted is not gone on with by a message: the receipt says why, and nothing is launched.
   laptops = await f.world.launch(f.task, appendValue(f.memory, { request: "Compare three laptops" }))
   assert.equal(await f.sessions.interrupt(laptops), true)
@@ -528,7 +528,7 @@ test("a refinement after a task's ending is asked with task and goes on in its c
   await until(() => refusedSend, 6000)
   await until(() => !f.world.busy, 6000)
   assert.equal(f.world.sessionsView({ ended: true }).length, before, "no continuation of a task the person turned down")
-  const receipts = machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) ? [value["result"]["value"]] : [])
+  const receipts = machineValues(f.world.compile(f.world.sessions({ ended: true })[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) ? [value["result"]["value"]] : [])
   assert.ok(receipts.some(receipt => receipt["delivered"] === false && typeof receipt["reason"] === "string" && receipt["reason"].startsWith("computation_cancelled")), `the receipt says the person interrupted it: ${JSON.stringify(receipts)}`)
 })
 
@@ -548,7 +548,7 @@ test("a root that sends to caller before anyone messaged it is told what would w
   await until(() => f.world.sessionsView().some(session => session.name === "task"), 6000)
   const task = f.world.sessionsView().find(session => session.name === "task")!
   await f.say("Only morning departures, please.")
-  const refusal = (): string | undefined => machineValues(f.world.compile(f.world.sessions()[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])[0]
+  const refusal = (): string | undefined => machineValues(f.world.compile(f.world.sessions({ ended: true })[0]!.sessid)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && typeof value["result"]["value"]["error"] === "string" ? [value["result"]["value"]["error"]] : [])[0]
   await until(() => refusal() !== undefined, 6000)
   assert.match(refusal()!, /no caller and no computation has messaged it/)
   assert.ok(refusal()!.includes(task.sessid.toString().slice(0, 12)), "the refusal names the open session by its reference")
@@ -645,7 +645,7 @@ test("a task that fails ends failed, one fact every reader reads: the view, the 
   assert.equal(tasks.length, 2)
   const origin = readEvent(f.memory, tasks[1]!.sessid)
   assert.ok(origin.kind === "origin")
-  assert.equal((parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }).continues, ref(f.world.sessions().find(session => session.sessid.equals(failed.sessid))!.head), "the continuation includes the work before the failure")
+  assert.equal((parseJson(new TextDecoder().decode(f.memory.get(origin.argument)!.data())) as { continues?: string }).continues, ref(f.world.sessions({ ended: true }).find(session => session.sessid.equals(failed.sessid))!.head), "the continuation includes the work before the failure")
   assert.equal(tasks[1]!.failed, undefined, "the second run returned")
   // The receipt of the request that went on with it says how that session stood, as the one view reads it.
   const joined = f.turns.filter(turn => turn.name === "chat").flatMap(turn => machineValues(turn.context)).flatMap(value => isJsonObject(value) && isJsonObject(value["result"]) && isJsonObject(value["result"]["value"]) && value["result"]["value"]["continued"] === true ? [value["result"]["value"]] : []).at(-1)!

@@ -8,6 +8,8 @@ const TEXT = new RegExp(ADDRESS_PATTERN)
 /** A SHA-256 value. Text is only its boundary notation. */
 export class Address {
   readonly #bytes: Uint8Array
+  /** Its notation, rendered once: an address is spelled on every map lookup. */
+  #text: string | undefined
 
   constructor(bytes: Uint8Array) {
     if (bytes.length !== ADDRESS_BYTES) throw new Error(`an address is ${ADDRESS_BYTES} bytes`)
@@ -47,6 +49,6 @@ export class Address {
   }
 
   toString(): string {
-    return encodeHex(this.#bytes)
+    return this.#text ??= encodeHex(this.#bytes)
   }
 }

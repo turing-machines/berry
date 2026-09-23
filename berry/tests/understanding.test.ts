@@ -119,7 +119,7 @@ test("understanding enforces evidence, intention shape, batch identity and host 
   const intention = { ...entry(source, "Prepare for the presentation"), kind: "intention", cue: "A draft is available", action: "Offer a rehearsal" }
   await revise([{ key: "detail", entry: null }, { key: "rehearsal", entry: intention }])
   assert.deepEqual(f.understanding.read().entries, { rehearsal: intention })
-  assert.equal(f.world.sessions().length, 1, "an intention starts no session")
+  assert.equal(f.world.sessions({ ended: true }).length, 1, "an intention starts no session")
   assert.equal(f.turns.size, 0, "an intention starts no model")
 })
 
@@ -150,7 +150,7 @@ test("reflection loads sources and commits a structured proposal without model-s
   assert.equal(classified, 1)
   assert.deepEqual(f.understanding.read().entries, { "status-detail": entry(source) })
   assert.equal(f.turns.get("reflection-update"), 2, "malformed final text is corrected inside the recorded routine")
-  assert.equal(f.world.sessions().length, 2, "the host runs one private recorded reflection")
+  assert.equal(f.world.sessions({ ended: true }).length, 2, "the host runs one private recorded reflection")
   const current = parseReference(f.understanding.read().revision!, "snapshot")
   let cursor = f.world.head, publications = 0
   for (;;) {

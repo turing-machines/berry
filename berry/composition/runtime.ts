@@ -397,7 +397,7 @@ class Runtime {
     let reflectionTarget: Address | undefined
     let reflectionAssessment: Address | undefined
     const generationWallMs = this.environment.integer("BERRY_GENERATION_WALL_MS", 600_000)
-    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment)
+    const reflection = new Reflection(memory, () => this.world, understanding, () => reflectionTarget, generationWallMs, () => reflectionAssessment, undefined, this.logger.channel("reflection"))
     connected = [
       // The tool stands everywhere so the seed compiles; without an address it refuses, and mail-work is withheld.
       new MailTool(services.mail, files),
@@ -658,7 +658,7 @@ class Runtime {
         generationWallMs, returnReserveMs, deadline: this.#deadlineAt !== undefined, steps: this.environment.integer("BERRY_STEPS", 256), frameSteps: this.environment.integer("BERRY_FRAME_STEPS", 256), compaction: this.environment.get("BERRY_COMPACTION") ?? "classifier", contextPressure: Number(this.environment.get("BERRY_CONTEXT_PRESSURE") ?? "0.75") } }))
     this.ready = started.then(async () => {
       // The record is the meter's source: what every session's line already cost is folded once, at birth.
-      this.meter.seed(memory, this.world.sessions().map(session => session.head))
+      this.meter.seed(memory, this.world.sessions({ ended: true }).map(session => session.head))
       await this.#assistant.retain()
       await Promise.all([retained, this.#computerTools.revived, this.#calls.recover(), this.#recorders.recover()])
       this.#recall = await SemanticIndex.start({

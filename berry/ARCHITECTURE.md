@@ -1105,7 +1105,10 @@ remain the same across those experiments.
 Its `effects: none` declaration makes it a reducer of the supplied input: it
 cannot spend a generation loading those same inputs or store scratch work.
 Abandoning either wait interrupts its execution. Failed and cancelled sessions
-cannot supply a reusable successful result. An explicit caller's evidence-current
+cannot supply a reusable successful result, and a cancellation's record is never
+read as a candidate. One reflection identity has one live execution of a
+routine: launching other input under the same identity interrupts the standing
+one, which has no waiter left. An explicit caller's evidence-current
 guard cancels an obsolete execution; automatic background review instead finishes
 its immutable batch while new input accumulates for the next pass. Writer admission
 compares the current understanding revision in either case. Schema errors, semantic concerns
@@ -1129,10 +1132,20 @@ acknowledging gaps in their own outstanding evidence. This cadence counts
 episodes, not elapsed time. Durable
 `host:reflection-observer` cursors record deferred, reviewed and failed work;
 reviewed or deferred evidence cannot retrigger an unchanged cycle after restart.
-Failure leaves the cursor and cadence count unchanged. Up to two background
-retries wait 30 and 60 seconds, with separate attempt identities so an abandoned
-generation cannot be reused while cancellation settles. Exhaustion leaves evidence
-eligible for a later input or restart; shutdown cancels pending retry timers.
+A batch is published, with its addressed passages, classification and attempt
+count, before its first generation. A restart resumes that exact batch rather than
+a window recomputed from the live graph, so the standing execution is adopted,
+never duplicated beside it. Failure leaves the cursor and cadence count unchanged.
+Up to two background retries wait 30 and 60 seconds, with separate attempt
+identities so an abandoned generation cannot be reused while cancellation settles;
+the attempt count is graph data and survives restart. An exhausted batch waits for
+new input from its conversation, which opens a new batch over the same
+unacknowledged evidence; neither restart nor activation grants it another round.
+An unreadable graph or failed publication waits for the retry timer, never the
+next event. Shutdown cancels pending retry timers. Each wake lists the live
+sessions and follows ended conversations that still hold unreviewed evidence by
+identity; the whole record is listed once per process. Related context comes from
+those conversations.
 New input does not cancel an automatic review or wait for it. Independent Machine
 sessions continue while the reducer awaits its provider; only brief graph
 publications serialize. Review itself never wakes a conversation.
@@ -2907,7 +2920,22 @@ their session budget. Machine/account policy may impose aggregate bounds.
 Concurrent independent spaces have an explicitly composed positive bound
 (`maxSessions`, default 32 including the chat; `BERRY_MAX_SESSIONS` in the
 host composition). Completed histories do not consume residency. Admission
-failure leaves the selected graph unchanged. Exhausting an independent session's
+failure leaves the selected graph unchanged.
+Observation cost follows live work, not the record's age. The root projection
+indexes the live sessions apart from the ended ones: a selection folds its
+session's line from the projection held at its previous head, which says whether
+the session ended, and records each ending in an append-only log. Scheduling,
+admission, recovery and the default session listing iterate the live sessions
+alone; any session, live or ended, is found by identity in constant time; ended
+sessions are listed only on request, the latest endings first, and a bounded
+view shows the latest ones rather than the oldest. A return is delivered from the
+selections a commit adds; earlier deliveries are read from the record once per
+process. Facts an origin fixes (routine, argument identity, launching line, the
+machine's own routines) are derived once. A projection advanced by a registers
+fold is kept, so the next observation extends it rather than refolding the line.
+Address text is one flat string. What still grows with the record is a small
+per-session index entry, about a kilobyte of process memory per session ever run;
+cached line projections are bounded at 4096 heads. Exhausting an independent session's
 step budget records its terminal failure without consuming another space's budget.
 Activating input wakes its selected recipient; background delivery preserves its
 readiness. The chat can rest between turns while

@@ -141,7 +141,7 @@ export class Routing {
     if (origin.kind !== "origin") return undefined
     const descriptor = contextDescriptorAt(this.#memory, origin.target)
     if (descriptor === undefined || !continuable(descriptor.parameters)) return undefined
-    const head = this.#world().sessions().find(session => session.sessid.equals(sessid))?.head
+    const head = this.#world().execution(sessid)?.registers.head
     if (head === undefined) return undefined
     return appendValue(this.#memory, { ...argumentOf(this.#memory, sessid), continues: reference(head) })
   }
@@ -191,7 +191,7 @@ export class Routing {
   /** The newest lines of the exchange on the asking line, as the record shows them. */
   #recent(line: Address): readonly Readonly<{ role: string; text: string }>[] {
     try {
-      const head = this.#world().sessions().find(session => session.sessid.equals(line))?.head
+      const head = this.#world().execution(line)?.registers.head
       return head === undefined ? [] : voiceCallHistory(this.#memory, head, () => false).messages.slice(-6).map(message => ({ role: message.role, text: message.text.slice(0, 300) }))
     } catch { return [] }
   }

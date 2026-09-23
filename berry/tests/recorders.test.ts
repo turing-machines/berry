@@ -78,14 +78,14 @@ test("capture attaches to an already invoked speech routine and returns its repo
   const sessid = await f.world.launch(f.routine!, appendValue(f.memory, {}))
   const capture = await f.recorders.start({ sessid: `sha256:${sessid}`, onEvent: f.onEvent })
   await capture.ready
-  assert.equal(f.manifest(capture.id).caller, f.world.sessions()[0]!.sessid.toString(), "the capture projects its invocation's caller")
-  assert.equal(f.world.sessions().length, 2)
+  assert.equal(f.manifest(capture.id).caller, f.world.sessions({ ended: true })[0]!.sessid.toString(), "the capture projects its invocation's caller")
+  assert.equal(f.world.sessions({ ended: true }).length, 2)
   f.streams.listener!(utterance(0, "Publish on Monday", { label: "owner" }))
   await tick()
   const closing = capture.close()
   f.streams.listener!({ kind: "end" })
   await closing
-  assert.equal(f.manifest(capture.id).caller, f.world.sessions()[0]!.sessid.toString(), "closing retains the caller for navigation")
+  assert.equal(f.manifest(capture.id).caller, f.world.sessions({ ended: true })[0]!.sessid.toString(), "closing retains the caller for navigation")
   await f.world.resume()
   assert.equal(f.summaries.length, 1)
   assert.equal(f.world.execution(sessid)?.status, "terminal")
@@ -114,10 +114,10 @@ test("capture completion follows recording.md into a nested summary; empty captu
   const argument = JSON.parse(f.summaries[0]!.argument!.text)
   assert.deepEqual(argument.transcript, ["0:00 you: A decision was made."])
   assert.equal(Object.hasOwn(argument, "link"), false)
-  assert.equal(f.world.sessions().length, 3, "each capture owns one invocation; summary is a child")
-  const ended = f.world.sessions().slice(1)
+  assert.equal(f.world.sessions({ ended: true }).length, 3, "each capture owns one invocation; summary is a child")
+  const ended = f.world.sessions({ ended: true }).slice(1)
   assert.ok(ended.every(session => session.status === "terminal"))
-  assert.equal((new IndependentExecution(f.memory, () => f.world, ended[0]!.sessid).ending()?.data as { text: string }).text, "Done")
+  assert.equal((new IndependentExecution(f.memory, () => f.world, ended.at(-1)!.sessid).ending()?.data as { text: string }).text, "Done")
 })
 
 test("recovery closes a lost capture and resumes its recorded continuation without starting another recording", async t => {
@@ -145,8 +145,8 @@ test("recovery closes a lost capture and resumes its recorded continuation witho
   await world.resume()
   assert.equal(summaries, 1)
   assert.equal(f.streams.opened.length, 1)
-  assert.equal(world.sessions().length, 2)
-  assert.equal(world.sessions()[1]!.status, "terminal")
+  assert.equal(world.sessions({ ended: true }).length, 2)
+  assert.equal(world.sessions({ ended: true })[1]!.status, "terminal")
 })
 
 test("a recording session opens one captured recording, appends every settled utterance and gap in sequence, and closes it after the flush", async t => {

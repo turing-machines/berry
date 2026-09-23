@@ -84,7 +84,7 @@ test("a summary routine returns to its initiating chat, whose model writes the d
   assert.equal(turns.filter(turn => turn.name === "root").length, 1, "the initiating chat answers after the routine returns")
   assert.ok(turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))), "the interface uses an actual invocation")
   assert.equal(delivered().length, 1, "a delivery is made once")
-  const sessions = world.sessions().slice(1)
+  const sessions = world.sessions({ ended: true }).slice(1)
   assert.equal(sessions.length, 1, "the routine ran as a session of its own")
   assert.equal(sessions[0]!.status, "terminal")
   // The person speaks: the root wakes with the delivered summary in its window as the machine's evidence.

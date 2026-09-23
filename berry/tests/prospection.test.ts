@@ -168,7 +168,7 @@ test("the observer is absent without its classifier, and idle without intentions
     if (!offered) await f.retain()
     f.watcher.start(); await f.settled()
     assert.equal(f.asked.length, 0)
-    assert.equal(f.world.sessions().length, 1)
+    assert.equal(f.world.sessions({ ended: true }).length, 1)
   }
 })
 
@@ -243,7 +243,7 @@ test("a cold observer reuses the completed classifier and resumes the standing r
   assert.equal(cold.asked.length, 0)
   assert.equal(cold.reviews(), 1)
   assert.equal(cold.records().get("rehearsal")?.value.status, "offered")
-  assert.equal(cold.world.sessions().length, 3, "no duplicate independent origin")
+  assert.equal(cold.world.sessions({ ended: true }).length, 3, "no duplicate independent origin")
   await f.watcher.close(); hold.release()
 })
 
@@ -255,7 +255,7 @@ test("a classifier ignoring abort has a bounded wait and cannot publish a late o
   hold.release(); await f.settled()
   assert.equal(f.replies(), 1)
   assert.equal(f.reviews(), 0)
-  assert.ok(f.world.sessions().slice(1).every(session => session.status === "terminal"))
+  assert.ok(f.world.sessions({ ended: true }).slice(1).every(session => session.status === "terminal"))
   let cursor = f.world.head, waking = 0
   for (;;) {
     const event = readEvent(f.memory, cursor)

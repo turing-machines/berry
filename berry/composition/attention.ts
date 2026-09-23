@@ -5,7 +5,7 @@ import type { Logger } from "../utils/log.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import type { AttentionAsk, AttentionPort, Loudness } from "../world/attention.ts"
 import { answers, classify, noul, score } from "./classification.ts"
-import { IndependentExecution, argumentOf, routineOf, type ExecutionWorld } from "./execution.ts"
+import { IndependentExecution, executionsOf, type ExecutionWorld } from "./execution.ts"
 export type { AttentionAsk, AttentionPort, Loudness } from "../world/attention.ts"
 
 /** The attention classification: how loudly words the person has not seen should reach them, an urgency level and the
@@ -64,12 +64,6 @@ export class Attention implements AttentionPort {
 
   /** The session already launched for this reply, if the record holds one: the classification's identity is the reply's. */
   #classified(id: string): Address | undefined {
-    for (const session of this.#world().sessions().slice(1)) {
-      const program = routineOf(this.#memory, session.sessid)
-      if (program === undefined || !program.target.equals(this.#target!)) continue
-      const argument = argumentOf(this.#memory, session.sessid)
-      if (argument["id"] === id) return session.sessid
-    }
-    return undefined
+    return executionsOf(this.#memory, this.#world(), { target: this.#target! }, id)[0]?.sessid
   }
 }
