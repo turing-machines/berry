@@ -7,7 +7,7 @@ import type { Address } from "../../machine/record/address.ts"
 import { Block } from "../../machine/record/block.ts"
 import { canonicalBytes } from "../../machine/record/canonical.ts"
 import { Conflict, Record, type Committed } from "../../machine/record/record.ts"
-import { FileStore } from "./file.ts"
+import { FileStore, WriterFenced } from "./file.ts"
 
 const dirs: string[] = []
 const fresh = (): string => {
@@ -89,13 +89,47 @@ test("damage before a later commit is a fault, never a silent cut", () => {
 
 test("segments rotate only between commits, and the record reads across them", () => {
   const dir = fresh()
-  const store = FileStore.open(dir, { segmentBytes: 400, packBytes: 1024 })
+  const store = FileStore.open(dir, { limits: { segmentBytes: 400, packBytes: 1024 } })
   const record = Record.open(store)
   for (let n = 0; n < 12; n++) advance(record, "h", [json({ n, padding: "x".repeat(40) }), binary(300, n)])
   store.close()
   assert.ok(readdirSync(join(dir, "segments")).length > 1)
   assert.ok(readdirSync(join(dir, "packs")).length > 1)
-  const reopened = Record.open(FileStore.open(dir, { segmentBytes: 400, packBytes: 1024 }))
+  const reopened = Record.open(FileStore.open(dir, { limits: { segmentBytes: 400, packBytes: 1024 } }))
   assert.equal(reopened.length, 12)
   assert.equal(reopened.scrub(), 36)
+})
+
+test("one writer at a time: a newer writer fences the previous one out", () => {
+  const dir = fresh()
+  const first = FileStore.open(dir)
+  const firstRecord = Record.open(first)
+  advance(firstRecord, "h", [json({ by: "first" })])
+
+  const second = FileStore.open(dir)
+  const secondRecord = Record.open(second)
+  assert.equal(secondRecord.length, 1)
+  assert.throws(() => advance(firstRecord, "h", [json({ by: "first", late: true })]), WriterFenced)
+  advance(secondRecord, "h", [json({ by: "second" })])
+  first.close()
+  second.close()
+
+  const reopened = Record.open(FileStore.open(dir, { mode: "reader" }))
+  assert.equal(reopened.length, 2, "only the current writer's commits stand on the spine")
+})
+
+test("a reader never writes and never cuts the tail", () => {
+  const dir = fresh()
+  const writer = FileStore.open(dir)
+  advance(Record.open(writer), "h", [json({ n: 1 })])
+  writer.close()
+  const path = join(dir, "segments", "000001.jsonl")
+  appendFileSync(path, '{"torn')
+  const before = readFileSync(path).length
+  const reader = FileStore.open(dir, { mode: "reader" })
+  const record = Record.open(reader)
+  assert.equal(record.length, 1)
+  assert.throws(() => advance(record, "h", [json({ n: 2 })]), /reader never writes/)
+  assert.equal(readFileSync(path).length, before, "the torn tail waits for the writer")
+  assert.throws(() => FileStore.open(join(dir, "absent"), { mode: "reader" }), /no record/)
 })

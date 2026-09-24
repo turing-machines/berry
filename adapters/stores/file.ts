@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeSync } from "node:fs"
+import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
 import { Address, ADDRESS_BYTES } from "../../machine/record/address.ts"
 import { Block } from "../../machine/record/block.ts"
@@ -8,9 +8,14 @@ import type { RecordStore } from "../../machine/record/store.ts"
 type Location = Readonly<{ file: string; offset: number; length: number; form: "line" | "pack" }>
 type Tail = { name: string; fd: number; size: number }
 export type FileStoreLimits = Readonly<{ segmentBytes: number; packBytes: number }>
+export type FileStoreOptions = Readonly<{ limits?: FileStoreLimits; mode?: "writer" | "reader" }>
+
+/** The store's writer lost its lease to a newer writer; it must stop writing. */
+export class WriterFenced extends Error {}
 
 const SEGMENTS = "segments"
 const PACKS = "packs"
+const WRITER = "writer"
 const NEWLINE = 0x0a
 const PACK_HEADER = ADDRESS_BYTES + 4
 const DEFAULT_LIMITS: FileStoreLimits = { segmentBytes: 64 * 1024 * 1024, packBytes: 256 * 1024 * 1024 }
@@ -63,6 +68,27 @@ const commitAfter = (bytes: Uint8Array, damage: number): boolean => {
   return false
 }
 
+/** The writer generation standing in the store: 0 when no writer ever opened it. */
+const currentGeneration = (root: string): number => {
+  const path = join(root, WRITER)
+  if (!existsSync(path)) return 0
+  const value = parseCanonicalText(readFileSync(path, "utf8"))
+  if (!isJsonObject(value) || typeof value["generation"] !== "number" || !Number.isSafeInteger(value["generation"])) throw new Error("the record's writer file is malformed")
+  return value["generation"]
+}
+
+/** Takes the next writer generation, replacing the file whole so a crash never leaves half of it. */
+const claimGeneration = (root: string): number => {
+  const generation = currentGeneration(root) + 1
+  const temporary = join(root, `${WRITER}.${process.pid}.tmp`)
+  writeFileSync(temporary, canonicalText({ generation }))
+  const fd = openSync(temporary, "r")
+  try { fsyncSync(fd) } finally { closeSync(fd) }
+  renameSync(temporary, join(root, WRITER))
+  syncDirectory(root)
+  return generation
+}
+
 const syncDirectory = (dir: string): void => {
   const fd = openSync(dir, "r")
   try { fsyncSync(fd) } finally { closeSync(fd) }
@@ -70,23 +96,29 @@ const syncDirectory = (dir: string): void => {
 
 /** The record on files and hashing alone. Canonical JSON blocks (events, commits) are readable lines in
  * append-only segments, in commit order; every other block sits in an append-only pack under its address.
- * On open, a torn tail after the last complete commit is cut back; damage before a later commit is a fault. */
+ * On open, a torn tail after the last complete commit is cut back; damage before a later commit is a fault.
+ * One writer at a time: opening as a writer takes the next writer generation, which fences out the previous
+ * writer at its next write. A reader takes no generation and never writes or cuts. */
 export class FileStore implements RecordStore {
   readonly #root: string
   readonly #limits: FileStoreLimits
+  readonly #generation: number | undefined
   readonly #locations = new Map<string, Location>()
   #tip: Address | undefined
   #segment: Tail | undefined
   #pack: Tail | undefined
 
-  private constructor(root: string, limits: FileStoreLimits) {
+  private constructor(root: string, limits: FileStoreLimits, generation: number | undefined) {
     this.#root = root
     this.#limits = limits
+    this.#generation = generation
   }
 
-  static open(root: string, limits: FileStoreLimits = DEFAULT_LIMITS): FileStore {
-    for (const dir of [root, join(root, SEGMENTS), join(root, PACKS)]) mkdirSync(dir, { recursive: true })
-    const store = new FileStore(root, limits)
+  static open(root: string, options: FileStoreOptions = {}): FileStore {
+    const writer = (options.mode ?? "writer") === "writer"
+    if (writer) for (const dir of [root, join(root, SEGMENTS), join(root, PACKS)]) mkdirSync(dir, { recursive: true })
+    else if (!existsSync(join(root, SEGMENTS))) throw new Error(`no record at ${root}`)
+    const store = new FileStore(root, options.limits ?? DEFAULT_LIMITS, writer ? claimGeneration(root) : undefined)
     store.#loadPacks()
     store.#loadSegments()
     return store
@@ -110,6 +142,8 @@ export class FileStore implements RecordStore {
   }
 
   write(expected: Address | undefined, blocks: readonly Block[], commit: Block): boolean {
+    if (this.#generation === undefined) throw new Error("a reader never writes")
+    if (currentGeneration(this.#root) !== this.#generation) throw new WriterFenced("this store lost its writer lease to a newer writer")
     if (!Address.same(expected, this.#tip)) return false
     const commitLine = lineOf(commit, true)
     if (commitLine === undefined) throw new Error("a commit's data is not canonical JSON")
@@ -126,6 +160,8 @@ export class FileStore implements RecordStore {
     }
     if (packed.length > 0) this.#appendPack(packed)
     this.#appendLines([...lines, { block: commit, text: commitLine }])
+    // A newer writer that arrived during this write may never see this commit on its spine: its outcome is unknown.
+    if (currentGeneration(this.#root) !== this.#generation) throw new WriterFenced("this store lost its writer lease during a commit; the commit's outcome is unknown")
     this.#tip = commit.address
     return true
   }
@@ -213,7 +249,7 @@ export class FileStore implements RecordStore {
         this.#locations.set(address.toString(), { file: name, offset: offset + PACK_HEADER, length, form: "pack" })
         offset += PACK_HEADER + length
       }
-      if (index === names.length - 1) this.#pack = { name, fd: openSync(join(dir, name), "a"), size: Math.min(offset, bytes.length) }
+      if (index === names.length - 1 && this.#generation !== undefined) this.#pack = { name, fd: openSync(join(dir, name), "a"), size: Math.min(offset, bytes.length) }
     }
   }
 
@@ -251,11 +287,13 @@ export class FileStore implements RecordStore {
         if (!last) throw new Error(`record segment ${name} ends without a commit`)
         this.#cut(dir, name, committedEnd)
       }
-      if (last) this.#segment = { name, fd: openSync(join(dir, name), "a"), size: committedEnd }
+      if (last && this.#generation !== undefined) this.#segment = { name, fd: openSync(join(dir, name), "a"), size: committedEnd }
     }
   }
 
+  // Only the writer cuts: a reader leaves the tail for the writer, and indexes only what is committed.
   #cut(dir: string, name: string, size: number): void {
+    if (this.#generation === undefined) return
     const fd = openSync(join(dir, name), "r+")
     try {
       ftruncateSync(fd, size)
