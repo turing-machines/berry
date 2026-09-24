@@ -1,8 +1,0 @@
-{
-  "description": "Live web service PROGRAM — the embed transport's readiness-gated wrapper: run a FOREIGN self-hosted web application (code-server, a dev server, a dashboard, an admin panel) and put its own interface beside the conversation as a live view. Do not call it as a bounded tool: launch raw with sys_spawn value tools/live_web_service and args [\"--title\", \"<name>\", \"--url\", \"http://127.0.0.1:<port>/\", \"--\", <the server's own command and args...>] (optional --ready-timeout-ms <n, default 60000>, --no-raise). It spawns the command, WAITS until the loopback URL answers any HTTP status (a 302 or 401 proves a listening server exactly as a 200 does), and only then declares the embed view — so the glass never frames a dead address. The child's stdout/stderr flow through as this process's own records, ONE sys_stop ends wrapper and server together, and a machine restart revives the pair from the launching call. This is the canonical road for \"show this web app in the dock\": choose transports by the application's nature — self-hosted web UI → THIS wrapper (embed); an application living on the client → sys_spawn view { transport: \"attach\", offer: <announced> }; a workspace application whose own renderer must be seen → tools/shared_browser (cast). Credentials never ride stdout, args or the URL: the child reads its own environment or config file, and the user types secrets directly into the live view — direct input there never lands on the record.",
-  "input": {
-    "type": "object",
-    "properties": {},
-    "additionalProperties": false
-  }
-}
