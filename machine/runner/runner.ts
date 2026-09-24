@@ -19,12 +19,12 @@ export type RunnerOptions = Readonly<{
   history: History
   components: Components
   clock: Clock
-  /** Hears the failures the runner survives: an owner that throws, a handler that fails, a malformed answer. */
+  /** Hears the failures the runner survives: a policy that throws, a handler that fails, a malformed answer. */
   onError?: (error: unknown) => void
 }>
 
 /** A root session, opened by whoever runs the machine. */
-export type Root = Readonly<{ owner: Address; argument: Address; permissions: Permissions; budget: Budget; deadline?: Deadline; blocks?: readonly Block[] }>
+export type Root = Readonly<{ policy: Address; argument: Address; permissions: Permissions; budget: Budget; deadline?: Deadline; blocks?: readonly Block[] }>
 
 /** How a session ends, and so the result of the call that opened it. */
 type Ending = Readonly<{ status: "completed"; value: Address } | { status: "failed" | "cancelled" | "timed_out"; reason: string }>
@@ -91,13 +91,13 @@ export class Runner {
 
   /** Opens a root session. Opening is idempotent: the same origin is the same session, even after it ended. */
   open(root: Root): Address {
-    const callee = this.#components.resolve(root.owner)
-    if (callee === undefined || !("owner" in callee)) throw new Error(`no owner answers ${root.owner}`)
+    const callee = this.#components.resolve(root.policy)
+    if (callee === undefined || !("policy" in callee)) throw new Error(`no policy answers ${root.policy}`)
     const tx = new Transaction(this.#history)
-    this.#stage(tx, root.blocks ?? [], [root.owner, root.argument, ...root.permissions.allowed()])
+    this.#stage(tx, root.blocks ?? [], [root.policy, root.argument, ...root.permissions.allowed()])
     const refused = callee.admit?.(tx.get(root.argument)!)
-    if (refused !== undefined) throw new Error(`the owner refuses the argument: ${refused}`)
-    const origin = eventBlock({ kind: "origin", owner: root.owner, argument: root.argument, permissions: root.permissions, budget: root.budget, deadline: root.deadline, parent: undefined })
+    if (refused !== undefined) throw new Error(`the policy refuses the argument: ${refused}`)
+    const origin = eventBlock({ kind: "origin", policy: root.policy, argument: root.argument, permissions: root.permissions, budget: root.budget, deadline: root.deadline, parent: undefined })
     if (tx.head(origin.address) !== undefined) return origin.address
     tx.born(origin)
     this.#commit(tx)
@@ -212,20 +212,20 @@ export class Runner {
   }
 
   #step(session: Session): void {
-    const callee = this.#components.resolve(session.origin.owner)
-    // A session whose owner is not assembled waits; it resumes when an assembly supplies one.
-    if (callee === undefined || !("owner" in callee)) return
+    const callee = this.#components.resolve(session.origin.policy)
+    // A session whose policy is not assembled waits; it resumes when an assembly supplies one.
+    if (callee === undefined || !("policy" in callee)) return
     const input: StepInput = {
       session: session.id, parent: session.origin.parent, argument: session.origin.argument, state: session.state, last: session.last,
       inbox: session.inbox, open: ordered(session.open.values()), read: address => this.#history.get(address),
     }
     let output: StepOutput
     try {
-      if (!callee.owner.ready(input)) return
-      output = callee.owner.step(input)
+      if (!callee.policy.ready(input)) return
+      output = callee.policy.step(input)
     } catch (error) {
       this.#onError(error)
-      return this.#fault(session, `the owner failed: ${described(error)}`)
+      return this.#fault(session, `the policy failed: ${described(error)}`)
     }
     const tx = new Transaction(this.#history)
     const malformed = this.#malformed(tx, output)
@@ -269,7 +269,7 @@ export class Runner {
         return tx.act(() => this.#dispatcher.dispatch(session.id, id, entry, handler))
       }
       const origin = tx.born(eventBlock({
-        kind: "origin", owner: entry.call, argument: entry.argument, permissions: session.origin.permissions.narrow(verdict.callee.wants),
+        kind: "origin", policy: entry.call, argument: entry.argument, permissions: session.origin.permissions.narrow(verdict.callee.wants),
         budget: session.origin.budget.remaining(childSpent), deadline: entry.deadline, parent: id,
       }))
       if (entry.start) this.#result(tx, session, id, new Outcome("completed", origin), {}, true)
@@ -289,7 +289,7 @@ export class Runner {
     return absent === undefined ? undefined : `the step names ${absent}, which stands nowhere`
   }
 
-  /** A session whose owner failed or answered malformed ends with an error its caller hears. */
+  /** A session whose policy failed or answered malformed ends with an error its caller hears. */
   #fault(session: Session, reason: string): void {
     const tx = new Transaction(this.#history)
     this.#end(tx, session, { status: "failed", reason })

@@ -103,13 +103,13 @@ These are derived from `get` and edges, and are not primitives:
    - **Roots:** the heads at the tip, pinned objects, and retained checkpoints.
    - **Collection:** a block unreachable from every root, and older than the
      retention window, is collected. A reachable block is never collected.
-   - **Policy:** the windows for each class of data belong to the assembly,
+   - **Rules:** the windows for each class of data belong to the assembly,
      not to this law.
 
 10. **Forgetting is by key.**
     - **Encryption:** personal content is encrypted with a per-subject key, and its
       address is the hash of the ciphertext. Which content counts as personal is
-      assembly policy. The machine's declarations, routines and descriptors stay in
+      the assembly's rule. The machine's declarations, routines and descriptors stay in
       plaintext.
     - **Forgetting a subject:** destroy its key, append a tombstone to the history,
       and add the affected addresses to the shun set, so sync and import cannot

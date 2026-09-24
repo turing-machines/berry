@@ -8,13 +8,13 @@ import { History } from "../../machine/history/history.ts"
 import { Budget } from "../../machine/runner/budget.ts"
 import { Runner } from "../../machine/runner/runner.ts"
 import { Permissions } from "../../machine/runner/permissions.ts"
-import type { Clock, Owner } from "../../machine/runner/ports.ts"
+import type { Clock, Policy } from "../../machine/runner/ports.ts"
 import type { Outcome } from "../../machine/runner/outcome.ts"
 import { Tool, readText, textBlock } from "../../machine/components/tool.ts"
 import { Endpoint } from "../../machine/components/endpoint.ts"
 import { Registry } from "../../machine/components/registry.ts"
 import { contextBlock, itemBlock, itemsBlock } from "../../machine/compile/context.ts"
-import { RoutineOwner } from "../../routines/owner.ts"
+import { RoutinePolicy } from "../../routines/policy.ts"
 import { Routine, type RoutineFields } from "../../routines/routine.ts"
 import { chatRequest, render } from "./compile.ts"
 import { OpenRouterGenerator } from "./generator.ts"
@@ -68,20 +68,20 @@ const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPa
     },
   })
   const routine = new Routine({ name: "research", description: "Research a question.", text: "Answer from the page.", tools: ["web_fetch"], ...fields })
-  const owner = new RoutineOwner(routine, generator.address, routine.tools.length === 0 ? [] : [FETCH])
-  registry.add(routine.tool, { owner, wants: owner.wants })
+  const policy = new RoutinePolicy(routine, generator.address, routine.tools.length === 0 ? [] : [FETCH])
+  registry.add(routine.tool, { policy, wants: policy.wants })
   const store = new MemoryStore()
   const history = History.open(store)
   const errors: unknown[] = []
   const runner = Runner.open({ history, components: registry, clock, onError: error => errors.push(error) })
-  return { registry, history, store, runner, requests, raw, routine, owner, errors }
+  return { registry, history, store, runner, requests, raw, routine, policy, errors }
 }
 
-/** A code owner that calls one target once and keeps how the call ended. */
-const caller = (target: Address, argument: Block): { owner: Owner; outcome: () => Outcome | undefined } => {
+/** A code policy that calls one target once and keeps how the call ended. */
+const caller = (target: Address, argument: Block): { policy: Policy; outcome: () => Outcome | undefined } => {
   let outcome: Outcome | undefined
   return {
-    owner: {
+    policy: {
       ready: () => true,
       step: input => {
         if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: target, argument: argument.address }] }
@@ -97,9 +97,9 @@ const caller = (target: Address, argument: Block): { owner: Owner; outcome: () =
 const openCaller = (machine: ReturnType<typeof assemble>, argument: Block) => {
   const root = caller(machine.routine.tool.address, argument)
   const self = new Tool({ name: "caller", description: "Calls the routine." })
-  machine.registry.add(self, { owner: root.owner, wants: [] })
+  machine.registry.add(self, { policy: root.policy, wants: [] })
   const seed = textBlock("")
-  machine.runner.open({ owner: self.address, argument: seed.address, permissions: new Permissions([machine.routine.tool.address, ...machine.owner.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
+  machine.runner.open({ policy: self.address, argument: seed.address, permissions: new Permissions([machine.routine.tool.address, ...machine.policy.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
   return root
 }
 
@@ -180,7 +180,7 @@ test("a final answer that breaks the routine's output is refused back into the s
 test("a root session keeps its answer and waits; the next message continues the same conversation", async () => {
   const machine = assemble([completion({ content: "Hello." }), completion({ content: "Again, hello." })], { tools: [] })
   const hi = textBlock("Hi")
-  const session = machine.runner.open({ owner: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.runner.open({ policy: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.policy.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   await machine.runner.settled()
   assert.ok(!machine.runner.session(session)!.closed, "a root has no caller to return to")
 
@@ -202,7 +202,7 @@ test("a router error is the model call's result, and the routine's caller hears 
   await machine.runner.settled()
   const outcome = root.outcome()
   assert.equal(outcome?.status, "failed")
-  assert.deepEqual(parseCanonical(machine.history.get(outcome!.value!)!.data()), { runner: "the owner failed: the model call ended with status failed" })
+  assert.deepEqual(parseCanonical(machine.history.get(outcome!.value!)!.data()), { runner: "the policy failed: the model call ended with status failed" })
 })
 
 test("the model is asked again only once every tool call it made has settled", async () => {
@@ -230,7 +230,7 @@ test("a message that arrives while the model answers follows the answer and the 
     completion({ content: "Done, and noted." }),
   ])
   const hi = textBlock("Read the page.")
-  const session = machine.runner.open({ owner: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.runner.open({ policy: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.policy.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   for (let step = 0; step < 50 && machine.requests.length === 0; step++) await new Promise(resolve => setImmediate(resolve))
   const also = textBlock("Also check the date.")
   machine.runner.deliver(session, also.address, "chat", [also])

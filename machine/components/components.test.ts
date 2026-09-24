@@ -92,7 +92,7 @@ test("admission refuses an argument the tool definition rejects, and a result th
   const registry = new Registry()
   registry.add(fetch, { handler })
   registry.add(asker, {
-    owner: {
+    policy: {
       ready: () => true,
       step: (input: StepInput) => input.last === undefined ? { blocks: [bad, good], outgoing: [bad, good].map(argument => ({ call: fetch.address, argument: argument.address })) } : {},
     },
@@ -102,8 +102,8 @@ test("admission refuses an argument the tool definition rejects, and a result th
   const runner = Runner.open({ history, components: registry, clock })
   const argument = textBlock("go")
   const binary = new Block(Uint8Array.of(0xff, 0xfe), [])
-  assert.throws(() => runner.open({ owner: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
-  const session = runner.open({ owner: asker.address, argument: argument.address, permissions: new Permissions([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
+  assert.throws(() => runner.open({ policy: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
+  const session = runner.open({ policy: asker.address, argument: argument.address, permissions: new Permissions([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
   await runner.settled()
 
   const events: Event[] = []

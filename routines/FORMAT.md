@@ -88,7 +88,7 @@ A tool call is one invocation, `invoke(target address, argument)`, whatever the
 target is. Only what answers it differs:
 
 - **An adapter tool or a code component** performs the call and returns the result.
-- **A routine** makes the runner open a child session. The routine's owner runs it,
+- **A routine** makes the runner open a child session. The routine's policy runs it,
   and the child's final answer is the result.
 
 The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
@@ -133,7 +133,7 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 
 ## Hooks
 
-A hook is a tool the routine's owner calls at an event of the run, named as
+A hook is a tool the routine's policy calls at an event of the run, named as
 Claude Code names its hook events. Any tool can be a hook: code, a routine with
 a prompt, or code that composes other routines, such as a classifier. Hooks are
 ordinary calls, so each one is recorded in the history.
@@ -165,7 +165,7 @@ JSON.
 ## Model classes
 
 The class in `model` decides what the routine runs on and how it runs. The
-routine's owner reads it from the frontmatter, and the assembly binds the
+routine's policy reads it from the frontmatter, and the assembly binds the
 routine only to a model of that class; a routine that needs a class the
 assembly does not bind is refused at installation, never met by another model.
 

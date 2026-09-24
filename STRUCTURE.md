@@ -9,14 +9,14 @@ thing (see [Names](#names)). The rings around the center are described in
 
 | Entity | Meaning |
 |---|---|
-| **assembly** | One concrete, named machine, the way a game is built on an engine: its components, routes, bundles and policies. It is what a person talks to. Each running copy is an **instance** with its own history, which grows for years. One assembly can have millions of instances. |
+| **assembly** | One concrete, named machine, the way a game is built on an engine: its components, routes, bundles and rules. It is what a person talks to. Each running copy is an **instance** with its own history, which grows for years. One assembly can have millions of instances. |
 | **machine** | What every assembly is made of: the runner, the history, components and routines. |
 | **runner** | The heart: it runs the loop and decides what has become real. |
 | **history** | The truth of what happened. |
 | **step** | The only way a session changes. |
 | **message, call, result** | What arrives, what is requested, and the one result of each request. |
 | **session** | A line of computation. A sub-agent is a child session. |
-| **owner** | What decides the next step of a session: code, or a routine running on the model its frontmatter selects. A step returns a decision; handlers act on it after it is committed. |
+| **policy** | What decides the next step of a session: code, or a routine running on the model its frontmatter selects. A step returns a decision; handlers act on it after it is committed. |
 | **context** | What one model is shown in one step, produced by compilation. |
 | **component** | A building block. Its kinds are model, tool and channel. A model is identified by its endpoint ([machine/components/MODELS.md](machine/components/MODELS.md)); everything a model can call is a tool, with one tool definition ([machine/components/TOOLS.md](machine/components/TOOLS.md)). |
 | **model** | A component of one class: generator, classifier, reranker, embedder, transcriber, speaker, realtime or recognizer. A provider serves it through an endpoint. Described in [machine/components/MODELS.md](machine/components/MODELS.md). |
@@ -38,7 +38,7 @@ berry/                        repository root
 ├── machine/                  what every component lives in; neutral, no vendors, no domain words
 │   ├── history/              the truth: a graph of blocks, a commit spine, named heads, segments and packs (see history/LAWS.md)
 │   ├── runner/               the heart: steps, calls, results, permissions, budgets, recovery
-│   ├── compile/              history + owner state → vendor-neutral context
+│   ├── compile/              history + policy state → vendor-neutral context
 │   ├── components/           the tool definition of everything a model can call (TOOLS.md), model classes and endpoints (MODELS.md), the registry
 │   ├── builtins/             neutral built-in tools: router over a classifier, gather, timer, state documents
 │   └── assembly/             the declared machine and its reconciliation, and the strict YAML reader declarations are written in
@@ -52,7 +52,7 @@ berry/                        repository root
 │   ├── clock/                                                         the host's time
 │   └── secrets/                                                       key stores
 │
-├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the history), and the owner that runs a routine on the model its frontmatter selects
+├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the history), and the policy that runs a routine on the model its frontmatter selects
 ├── evals/                    tool evals, model evals per class, acceptance of per-model variants
 ├── bundles/                  capabilities: conversation/ voice/ tasks/ memory/ reflection/ prospection/ mail/ recordings/ screens/
 ├── assemblies/
@@ -116,7 +116,7 @@ write plain functions. Decomposition and composition must be exactly sufficient.
   interface such as generator; a vendor's base client, extended by that vendor's
   adapters.
 - **Composition assembles behavior.** A machine is composed from components, and
-  a routine's owner from the routine, its model and its tools.
+  a routine's policy from the routine, its model and its tools.
 - **Values are immutable.** Their constructors validate, so an invalid value cannot
   exist.
 - **Entities and aggregates own their invariants.** Behavior lives with the state
@@ -154,7 +154,7 @@ machine/runner/
 ├── runner.ts        Runner: composition root and public face: open, deliver, cancel, stop, settled, close
 │
 │   ports: interfaces at the ring boundary
-└── ports.ts         Owner, Handler, Components (resolves a call target), Clock
+└── ports.ts         Policy, Handler, Components (resolves a call target), Clock
 ```
 
 **Why nothing else is needed:**
@@ -180,7 +180,7 @@ bundles/<name>/
 └── evals/          evals of the tools the bundle provides
 
 assemblies/<name>/
-└── assembly.yaml   models by label and their providers, bundles, the root routine, policies
+└── assembly.yaml   models by label and their providers, bundles, the root routine, rules
 ```
 
 **Declarations are strict.** Every declaration is validated strictly:
@@ -191,7 +191,7 @@ assemblies/<name>/
 - a model descriptor.
 
 An unknown or misspelled field is refused, never ignored. A whole assembly,
-including its permissions and policies, can be validated before it starts.
+including its permissions and rules, can be validated before it starts.
 
 **A foreign harness is one component.** Its adapter translates the harness's
 native output into history events, so its work is visible in the machine's history.
@@ -215,4 +215,5 @@ computer-science term.
 | **input_schema**, **output_schema** | Anthropic `input_schema`; Google ADK `input_schema` and `output_schema`; MCP `inputSchema` and `outputSchema`. |
 | **permissions** | Anthropic permission rules and modes; OpenAI and Gemini `allowed_tools`. |
 | usage units | OpenTelemetry GenAI `gen_ai.usage.*`: `input_tokens`, `output_tokens`, `cache_read.input_tokens`, `reasoning.output_tokens`. |
-| **assembly**, **routine**, **owner**, **bundle** | Kept by the user's decision on 2026-09-24. The canon would say app (ADK) for an assembly, agent (OpenAI, ADK, Anthropic) for a routine and for an owner, and plugin (Claude Code) for a bundle. The owner's nearest canon is Temporal's Workflow Definition: deterministic code that issues commands and is replayed from the event history. |
+| **policy** | Reinforcement learning's canon: "a policy is a mapping from perceived states of the environment to actions to be taken when in those states" (Sutton and Barto). A session's policy maps what the session knows to its next calls; for a routine, the model is part of it. |
+| **assembly**, **routine**, **bundle** | Kept by the user's decision on 2026-09-24. The canon would say app (ADK) for an assembly, agent (OpenAI, ADK, Anthropic) for a routine, and plugin (Claude Code) for a bundle. |

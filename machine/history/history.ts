@@ -135,7 +135,7 @@ export class History {
   }
 
   /** Writes an index snapshot of the heads at the tip, placed by a commit on the index head. When to take one
-   * is the caller's policy; opening then replays only the commits after the latest snapshot. */
+   * is the caller's choice; opening then replays only the commits after the latest snapshot. */
   snapshot(): Committed | Conflict {
     const block = snapshotBlock({ covers: this.tip, sequence: this.length - 1, heads: this.#heads })
     return this.#commit({ expected: this.tip, moves: [{ head: INDEX_HEAD, before: this.#heads.get(INDEX_HEAD), after: block.address }], blocks: [block] })

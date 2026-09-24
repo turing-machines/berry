@@ -8,7 +8,7 @@ import { History } from "../machine/history/history.ts"
 import { Budget } from "../machine/runner/budget.ts"
 import { Runner } from "../machine/runner/runner.ts"
 import { Permissions } from "../machine/runner/permissions.ts"
-import type { Clock, Handler, Owner } from "../machine/runner/ports.ts"
+import type { Clock, Handler, Policy } from "../machine/runner/ports.ts"
 import type { Outcome } from "../machine/runner/outcome.ts"
 import { Tool, readText, textBlock } from "../machine/components/tool.ts"
 import { Endpoint } from "../machine/components/endpoint.ts"
@@ -60,8 +60,8 @@ test("installation resolves every listed name to exactly one component, and refu
   assert.throws(() => install(new Registry(), { routines: [parseRoutine(RESEARCH)], tools: [new Tool({ name: "research", description: "A tool." })], model: () => model.address }), /two components are named research/)
   assert.throws(() => install(new Registry(), { routines: [parseRoutine("---\nname: start\ndescription: x\n---\n")], tools: [], model: () => model.address }), /name of a built-in/)
   assert.throws(() => install(new Registry(), { routines: [parseRoutine("---\nname: a\ndescription: x\ntools: [start, lookup]\n---\n")], tools: [lookup], model: () => model.address }), /lists start, but none of its tools is a routine/)
-  const owners = install(new Registry(), { routines: [parseRoutine(CHAT), parseRoutine(RESEARCH)], tools: [], model: () => model.address })
-  assert.deepEqual([...owners.keys()], ["chat", "research"])
+  const policies = install(new Registry(), { routines: [parseRoutine(CHAT), parseRoutine(RESEARCH)], tools: [], model: () => model.address })
+  assert.deepEqual([...policies.keys()], ["chat", "research"])
 })
 
 test("a chat starts research as a separate task, keeps talking, and hears the task's answer as a message", async () => {
@@ -76,13 +76,13 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
   const model = new Endpoint({ class: "generator", provider: "test", wire: "test/model" })
   registry.addModel(model, handler)
   const routines = [parseRoutine(CHAT, "chat.md"), parseRoutine(RESEARCH, "research.md")]
-  const owners = install(registry, { routines, tools: [], model: () => model.address })
+  const policies = install(registry, { routines, tools: [], model: () => model.address })
   const history = History.open(new MemoryStore())
   const errors: unknown[] = []
   const runner = Runner.open({ history, components: registry, clock, onError: error => errors.push(error) })
   const hello = textBlock("What is the capital of France?")
   const chat = routines[0]!.tool.address
-  const session = runner.open({ owner: chat, argument: hello.address, permissions: new Permissions(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
+  const session = runner.open({ policy: chat, argument: hello.address, permissions: new Permissions(policies.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
   await runner.settled()
 
   assert.deepEqual(errors, [])
@@ -136,7 +136,7 @@ test("a routine runs on the model class its frontmatter names: a classifier answ
   const ask = async (): Promise<Readonly<{ outcome: Outcome | undefined; history: History }>> => {
     let outcome: Outcome | undefined
     const argument = json({ goal: "Name the capital of France.", result: "Paris." })
-    const caller: Owner = {
+    const caller: Policy = {
       ready: () => true,
       step: input => {
         if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: routine.tool.address, argument: argument.address }] }
@@ -149,11 +149,11 @@ test("a routine runs on the model class its frontmatter names: a classifier answ
     const registry = new Registry()
     registry.addModel(model, classifier)
     install(registry, { routines: [routine], tools: [], model: () => model.address })
-    registry.add(self, { owner: caller, wants: [] })
+    registry.add(self, { policy: caller, wants: [] })
     const history = History.open(new MemoryStore())
     const runner = Runner.open({ history, components: registry, clock, onError: () => {} })
     const seed = textBlock("")
-    runner.open({ owner: self.address, argument: seed.address, permissions: new Permissions([routine.tool.address, model.address]), budget: new Budget({}), blocks: [...registry.blocks(), seed] })
+    runner.open({ policy: self.address, argument: seed.address, permissions: new Permissions([routine.tool.address, model.address]), budget: new Budget({}), blocks: [...registry.blocks(), seed] })
     await runner.settled()
     return { outcome, history }
   }
@@ -172,11 +172,11 @@ test("a routine runs on the model class its frontmatter names: a classifier answ
   assert.match(String((parseCanonical(second.history.get(second.outcome!.value!)!.data()) as { runner: Json }).runner), /the classifier answered outside the routine's output_schema: \/reached: greater than 1/)
 })
 
-/** Calls one target once from a code owner at the root, allowed everything the registry holds, and keeps how the
+/** Calls one target once from a code policy at the root, allowed everything the registry holds, and keeps how the
  * call ended. */
 const callOnce = async (registry: Registry, target: Address, argument: Block, budget = new Budget({ calls: 40 })): Promise<Readonly<{ outcome: Outcome | undefined; history: History }>> => {
   let outcome: Outcome | undefined
-  const caller: Owner = {
+  const caller: Policy = {
     ready: () => true,
     step: input => {
       if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: target, argument: argument.address }] }
@@ -186,11 +186,11 @@ const callOnce = async (registry: Registry, target: Address, argument: Block, bu
     },
   }
   const self = new Tool({ name: "caller", description: "Calls one target once." })
-  registry.add(self, { owner: caller, wants: [] })
+  registry.add(self, { policy: caller, wants: [] })
   const history = History.open(new MemoryStore())
   const runner = Runner.open({ history, components: registry, clock, onError: () => {} })
   const seed = textBlock("")
-  runner.open({ owner: self.address, argument: seed.address, permissions: new Permissions(registry.blocks().map(block => block.address)), budget, blocks: [...registry.blocks(), seed] })
+  runner.open({ policy: self.address, argument: seed.address, permissions: new Permissions(registry.blocks().map(block => block.address)), budget, blocks: [...registry.blocks(), seed] })
   await runner.settled()
   return { outcome, history }
 }
@@ -245,7 +245,7 @@ const hooked = (hook: "cite_check" | "reviewer" | "judged", citeCheck?: Handler)
     },
   })
   // Code that composes a classifier: it asks the completion routine, then turns the probability into a decision.
-  const judgedOwner: Owner = {
+  const judgedOwner: Policy = {
     ready: () => true,
     step: input => {
       if (input.last === undefined) {
@@ -260,7 +260,7 @@ const hooked = (hook: "cite_check" | "reviewer" | "judged", citeCheck?: Handler)
     },
   }
   const judged = new Tool({ name: "judged", description: "Judge the answer with a classifier." })
-  registry.add(judged, { owner: judgedOwner, wants: [completion.tool.address, classifierModel.address] })
+  registry.add(judged, { policy: judgedOwner, wants: [completion.tool.address, classifierModel.address] })
   install(registry, { routines, tools: [cite, judged], model: routine => routine.model.class === "classifier" ? classifierModel.address : generatorModel.address })
   return { registry, research: routines[0]!, researched: () => seen.filter(view => view.instructions === "Answer the question.") }
 }

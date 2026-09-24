@@ -117,7 +117,7 @@ one of them changes, deliberately and in the open.
     architecture.
 
 16. **Assemblies are declared and reconciled.** A machine is described by a
-    declaration of its components, wiring, installed packages and policies.
+    declaration of its components, wiring, installed packages and rules.
     Controllers bring what exists toward what is declared, and repeating that is
     always safe. Routines select components by what they are, never by who made
     them.

@@ -106,8 +106,8 @@ export class Session {
     return new Session({ id, origin, parent, started, head, last: step?.address, state: step?.event.state, inbox: Object.freeze(inbox), open, spent, closed })
   }
 
-  /** Whether the owner is offered a step: once at birth, then only when something has arrived, so every step
-   * consumes at least one arrival and an owner cannot spin. */
+  /** Whether the policy is offered a step: once at birth, then only when something has arrived, so every step
+   * consumes at least one arrival and a policy cannot spin. */
   get offered(): boolean {
     return !this.closed && (this.last === undefined || this.inbox.length > 0)
   }

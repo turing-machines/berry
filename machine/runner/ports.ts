@@ -44,7 +44,7 @@ export type StepOutput = Readonly<{
  * controller. The runner asks `ready` whenever something has arrived and runs `step` when it says yes. A step
  * returns a decision, never an act: the new state, the calls and messages to send, and the return that ends the
  * session. Both are deterministic, so any step can be derived again from the history. */
-export interface Owner {
+export interface Policy {
   ready(input: StepInput): boolean
   step(input: StepInput): StepOutput
 }
@@ -82,12 +82,12 @@ export interface Handler {
   handle(call: Call): Promise<CallOutput>
 }
 
-/** What a call target resolves to: a handler that answers it, or an owner whose child session answers it with
+/** What a call target resolves to: a handler that answers it, or a policy whose child session answers it with
  * the part of the caller's permissions it wants. `admit` checks an argument against the callee's tool definition; the runner
  * hands it the argument's block and never reads it itself. */
 export type Callee = Readonly<{ admit?: (argument: Block) => string | undefined }> & (
   | Readonly<{ handler: Handler }>
-  | Readonly<{ owner: Owner; wants: readonly Address[] }>
+  | Readonly<{ policy: Policy; wants: readonly Address[] }>
 )
 
 export interface Components {

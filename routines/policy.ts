@@ -1,13 +1,13 @@
 import { Address } from "../machine/history/address.ts"
 import { Block } from "../machine/history/block.ts"
 import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../machine/history/canonical.ts"
-import type { Owner, Outgoing, StepInput, StepOutput } from "../machine/runner/ports.ts"
+import type { Policy, Outgoing, StepInput, StepOutput } from "../machine/runner/ports.ts"
 import { readText, textBlock, Tool } from "../machine/components/tool.ts"
 import { mismatches } from "../machine/components/schema.ts"
 import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } from "../machine/compile/context.ts"
 import type { Routine } from "./routine.ts"
 
-/** A tool call this owner made in its previous step, by slot, with the model's id for it. A started call's
+/** A tool call this policy made in its previous step, by slot, with the model's id for it. A started call's
  * result is a receipt naming the new session. */
 type Pending = Readonly<{ slot: number; id: string; start: boolean }>
 
@@ -113,13 +113,13 @@ const blocking = (block: Block | undefined): string | undefined => {
 }
 
 /** Runs a routine on the model its frontmatter selects, calling that model with a compiled context.
- * - On a generator the routine converses. Each tool call the model asks for is a call to that tool, and the owner
+ * - On a generator the routine converses. Each tool call the model asks for is a call to that tool, and the policy
  *   waits until every call it made has settled, so results always follow the answer that asked for them and
  *   messages that arrive meanwhile follow both. When the model gives a final answer, the routine's Stop hooks are
  *   called with it; a hook that blocks sends its reason into the same session, and the model works on.
  * - On any other class the model answers once, and its answer, checked against the routine's `output_schema`, is
  *   the return. */
-export class RoutineOwner implements Owner {
+export class RoutinePolicy implements Policy {
   readonly #routine: Routine
   readonly #model: Address
   readonly #tools: ReadonlyMap<string, Tool>

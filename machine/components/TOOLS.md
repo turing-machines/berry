@@ -47,7 +47,7 @@ that silently checks less than it says would be worse than none.
 | Body | What it is | How a call is carried out |
 |---|---|---|
 | **Code** | A binding to an adapter (a vendor API, MCP, the computer, the file system) or to code in a bundle. | The handler performs the call and returns the result. |
-| **Routine** | Text, a model selection and a tool list ([routines/FORMAT.md](../../routines/FORMAT.md)). | The runner opens a child session run by the routine's owner. The child's final answer is the result. |
+| **Routine** | Text, a model selection and a tool list ([routines/FORMAT.md](../../routines/FORMAT.md)). | The runner opens a child session run by the routine's policy. The child's final answer is the result. |
 
 **Built-in tools** such as `start` are tools the machine itself provides. A model
 sees their definitions like any other.

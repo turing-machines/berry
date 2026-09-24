@@ -64,6 +64,6 @@ export const compose = (options: Readonly<{ repo: string; assembly: string; env:
   const argument = textBlock("")
   return {
     registry,
-    root: { owner: root.tool.address, argument: argument.address, permissions: new Permissions(registry.reach(root.tool.address)), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
+    root: { policy: root.tool.address, argument: argument.address, permissions: new Permissions(registry.reach(root.tool.address)), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
   }
 }

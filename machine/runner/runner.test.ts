@@ -12,7 +12,7 @@ import { Deadline } from "./deadline.ts"
 import { decodeEvent, eventBlock, type Event, type Result } from "./events.ts"
 import { Permissions } from "./permissions.ts"
 import { Outcome } from "./outcome.ts"
-import type { Arrival, Callee, Clock, Handler, Call, Owner, CallOutput, StepInput, StepOutput } from "./ports.ts"
+import type { Arrival, Callee, Clock, Handler, Call, Policy, CallOutput, StepInput, StepOutput } from "./ports.ts"
 import { sessionHead } from "./sessions.ts"
 
 const json = (value: Json, edges: Address[] = []): Block => new Block(canonicalBytes(value), edges)
@@ -55,7 +55,7 @@ const until = async (holds: () => boolean): Promise<void> => {
 
 const results = (input: StepInput): Array<Extract<Arrival, { kind: "result" }>> => input.inbox.filter((arrival): arrival is Extract<Arrival, { kind: "result" }> => arrival.kind === "result")
 
-const owner = (step: (input: StepInput) => StepOutput, ready: (input: StepInput) => boolean = () => true): Owner => ({ ready, step })
+const policy = (step: (input: StepInput) => StepOutput, ready: (input: StepInput) => boolean = () => true): Policy => ({ ready, step })
 
 const handler = (handle: (call: Call) => Promise<CallOutput>, shape: Partial<Pick<Handler, "readOnly" | "destructive" | "idempotent">> = {}): Handler =>
   ({ readOnly: shape.readOnly ?? true, destructive: shape.destructive ?? false, idempotent: shape.idempotent ?? true, handle })
@@ -120,9 +120,9 @@ test("values: call ids, permissions, budgets and deadlines keep their laws", () 
 })
 
 test("events decode only from their one canonical encoding", () => {
-  const owner = json({ owner: "o" })
+  const policy = json({ policy: "o" })
   const argument = json({ argument: 1 })
-  const origin = eventBlock({ kind: "origin", owner: owner.address, argument: argument.address, permissions: new Permissions([owner.address]), budget: new Budget({ calls: 1 }), deadline: new Deadline(10), parent: undefined })
+  const origin = eventBlock({ kind: "origin", policy: policy.address, argument: argument.address, permissions: new Permissions([policy.address]), budget: new Budget({ calls: 1 }), deadline: new Deadline(10), parent: undefined })
   assert.ok(eventBlock(decodeEvent(origin)).equals(origin))
   const message = eventBlock({ kind: "message", session: origin.address, previous: origin.address, content: argument.address, source: "chat" })
   const decoded = decodeEvent(message)
@@ -140,17 +140,17 @@ test("a step calls a handler, the result lands on the caller's line, and a retur
     keys.push(call.id.toString())
     return { status: "completed", value: answer.address, blocks: [answer], usage: { tokens: 7 } }
   })
-  const self = json({ owner: "asker" })
+  const self = json({ policy: "asker" })
   const seen: StepInput[] = []
-  const asker = owner(input => {
+  const asker = policy(input => {
     seen.push(input)
     const [result] = results(input)
     return result === undefined ? { outgoing: [{ call: tool.address, argument: input.argument }] } : { return: result.outcome.value! }
   })
-  const { history, runner } = machine([[self, { owner: asker, wants: [] }], [tool, { handler: lookup }]])
+  const { history, runner } = machine([[self, { policy: asker, wants: [] }], [tool, { handler: lookup }]])
   const question = json({ question: "?" })
-  const session = runner.open({ owner: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}), blocks: [self, question, tool] })
-  assert.ok(runner.open({ owner: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}) }).equals(session), "opening is idempotent")
+  const session = runner.open({ policy: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}), blocks: [self, question, tool] })
+  assert.ok(runner.open({ policy: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}) }).equals(session), "opening is idempotent")
   await runner.settled()
 
   assert.deepEqual(line(history, session).map(event => event.kind), ["origin", "step", "result", "step"])
@@ -168,15 +168,15 @@ test("every call has exactly one result: a cut call's late answer is recorded an
   const [reader, writer] = [json({ tool: "reader" }), json({ tool: "writer" })]
   const pending: Array<{ call: Call; resolve: (output: CallOutput) => void }> = []
   const slow = (readOnly: boolean): Handler => handler(call => new Promise(resolve => pending.push({ call, resolve })), { readOnly })
-  const self = json({ owner: "impatient" })
+  const self = json({ policy: "impatient" })
   const inboxes: Arrival[][] = []
-  const impatient = owner(input => {
+  const impatient = policy(input => {
     inboxes.push([...input.inbox])
     return input.last === undefined ? { outgoing: [{ call: reader.address, argument: input.argument }, { call: writer.address, argument: input.argument }] } : {}
   })
-  const { history, runner } = machine([[self, { owner: impatient, wants: [] }], [reader, { handler: slow(true) }], [writer, { handler: slow(false) }]])
+  const { history, runner } = machine([[self, { policy: impatient, wants: [] }], [reader, { handler: slow(true) }], [writer, { handler: slow(false) }]])
   const argument = json({ go: true })
-  const session = runner.open({ owner: self.address, argument: argument.address, permissions: new Permissions([reader.address, writer.address]), budget: new Budget({}), blocks: [self, argument, reader, writer] })
+  const session = runner.open({ policy: self.address, argument: argument.address, permissions: new Permissions([reader.address, writer.address]), budget: new Budget({}), blocks: [self, argument, reader, writer] })
   await until(() => pending.length === 2)
 
   const [read, write] = pending as [typeof pending[number], typeof pending[number]]
@@ -191,7 +191,7 @@ test("every call has exactly one result: a cut call's late answer is recorded an
   const recorded = lineResults(history, session)
   assert.deepEqual(recorded.map(result => [result.outcome.status, result.late]), [["cancelled", false], ["unknown", false], ["completed", true]], "a write already under way may have happened, so its honest outcome is unknown")
   const delivered = inboxes.flat().filter(arrival => arrival.kind === "result")
-  assert.equal(delivered.length, 2, "the late answer never reaches the owner")
+  assert.equal(delivered.length, 2, "the late answer never reaches the policy")
 })
 
 test("admission refuses what the permissions do not allow, an unapproved destructive call and a spent budget", async () => {
@@ -199,13 +199,13 @@ test("admission refuses what the permissions do not allow, an unapproved destruc
   let performed = 0
   const count = handler(async () => { performed++; return { status: "completed", value: open.address } })
   const destructive = handler(async () => { performed++; return { status: "completed", value: open.address } }, { readOnly: false, destructive: true, idempotent: false })
-  const self = json({ owner: "greedy" })
-  const greedy = owner(input => input.last === undefined
+  const self = json({ policy: "greedy" })
+  const greedy = policy(input => input.last === undefined
     ? { outgoing: [hidden, send, sendApproved, open, open].map(target => ({ call: target.address, argument: input.argument })) }
     : {})
-  const { history, runner } = machine([[self, { owner: greedy, wants: [] }], [open, { handler: count }], [hidden, { handler: count }], [send, { handler: destructive }], [sendApproved, { handler: destructive }]])
+  const { history, runner } = machine([[self, { policy: greedy, wants: [] }], [open, { handler: count }], [hidden, { handler: count }], [send, { handler: destructive }], [sendApproved, { handler: destructive }]])
   const argument = json({ n: 1 })
-  const session = runner.open({ owner: self.address, argument: argument.address, permissions: new Permissions([open.address, send.address, sendApproved.address], [sendApproved.address]), budget: new Budget({ calls: 2 }), blocks: [self, argument, open, hidden, send, sendApproved] })
+  const session = runner.open({ policy: self.address, argument: argument.address, permissions: new Permissions([open.address, send.address, sendApproved.address], [sendApproved.address]), budget: new Budget({ calls: 2 }), blocks: [self, argument, open, hidden, send, sendApproved] })
   await runner.settled()
 
   const bySlot = new Map(lineResults(history, session).map(outcome => [outcome.call.slot, outcome]))
@@ -222,22 +222,22 @@ test("a called session's return is its caller's result, and its permissions and 
   const done = json({ done: true })
   let performed = 0
   const work = handler(async () => { performed++; return { status: "completed", value: done.address, blocks: [done] } })
-  const [parentSelf, childSelf] = [json({ owner: "parent" }), json({ owner: "child" })]
+  const [parentSelf, childSelf] = [json({ policy: "parent" }), json({ policy: "child" })]
   let parentResult: Outcome | undefined
-  const parent = owner(input => {
+  const parent = policy(input => {
     const [result] = results(input)
     if (result === undefined) return { outgoing: [{ call: childSelf.address, argument: input.argument }] }
     parentResult = result.outcome
     return { return: result.outcome.value! }
   })
-  const child = owner(input => {
+  const child = policy(input => {
     const answered = results(input)
     if (input.last === undefined) return { outgoing: [{ call: tool.address, argument: input.argument }, { call: tool.address, argument: input.argument }] }
     return answered.length > 0 ? { return: done.address } : {}
   }, input => input.last === undefined || input.open.length === 0)
-  const { history, runner } = machine([[parentSelf, { owner: parent, wants: [] }], [childSelf, { owner: child, wants: [tool.address, other.address] }], [tool, { handler: work }], [other, { handler: work }]])
+  const { history, runner } = machine([[parentSelf, { policy: parent, wants: [] }], [childSelf, { policy: child, wants: [tool.address, other.address] }], [tool, { handler: work }], [other, { handler: work }]])
   const argument = json({ task: 1 })
-  const root = runner.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, tool.address]), budget: new Budget({ calls: 2 }), blocks: [parentSelf, childSelf, argument, tool, other] })
+  const root = runner.open({ policy: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, tool.address]), budget: new Budget({ calls: 2 }), blocks: [parentSelf, childSelf, argument, tool, other] })
   await runner.settled()
 
   const [call] = lineResults(history, root)
@@ -256,20 +256,20 @@ test("a started session answers at once with its origin; stopping it ends it and
   const slowTool = json({ tool: "slow" })
   let signal: AbortSignal | undefined
   const slow = handler(call => { signal = call.signal; return never() })
-  const [parentSelf, childSelf] = [json({ owner: "starter" }), json({ owner: "worker" })]
+  const [parentSelf, childSelf] = [json({ policy: "starter" }), json({ policy: "worker" })]
   const heard: Arrival[] = []
   let receipt: Outcome | undefined
-  const starter = owner(input => {
+  const starter = policy(input => {
     const [result] = results(input)
     if (input.last === undefined) return { outgoing: [{ call: childSelf.address, argument: input.argument, start: true }] }
     if (result !== undefined) receipt = result.outcome
     heard.push(...input.inbox.filter(arrival => arrival.kind === "message"))
     return {}
   })
-  const worker = owner(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
-  const { history, runner } = machine([[parentSelf, { owner: starter, wants: [] }], [childSelf, { owner: worker, wants: [slowTool.address] }], [slowTool, { handler: slow }]])
+  const worker = policy(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
+  const { history, runner } = machine([[parentSelf, { policy: starter, wants: [] }], [childSelf, { policy: worker, wants: [slowTool.address] }], [slowTool, { handler: slow }]])
   const argument = json({ job: 1 })
-  const root = runner.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
+  const root = runner.open({ policy: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
   await until(() => signal !== undefined && receipt !== undefined)
 
   const child = children(history, root)[0]!
@@ -290,18 +290,18 @@ test("a deadline cuts a call and ends the session that answers it", async () => 
   const slowTool = json({ tool: "slow" })
   let signal: AbortSignal | undefined
   const slow = handler(call => { signal = call.signal; return never() })
-  const [parentSelf, childSelf] = [json({ owner: "caller" }), json({ owner: "waiter" })]
+  const [parentSelf, childSelf] = [json({ policy: "caller" }), json({ policy: "waiter" })]
   let outcome: Outcome | undefined
-  const caller = owner(input => {
+  const caller = policy(input => {
     const [arrived] = results(input)
     if (input.last === undefined) return { outgoing: [{ call: childSelf.address, argument: input.argument, timeout: 1000 }] }
     outcome = arrived?.outcome
     return {}
   })
-  const waiter = owner(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
-  const { history, runner, clock } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: waiter, wants: [slowTool.address] }], [slowTool, { handler: slow }]])
+  const waiter = policy(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
+  const { history, runner, clock } = machine([[parentSelf, { policy: caller, wants: [] }], [childSelf, { policy: waiter, wants: [slowTool.address] }], [slowTool, { handler: slow }]])
   const argument = json({ wait: true })
-  const root = runner.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
+  const root = runner.open({ policy: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
   await until(() => signal !== undefined)
   assert.equal(runner.wakeAt, 1000, "the next deadline is derived from the history")
   const child = children(history, root)[0]!
@@ -315,21 +315,21 @@ test("a deadline cuts a call and ends the session that answers it", async () => 
   assert.equal(runner.wakeAt, undefined)
 })
 
-test("an owner that fails ends its session with an error its caller hears, and the runner keeps running", async () => {
-  const [parentSelf, childSelf] = [json({ owner: "caller" }), json({ owner: "broken" })]
+test("a policy that fails ends its session with an error its caller hears, and the runner keeps running", async () => {
+  const [parentSelf, childSelf] = [json({ policy: "caller" }), json({ policy: "broken" })]
   let outcome: Outcome | undefined
-  const caller = owner(input => {
+  const caller = policy(input => {
     if (input.last === undefined) return { outgoing: [{ call: childSelf.address, argument: input.argument }] }
     outcome = results(input)[0]?.outcome
     return {}
   })
-  const broken = owner(() => { throw new Error("boom") })
-  const { history, runner, errors } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: broken, wants: [] }]])
+  const broken = policy(() => { throw new Error("boom") })
+  const { history, runner, errors } = machine([[parentSelf, { policy: caller, wants: [] }], [childSelf, { policy: broken, wants: [] }]])
   const argument = json({ n: 1 })
-  runner.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument] })
+  runner.open({ policy: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument] })
   await runner.settled()
   assert.equal(outcome?.status, "failed")
-  assert.match(String((content(history, outcome!.value) as { runner: Json }).runner), /the owner failed: boom/)
+  assert.match(String((content(history, outcome!.value) as { runner: Json }).runner), /the policy failed: boom/)
   assert.match(String(errors[0]), /boom/)
 })
 
@@ -337,17 +337,17 @@ test("recovery is not a mode: reopened, an idempotent call is performed again un
   const [again, once] = [json({ tool: "again" }), json({ tool: "once" })]
   const first: string[] = []
   const hanging = (idempotent: boolean): Handler => handler(call => { first.push(call.id.toString()); return never() }, { readOnly: false, idempotent })
-  const self = json({ owner: "both" })
+  const self = json({ policy: "both" })
   let seen: Array<[number, string]> = []
-  const both = owner(input => {
+  const both = policy(input => {
     if (input.last === undefined) return { outgoing: [{ call: again.address, argument: input.argument }, { call: once.address, argument: input.argument }] }
     seen = [...seen, ...results(input).map(result => [result.call.slot, result.outcome.status] as [number, string])]
     return {}
   })
-  const callees = (handlers: readonly [Handler, Handler]): Array<readonly [Block, Callee]> => [[self, { owner: both, wants: [] }], [again, { handler: handlers[0] }], [once, { handler: handlers[1] }]]
+  const callees = (handlers: readonly [Handler, Handler]): Array<readonly [Block, Callee]> => [[self, { policy: both, wants: [] }], [again, { handler: handlers[0] }], [once, { handler: handlers[1] }]]
   const before = machine(callees([hanging(true), hanging(false)]))
   const argument = json({ n: 1 })
-  const session = before.runner.open({ owner: self.address, argument: argument.address, permissions: new Permissions([again.address, once.address]), budget: new Budget({}), blocks: [self, argument, again, once] })
+  const session = before.runner.open({ policy: self.address, argument: argument.address, permissions: new Permissions([again.address, once.address]), budget: new Budget({}), blocks: [self, argument, again, once] })
   await until(() => first.length === 2)
   before.runner.close()
 
@@ -364,15 +364,15 @@ test("recovery is not a mode: reopened, an idempotent call is performed again un
 })
 
 test("runner stamps sources: content cannot claim runner's or a session's", async () => {
-  const self = json({ owner: "listener" })
+  const self = json({ policy: "listener" })
   const heard: string[] = []
-  const listener = owner(input => {
+  const listener = policy(input => {
     heard.push(...input.inbox.flatMap(arrival => arrival.kind === "message" ? [arrival.source] : []))
     return {}
   })
-  const { runner } = machine([[self, { owner: listener, wants: [] }]])
+  const { runner } = machine([[self, { policy: listener, wants: [] }]])
   const argument = json({ n: 1 })
-  const session = runner.open({ owner: self.address, argument: argument.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [self, argument] })
+  const session = runner.open({ policy: self.address, argument: argument.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [self, argument] })
   await runner.settled()
   assert.throws(() => runner.deliver(session, argument.address, "runner:stop"), /reserved/)
   assert.throws(() => runner.deliver(session, argument.address, `session:${session}`), /reserved/)

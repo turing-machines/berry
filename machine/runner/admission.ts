@@ -31,7 +31,7 @@ export const admit = (input: Readonly<{
   const permissions = session.origin.permissions
   if (callee === undefined) return "no component answers this target"
   if (!permissions.allows(candidate.call)) return "the session's permissions do not allow this target"
-  if (candidate.start === true && !("owner" in callee)) return "only a call answered by a session can be started"
+  if (candidate.start === true && !("policy" in callee)) return "only a call answered by a session can be started"
   if ("handler" in callee && !callee.handler.readOnly && callee.handler.destructive && !permissions.approves(candidate.call)) return "a destructive call needs an approval the permissions do not hold"
   for (const holder of input.lineage) {
     const unit = holder.origin.budget.refuses(input.spent(holder), { calls: input.pending + 1 })

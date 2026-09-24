@@ -9,7 +9,7 @@ context is only the argument of a call.
 | Stage | From → to | When | Where |
 |---|---|---|---|
 | **1. For a model** | A routine's source becomes a variant for one model: an instruction and a tool set adapted to it. | When the assembly changes a model (rare). | The assembly controller. A variant is accepted only after its evals pass. |
-| **2. Context** | The history plus the owner's state become a vendor-neutral context: instructions, messages, tool definitions, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
+| **2. Context** | The history plus the policy's state become a vendor-neutral context: instructions, messages, tool definitions, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
 | **3. Target format** | The context becomes the provider's wire format, with cache hints: Anthropic Messages, OpenAI Responses, Gemini, Chat Completions, classifier decisions, realtime session configuration. | Every step. | The provider's adapter, `adapters/<provider>/compile`. The target format is that provider's dialect. |
 
 **What each stage is for:**
@@ -56,7 +56,7 @@ prefix stays byte-stable.
    (`cache_control`, `prompt_cache_key` and the like).
 4. **Lossless by reference.** A folded item stays in the context as its address
    and can be brought back with a load.
-5. **Compilation decides no meaning.** A policy routine decides what to fold;
+5. **Compilation decides no meaning.** A routine decides what to fold;
    compilation only carries out the decision.
 6. **Target capabilities are declared.** Compilation never sends what the target
    cannot take. For example, an image sent to a model without vision becomes a
@@ -69,7 +69,7 @@ prefix stays byte-stable.
 
 ## One model step
 
-1. The session's owner compiles the context (`machine/compile`).
+1. The session's policy compiles the context (`machine/compile`).
 2. A step records the call carrying that context, and the runner dispatches it.
 3. The provider's adapter compiles the context into its target format and
    performs the call.

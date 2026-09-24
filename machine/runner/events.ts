@@ -8,7 +8,7 @@ import { Permissions } from "./permissions.ts"
 import { Outcome, type Status } from "./outcome.ts"
 
 /** A session is born. A root has no parent call; a child answers the call that opened it. */
-export type Origin = Readonly<{ kind: "origin"; owner: Address; argument: Address; permissions: Permissions; budget: Budget; deadline: Deadline | undefined; parent: CallId | undefined }>
+export type Origin = Readonly<{ kind: "origin"; policy: Address; argument: Address; permissions: Permissions; budget: Budget; deadline: Deadline | undefined; parent: CallId | undefined }>
 
 /** Something arrived on a session's line. Runner stamps the source; content cannot claim one. */
 export type Message = Readonly<{ kind: "message"; session: Address; previous: Address; content: Address; source: string }>
@@ -42,8 +42,8 @@ const shape = (event: Event): { data: Json; edges: Address[] } => {
   switch (event.kind) {
     case "origin":
       return {
-        data: { origin: { owner: text(event.owner), argument: text(event.argument), permissions: event.permissions.toJson(), budget: event.budget.toJson(), deadline: at(event.deadline), parent: event.parent?.toString() ?? null } },
-        edges: [event.owner, event.argument, ...event.permissions.allowed(), ...(event.parent === undefined ? [] : [event.parent.step])],
+        data: { origin: { policy: text(event.policy), argument: text(event.argument), permissions: event.permissions.toJson(), budget: event.budget.toJson(), deadline: at(event.deadline), parent: event.parent?.toString() ?? null } },
+        edges: [event.policy, event.argument, ...event.permissions.allowed(), ...(event.parent === undefined ? [] : [event.parent.step])],
       }
     case "message":
       return {
@@ -119,7 +119,7 @@ export const decodeEvent = (block: Block): Event => {
     switch (kind) {
       case "origin": {
         const parent = field(body, "parent")
-        return { kind, owner: address(body, "owner"), argument: address(body, "argument"), permissions: Permissions.fromJson(field(body, "permissions")), budget: Budget.fromJson(field(body, "budget")), deadline: maybeDeadline(body, "deadline"), parent: parent === null ? undefined : CallId.parse(String(parent)) }
+        return { kind, policy: address(body, "policy"), argument: address(body, "argument"), permissions: Permissions.fromJson(field(body, "permissions")), budget: Budget.fromJson(field(body, "budget")), deadline: maybeDeadline(body, "deadline"), parent: parent === null ? undefined : CallId.parse(String(parent)) }
       }
       case "message":
         return { kind, session: address(body, "session"), previous: address(body, "previous"), content: address(body, "content"), source: String(field(body, "source")) }

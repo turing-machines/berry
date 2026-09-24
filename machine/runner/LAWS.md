@@ -15,7 +15,7 @@ The runner knows no model. A model call is a call to a component like any other.
 Everything that interprets meaning stays outside the runner:
 
 - context compilation and the window mechanism ([compile](../compile/LAWS.md));
-- compaction policy;
+- compaction rules;
 - routing;
 - completion judgment;
 - memory;
@@ -34,8 +34,8 @@ If the runner has to grow as models improve, the boundary is in the wrong place.
 
 | Concept | Meaning |
 |---|---|
-| **Session** | A line in the history. It has a head, a parent, an owner that takes its steps, permissions, a budget, an inbox and open calls. A sub-agent is a child session. |
-| **Owner** | What decides the next step of a session: code, or a routine running on the model its frontmatter selects. |
+| **Session** | A line in the history. It has a head, a parent, a policy that takes its steps, permissions, a budget, an inbox and open calls. A sub-agent is a child session. |
+| **Policy** | What decides the next step of a session: code, or a routine running on the model its frontmatter selects. |
 | **Message** | Anything that arrives: channel input, a stop, a child session's ending. The runner stamps the source; the sources `runner:…` and `session:…` are its own, so content can never claim one. |
 | **Step** | The atomic commit: consumed messages become a new state plus outgoing calls and messages. |
 | **Call** | An outgoing request made by a step: a target component and an argument. Its identity is (step, slot). |
@@ -48,7 +48,7 @@ If the runner has to grow as models improve, the boundary is in the wrong place.
 The history holds four kinds of event:
 
 ```
-origin  (owner, argument, permissions, budget, deadline?, parent-call?)    a session is born
+origin  (policy, argument, permissions, budget, deadline?, parent-call?)    a session is born
 message (session, previous, content, source)                               something arrived
 step    (session, previous, state?, outgoing[], return?, open[], spent)    the only change
 result  (session, previous, call, status, value?, usage, late)             the one result of a call
@@ -62,7 +62,7 @@ session is derived from its latest step and the arrivals after it, never by
 walking its whole line. A result lands on the caller's line; a `late` result
 is a dead letter.
 
-Everything else is either derived from these events or belongs to an owner's
+Everything else is either derived from these events or belongs to a policy's
 state.
 
 ## Interfaces
@@ -74,7 +74,7 @@ Everything around the runner attaches through one of two interfaces.
 // frontmatter selects (through compile), or an assembly controller. The input
 // is the session, its argument, its state, its latest step, its inbox and its
 // open calls. A step returns a decision, never an act.
-interface Owner {
+interface Policy {
   ready(input): boolean
   step(input): { state?, blocks?, outgoing?, return? }
 }
@@ -91,11 +91,11 @@ interface Handler {
 ```
 
 The runner asks `ready` whenever something has arrived, and runs `step` when it
-says yes. An `Owner` is deterministic. A model is never part of a step; it is a
+says yes. A `Policy` is deterministic. A model is never part of a step; it is a
 call the step makes, performed by its handler after the step is committed, and
 its result arrives in a later step. An outgoing call carries a relative timeout,
 and the runner records the absolute deadline it admits. The assembly resolves
-each call target to a handler, or to an owner together with the part of the
+each call target to a handler, or to a policy together with the part of the
 caller's permissions it wants.
 
 A routine is a piece of text, used in one of three ways, and all three are
@@ -107,7 +107,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
 - **Started.** A call marked `start` opens the same child session, but its result
   is at once the child's origin, which names the session. The child's ending is
   later delivered to the caller's session as a message from the child's source.
-  A model sees `start` as a built-in tool; the routine's owner turns it into
+  A model sees `start` as a built-in tool; the routine's policy turns it into
   this mark.
 - **Loaded.** `load` is the plain read of the history: a call whose result is the
   content at an address, whatever it is. Loading a routine is loading its address,
@@ -147,8 +147,8 @@ ordinary calls ([format](../../routines/FORMAT.md)):
 12. **Idleness is derived, never guessed.** A machine is idle when no session is
     ready and no call is in flight. The runner exposes this and its next deadline,
     so whoever runs the machine may park it and wake it on the next message or
-    deadline. No traffic heuristic decides it. An owner is offered a step at
-    birth and afterwards only when something has arrived, so no owner can spin.
+    deadline. No traffic heuristic decides it. A policy is offered a step at
+    birth and afterwards only when something has arrived, so no policy can spin.
 13. **Checkpoint, fork and rollback need no new mechanism.**
     - Every head is already a checkpoint.
     - A fork is a new session born from a head.
@@ -159,7 +159,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
     machine, and the permissions on what it can reach. What happens inside it is
     reported as best-effort and never claimed as a guarantee.
 15. **A session ends once.** It ends when a step returns, when it is stopped,
-    when its deadline passes, when its owner fails or answers malformed, or when
+    when its deadline passes, when its policy fails or answers malformed, or when
     the call it answers is cut. Its open calls are cut, and its caller hears the
     ending: as the result of an awaited call, or as a message for a started one.
 
@@ -175,7 +175,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
 ## Not built yet
 
 - Asking for an approval during a session, as the result of a call to a person or
-  a policy component.
+  to a routine that decides.
 - Concurrency limits in budgets.
 - Calls answered later from outside the running process, such as a person
   behind a channel, which should not count as in flight.

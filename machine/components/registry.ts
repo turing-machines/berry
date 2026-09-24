@@ -1,13 +1,13 @@
 import type { Address } from "../history/address.ts"
 import { Block } from "../history/block.ts"
 import { canonicalBytes } from "../history/canonical.ts"
-import type { Callee, Components, Handler, Owner } from "../runner/ports.ts"
+import type { Callee, Components, Handler, Policy } from "../runner/ports.ts"
 import type { Endpoint } from "./endpoint.ts"
 import type { Tool } from "./tool.ts"
 
-/** What stands behind a tool: code that performs the call, or an owner whose child session answers it with the
+/** What stands behind a tool: code that performs the call, or a policy whose child session answers it with the
  * part of the caller's permissions it wants. */
-export type Body = Readonly<{ handler: Handler }> | Readonly<{ owner: Owner; wants: readonly Address[] }>
+export type Body = Readonly<{ handler: Handler }> | Readonly<{ policy: Policy; wants: readonly Address[] }>
 
 /** A code body's result is checked against a declared `output_schema`. A result that breaks it becomes a `failed` one
  * that names the reason and keeps the result it refused, so nothing the handler produced is lost. */
@@ -36,7 +36,7 @@ export class Registry implements Components {
 
   add(tool: Tool, body: Body): Address {
     const admit = (argument: Block): string | undefined => tool.refuseArgument(argument)
-    this.#put(tool.block, "handler" in body ? { admit, handler: enforced(tool, body.handler) } : { admit, owner: body.owner, wants: body.wants })
+    this.#put(tool.block, "handler" in body ? { admit, handler: enforced(tool, body.handler) } : { admit, policy: body.policy, wants: body.wants })
     return tool.address
   }
 
@@ -46,20 +46,20 @@ export class Registry implements Components {
     return endpoint.address
   }
 
-  /** A handler as registered; an owner with everything its session may reach, since permissions only narrow down
+  /** A handler as registered; a policy with everything its session may reach, since permissions only narrow down
    * the session tree and a session must be given at once what its whole subtree will call. */
   resolve(target: Address): Callee | undefined {
     const callee = this.#callees.get(target.toString())
-    return callee === undefined || !("owner" in callee) ? callee : { ...callee, wants: this.reach(target) }
+    return callee === undefined || !("policy" in callee) ? callee : { ...callee, wants: this.reach(target) }
   }
 
-  /** Everything a session answering this target may call: what its owner wants and, through each owner it may call,
+  /** Everything a session answering this target may call: what its policy wants and, through each policy it may call,
    * what that one wants in turn. */
   reach(target: Address): readonly Address[] {
     const reached = new Map<string, Address>()
     const visit = (at: Address): void => {
       const callee = this.#callees.get(at.toString())
-      if (callee === undefined || !("owner" in callee)) return
+      if (callee === undefined || !("policy" in callee)) return
       for (const wanted of callee.wants) {
         if (reached.has(wanted.toString())) continue
         reached.set(wanted.toString(), wanted)
