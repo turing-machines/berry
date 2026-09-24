@@ -167,9 +167,6 @@ machine/control/
 - **There is no record port and no secrets port.** Control uses the record ring
   directly, and secrets reach adapters through the assembly.
 
-The target size is on the order of a thousand lines. If control has to grow as
-models improve, the boundary is in the wrong place.
-
 ## A bundle and an agent
 
 ```
