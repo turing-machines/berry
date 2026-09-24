@@ -7,8 +7,7 @@ design is specified in [History and Storage](HISTORY.md).
 
 This review separates logical execution semantics from the physical file
 adapter. The findings are not a specification to copy into the new machine and
-do not establish a performance advantage for an implementation that does not
-yet exist.
+do not establish a performance advantage for the new implementation.
 
 ## What the legacy model provides
 
@@ -158,6 +157,35 @@ file-per-block layout and a chain of head files. Cold `FileHead.read` traverses
 that chain. These physical costs should not be attributed to graph semantics.
 
 ## Validation scope
+
+### Register review
+
+The legacy [registers](../berry/processor/registers.ts) derive execution position,
+invocation boundaries, the visible window, and the selected instructions from
+history. The useful distinction is between a continuing execution, its state
+at a particular point, and the information shown to a model. The new design
+should preserve that distinction without copying the register representation.
+
+[Window tests](../berry/tests/base.test.ts) demonstrate that changing visible
+history preserves invocation identity and pending child work. They also cover
+the caller's fixed context when inherited by a child and rejection of an old
+generation after the window changes. [Context-update tests](../berry/tests/context-update.test.ts)
+demonstrate that earlier instructions remain inspectable and open calls retain
+their targets when the caller's instructions change. The
+[generation admission check](../berry/processor/processor.ts) distinguishes
+permitted intervening input or child progress from an intervening decision or
+context change.
+
+On 2026-09-25, seven selected tests across those two files and the
+[execution-index tests](../berry/tests/execution-index.test.ts) passed with test
+concurrency set to one. They cover window changes, child boundaries, stale
+generation admission, instruction changes, pinned open calls, historical
+reconstruction, and indexed historical reads. This verifies legacy behavior,
+not equivalent support in the new implementation. Incremental indexes provide
+the read optimization; the register tuple alone does not. The corresponding
+behavioral requirements belong in [History and Storage](HISTORY.md).
+
+### Earlier review
 
 The 2026-09-25 documentation audit reran the in-memory scenarios for identical
 calls, ancestor selections, child export, definition binding, historical

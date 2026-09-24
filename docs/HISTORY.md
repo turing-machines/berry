@@ -65,7 +65,17 @@ databases, class hierarchies, or write paths.
 
 A context window is another view over permitted information. Folding a result
 out of that window must not, by itself, delete the stored result. Record the
-choices and versions needed to explain what a model was shown.
+choices and versions needed to establish what a model was actually shown.
+Changing only that window must not change the execution's identity or original
+invocation, abandon outstanding calls, or prevent their results from arriving.
+Retaining information in history does not itself grant permission to expose it
+in a later window.
+
+Historical inspection must preserve the distinction between an execution's
+identity and its state at a particular point. Later progress must not change
+what an earlier decision is recorded as having seen. When a child receives
+context from its caller, the supplied information must have an explicit scope
+and version; the caller's subsequent progress must not silently change it.
 
 An evaluation trajectory must distinguish information available before a
 decision from information learned afterward. Exporting the whole history as a
@@ -130,6 +140,15 @@ affect a decision must be captured at the boundary; reconstruction must not
 replace them with new observations. IDs may be allocated before acceptance,
 but must be preserved when reconciling an uncertain commit.
 
+Model requests must retain the prepared input, selected instructions, and
+binding needed to identify what was submitted, within the declared recording
+scope. A returned decision remains associated with that request. Before acting
+on it, check whether intervening changes invalidate its use; unrelated progress
+elsewhere in the machine is not by itself a reason to discard it. Recording a
+response does not authorize actions under superseded instructions or permissions.
+Context preparation and interpretation belong outside Control; Control enforces
+the common execution and authority rules.
+
 ### External uncertainty
 
 Recovery must distinguish these situations:
@@ -193,6 +212,12 @@ upgrades. A mutable file path, URL, or provider session handle is not an immutab
 snapshot of its contents. Retain required input bytes or explicitly record the
 limit on reconstruction; changing external data must not rewrite historical
 evidence.
+
+If changing instructions during an execution is later supported, the change
+must be explicit in history. Earlier decisions and already issued calls retain
+their original instructions and targets. Changing future behavior must not
+silently restart the execution or reinterpret its past. The initial fixed
+binding contract remains in force until this lifecycle is deliberately defined.
 
 The causal graph remains available for inspection and scheduling. Current
 execution positions are projections of committed events. A parent changes when
@@ -260,6 +285,14 @@ requirement justifies them. Those changes must preserve the recording contract.
 The initial schemas and recording API are specified below. Trajectory exports,
 long-term retention, and portability still need concrete scenarios before their
 formats are set.
+
+Historical inspection and the model-context guarantees above are requirements
+for the native routine and model stage, not completed features of the current
+foundation. Their implementation must distinguish retained history, visible
+context, and execution state without creating independently writable sources
+of truth. This does not prescribe legacy registers, a head object, or a storage
+layout. Instruction changes during execution and full branching remain later
+work.
 
 The [legacy review](HISTORY_REVIEW.md) records the evidence behind this choice.
 A performance advantage over the legacy system has not been verified.
