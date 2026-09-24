@@ -47,6 +47,7 @@ berry/                        repository root
 │   ├── mail/ voice/ telegram/ camera/ glass/                          channel counterparts
 │   ├── claude-code/ codex/ hermes/ openclaw/ …                        foreign harnesses: hosted as one component each, or imported (memories, skills, sessions)
 │   ├── stores/                                                        record stores: memory, file, sql
+│   ├── clock/                                                         the host's time
 │   └── secrets/                                                       key stores
 │
 ├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the record), and the owner that runs a routine with a model

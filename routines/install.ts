@@ -6,10 +6,11 @@ import type { Routine } from "./routine.ts"
 
 const BUILT_INS = new Set(["start"])
 
-/** Installs routines on a generator. Every name a routine lists resolves to exactly one routine, code tool or
- * built-in, so an unknown or ambiguous name is refused here and never reaches a model. Code tools must already
- * be in the registry; each routine is registered with the owner that runs it. */
-export const install = (registry: Registry, input: Readonly<{ routines: readonly Routine[]; tools: readonly Contract[]; model: Address }>): ReadonlyMap<string, RoutineOwner> => {
+/** Installs routines. Every name a routine lists resolves to exactly one routine, code tool or built-in, so an
+ * unknown or ambiguous name is refused here and never reaches a model. `model` binds each routine to the generator
+ * that satisfies its need. Code tools must already be in the registry; each routine is registered with the owner
+ * that runs it. */
+export const install = (registry: Registry, input: Readonly<{ routines: readonly Routine[]; tools: readonly Contract[]; model: (routine: Routine) => Address }>): ReadonlyMap<string, RoutineOwner> => {
   const names = new Map<string, Readonly<{ contract: Contract; routine: boolean }>>()
   const components = [...input.routines.map(routine => ({ contract: routine.contract, routine: true })), ...input.tools.map(contract => ({ contract, routine: false }))]
   for (const component of components) {
@@ -23,7 +24,7 @@ export const install = (registry: Registry, input: Readonly<{ routines: readonly
     const listed = routine.tools.filter(name => !BUILT_INS.has(name))
     const unknown = listed.find(name => !names.has(name))
     if (unknown !== undefined) throw new Error(`routine ${routine.contract.name} lists ${unknown}, which names nothing`)
-    const owner = new RoutineOwner(routine, input.model, listed.map(name => names.get(name)!.contract), listed.filter(name => names.get(name)!.routine))
+    const owner = new RoutineOwner(routine, input.model(routine), listed.map(name => names.get(name)!.contract), listed.filter(name => names.get(name)!.routine))
     registry.add(routine.contract, { owner, wants: owner.wants })
     owners.set(routine.contract.name, owner)
   }

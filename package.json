@@ -8,8 +8,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "arch": "node scripts/arch-check.ts",
-    "test": "node scripts/arch-check.ts && node --test --test-concurrency=4 \"machine/**/*.test.ts\" \"adapters/**/*.test.ts\" \"routines/**/*.test.ts\"",
-    "check": "npm run typecheck && npm test"
+    "test": "node scripts/arch-check.ts && node --test --test-concurrency=4 \"machine/**/*.test.ts\" \"adapters/**/*.test.ts\" \"routines/**/*.test.ts\" \"apps/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test",
+    "chat": "node --env-file-if-exists=.env apps/cli/main.ts"
   },
   "devDependencies": {
     "@types/node": "24.13.3",
