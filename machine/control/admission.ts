@@ -1,4 +1,5 @@
 import type { Address } from "../record/address.ts"
+import type { Block } from "../record/block.ts"
 import type { Amounts } from "./budget.ts"
 import { Deadline } from "./deadline.ts"
 import type { Callee } from "./ports.ts"
@@ -23,6 +24,7 @@ export const admit = (input: Readonly<{
   spent: (session: Session) => Amounts
   pending: number
   now: number
+  read: (address: Address) => Block | undefined
 }>): Admitted | string => {
   const { candidate, callee } = input
   const session = input.lineage[0]!
@@ -39,7 +41,9 @@ export const admit = (input: Readonly<{
   if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout <= 0)) return "a timeout is a positive whole number of milliseconds"
   const deadline = Deadline.narrow(session.origin.deadline, timeout === undefined ? undefined : new Deadline(input.now + timeout))
   if (deadline?.expired(input.now) === true) return "the deadline has passed"
-  const refused = callee.admit?.(candidate.argument)
+  const argument = input.read(candidate.argument)
+  if (argument === undefined) return "the argument stands nowhere"
+  const refused = callee.admit?.(argument)
   if (refused !== undefined) return refused
   return { callee, deadline }
 }

@@ -11,12 +11,26 @@ HTTP request; both are tools with contracts.
 |---|---|
 | `name` | The name the caller uses. Letters, digits, `_` and `-`, at most 64 characters. A name is presentation within a scope; identity is the address. |
 | `description` | When to use it. The calling model reads this to decide. |
-| `input` | JSON Schema for the argument. A routine may omit it, and then its argument is plain text. |
+| `input` | JSON Schema for the argument. It may be omitted, and then the argument is text: a block of UTF-8 bytes. |
 | `output` | Optional JSON Schema for the result. |
 
 **What the model sees.** Compilation renders `name`, `description` and `input` into
-the target's native tool definition. The model does not see `output`. Control
-uses it to check the result before the fate is recorded.
+the target's native tool definition. The model does not see `output`; the
+contract uses it to check the result before the fate is recorded.
+
+**Schemas.** A contract's schemas use this part of JSON Schema:
+
+- `type`, `enum` and `const`;
+- `properties`, `required`, `additionalProperties`, `minProperties` and `maxProperties`;
+- `items`, `minItems`, `maxItems` and `uniqueItems`;
+- `minLength`, `maxLength` and `pattern`;
+- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` and `multipleOf`;
+- `anyOf`, `oneOf`, `allOf` and `not`.
+
+`title`, `description`, `default`, `examples`, `format`, `deprecated`,
+`readOnly`, `writeOnly` and `$comment` are annotations and are not checked. Any
+other keyword, such as `$ref`, is refused when the contract is declared. A
+schema that silently checks less than it says would be worse than none.
 
 ## Bodies
 
@@ -40,10 +54,13 @@ Outgoing channels are executors in the same way.
      other; comparing addresses tells whether they are.
    - A replacement is accepted only when the contract's fixtures pass on the new
      implementation. Fixtures belong to the contract, not to an implementation.
-3. **Admission checks the argument against `input`.** Control does this for every
-   body, before dispatch.
+3. **Admission checks the argument against `input`.** Control asks the callee's
+   contract for every body before dispatch, and a refusal becomes the call's
+   fate naming each wrong field. The contract reads the argument; control only
+   hands over its block.
 4. **A declared `output` is enforced.**
-   - For code, a result that does not match is an `error` fate.
+   - For code, a result that does not match is an `error` fate. Its value names
+     the reason and keeps the refused result, so nothing is lost.
    - For a routine, a final answer that does not match is refused back into the
      same session, with the field error and the schema, within its budget.
 5. **Effect and delivery are declared by the machine's own side, never by a foreign

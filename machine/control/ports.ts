@@ -68,8 +68,9 @@ export interface Executor {
 }
 
 /** What a call target resolves to: an executor that answers it, or an owner whose child session answers it with
- * the part of the caller's grant it wants. `admit` checks an argument against the callee's input contract. */
-export type Callee = Readonly<{ admit?: (argument: Address) => string | undefined }> & (
+ * the part of the caller's grant it wants. `admit` checks an argument against the callee's contract; control
+ * hands it the argument's block and never reads it itself. */
+export type Callee = Readonly<{ admit?: (argument: Block) => string | undefined }> & (
   | Readonly<{ executor: Executor }>
   | Readonly<{ owner: Owner; wants: readonly Address[] }>
 )

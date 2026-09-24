@@ -93,10 +93,10 @@ export class Control {
   open(root: Root): Address {
     const callee = this.#components.resolve(root.owner)
     if (callee === undefined || !("owner" in callee)) throw new Error(`no owner answers ${root.owner}`)
-    const refused = callee.admit?.(root.argument)
-    if (refused !== undefined) throw new Error(`the owner refuses the argument: ${refused}`)
     const tx = new Transaction(this.#record)
     this.#stage(tx, root.blocks ?? [], [root.owner, root.argument, ...root.grant.targets()])
+    const refused = callee.admit?.(tx.get(root.argument)!)
+    if (refused !== undefined) throw new Error(`the owner refuses the argument: ${refused}`)
     const origin = eventBlock({ kind: "origin", owner: root.owner, argument: root.argument, grant: root.grant, budget: root.budget, deadline: root.deadline, parent: undefined })
     if (tx.head(origin.address) !== undefined) return origin.address
     tx.born(origin)
@@ -239,7 +239,7 @@ export class Control {
         outgoing.push({ message: item.message, content: item.content })
         continue
       }
-      const verdict = admit({ candidate: item, callee: this.#components.resolve(item.call), lineage, spent: holder => spent.get(holder)!, pending, now })
+      const verdict = admit({ candidate: item, callee: this.#components.resolve(item.call), lineage, spent: holder => spent.get(holder)!, pending, now, read: address => tx.get(address) })
       verdicts.set(outgoing.length, verdict)
       if (typeof verdict !== "string") pending++
       outgoing.push({ call: item.call, argument: item.argument, deadline: typeof verdict === "string" ? undefined : verdict.deadline, start: item.start === true })

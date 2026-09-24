@@ -54,9 +54,10 @@ The body after the frontmatter is the routine's text.
    hooks or templates.
 3. **Strict.** An unknown or misspelled field is refused, never ignored. Defaults
    come only from omission; an explicit invalid value is refused.
-4. **Schemas are JSON Schema only.** There is no shorthand notation, because it
-   would be a second spelling of the same thing. A schema checks shape, never
-   meaning.
+4. **Schemas are JSON Schema only,** limited to the part listed in
+   [CONTRACTS.md](../machine/components/CONTRACTS.md). There is no shorthand
+   notation, because it would be a second spelling of the same thing. A schema
+   checks shape, never meaning.
 5. **Names resolve at installation.** A name in `tools` resolves to exactly one
    thing, looked for in this order:
    1. a routine of the same bundle;

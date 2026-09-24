@@ -22,6 +22,11 @@ export class Transaction {
     return this.#blocks.has(address.toString()) || this.#record.has(address)
   }
 
+  /** A block staged by this change or already in the record. */
+  get(address: Address): Block | undefined {
+    return this.#blocks.get(address.toString()) ?? this.#record.get(address)
+  }
+
   /** Stages blocks in order; returns why they cannot stand, and stages nothing then. */
   add(blocks: readonly Block[]): string | undefined {
     const staged = new Set<string>()
