@@ -6,7 +6,7 @@ import { WebSocketServer } from "ws"
 import { eventsWire, type WirePlatform, type WireState } from "../clients/app/src/events-wire.ts"
 import { MACHINE_READY_CLOSE } from "../server/wire.ts"
 
-const platform: WirePlatform = { socket: async url => new WebSocket(url), attentive: () => true, subscribeAttention: () => () => undefined }
+const platform: WirePlatform = { socket: async url => new WebSocket(url), random: Math.random, attentive: () => true, subscribeAttention: () => () => undefined }
 const until = async (condition: () => boolean, ms = 5000): Promise<void> => {
   for (const began = Date.now(); !condition(); await delay(10)) if (Date.now() - began > ms) throw new Error("condition did not hold in time")
 }
@@ -69,10 +69,15 @@ test("a refused wire is asked again with growing jittered pauses, and each wordl
   const server = await serve(() => undefined, true)
   t.after(server.close)
   let offline = 0
-  const release = eventsWire(server.url, platform).subscribe({ state: () => undefined, word: () => undefined, offline: () => { offline++ } })
+  const draws: number[] = []
+  // The highest draw pauses the whole ceiling. Real randomness made this witness count attempts by chance: six fell
+  // into three seconds once (CI, 2026-09-24).
+  const fixed: WirePlatform = { ...platform, random: () => { draws.push(1); return 1 } }
+  const release = eventsWire(server.url, fixed).subscribe({ state: () => undefined, word: () => undefined, offline: () => { offline++ } })
   t.after(release)
-  await delay(3000)
-  // Full jitter under 0.5, 1, 2, 4 s ceilings: at most five attempts in three seconds.
-  assert.ok(server.upgrades() >= 2 && server.upgrades() <= 5, `attempts in 3 s: ${server.upgrades()}`)
+  await delay(2500)
+  // Pauses of 0.5 and 1 s put attempts at 0, 0.5 and 1.5 s; the fourth waits until 3.5 s.
+  assert.equal(server.upgrades(), 3)
+  assert.equal(draws.length, 3, "every pause is drawn from the platform's randomness")
   assert.equal(offline, server.upgrades(), "each refusal without a word asks HTTP why")
 })

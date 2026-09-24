@@ -12,9 +12,11 @@ export type WireState = Readonly<{
   /** Why the last socket could not be made at all. */
   failure?: string
 }>
-/** The platform's socket and its word on whether the person is looking. */
+/** The platform's socket, its word on whether the person is looking, and the randomness that spreads reconnections. */
 export type WirePlatform = Readonly<{
   socket(url: string): Promise<WebSocket>
+  /** A number in [0, 1) that picks each pause under its ceiling. */
+  random(): number
   attentive(): boolean
   subscribeAttention(listener: (present: boolean) => void): () => void
 }>
@@ -86,7 +88,7 @@ class EventsWire {
     if (this.#closed) return
     const ceiling = Math.min(LAST_RETRY_MS, FIRST_RETRY_MS * 2 ** this.#attempt)
     if (!now) this.#attempt++
-    this.#reconnect = setTimeout(() => void this.#connect(), now ? 0 : Math.random() * ceiling)
+    this.#reconnect = setTimeout(() => void this.#connect(), now ? 0 : this.#platform.random() * ceiling)
   }
 
   async #connect(): Promise<void> {

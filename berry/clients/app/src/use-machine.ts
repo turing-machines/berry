@@ -71,7 +71,7 @@ export type MachineHandle = Readonly<{
  * during a long task the head moves every few seconds, and back-to-back reads of six doors made each one slower. */
 const pause = (began: number): Promise<void> => new Promise(resolve => setTimeout(resolve, Math.max(0, began + 500 - Date.now())))
 
-const platform: WirePlatform = { socket: url => clientEnvironment.socket(url), attentive, subscribeAttention }
+const platform: WirePlatform = { socket: url => clientEnvironment.socket(url), random: Math.random, attentive, subscribeAttention }
 
 const empty: StatePage = { head: "", busy: false, status: "ready", model: null, models: [] }
 
