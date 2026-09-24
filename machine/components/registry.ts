@@ -46,8 +46,28 @@ export class Registry implements Components {
     return endpoint.address
   }
 
+  /** A handler as registered; an owner with everything its session may reach, since permissions only narrow down
+   * the session tree and a session must be given at once what its whole subtree will call. */
   resolve(target: Address): Callee | undefined {
-    return this.#callees.get(target.toString())
+    const callee = this.#callees.get(target.toString())
+    return callee === undefined || !("owner" in callee) ? callee : { ...callee, wants: this.reach(target) }
+  }
+
+  /** Everything a session answering this target may call: what its owner wants and, through each owner it may call,
+   * what that one wants in turn. */
+  reach(target: Address): readonly Address[] {
+    const reached = new Map<string, Address>()
+    const visit = (at: Address): void => {
+      const callee = this.#callees.get(at.toString())
+      if (callee === undefined || !("owner" in callee)) return
+      for (const wanted of callee.wants) {
+        if (reached.has(wanted.toString())) continue
+        reached.set(wanted.toString(), wanted)
+        visit(wanted)
+      }
+    }
+    visit(target)
+    return [...reached.values()]
   }
 
   /** Every identifying block: calls and permissions name them, so they stand in the history first. */

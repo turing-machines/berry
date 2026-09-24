@@ -28,6 +28,7 @@ output_schema:
     sources: { type: array, items: { type: string } }
 model: { class: generator, select: { tier: main }, effort: high }
 tools: [web_search, web_fetch, summarize]
+hooks: { Stop: [cite_check] }
 ---
 Research the question. Prefer primary sources, and cite every claim.
 ```
@@ -40,8 +41,9 @@ Research the question. Prefer primary sources, and cite every claim.
 | `output_schema` | no | JSON Schema for the final answer. It is checked when the model stops. | The final answer is the model's text when it stops. |
 | `model` | no | What model the routine runs on: `class`, `needs`, `effort`, `select` ([MODELS.md](../machine/components/MODELS.md)). The class decides how the routine runs (see [Model classes](#model-classes)). It never names a provider, a wire id or a host. | A generator: the one labelled `default`, or else the assembly's only generator. |
 | `tools` | no | What the routine may use: other routines, tools from adapters, built-ins, code components. Entries are names. | Nothing. There is no implicit prelude. |
+| `hooks` | no | Tools called at an event of the routine's run, by event name. Only `Stop` exists yet (see [Hooks](#hooks)). Entries are names, resolved like `tools`. | No hooks. |
 
-`name`, `description`, `input_schema` and `output_schema` are the routine's tool definition, the same structure every tool has ([TOOLS.md](../machine/components/TOOLS.md)). `model`, `tools` and the text are its body.
+`name`, `description`, `input_schema` and `output_schema` are the routine's tool definition, the same structure every tool has ([TOOLS.md](../machine/components/TOOLS.md)). `model`, `tools`, `hooks` and the text are its body.
 
 The body after the frontmatter is the routine's text.
 
@@ -50,8 +52,8 @@ The body after the frontmatter is the routine's text.
 1. **One routine per file.** Read from a file, the file name must be `<name>.md`,
    and a mismatch is refused. In the history there is no file, and the name lives
    in the text itself.
-2. **The frontmatter is data.** Nothing in it executes. There are no expressions,
-   hooks or templates. It is read by the machine's own strict YAML reader, which
+2. **The frontmatter is data.** Nothing in it executes. There are no expressions
+   or templates, and a hook names a tool, never code. It is read by the machine's own strict YAML reader, which
    resolves values by the YAML 1.2 core schema, so `no` stays text. The reader
    refuses anchors, aliases, tags, several documents in one file, repeated keys,
    and a plain value that wraps onto a second line. A long value is written as a
@@ -62,7 +64,7 @@ The body after the frontmatter is the routine's text.
    [TOOLS.md](../machine/components/TOOLS.md). There is no shorthand
    notation, because it would be a second spelling of the same thing. A schema
    checks shape, never meaning.
-5. **Names resolve at installation.** A name in `tools` resolves to exactly one
+5. **Names resolve at installation.** A name in `tools` or `hooks` resolves to exactly one
    thing, looked for in this order:
    1. a routine of the same bundle;
    2. a routine of a declared dependency;
@@ -128,6 +130,37 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 - **Results follow their answer.** The routine asks its model again only after
   every call of the previous answer has settled. A message that arrives
   meanwhile follows the answer and its results.
+
+## Hooks
+
+A hook is a tool the routine's owner calls at an event of the run, named as
+Claude Code names its hook events. Any tool can be a hook: code, a routine with
+a prompt, or code that composes other routines, such as a classifier. Hooks are
+ordinary calls, so each one is recorded in the history.
+
+**`Stop`** fires when the model gives a final answer, after the answer has
+passed `output_schema`. Each Stop hook receives:
+
+```json
+{ "hook_event_name": "Stop", "goal": "…", "last_assistant_message": "…", "stop_hook_active": false }
+```
+
+- `goal` is the routine's argument: JSON when it is JSON, text otherwise.
+- `last_assistant_message` is the text of the final answer.
+- `stop_hook_active` is true when the routine is already working on because a
+  Stop hook blocked it.
+
+A hook answers `{ "decision": "block", "reason": "…" }` to keep the routine
+working: the reason enters the same session as a user message, and the model is
+asked again. Any other answer lets the routine stop. A hook that fails, or
+answers in any other shape, never blocks, as in Claude Code. The loop is bounded
+by the session's budget and deadline; when they refuse the next model call, the
+session fails and names why, and the last answer stays in the history. It is
+never passed off as done.
+
+A routine hooked to Stop must converse, so it runs on a generator. A routine
+that is a hook declares an `output_schema` for the decision when it returns
+JSON.
 
 ## Model classes
 
@@ -209,9 +242,10 @@ Write short paragraphs. Lead with the answer.
 - **Replaced by fields:** `parameters` and `returns` are replaced by
   `input_schema` and `output_schema`; `questions` is replaced by classifier
   fields in `output_schema`.
-- **Replaced by tool calls, `start` and `load`:** `session`, `wait`, lifecycle hooks such as
-  `on_stop` and `on_start`, `effects`, compile-time inclusion, and references
-  embedded in the body.
+- **Replaced by tool calls, `start` and `load`:** `session`, `wait`, `effects`,
+  compile-time inclusion, and references embedded in the body.
+- **Replaced by `hooks`:** lifecycle callbacks such as `on_stop`; a hook is a
+  tool, never code in the frontmatter.
 - **Not a routine concern:** compaction and window settings belong to the machine.
 - **Refused outright:** several routines in one file, expressions, and schema
   shorthand.

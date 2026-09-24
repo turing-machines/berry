@@ -1,8 +1,8 @@
 import { isJsonObject, type Json } from "../machine/history/canonical.ts"
 import { parseYaml } from "../machine/assembly/yaml.ts"
-import { Routine, type ModelNeed } from "./routine.ts"
+import { Routine, type Hooks, type ModelNeed } from "./routine.ts"
 
-const FIELDS = new Set(["name", "description", "input_schema", "output_schema", "model", "tools"])
+const FIELDS = new Set(["name", "description", "input_schema", "output_schema", "model", "tools", "hooks"])
 const MODEL_FIELDS = new Set(["class", "needs", "effort", "select"])
 
 const unknown = (value: { readonly [key: string]: Json }, allowed: ReadonlySet<string>, where: string): void => {
@@ -24,6 +24,16 @@ const model = (value: Json | undefined, where: string): ModelNeed | undefined =>
   }
 }
 
+/** Hooks as a mapping from an event to the names of the tools that hook it. */
+const hooks = (value: Json | undefined, where: string): Hooks | undefined => {
+  if (value === undefined) return undefined
+  if (!isJsonObject(value)) throw new Error(`${where}: hooks is not a mapping`)
+  for (const [event, listed] of Object.entries(value)) {
+    if (!Array.isArray(listed) || listed.some(name => typeof name !== "string")) throw new Error(`${where}: hooks ${event} is not a list of names`)
+  }
+  return value as Hooks
+}
+
 /** Reads a routine from its text: a frontmatter between `---` lines, then the instruction. Every field is
  * checked strictly: an unknown or invalid one is refused, and defaults come only from omission. Read from a
  * file, the file's name must be the routine's name. */
@@ -43,6 +53,7 @@ export const parseRoutine = (source: string, file?: string): Routine => {
   if (typeof description !== "string") throw new Error(`${where}: description is not text`)
   if (tools !== undefined && (!Array.isArray(tools) || tools.some(tool => typeof tool !== "string"))) throw new Error(`${where}: tools is not a list of names`)
   const need = model(frontmatter["model"], where)
+  const hooked = hooks(frontmatter["hooks"], where)
   return new Routine({
     name,
     description,
@@ -51,5 +62,6 @@ export const parseRoutine = (source: string, file?: string): Routine => {
     text: match[2]!.trim(),
     ...(need === undefined ? {} : { model: need }),
     ...(tools === undefined ? {} : { tools: tools as string[] }),
+    ...(hooked === undefined ? {} : { hooks: hooked }),
   })
 }

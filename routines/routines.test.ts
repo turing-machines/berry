@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { MemoryStore } from "../adapters/stores/memory.ts"
 import { Address } from "../machine/history/address.ts"
 import { Block } from "../machine/history/block.ts"
-import { canonicalBytes, parseCanonical, type Json } from "../machine/history/canonical.ts"
+import { canonicalBytes, canonicalOrUndefined, parseCanonical, type Json } from "../machine/history/canonical.ts"
 import { History } from "../machine/history/history.ts"
 import { Budget } from "../machine/runner/budget.ts"
 import { Runner } from "../machine/runner/runner.ts"
@@ -24,7 +24,7 @@ type Step = Readonly<{ text?: string; calls?: ReadonlyArray<Readonly<{ id: strin
 type Seen = Readonly<{ instructions: string; items: Item[]; tools: string[]; read: (address: Address) => Block | undefined }>
 
 /** A generator that answers from a script chosen by what it is shown, and keeps every context it saw. */
-const generator = (answer: (seen: Seen) => Step): { handler: Handler; seen: Seen[] } => {
+const generatorFor = (answer: (seen: Seen) => Step): { handler: Handler; seen: Seen[] } => {
   const seen: Seen[] = []
   const handler: Handler = {
     readOnly: true,
@@ -65,7 +65,7 @@ test("installation resolves every listed name to exactly one component, and refu
 })
 
 test("a chat starts research as a separate task, keeps talking, and hears the task's answer as a message", async () => {
-  const { handler, seen } = generator(view => {
+  const { handler, seen } = generatorFor(view => {
     const last = view.items.at(-1)!
     if (view.instructions.startsWith("Research")) return { text: "Paris is the capital of France." }
     if (last.kind === "user" && last.source === undefined) return { calls: [{ id: "s1", name: "start", arguments: { routine: "research", argument: "What is the capital of France?" } }] }
@@ -170,4 +170,144 @@ test("a routine runs on the model class its frontmatter names: a classifier answ
   const second = await ask()
   assert.equal(second.outcome?.status, "failed")
   assert.match(String((parseCanonical(second.history.get(second.outcome!.value!)!.data()) as { runner: Json }).runner), /the classifier answered outside the routine's output_schema: \/reached: greater than 1/)
+})
+
+/** Calls one target once from a code owner at the root, allowed everything the registry holds, and keeps how the
+ * call ended. */
+const callOnce = async (registry: Registry, target: Address, argument: Block, budget = new Budget({ calls: 40 })): Promise<Readonly<{ outcome: Outcome | undefined; history: History }>> => {
+  let outcome: Outcome | undefined
+  const caller: Owner = {
+    ready: () => true,
+    step: input => {
+      if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: target, argument: argument.address }] }
+      const arrived = input.inbox.find(arrival => arrival.kind === "result")
+      if (arrived?.kind === "result") outcome = arrived.outcome
+      return {}
+    },
+  }
+  const self = new Tool({ name: "caller", description: "Calls one target once." })
+  registry.add(self, { owner: caller, wants: [] })
+  const history = History.open(new MemoryStore())
+  const runner = Runner.open({ history, components: registry, clock, onError: () => {} })
+  const seed = textBlock("")
+  runner.open({ owner: self.address, argument: seed.address, permissions: new Permissions(registry.blocks().map(block => block.address)), budget, blocks: [...registry.blocks(), seed] })
+  await runner.settled()
+  return { outcome, history }
+}
+
+const decide = (value: Json): Promise<Readonly<{ status: "completed"; value: Address; blocks: Block[] }>> => {
+  const decision = json(value)
+  return Promise.resolve({ status: "completed", value: decision.address, blocks: [decision] })
+}
+
+/** A machine whose research routine is kept from stopping by one Stop hook, whichever body the hook has: code, a
+ * routine with a prompt, or code that asks a classifier routine. */
+const hooked = (hook: "cite_check" | "reviewer" | "judged", citeCheck?: Handler) => {
+  const generatorModel = new Endpoint({ class: "generator", provider: "test", wire: "test/model" })
+  const classifierModel = new Endpoint({ class: "classifier", provider: "test", wire: "test/judge" })
+  const hookEvent = (item: Item, read: (address: Address) => Block | undefined): { [key: string]: Json } | undefined => {
+    const value = item.kind === "user" ? canonicalOrUndefined(read(item.content)!.data()) : undefined
+    return typeof value === "object" && value !== null && !Array.isArray(value) && "hook_event_name" in value ? value : undefined
+  }
+  const { handler: generator, seen } = generatorFor(view => {
+    if (view.instructions.startsWith("Review")) {
+      const event = JSON.parse(readText(view.read((view.items[0] as { content: Address }).content)!)!) as { last_assistant_message: string }
+      return { text: JSON.stringify(event.last_assistant_message.includes("per ") ? {} : { decision: "block", reason: "Cite a source." }) }
+    }
+    return { text: view.items.some(item => hookEvent(item, view.read) !== undefined) ? "Paris, per Britannica." : "Paris." }
+  })
+  const classifier: Handler = {
+    readOnly: true, destructive: false, idempotent: true,
+    handle: call => {
+      const context = decodeContext(call.read(call.argument)!)
+      const question = materialize(call.read, context.items)[0] as { content: Address }
+      const { result } = parseCanonical(call.read(question.content)!.data()) as { result: string }
+      return decide({ reached: result.includes("per ") ? 0.95 : 0.2 })
+    },
+  }
+  const routines = [
+    parseRoutine(`---\nname: research\ndescription: Research a question.\nhooks: { Stop: [${hook}] }\n---\nAnswer the question.\n`, "research.md"),
+    parseRoutine("---\nname: reviewer\ndescription: Review an answer against its goal.\noutput_schema: { type: object, properties: { decision: { enum: [block] }, reason: { type: string } }, additionalProperties: false }\n---\nReview the answer against the goal. Block it when a source is missing.\n", "reviewer.md"),
+    parseRoutine("---\nname: completion\ndescription: Judge whether a result reaches its goal.\ninput_schema: { type: object, required: [goal, result], properties: { goal: { type: string }, result: { type: string } } }\noutput_schema: { type: object, required: [reached], properties: { reached: { type: number, minimum: 0, maximum: 1 } } }\nmodel: { class: classifier }\n---\nJudge the result only against the goal.\n", "completion.md"),
+  ]
+  const completion = routines[2]!
+  const registry = new Registry()
+  registry.addModel(generatorModel, generator)
+  registry.addModel(classifierModel, classifier)
+  const cite = new Tool({ name: "cite_check", description: "Check that the answer cites a source." })
+  registry.add(cite, {
+    handler: citeCheck ?? {
+      readOnly: true, destructive: false, idempotent: true,
+      handle: call => {
+        const event = parseCanonical(call.read(call.argument)!.data()) as { last_assistant_message: string }
+        return decide(event.last_assistant_message.includes("per ") ? {} : { decision: "block", reason: "Cite a source." })
+      },
+    },
+  })
+  // Code that composes a classifier: it asks the completion routine, then turns the probability into a decision.
+  const judgedOwner: Owner = {
+    ready: () => true,
+    step: input => {
+      if (input.last === undefined) {
+        const event = parseCanonical(input.read(input.argument)!.data()) as { goal: string; last_assistant_message: string }
+        const question = json({ goal: event.goal, result: event.last_assistant_message })
+        return { blocks: [question], outgoing: [{ call: completion.tool.address, argument: question.address }] }
+      }
+      const arrived = input.inbox.find(arrival => arrival.kind === "result")
+      const reached = arrived?.kind === "result" && arrived.outcome.status === "completed" ? (parseCanonical(input.read(arrived.outcome.value!)!.data()) as { reached: number }).reached : 0
+      const decision = json(reached >= 0.7 ? {} : { decision: "block", reason: `The result reaches its goal with probability ${reached}; cite a source.` })
+      return { blocks: [decision], return: decision.address }
+    },
+  }
+  const judged = new Tool({ name: "judged", description: "Judge the answer with a classifier." })
+  registry.add(judged, { owner: judgedOwner, wants: [completion.tool.address, classifierModel.address] })
+  install(registry, { routines, tools: [cite, judged], model: routine => routine.model.class === "classifier" ? classifierModel.address : generatorModel.address })
+  return { registry, research: routines[0]!, researched: () => seen.filter(view => view.instructions === "Answer the question.") }
+}
+
+test("a Stop hook can be anything — code, a routine with a prompt, or code that asks a classifier — and its block keeps the routine working in the same session", async () => {
+  for (const hook of ["cite_check", "reviewer", "judged"] as const) {
+    const machine = hooked(hook)
+    const { outcome, history } = await callOnce(machine.registry, machine.research.tool.address, textBlock("What is the capital of France?"))
+    assert.equal(outcome?.status, "completed", hook)
+    assert.equal(readText(history.get(outcome!.value!)!), "Paris, per Britannica.", `${hook}: the answer the hook let through is the return`)
+    const asked = machine.researched()
+    assert.equal(asked.length, 2, `${hook}: one block, so the model is asked twice in the same session`)
+    const reason = asked[1]!.items.at(-1)!
+    assert.ok(reason.kind === "user", hook)
+    const feedback = parseCanonical(asked[1]!.read(reason.content)!.data()) as { hook_event_name: string; hook: string; reason: string }
+    assert.equal(feedback.hook_event_name, "Stop", hook)
+    assert.equal(feedback.hook, hook)
+    assert.match(feedback.reason, /cite a source/i, hook)
+  }
+})
+
+test("a Stop hook learns whether the routine is already working on because of it, and its own failure never blocks", async () => {
+  const events: boolean[] = []
+  const counting: Handler = {
+    readOnly: true, destructive: false, idempotent: true,
+    handle: call => {
+      const event = parseCanonical(call.read(call.argument)!.data()) as { last_assistant_message: string; stop_hook_active: boolean }
+      events.push(event.stop_hook_active)
+      return decide(event.last_assistant_message.includes("per ") ? {} : { decision: "block", reason: "Cite a source." })
+    },
+  }
+  const machine = hooked("cite_check", counting)
+  await callOnce(machine.registry, machine.research.tool.address, textBlock("What is the capital of France?"))
+  assert.deepEqual(events, [false, true], "stop_hook_active is true once a Stop hook has kept the routine working")
+
+  // A failed hook never blocks, even when what it failed with looks like a block.
+  const lookalike = json({ decision: "block", reason: "Looks like a block, but the hook failed." })
+  const broken: Handler = { readOnly: true, destructive: false, idempotent: true, handle: async () => ({ status: "failed", value: lookalike.address, blocks: [lookalike] }) }
+  const failing = hooked("cite_check", broken)
+  const { outcome, history } = await callOnce(failing.registry, failing.research.tool.address, textBlock("What is the capital of France?"))
+  assert.equal(readText(history.get(outcome!.value!)!), "Paris.", "a failed hook lets the routine stop")
+  assert.equal(failing.researched().length, 1)
+})
+
+test("a Stop hook that blocks when the budget is spent fails the session honestly, never passing the answer off as done", async () => {
+  const machine = hooked("cite_check")
+  const { outcome, history } = await callOnce(machine.registry, machine.research.tool.address, textBlock("What is the capital of France?"), new Budget({ calls: 3 }))
+  assert.equal(outcome?.status, "failed")
+  assert.match(String((parseCanonical(history.get(outcome!.value!)!.data()) as { runner: Json }).runner), /after a Stop hook blocked the answer, which stands in the history/)
 })

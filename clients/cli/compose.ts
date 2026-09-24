@@ -58,12 +58,12 @@ export const compose = (options: Readonly<{ repo: string; assembly: string; env:
     if (model.class !== need) throw new Error(`routine ${routine.tool.name} needs a ${need}, and model ${label} is a ${model.class}`)
     return model.address
   }
-  const owners = install(registry, { routines, tools: [], model: bind })
+  install(registry, { routines, tools: [], model: bind })
   const root = routines.find(routine => routine.tool.name === assembly.root)
   if (root === undefined) throw new Error(`the root routine ${assembly.root} is in none of the bundles`)
   const argument = textBlock("")
   return {
     registry,
-    root: { owner: root.tool.address, argument: argument.address, permissions: new Permissions(owners.get(assembly.root)!.wants), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
+    root: { owner: root.tool.address, argument: argument.address, permissions: new Permissions(registry.reach(root.tool.address)), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
   }
 }
