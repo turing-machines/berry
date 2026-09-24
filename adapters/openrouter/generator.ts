@@ -2,7 +2,7 @@ import { Block } from "../../machine/record/block.ts"
 import { canonicalBytes, isJsonObject, type Json } from "../../machine/record/canonical.ts"
 import type { Amounts } from "../../machine/control/budget.ts"
 import type { Executor, Invocation, Performed } from "../../machine/control/ports.ts"
-import { textBlock } from "../../machine/components/contract.ts"
+import { textBlock } from "../../machine/components/tool.ts"
 import { decodeContext, itemBlock, type ToolCall } from "../../machine/compile/context.ts"
 import { chatRequest, type Route } from "./compile.ts"
 

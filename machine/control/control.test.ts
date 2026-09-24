@@ -99,7 +99,7 @@ test("values: call ids, grants, budgets and deadlines keep their laws", () => {
   assert.throws(() => CallId.parse(`${turn}:-1`), /invalid call id/)
   assert.throws(() => new Outcome("result", undefined), /carries a value/)
 
-  const [a, b, c] = ["a", "b", "c"].map(name => json({ contract: name }).address) as [Address, Address, Address]
+  const [a, b, c] = ["a", "b", "c"].map(name => json({ tool: name }).address) as [Address, Address, Address]
   const grant = new Grant([a, b], [b])
   const child = grant.narrow([b, c])
   assert.deepEqual(child.targets().map(String), [b.toString()], "a child never receives what its parent lacks")
@@ -133,7 +133,7 @@ test("events decode only from their one canonical encoding", () => {
 })
 
 test("a turn calls an executor, the fate lands on the caller's line, and a return ends the session", async () => {
-  const tool = json({ contract: "lookup" })
+  const tool = json({ tool: "lookup" })
   const answer = json({ answer: 42 })
   const keys: string[] = []
   const lookup = executor(async invocation => {
@@ -165,7 +165,7 @@ test("a turn calls an executor, the fate lands on the caller's line, and a retur
 })
 
 test("every call has exactly one fate: a cut call's late answer is recorded and never delivered", async () => {
-  const [reader, writer] = [json({ contract: "reader" }), json({ contract: "writer" })]
+  const [reader, writer] = [json({ tool: "reader" }), json({ tool: "writer" })]
   const pending: Array<{ invocation: Invocation; resolve: (performed: Performed) => void }> = []
   const slow = (effect: Executor["effect"]): Executor => executor(invocation => new Promise(resolve => pending.push({ invocation, resolve })), { effect })
   const self = json({ owner: "impatient" })
@@ -195,7 +195,7 @@ test("every call has exactly one fate: a cut call's late answer is recorded and 
 })
 
 test("admission refuses what the grant does not reach, an unapproved irreversible effect and a spent budget", async () => {
-  const [open, hidden, send, sendApproved] = ["open", "hidden", "send", "send-approved"].map(name => json({ contract: name })) as [Block, Block, Block, Block]
+  const [open, hidden, send, sendApproved] = ["open", "hidden", "send", "send-approved"].map(name => json({ tool: name })) as [Block, Block, Block, Block]
   let performed = 0
   const count = executor(async () => { performed++; return { outcome: "result", value: open.address } })
   const irreversible = executor(async () => { performed++; return { outcome: "result", value: open.address } }, { delivery: "at-most-once", effect: "irreversible" })
@@ -218,7 +218,7 @@ test("admission refuses what the grant does not reach, an unapproved irreversibl
 })
 
 test("a called session's return is its caller's fate, and its grant and budget only narrow", async () => {
-  const [tool, other] = [json({ contract: "tool" }), json({ contract: "other" })]
+  const [tool, other] = [json({ tool: "tool" }), json({ tool: "other" })]
   const done = json({ done: true })
   let performed = 0
   const work = executor(async () => { performed++; return { outcome: "result", value: done.address, blocks: [done] } })
@@ -253,7 +253,7 @@ test("a called session's return is its caller's fate, and its grant and budget o
 })
 
 test("a started session answers at once with its origin; stopping it ends it and its caller hears", async () => {
-  const slowTool = json({ contract: "slow" })
+  const slowTool = json({ tool: "slow" })
   let signal: AbortSignal | undefined
   const slow = executor(invocation => { signal = invocation.signal; return never() })
   const [parentSelf, childSelf] = [json({ owner: "starter" }), json({ owner: "worker" })]
@@ -287,7 +287,7 @@ test("a started session answers at once with its origin; stopping it ends it and
 })
 
 test("a deadline cuts a call and ends the session that answers it", async () => {
-  const slowTool = json({ contract: "slow" })
+  const slowTool = json({ tool: "slow" })
   let signal: AbortSignal | undefined
   const slow = executor(invocation => { signal = invocation.signal; return never() })
   const [parentSelf, childSelf] = [json({ owner: "caller" }), json({ owner: "waiter" })]
@@ -334,7 +334,7 @@ test("an owner that fails ends its session with an error its caller hears, and c
 })
 
 test("recovery is not a mode: reopened, an at-least-once call is performed again under its key and an at-most-once call gets unknown", async () => {
-  const [again, once] = [json({ contract: "again" }), json({ contract: "once" })]
+  const [again, once] = [json({ tool: "again" }), json({ tool: "once" })]
   const first: string[] = []
   const hanging = (delivery: Executor["delivery"]): Executor => executor(invocation => { first.push(invocation.call.toString()); return never() }, { delivery, effect: "reversible" })
   const self = json({ owner: "both" })

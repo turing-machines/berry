@@ -27,15 +27,15 @@ const names = (value: Json | undefined, where: string): readonly string[] => {
   return list
 }
 
-/** A model the assembly binds under a label: the adapter that serves it and that adapter's own settings, which
- * the adapter checks as strictly. */
-export type Endpoint = Readonly<{ adapter: string; settings: Fields }>
+/** A model the assembly binds under a label: the provider that serves it, the exact wire id, and the provider's
+ * own settings, which its adapter checks as strictly. */
+export type ModelDeclaration = Readonly<{ provider: string; wire: string; settings: Fields }>
 
 /** The declaration of one concrete machine: its models by label, its bundles, the routine a root session runs,
  * and that session's budget. */
 export type Assembly = Readonly<{
   name: string
-  models: ReadonlyMap<string, Endpoint>
+  models: ReadonlyMap<string, ModelDeclaration>
   bundles: readonly string[]
   root: string
   budget: Amounts
@@ -48,9 +48,10 @@ export const parseAssembly = (text: string, where = "assembly.yaml"): Assembly =
   return {
     name: name(fields["name"], `${where}: name`),
     models: new Map(Object.entries(models).map(([label, value]) => {
-      const endpoint = mapping(value, `${where}: model ${label}`, Object.keys(isJsonObject(value) ? value : {}), ["adapter"])
-      const { adapter, ...settings } = endpoint
-      return [name(label, `${where}: model label ${label}`), { adapter: name(adapter, `${where}: model ${label} adapter`), settings }]
+      const model = mapping(value, `${where}: model ${label}`, Object.keys(isJsonObject(value) ? value : {}), ["provider", "wire"])
+      const { provider, wire, ...settings } = model
+      if (typeof wire !== "string" || wire.length === 0) throw new Error(`${where}: model ${label} wire is not text`)
+      return [name(label, `${where}: model label ${label}`), { provider: name(provider, `${where}: model ${label} provider`), wire, settings }]
     })),
     bundles: names(fields["bundles"], `${where}: bundles`),
     root: name(fields["root"], `${where}: root`),

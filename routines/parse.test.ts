@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { parseRoutine } from "./parse.ts"
 
-test("the format's research routine reads into its contract, model need, tools and text", () => {
+test("the format's research routine reads into its tool definition, model need, tools and text", () => {
   const routine = parseRoutine([
     "---",
     "name: research",
@@ -24,8 +24,8 @@ test("the format's research routine reads into its contract, model need, tools a
     "Research the question. Prefer primary sources, and cite every claim.",
     "",
   ].join("\n"), "bundles/research/routines/research.md")
-  assert.equal(routine.contract.name, "research")
-  assert.deepEqual(routine.contract.input, { type: "object", required: ["question"], properties: { question: { type: "string", description: "The question to research" } } })
+  assert.equal(routine.tool.name, "research")
+  assert.deepEqual(routine.tool.input, { type: "object", required: ["question"], properties: { question: { type: "string", description: "The question to research" } } })
   assert.deepEqual(routine.model, { class: "generator", select: { tier: "main" }, effort: "high" })
   assert.deepEqual(routine.tools, ["web_search", "web_fetch", "summarize"])
   assert.equal(routine.text, "Research the question. Prefer primary sources, and cite every claim.")
@@ -33,8 +33,8 @@ test("the format's research routine reads into its contract, model need, tools a
 
 test("a routine with only a name and a description takes text and returns text", () => {
   const routine = parseRoutine("---\nname: summarize\ndescription: Summarize a text the caller gives.\n---\nSummarize the text in five sentences.\n")
-  assert.equal(routine.contract.input, undefined)
-  assert.equal(routine.contract.output, undefined)
+  assert.equal(routine.tool.input, undefined)
+  assert.equal(routine.tool.output, undefined)
   assert.deepEqual(routine.model, { class: "generator" })
   assert.deepEqual(routine.tools, [])
 })

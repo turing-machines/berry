@@ -58,9 +58,9 @@ dead letter.
 Everything else is either derived from these events or belongs to an owner's
 state.
 
-## Contracts
+## Interfaces
 
-Everything around control attaches through one of two contracts.
+Everything around control attaches through one of two interfaces.
 
 ```ts
 // Takes the turns of a session: a code handler, a routine with a model

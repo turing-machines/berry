@@ -28,7 +28,7 @@ export type CommitInput = Readonly<{
 /** Heads the record keeps for itself; callers never move them. */
 const RESERVED = "record:"
 /** The head that points at the latest index snapshot. */
-export const INDEX_HEAD = `${RESERVED}index`
+const INDEX_HEAD = `${RESERVED}index`
 
 type Snapshot = Readonly<{ covers: Address | undefined; sequence: number; heads: ReadonlyMap<string, Address> }>
 

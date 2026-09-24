@@ -41,7 +41,7 @@ Research the question. Prefer primary sources, and cite every claim.
 | `model` | no | What model the routine needs: `class`, `needs`, `effort`, `select` ([MODELS.md](../machine/components/MODELS.md)). It never names a provider, a wire id or a host. | The assembly's default generator. |
 | `tools` | no | What the routine may use: other routines, tools from adapters, built-ins, code components. Entries are names. | Nothing. There is no implicit prelude. |
 
-`name`, `description`, `input` and `output` are the routine's contract, the same structure every callable has ([CONTRACTS.md](../machine/components/CONTRACTS.md)). `model`, `tools` and the text are its body.
+`name`, `description`, `input` and `output` are the routine's tool definition, the same structure every tool has ([TOOLS.md](../machine/components/TOOLS.md)). `model`, `tools` and the text are its body.
 
 The body after the frontmatter is the routine's text.
 
@@ -59,7 +59,7 @@ The body after the frontmatter is the routine's text.
 3. **Strict.** An unknown or misspelled field is refused, never ignored. Defaults
    come only from omission; an explicit invalid value is refused.
 4. **Schemas are JSON Schema only,** limited to the part listed in
-   [CONTRACTS.md](../machine/components/CONTRACTS.md). There is no shorthand
+   [TOOLS.md](../machine/components/TOOLS.md). There is no shorthand
    notation, because it would be a second spelling of the same thing. A schema
    checks shape, never meaning.
 5. **Names resolve at installation.** A name in `tools` resolves to exactly one
@@ -80,7 +80,7 @@ The body after the frontmatter is the routine's text.
 
 The caller chooses how a routine is used, at the moment it uses it. The routine
 itself does not declare a mode. A routine listed in `tools` is offered to the model
-as a tool, and its contract also shows its address.
+as a tool, and its tool definition also shows its address.
 
 A tool call is one invocation, `invoke(target address, argument)`, whatever the
 target is. Only the executor differs:

@@ -1,15 +1,9 @@
 import type { Json } from "../record/canonical.ts"
 
-/** A strict reader for the part of YAML that declarations use: block mappings and sequences, flow collections,
- * quoted and plain scalars, literal and folded block scalars, and comments. Plain scalars resolve by the YAML 1.2
- * core schema, so `no` stays a string. Everything else, such as anchors, aliases, tags, complex keys, repeated
- * keys, tabs in indentation and values JSON cannot hold, is refused with its line, never guessed. */
-export class YamlError extends Error {}
-
 type Line = Readonly<{ number: number; indent: number; text: string }>
 
 const fail = (line: number, reason: string): never => {
-  throw new YamlError(`line ${line}: ${reason}`)
+  throw new Error(`line ${line}: ${reason}`)
 }
 
 /** The text of a line without a trailing comment. A `#` starts a comment only outside quotes, after whitespace. */
@@ -317,4 +311,8 @@ class Reader {
   }
 }
 
+/** A strict reader for the part of YAML that declarations use: block mappings and sequences, flow collections,
+ * quoted and plain scalars, literal and folded block scalars, and comments. Plain scalars resolve by the YAML 1.2
+ * core schema, so `no` stays a string. Everything else, such as anchors, aliases, tags, complex keys, repeated
+ * keys, tabs in indentation and values JSON cannot hold, is refused with its line, never guessed. */
 export const parseYaml = (text: string): Json => Reader.read(text)

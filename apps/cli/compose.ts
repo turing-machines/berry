@@ -5,19 +5,20 @@ import { Budget } from "../../machine/control/budget.ts"
 import type { Root } from "../../machine/control/control.ts"
 import { Grant } from "../../machine/control/grant.ts"
 import type { Executor } from "../../machine/control/ports.ts"
-import { Contract, textBlock } from "../../machine/components/contract.ts"
+import { Endpoint } from "../../machine/components/endpoint.ts"
+import { textBlock } from "../../machine/components/tool.ts"
 import { Registry } from "../../machine/components/registry.ts"
-import { parseAssembly, parseBundle, type Endpoint } from "../../machine/assembly/declaration.ts"
+import { parseAssembly, parseBundle, type ModelDeclaration } from "../../machine/assembly/declaration.ts"
 import { install } from "../../routines/install.ts"
 import { parseRoutine } from "../../routines/parse.ts"
 import type { Routine } from "../../routines/routine.ts"
-import { openrouterEndpoint } from "../../adapters/openrouter/endpoint.ts"
+import { openrouterGenerator } from "../../adapters/openrouter/endpoint.ts"
 
 export type Environment = { readonly [name: string]: string | undefined }
 
-/** The adapters this app can bind a model to, by the name an assembly uses. */
-const ADAPTERS: { readonly [name: string]: (endpoint: Endpoint, env: Environment, fetch?: typeof globalThis.fetch) => Executor } = {
-  openrouter: (endpoint, env, fetch) => openrouterEndpoint(endpoint.settings, env, fetch),
+/** The providers this app can bind a model to, by the name an assembly uses. */
+const PROVIDERS: { readonly [name: string]: (model: ModelDeclaration, env: Environment, fetch?: typeof globalThis.fetch) => Executor } = {
+  openrouter: (model, env, fetch) => openrouterGenerator(model.wire, model.settings, env, fetch),
 }
 
 /** Assembles an agent from its declaration: the models it binds, the routines of its bundles, and the root
@@ -26,10 +27,10 @@ export const compose = (options: Readonly<{ repo: string; agent: string; env: En
   const assembly = parseAssembly(readFileSync(join(options.repo, "agents", options.agent, "assembly.yaml"), "utf8"), `agents/${options.agent}/assembly.yaml`)
   const registry = new Registry()
   const models = new Map<string, Address>()
-  for (const [label, endpoint] of assembly.models) {
-    const adapter = ADAPTERS[endpoint.adapter]
-    if (adapter === undefined) throw new Error(`model ${label} names adapter ${endpoint.adapter}, which this app does not have`)
-    models.set(label, registry.add(new Contract({ name: `model_${label}`, description: `The ${label} generator.` }), { executor: adapter(endpoint, options.env, options.fetch) }))
+  for (const [label, model] of assembly.models) {
+    const provider = PROVIDERS[model.provider]
+    if (provider === undefined) throw new Error(`model ${label} names provider ${model.provider}, which this app has no adapter for`)
+    models.set(label, registry.addModel(new Endpoint({ class: "generator", provider: model.provider, wire: model.wire }), provider(model, options.env, options.fetch)))
   }
   const routines = assembly.bundles.flatMap(bundle => {
     const folder = join(options.repo, "bundles", bundle)
@@ -43,18 +44,18 @@ export const compose = (options: Readonly<{ repo: string; agent: string; env: En
   const bind = (routine: Routine): Address => {
     const select = (routine.model.select ?? {}) as { readonly [key: string]: unknown }
     const other = Object.keys(select).find(key => key !== "tier")
-    if (other !== undefined) throw new Error(`routine ${routine.contract.name} selects by ${other}, which this assembly cannot satisfy`)
+    if (other !== undefined) throw new Error(`routine ${routine.tool.name} selects by ${other}, which this assembly cannot satisfy`)
     const label = select["tier"] ?? "default"
     const model = typeof label === "string" ? models.get(label) : undefined
-    if (model === undefined) throw new Error(`routine ${routine.contract.name} selects model ${String(label)}, which this assembly does not bind`)
+    if (model === undefined) throw new Error(`routine ${routine.tool.name} selects model ${String(label)}, which this assembly does not bind`)
     return model
   }
   const owners = install(registry, { routines, tools: [], model: bind })
-  const root = routines.find(routine => routine.contract.name === assembly.root)
+  const root = routines.find(routine => routine.tool.name === assembly.root)
   if (root === undefined) throw new Error(`the root routine ${assembly.root} is in none of the bundles`)
   const argument = textBlock("")
   return {
     registry,
-    root: { owner: root.contract.address, argument: argument.address, grant: new Grant(owners.get(assembly.root)!.wants), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
+    root: { owner: root.tool.address, argument: argument.address, grant: new Grant(owners.get(assembly.root)!.wants), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
   }
 }

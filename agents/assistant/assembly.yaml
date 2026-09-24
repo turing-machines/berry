@@ -2,7 +2,7 @@
 name: assistant
 models:
   default:
-    adapter: openrouter
+    provider: openrouter
     wire: deepseek/deepseek-v4-flash
 bundles: [conversation]
 root: chat

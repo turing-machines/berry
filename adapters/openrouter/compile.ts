@@ -2,7 +2,7 @@ import type { Address } from "../../machine/record/address.ts"
 import type { Block } from "../../machine/record/block.ts"
 import { canonicalOrUndefined, canonicalText, type Json } from "../../machine/record/canonical.ts"
 import { SESSION_SOURCE } from "../../machine/control/events.ts"
-import { Contract, readText } from "../../machine/components/contract.ts"
+import { readText, Tool } from "../../machine/components/tool.ts"
 import { materialize, type Context } from "../../machine/compile/context.ts"
 
 /** Where a request goes: the exact wire id, never an alias or a canonical slug, and the preferred upstreams.
@@ -34,7 +34,7 @@ export const chatRequest = (read: (address: Address) => Block | undefined, conte
     if (block === undefined) throw new Error(`the context names absent block ${address}`)
     return block
   }
-  const tools = context.tools.map(address => Contract.decode(need(address)))
+  const tools = context.tools.map(address => Tool.decode(need(address)))
   const structured = context.output !== undefined && tools.length === 0
   const instructions = [
     ...(context.instructions === undefined ? [] : [render(need(context.instructions))]),

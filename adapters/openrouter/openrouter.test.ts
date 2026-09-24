@@ -10,7 +10,8 @@ import { Control } from "../../machine/control/control.ts"
 import { Grant } from "../../machine/control/grant.ts"
 import type { Clock, Owner } from "../../machine/control/ports.ts"
 import type { Outcome } from "../../machine/control/outcome.ts"
-import { Contract, readText, textBlock } from "../../machine/components/contract.ts"
+import { Tool, readText, textBlock } from "../../machine/components/tool.ts"
+import { Endpoint } from "../../machine/components/endpoint.ts"
 import { Registry } from "../../machine/components/registry.ts"
 import { contextBlock, itemBlock, itemsBlock } from "../../machine/compile/context.ts"
 import { RoutineOwner } from "../../routines/owner.ts"
@@ -48,14 +49,14 @@ const completion = (message: { [key: string]: Json }, finish = "stop"): Json => 
 const toolCall = (id: string, name: string, args: string): Json => ({ id, type: "function", function: { name, arguments: args } })
 
 const KEY = "sk-test-key-never-recorded"
-const FETCH = new Contract({ name: "web_fetch", description: "Fetch a web page.", input: { type: "object", required: ["url"], properties: { url: { type: "string" } } } })
+const FETCH = new Tool({ name: "web_fetch", description: "Fetch a web page.", input: { type: "object", required: ["url"], properties: { url: { type: "string" } } } })
 
 /** One machine: a generator through the scripted router, a page fetcher, and one routine on them. */
 const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPage?: (url: string) => Promise<void>) => {
   const { fetch, requests, raw } = scripted(replies)
   const registry = new Registry()
-  const generator = new Contract({ name: "generate", description: "Generate the next step of a conversation." })
-  registry.add(generator, { executor: new OpenRouterGenerator({ key: KEY, route: { wire: "test/model" }, fetch }) })
+  const generator = new Endpoint({ class: "generator", provider: "openrouter", wire: "test/model" })
+  registry.addModel(generator, new OpenRouterGenerator({ key: KEY, route: { wire: "test/model" }, fetch }))
   const page = json({ text: "page text" })
   registry.add(FETCH, {
     executor: {
@@ -68,7 +69,7 @@ const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPa
   })
   const routine = new Routine({ name: "research", description: "Research a question.", text: "Answer from the page.", tools: ["web_fetch"], ...fields })
   const owner = new RoutineOwner(routine, generator.address, routine.tools.length === 0 ? [] : [FETCH])
-  registry.add(routine.contract, { owner, wants: owner.wants })
+  registry.add(routine.tool, { owner, wants: owner.wants })
   const store = new MemoryStore()
   const record = Record.open(store)
   const errors: unknown[] = []
@@ -94,18 +95,18 @@ const caller = (target: Address, argument: Block): { owner: Owner; fate: () => O
 }
 
 const openCaller = (machine: ReturnType<typeof assemble>, argument: Block) => {
-  const root = caller(machine.routine.contract.address, argument)
-  const self = new Contract({ name: "caller", description: "Calls the routine." })
+  const root = caller(machine.routine.tool.address, argument)
+  const self = new Tool({ name: "caller", description: "Calls the routine." })
   machine.registry.add(self, { owner: root.owner, wants: [] })
   const seed = textBlock("")
-  machine.control.open({ owner: self.address, argument: seed.address, grant: new Grant([machine.routine.contract.address, ...machine.owner.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
+  machine.control.open({ owner: self.address, argument: seed.address, grant: new Grant([machine.routine.tool.address, ...machine.owner.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
   return root
 }
 
 test("stage 3 renders a context as a Chat Completions request", () => {
   const blocks = new Map<string, Block>()
   const keep = (block: Block): Address => { blocks.set(block.address.toString(), block); return block.address }
-  const summarize = new Contract({ name: "summarize", description: "Summarize a text." })
+  const summarize = new Tool({ name: "summarize", description: "Summarize a text." })
   const question = keep(textBlock("Summarize the page."))
   const args = keep(json({ url: "https://example.com" }))
   const answer = keep(itemBlock({ kind: "assistant", text: undefined, calls: [{ id: "call_1", name: "web_fetch", arguments: args }], stop: "tool_calls", served: {} }))
@@ -114,7 +115,7 @@ test("stage 3 renders a context as a Chat Completions request", () => {
   const ended = keep(itemBlock({ kind: "user", content: keep(textBlock("Done.")), source: `session:${task}` }))
   const items = keep(itemsBlock(undefined, [keep(itemBlock({ kind: "user", content: question, source: undefined })), answer, keep(itemBlock({ kind: "result", id: "call_1", outcome: "deadline", content: cut })), ended]))
   const instructions = keep(textBlock("Be brief."))
-  for (const contract of [FETCH, summarize]) keep(contract.block)
+  for (const tool of [FETCH, summarize]) keep(tool.block)
   const output: Json = { type: "object", required: ["summary"] }
   const context = contextBlock({ instructions, tools: [FETCH.address, summarize.address], items, output, effort: "low" })
   const request = chatRequest(address => blocks.get(address.toString()), { instructions, tools: [FETCH.address, summarize.address], items, output, effort: "low" }, { wire: "vendor/model", order: ["HostA"] }) as { [key: string]: Json }
@@ -179,7 +180,7 @@ test("a final answer that breaks the routine's output is refused back into the s
 test("a root session keeps its answer and waits; the next message continues the same conversation", async () => {
   const machine = assemble([completion({ content: "Hello." }), completion({ content: "Again, hello." })], { tools: [] })
   const hi = textBlock("Hi")
-  const session = machine.control.open({ owner: machine.routine.contract.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   await machine.control.settled()
   assert.ok(!machine.control.session(session)!.closed, "a root has no caller to return to")
 
@@ -229,7 +230,7 @@ test("a message that arrives while the model answers follows the answer and the 
     completion({ content: "Done, and noted." }),
   ])
   const hi = textBlock("Read the page.")
-  const session = machine.control.open({ owner: machine.routine.contract.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   for (let turn = 0; turn < 50 && machine.requests.length === 0; turn++) await new Promise(resolve => setImmediate(resolve))
   const also = textBlock("Also check the date.")
   machine.control.deliver(session, also.address, "chat", [also])

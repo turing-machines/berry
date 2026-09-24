@@ -7,7 +7,7 @@ import type { Json } from "../../machine/record/canonical.ts"
 import { Record } from "../../machine/record/record.ts"
 import { Control } from "../../machine/control/control.ts"
 import type { Clock } from "../../machine/control/ports.ts"
-import { textBlock } from "../../machine/components/contract.ts"
+import { textBlock } from "../../machine/components/tool.ts"
 import { compose } from "./compose.ts"
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..")

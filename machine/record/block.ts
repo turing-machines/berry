@@ -3,7 +3,7 @@ import { Address, ADDRESS_BYTES } from "./address.ts"
 const HEADER = 4
 
 /** A mathematical set of addresses: one canonical order, no repetition. */
-export const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
+const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
   const unique = new Map<string, Address>()
   for (const edge of edges) unique.set(edge.toString(), edge)
   return Object.freeze([...unique.values()].sort(Address.compare))

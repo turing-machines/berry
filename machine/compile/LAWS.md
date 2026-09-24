@@ -9,7 +9,7 @@ context is only the argument of a call.
 | Stage | From → to | When | Where |
 |---|---|---|---|
 | **1. For a model** | A routine's source becomes a variant for one model: an instruction and a tool set adapted to it. | When the assembly changes a model (rare). | The assembly controller. A variant is accepted only after its evals pass. |
-| **2. Context** | The record plus the owner's state become a vendor-neutral context: instructions, messages, tool contracts, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
+| **2. Context** | The record plus the owner's state become a vendor-neutral context: instructions, messages, tool definitions, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
 | **3. Target format** | The context becomes the provider's wire format, with cache hints: Anthropic Messages, OpenAI Responses, Gemini, Chat Completions, classifier decisions, realtime session configuration. | Every step. | The provider's adapter, `adapters/<provider>/compile`. The target format is that provider's dialect. |
 
 **What each stage is for:**
@@ -26,7 +26,7 @@ A context is a block with five parts, each by address or plain value:
 | Part | What it is |
 |---|---|
 | `instructions` | The routine's text, as a text block. |
-| `tools` | The contracts offered, in order. |
+| `tools` | The tool definitions offered, in order. |
 | `items` | The last link of the item chain. |
 | `output` | The schema the final answer must match, if any. |
 | `effort` | The effort the routine asks for, if any. |
@@ -63,7 +63,8 @@ prefix stays byte-stable.
 7. **Offered tools are exactly what the routine declares, plus the tools of any
    routine definition it has loaded.** A catalog too large to offer, such as a registry of thousands of
    tools, is never inlined. It is reached through a search tool whose fate is
-   contracts, and a contract loaded that way is appended after the stable prefix.
+   tool definitions, and a definition loaded that way is appended after the
+   stable prefix.
 
 ## One model step
 

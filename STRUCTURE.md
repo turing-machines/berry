@@ -16,13 +16,13 @@ around the center are described in [MANIFESTO.md](MANIFESTO.md).
 | **message, call, fate** | What arrives, what is requested, and the one outcome of each request. |
 | **session** | A line of computation. A sub-agent is a child session. |
 | **context** | What one model is shown in one step, produced by compilation. |
-| **component** | A building block. Its kinds are model, tool and channel. Everything callable shares one contract, described in [machine/components/CONTRACTS.md](machine/components/CONTRACTS.md). |
+| **component** | A building block. Its kinds are model, tool and channel. A model is identified by its endpoint ([machine/components/MODELS.md](machine/components/MODELS.md)); everything a model can call is a tool, with one tool definition ([machine/components/TOOLS.md](machine/components/TOOLS.md)). |
 | **model** | A component of one class: generator, classifier, reranker, embedder, transcriber, speaker, realtime or recognizer. A provider serves it through an endpoint. Described in [machine/components/MODELS.md](machine/components/MODELS.md). |
 | **tool** | A component that acts on the world. |
 | **channel** | The world's input and output: chat, voice, mail, camera, notifications. A person stands behind a channel. |
-| **adapter** | The binding of a contract to one counterpart outside the machine: a vendor, a protocol, or a host facility. The contract can be a component kind, a record store, a key store or a host port. |
-| **routine** | A piece of text with a name and a description. It is used in one of three ways. **Loaded**, it arrives as a tool result in the current context. **Called** or **started**, it becomes the system prompt of a new session, and only then do its input contract and model selection apply. Described in [routines/FORMAT.md](routines/FORMAT.md). |
-| **eval** | Contract fixtures, and acceptance when a model is swapped. |
+| **adapter** | The binding of an interface to one counterpart outside the machine: a vendor, a protocol, or a host facility. The interface can be a component kind, a record store, a key store or a host port. |
+| **routine** | A piece of text with a name and a description. It is used in one of three ways. **Loaded**, it arrives as a tool result in the current context. **Called** or **started**, it becomes the system prompt of a new session, and only then do its `input` and model selection apply. Described in [routines/FORMAT.md](routines/FORMAT.md). |
+| **eval** | A tool's evals, and acceptance when a model is swapped. |
 | **bundle** | An installable capability made of routines, tools and evals. |
 | **assembly** | The declaration of one concrete machine: components, routes, bundles and policies. |
 
@@ -37,12 +37,12 @@ berry/                        repository root
 │   ├── record/               the truth: a graph of blocks, a commit spine, named heads, segments and packs (see record/LAWS.md)
 │   ├── control/              the heart: turns, calls, fates, grants, budgets, recovery
 │   ├── compile/              record + owner state → vendor-neutral context
-│   ├── components/           the shared contract of everything callable (CONTRACTS.md), model classes and descriptor (MODELS.md), tool, channel
+│   ├── components/           the tool definition of everything a model can call (TOOLS.md), model classes and endpoints (MODELS.md), the registry
 │   ├── builtins/             neutral built-in tools: router over a classifier, gather, timer, state documents
 │   └── assembly/             the declared machine and its reconciliation, and the strict YAML reader declarations are written in
 │
 ├── adapters/                 the one node that touches the outside world
-│   ├── anthropic/ openai/ google/ typesafe/ deepgram/ openrouter/ …   vendors: one folder per vendor, one file per contract it implements, plus its target-format compilation
+│   ├── anthropic/ openai/ google/ typesafe/ deepgram/ openrouter/ …   vendors: one folder per vendor, one file per interface it implements, plus its target-format compilation
 │   ├── mcp/ computer/ browser/ web/ files/                            tool counterparts
 │   ├── mail/ voice/ telegram/ camera/ glass/                          channel counterparts
 │   ├── claude-code/ codex/ hermes/ openclaw/ …                        foreign harnesses: hosted as one component each, or imported (memories, skills, sessions)
@@ -51,7 +51,7 @@ berry/                        repository root
 │   └── secrets/                                                       key stores
 │
 ├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the record), and the owner that runs a routine with a model
-├── evals/                    contract fixtures, model evals per class, acceptance of per-model variants
+├── evals/                    tool evals, model evals per class, acceptance of per-model variants
 ├── bundles/                  capabilities: conversation/ voice/ tasks/ memory/ reflection/ prospection/ mail/ recordings/ screens/
 ├── agents/
 │   └── assistant/            the first machine: its assembly and bundles
@@ -62,7 +62,7 @@ berry/                        repository root
 ```
 
 **How adapters are organized.** Each folder under `adapters/` is one counterpart
-on the other side of the boundary. Inside it there is one file per contract that
+on the other side of the boundary. Inside it there is one file per interface that
 counterpart implements. For example, `openai/` holds `generator.ts`,
 `transcriber.ts`, `speaker.ts`, `embedder.ts`, `realtime.ts` and `compile.ts`.
 A vendor's client, authentication, retries, rate limits and error mapping are
@@ -73,8 +73,8 @@ written once, in its folder.
 Everything leans toward `machine/`, and nothing goes around it.
 
 - **`machine/`** is pure. It never imports `adapters/`. `machine/control` knows
-  only the generic component contract, never a model, a vendor or a bundle.
-- **`adapters/`** implement contracts from `machine/components` and ports from
+  only the generic component interface, never a model, a vendor or a bundle.
+- **`adapters/`** implement interfaces from `machine/components` and ports from
   `machine/record` and `machine/control`. They are the only code that may import
   vendor SDKs, the network, the file system or processes. Keys are injected here.
 - **`routines/`** builds on `machine/`.
@@ -90,7 +90,7 @@ Everything leans toward `machine/`, and nothing goes around it.
 - The walls are enforced by a check in `scripts/`.
 
 Third-party adapters may later live outside this repository as packages that
-implement the same contracts.
+implement the same interfaces.
 
 ## Code form
 
@@ -110,8 +110,8 @@ write plain functions. Decomposition and composition must be exactly sufficient.
   function. Codecs, canonical encoding, compile steps and schema checks are
   functions, never classes wrapped around them.
 - **Inheritance is for a genuine is-a relation with shared behavior.** Examples:
-  the component contract, extended by the model contract, extended by a class
-  contract such as generator; a vendor's base client, extended by that vendor's
+  the component interface, extended by the model interface, extended by a class
+  interface such as generator; a vendor's base client, extended by that vendor's
   adapters.
 - **Composition assembles behavior.** A machine is composed from components, and
   an agent from an assembly.
@@ -121,7 +121,7 @@ write plain functions. Decomposition and composition must be exactly sufficient.
   it guards.
 - **Dependencies are explicit constructor arguments.** There are no ambient
   services and no locators.
-- **Interfaces exist at ring boundaries** (ports and contracts) and where an
+- **Interfaces exist at ring boundaries** (ports and tool definitions) and where an
   abstraction has several implementations. None is speculative.
 - **One concept per file.** A file holds one class or one cohesive set of
   functions, and is named after the concept.
@@ -146,7 +146,7 @@ machine/control/
 │
 │   behavior
 ├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (turns, fates, deliveries), then its actions
-├── admission.ts     admit: grants, approvals, budgets over the lineage, deadline, the callee's input contract → admitted, or a refusal as a fate
+├── admission.ts     admit: grants, approvals, budgets over the lineage, deadline, the callee's tool definition → admitted, or a refusal as a fate
 ├── dispatcher.ts    Dispatcher: acts after commit under the call's key, with cancellation; late answers still land
 ├── scheduler.ts     due: derives what is due from the sessions: turns to offer, expired deadlines, the next wake
 ├── control.ts       Control: composition root and public face: open, deliver, cancel, stop, settled, close
@@ -176,7 +176,7 @@ bundles/<name>/
 ├── routines/       *.md routines: frontmatter and instruction
 ├── handlers/       *.ts code components for exact logic, run sandboxed
 ├── kinds/          *.schema.json object kinds the bundle adds to a machine
-└── evals/          fixtures for the interfaces the bundle provides
+└── evals/          evals of the tools the bundle provides
 
 agents/<name>/
 └── assembly.yaml   components with labels and their adapters, routes, bundles, policies

@@ -2,7 +2,7 @@ import { Address } from "../machine/record/address.ts"
 import { Block } from "../machine/record/block.ts"
 import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../machine/record/canonical.ts"
 import type { Owner, Outgoing, TurnInput, TurnOutput } from "../machine/control/ports.ts"
-import { Contract, readText, textBlock } from "../machine/components/contract.ts"
+import { readText, textBlock, Tool } from "../machine/components/tool.ts"
 import { mismatches } from "../machine/components/schema.ts"
 import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } from "../machine/compile/context.ts"
 import type { Routine } from "./routine.ts"
@@ -47,7 +47,7 @@ const readState = (block: Block): State => {
 
 /** The built-in `start`, offered with the routines this routine may start. The model names a routine, never an
  * address, and passes its argument as text, which is read as JSON when the routine declares an input. */
-const startContract = (routines: readonly string[]): Contract => new Contract({
+const startTool = (routines: readonly string[]): Tool => new Tool({
   name: "start",
   description: "Start one of your routines as a separate task and continue at once. Its final answer arrives later as a message.",
   input: {
@@ -69,18 +69,18 @@ const textArgument = (block: Block): string => {
 }
 
 /** Runs a routine on a generator. Each model step is a call whose argument is a compiled context; each tool call
- * the model asks for is a call to that tool's contract. The owner waits until every call it made has settled,
+ * the model asks for is a call to that tool. The owner waits until every call it made has settled,
  * so results always follow the answer that asked for them, and messages that arrive meanwhile follow both. */
 export class RoutineOwner implements Owner {
   readonly #routine: Routine
   readonly #model: Address
-  readonly #tools: ReadonlyMap<string, Contract>
-  readonly #start: Contract | undefined
+  readonly #tools: ReadonlyMap<string, Tool>
+  readonly #start: Tool | undefined
   readonly #instructions: Block
 
-  /** `tools` are the contracts the routine's names resolved to; `startable` names those that are routines. */
-  constructor(routine: Routine, model: Address, tools: readonly Contract[], startable: readonly string[] = []) {
-    const name = routine.contract.name
+  /** `tools` are the tool definitions the routine's names resolved to; `startable` names those that are routines. */
+  constructor(routine: Routine, model: Address, tools: readonly Tool[], startable: readonly string[] = []) {
+    const name = routine.tool.name
     const byName = new Map(tools.map(tool => [tool.name, tool]))
     if (byName.size !== tools.length || byName.has("start")) throw new Error(`routine ${name} is offered two tools with one name`)
     const missing = routine.tools.find(tool => tool !== "start" && !byName.has(tool))
@@ -91,7 +91,7 @@ export class RoutineOwner implements Owner {
     this.#routine = routine
     this.#model = model
     this.#tools = byName
-    this.#start = routine.tools.includes("start") ? startContract(startable) : undefined
+    this.#start = routine.tools.includes("start") ? startTool(startable) : undefined
     this.#instructions = textBlock(routine.text)
   }
 
@@ -189,7 +189,7 @@ export class RoutineOwner implements Owner {
       instructions: add(this.#instructions),
       tools: offered.map(tool => tool.address),
       items,
-      output: this.#routine.contract.output,
+      output: this.#routine.tool.output,
       effort: this.#routine.model.effort,
     })
     return { state: add(stateBlock({ items, model: 0, pending: [], deferred: [] })), blocks: [...blocks, context], outgoing: [{ call: this.#model, argument: context.address }] }
@@ -205,12 +205,12 @@ export class RoutineOwner implements Owner {
     try {
       return { call: routine.address, argument: json(JSON.parse(text) as Json) }
     } catch {
-      // Unparsable text goes on as text, so admission refuses it with the contract's own reason.
+      // Unparsable text goes on as text, so admission refuses it with the tool's own reason.
       return { call: routine.address, argument: textBlock(text) }
     }
   }
 
-  #startable(tool: Contract): boolean {
+  #startable(tool: Tool): boolean {
     const input = this.#start?.input as { properties: { routine: { enum: readonly string[] } } } | undefined
     return input?.properties.routine.enum.includes(tool.name) === true
   }
@@ -218,7 +218,7 @@ export class RoutineOwner implements Owner {
   /** The final answer as the routine's return, or a refusal that carries the reason and the schema back into the
    * same session so the model can correct itself within its budget. */
   #final(answer: AssistantItem): Block | Readonly<{ refusal: Block }> {
-    const output = this.#routine.contract.output
+    const output = this.#routine.tool.output
     if (output === undefined) return textBlock(answer.text ?? "")
     let value: Json
     try {

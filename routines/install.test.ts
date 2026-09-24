@@ -9,7 +9,8 @@ import { Budget } from "../machine/control/budget.ts"
 import { Control } from "../machine/control/control.ts"
 import { Grant } from "../machine/control/grant.ts"
 import type { Clock, Executor } from "../machine/control/ports.ts"
-import { Contract, readText, textBlock } from "../machine/components/contract.ts"
+import { Tool, readText, textBlock } from "../machine/components/tool.ts"
+import { Endpoint } from "../machine/components/endpoint.ts"
 import { Registry } from "../machine/components/registry.ts"
 import { decodeContext, itemBlock, materialize, type Item } from "../machine/compile/context.ts"
 import { install } from "./install.ts"
@@ -33,7 +34,7 @@ const generator = (answer: (seen: Seen) => Step): { executor: Executor; seen: Se
       const view: Seen = {
         instructions: context.instructions === undefined ? "" : readText(read(context.instructions)!)!,
         items: materialize(read, context.items),
-        tools: context.tools.map(tool => Contract.decode(read(tool)!).name),
+        tools: context.tools.map(tool => Tool.decode(read(tool)!).name),
         read,
       }
       seen.push(view)
@@ -51,10 +52,10 @@ const RESEARCH = "---\nname: research\ndescription: Research a question.\n---\nR
 
 test("installation resolves every listed name to exactly one component, and refuses the rest", () => {
   const registry = new Registry()
-  const model = new Contract({ name: "generate", description: "Generate." })
-  const lookup = new Contract({ name: "lookup", description: "Look something up." })
+  const model = new Endpoint({ class: "generator", provider: "test", wire: "test/model" })
+  const lookup = new Tool({ name: "lookup", description: "Look something up." })
   assert.throws(() => install(registry, { routines: [parseRoutine(CHAT)], tools: [], model: () => model.address }), /lists research, which names nothing/)
-  assert.throws(() => install(new Registry(), { routines: [parseRoutine(RESEARCH)], tools: [new Contract({ name: "research", description: "A tool." })], model: () => model.address }), /two components are named research/)
+  assert.throws(() => install(new Registry(), { routines: [parseRoutine(RESEARCH)], tools: [new Tool({ name: "research", description: "A tool." })], model: () => model.address }), /two components are named research/)
   assert.throws(() => install(new Registry(), { routines: [parseRoutine("---\nname: start\ndescription: x\n---\n")], tools: [], model: () => model.address }), /name of a built-in/)
   assert.throws(() => install(new Registry(), { routines: [parseRoutine("---\nname: a\ndescription: x\ntools: [start, lookup]\n---\n")], tools: [lookup], model: () => model.address }), /lists start, but none of its tools is a routine/)
   const owners = install(new Registry(), { routines: [parseRoutine(CHAT), parseRoutine(RESEARCH)], tools: [], model: () => model.address })
@@ -70,14 +71,15 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
     return { text: "The research answered: Paris." }
   })
   const registry = new Registry()
-  const model = new Contract({ name: "generate", description: "Generate the next step of a conversation." })
-  registry.add(model, { executor })
-  const owners = install(registry, { routines: [parseRoutine(CHAT, "chat.md"), parseRoutine(RESEARCH, "research.md")], tools: [], model: () => model.address })
+  const model = new Endpoint({ class: "generator", provider: "test", wire: "test/model" })
+  registry.addModel(model, executor)
+  const routines = [parseRoutine(CHAT, "chat.md"), parseRoutine(RESEARCH, "research.md")]
+  const owners = install(registry, { routines, tools: [], model: () => model.address })
   const record = Record.open(new MemoryStore())
   const errors: unknown[] = []
   const control = Control.open({ record, components: registry, clock, onError: error => errors.push(error) })
   const hello = textBlock("What is the capital of France?")
-  const chat = registry.blocks().find(block => Contract.decode(block).name === "chat")!.address
+  const chat = routines[0]!.tool.address
   const session = control.open({ owner: chat, argument: hello.address, grant: new Grant(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
   await control.settled()
 

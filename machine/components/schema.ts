@@ -1,6 +1,6 @@
 import { canonicalText, isJsonObject, type Json } from "../record/canonical.ts"
 
-/** The part of JSON Schema a contract may use. A keyword outside it is refused when the schema is declared,
+/** The part of JSON Schema a tool definition may use. A keyword outside it is refused when the schema is declared,
  * never ignored: a schema that silently checks less than it says is worse than none. */
 const ANNOTATIONS = new Set(["title", "description", "default", "examples", "format", "deprecated", "readOnly", "writeOnly", "$comment"])
 const TYPES = new Set(["null", "boolean", "integer", "number", "string", "array", "object"])

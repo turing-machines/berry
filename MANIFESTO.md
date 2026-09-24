@@ -53,7 +53,7 @@ one of them changes, deliberately and in the open.
 
 7. **The core holds guarantees, never intelligence.** It holds exactly six things:
    1. one record of truth;
-   2. one invocation contract, with exactly one reply per request;
+   2. one way to call anything, with exactly one reply per request;
    3. admission under its exclusive control: schemas, capabilities, secrets;
    4. budgets, deadlines and cancellation;
    5. supervision, and recovery from the record;
@@ -96,7 +96,7 @@ one of them changes, deliberately and in the open.
 
 ## Components and routines
 
-12. **One object model, one invocation contract.** Everything in the machine is an
+12. **One object model, one way to call.** Everything in the machine is an
     addressed object with a declared shape. Storage, history, inspection,
     synchronization and presentation therefore work for every kind of object,
     including kinds that did not exist when the machine was written. Every
@@ -111,7 +111,7 @@ one of them changes, deliberately and in the open.
     inside configuration. Configuration is data, and nothing in it executes.
 
 15. **Capabilities are installed, not built into the machine.** They ship as
-    bundles of routines, code, contracts and fixtures: memory, reflection, mail,
+    bundles of routines, code, tool definitions and evals: memory, reflection, mail,
     documents, a whole assistant. They are installed into a machine without
     touching its core. The personal assistant is our first distribution, not our
     architecture.
@@ -124,15 +124,15 @@ one of them changes, deliberately and in the open.
 
 ## Portability and neutrality
 
-17. **Portability is behavioral, and it is proven.** Interfaces are contracts with
-    fixtures. What travels is a routine's source: contract, instruction, metric,
-    fixtures. Its adaptation to a particular model is derived from that source and
-    accepted only when the fixtures pass. Swapping a model is an operation with a
+17. **Portability is behavioral, and it is proven.** Interfaces are tool definitions
+    with evals. What travels is a routine's source: tool definition, instruction, metric,
+    evals. Its adaptation to a particular model is derived from that source and
+    accepted only when the evals pass. Swapping a model is an operation with a
     verdict, not a hope.
 
 18. **Neutral by construction.** No model, provider, harness or host is privileged.
     Vendor harnesses and vendor agents are welcome as components behind our
-    contract. Vendor-held state is a cache, never the truth.
+    tool definitions. Vendor-held state is a cache, never the truth.
 
 19. **Open at the boundary.** We adopt the protocols the ecosystem already shares:
     for tools, for agent-to-agent exchange, for instructions and skills. Foreign

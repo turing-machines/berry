@@ -11,7 +11,7 @@ import { decodeEvent, type Event, type Fate } from "../control/events.ts"
 import { Grant } from "../control/grant.ts"
 import type { Clock, Executor, TurnInput } from "../control/ports.ts"
 import { sessionHead } from "../control/sessions.ts"
-import { Contract, readText, textBlock } from "./contract.ts"
+import { Tool, readText, textBlock } from "./tool.ts"
 import { Registry } from "./registry.ts"
 import { mismatches, schemaProblem } from "./schema.ts"
 
@@ -58,36 +58,36 @@ test("a mismatch names the path of every wrong value", () => {
   assert.deepEqual(mismatches({ properties: { "a/b": { type: "string" } } }, { "a/b": 1 }), ["/a~1b: expected string, found integer"])
 })
 
-test("a contract's address is its identity, and it is read strictly", () => {
-  const one = new Contract({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
-  const two = Contract.fromJson({ input: FETCH_INPUT, description: "Fetch a page.", name: "web_fetch" })
+test("a tool definition's address is the tool's identity, and it is read strictly", () => {
+  const one = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
+  const two = Tool.fromJson({ input: FETCH_INPUT, description: "Fetch a page.", name: "web_fetch" })
   assert.ok(one.address.equals(two.address), "field order does not change identity")
-  assert.ok(Contract.decode(one.block).address.equals(one.address))
-  assert.ok(!new Contract({ name: "web_fetch", description: "Fetch a web page." }).address.equals(one.address), "any change is a new contract")
-  assert.throws(() => Contract.fromJson({ name: "x", description: "y", effect: "read" }), /unknown field effect/)
-  assert.throws(() => new Contract({ name: "has space", description: "y" }), /letters, digits/)
-  assert.throws(() => new Contract({ name: "x", description: " " }), /no description/)
-  assert.throws(() => new Contract({ name: "x", description: "y", input: { type: "object", $defs: {} } }), /input #\/\$defs is not supported/)
-  assert.throws(() => Contract.decode(json({ contract: { name: "x", description: "y" }, extra: 1 })), /not a contract/)
+  assert.ok(Tool.decode(one.block).address.equals(one.address))
+  assert.ok(!new Tool({ name: "web_fetch", description: "Fetch a web page." }).address.equals(one.address), "any change is a new tool")
+  assert.throws(() => Tool.fromJson({ name: "x", description: "y", effect: "read" }), /unknown field effect/)
+  assert.throws(() => new Tool({ name: "has space", description: "y" }), /letters, digits/)
+  assert.throws(() => new Tool({ name: "x", description: " " }), /no description/)
+  assert.throws(() => new Tool({ name: "x", description: "y", input: { type: "object", $defs: {} } }), /input #\/\$defs is not supported/)
+  assert.throws(() => Tool.decode(json({ tool: { name: "x", description: "y" }, extra: 1 })), /not a tool definition/)
 })
 
 test("an argument is JSON that matches `input`, or text when there is none", () => {
-  const fetch = new Contract({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
+  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
   assert.equal(fetch.refuseArgument(json({ url: "https://example.com" })), undefined)
   assert.match(fetch.refuseArgument(json({ url: "ftp://x" }))!, /\/url: does not match/)
   assert.match(fetch.refuseArgument(textBlock("https://example.com"))!, /not canonical JSON/)
-  const summarize = new Contract({ name: "summarize", description: "Summarize a text." })
+  const summarize = new Tool({ name: "summarize", description: "Summarize a text." })
   assert.equal(summarize.refuseArgument(textBlock("Some text.")), undefined)
   assert.match(summarize.refuseArgument(new Block(Uint8Array.of(0xff, 0xfe), []))!, /not text/)
   assert.equal(readText(textBlock("строка")), "строка")
 })
 
-test("admission refuses an argument the contract rejects, and a result that breaks `output` is an error that keeps it", async () => {
-  const fetch = new Contract({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT, output: { type: "object", required: ["text"] } })
+test("admission refuses an argument the tool definition rejects, and a result that breaks `output` is an error that keeps it", async () => {
+  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT, output: { type: "object", required: ["text"] } })
   let performed = 0
   const wrong = json({ html: "<p>" })
   const executor: Executor = { delivery: "at-least-once", effect: "read", perform: async () => { performed++; return { outcome: "result", value: wrong.address, blocks: [wrong], usage: { request: 1 } } } }
-  const asker = new Contract({ name: "asker", description: "Ask for two pages." })
+  const asker = new Tool({ name: "asker", description: "Ask for two pages." })
   const [bad, good] = [json({}), json({ url: "https://example.com" })]
   const registry = new Registry()
   registry.add(fetch, { executor })

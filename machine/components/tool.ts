@@ -7,7 +7,7 @@ const NAME = /^[A-Za-z0-9_-]{1,64}$/
 const FIELDS = new Set(["name", "description", "input", "output"])
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
-export type ContractFields = Readonly<{ name: string; description: string; input?: Json; output?: Json }>
+export type ToolFields = Readonly<{ name: string; description: string; input?: Json; output?: Json }>
 
 /** An argument or answer without a schema is text: a block of UTF-8 bytes with no edges. */
 export const textBlock = (text: string): Block => new Block(new TextEncoder().encode(text), [])
@@ -20,22 +20,22 @@ export const readText = (block: Block): string | undefined => {
   }
 }
 
-/** What a caller sees of anything callable: a code tool, a routine, a model, an outgoing channel. The contract
- * is an object in the record and its address is its identity, so two bodies behind one address are candidates
- * for replacing each other. */
-export class Contract {
+/** A tool definition: what a model sees of anything it can call, whether code, a routine or a built-in (MCP
+ * `Tool`, Anthropic "tool definition"). It is an object in the record and its address is the tool's identity, so
+ * two bodies behind one address are candidates for replacing each other. */
+export class Tool {
   readonly name: string
   readonly description: string
   readonly input: Json | undefined
   readonly output: Json | undefined
   readonly block: Block
 
-  constructor(fields: ContractFields) {
-    if (typeof fields.name !== "string" || !NAME.test(fields.name)) throw new Error(`contract name ${JSON.stringify(fields.name)} is not 1 to 64 letters, digits, _ or -`)
-    if (typeof fields.description !== "string" || fields.description.trim().length === 0) throw new Error(`contract ${fields.name} has no description`)
+  constructor(fields: ToolFields) {
+    if (typeof fields.name !== "string" || !NAME.test(fields.name)) throw new Error(`tool name ${JSON.stringify(fields.name)} is not 1 to 64 letters, digits, _ or -`)
+    if (typeof fields.description !== "string" || fields.description.trim().length === 0) throw new Error(`tool ${fields.name} has no description`)
     for (const [field, schema] of [["input", fields.input], ["output", fields.output]] as const) {
       const problem = schema === undefined ? undefined : schemaProblem(schema)
-      if (problem !== undefined) throw new Error(`contract ${fields.name}: ${field} ${problem}`)
+      if (problem !== undefined) throw new Error(`tool ${fields.name}: ${field} ${problem}`)
     }
     this.name = fields.name
     this.description = fields.description
@@ -44,15 +44,15 @@ export class Contract {
     const body: { [field: string]: Json } = { name: fields.name, description: fields.description }
     if (fields.input !== undefined) body["input"] = fields.input
     if (fields.output !== undefined) body["output"] = fields.output
-    this.block = new Block(canonicalBytes({ contract: body }), [])
+    this.block = new Block(canonicalBytes({ tool: body }), [])
   }
 
   /** Reads the four fields strictly: an unknown field is refused, never ignored. */
-  static fromJson(value: Json): Contract {
-    if (!isJsonObject(value)) throw new Error("a contract is not an object")
+  static fromJson(value: Json): Tool {
+    if (!isJsonObject(value)) throw new Error("a tool definition is not an object")
     const unknown = Object.keys(value).find(field => !FIELDS.has(field))
-    if (unknown !== undefined) throw new Error(`a contract has unknown field ${unknown}`)
-    return new Contract({
+    if (unknown !== undefined) throw new Error(`a tool definition has unknown field ${unknown}`)
+    return new Tool({
       name: value["name"] as string,
       description: value["description"] as string,
       ...(value["input"] === undefined ? {} : { input: value["input"] }),
@@ -60,26 +60,26 @@ export class Contract {
     })
   }
 
-  static decode(block: Block): Contract {
+  static decode(block: Block): Tool {
     const value = parseCanonical(block.data())
-    if (!isJsonObject(value) || Object.keys(value).length !== 1 || !("contract" in value)) throw new Error(`block ${block.address} is not a contract`)
-    const contract = Contract.fromJson(value["contract"]!)
-    if (!contract.block.equals(block)) throw new Error(`block ${block.address} is not a contract's canonical encoding`)
-    return contract
+    if (!isJsonObject(value) || Object.keys(value).length !== 1 || !("tool" in value)) throw new Error(`block ${block.address} is not a tool definition`)
+    const tool = Tool.fromJson(value["tool"]!)
+    if (!tool.block.equals(block)) throw new Error(`block ${block.address} is not a tool definition's canonical encoding`)
+    return tool
   }
 
   get address(): Address {
     return this.block.address
   }
 
-  /** Why an argument breaks this contract. With `input` the argument is canonical JSON matching it; without,
-   * it is text. */
+  /** Why an argument breaks this tool's input. With `input` the argument is canonical JSON matching it;
+   * without, it is text. */
   refuseArgument(argument: Block): string | undefined {
     if (this.input === undefined) return readText(argument) === undefined ? "the argument is not text" : undefined
     return refused("argument", this.input, argument)
   }
 
-  /** Why a result breaks this contract's `output`. Without `output` any result stands. */
+  /** Why a result breaks this tool's `output`. Without `output` any result stands. */
   refuseResult(result: Block): string | undefined {
     return this.output === undefined ? undefined : refused("result", this.output, result)
   }
