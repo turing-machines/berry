@@ -39,7 +39,7 @@ berry/                        repository root
 │   ├── compile/              record + owner state → vendor-neutral context
 │   ├── components/           the shared contract of everything callable (CONTRACTS.md), model classes and descriptor (MODELS.md), tool, channel
 │   ├── builtins/             neutral built-in tools: router over a classifier, gather, timer, state documents
-│   └── assembly/             the declared machine and its reconciliation
+│   └── assembly/             the declared machine and its reconciliation, and the strict YAML reader declarations are written in
 │
 ├── adapters/                 the one node that touches the outside world
 │   ├── anthropic/ openai/ google/ typesafe/ deepgram/ openrouter/ …   vendors: one folder per vendor, one file per contract it implements, plus its target-format compilation

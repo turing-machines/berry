@@ -51,7 +51,11 @@ The body after the frontmatter is the routine's text.
    and a mismatch is refused. In the record there is no file, and the name lives
    in the text itself.
 2. **The frontmatter is data.** Nothing in it executes. There are no expressions,
-   hooks or templates.
+   hooks or templates. It is read by the machine's own strict YAML reader, which
+   resolves values by the YAML 1.2 core schema, so `no` stays text. The reader
+   refuses anchors, aliases, tags, several documents in one file, repeated keys,
+   and a plain value that wraps onto a second line. A long value is written as a
+   block scalar (`|` or `>`) or quoted on one line.
 3. **Strict.** An unknown or misspelled field is refused, never ignored. Defaults
    come only from omission; an explicit invalid value is refused.
 4. **Schemas are JSON Schema only,** limited to the part listed in
