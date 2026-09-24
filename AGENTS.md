@@ -16,6 +16,29 @@ have fact-checked it first.
 - **Subagent reports are not fact-checks.**
 - **When a claim cannot be checked,** say "not verified".
 
+## Top rule: the revolution standard
+
+This project aims at a revolution, so it is held to that bar. Names, canons
+and paradigms are checked against primary sources before they are adopted.
+Everything is double-checked and fact-checked: a result counts only after an
+independent second check, such as a witness shown to fail when the code breaks,
+a live run, or a primary source. No garbage: no placeholders passed off as
+done, no dead helpers, no fake components, no stale docs, no leftovers from a
+rename. Clean architecture: one concept, one name, one home, and every
+dependency points inward. The user set this rule on 2026-09-24.
+
+## Top rule: names come from the LLM-era canon
+
+Every entity, type, event, field and file takes its primary name from the
+LLM-era canon: MCP, OpenAI (API and Agents SDK), Anthropic (API, Claude Agent
+SDK, Claude Code), Google (Gemini API, ADK), A2A. Look the name up in the
+primary source and quote it before using it. Only when the canon has no name,
+choose the name closest in meaning, or the classic computer-science term. Never
+coin a word the canon already has, and never import classic-software or
+hardware vocabulary where the canon names the thing. When the canon collides
+with an earlier explicit user decision, show the evidence and ask. The user set
+this rule on 2026-09-24.
+
 ## Contract
 
 `berry` is the single implementation of the machine and Glass for local and
