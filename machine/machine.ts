@@ -1,0 +1,17 @@
+import { Control } from './control/control.ts'
+import type { Json } from './history/value.ts'
+import type { Limits } from './control/limits.ts'
+
+export class Machine {
+  readonly #control: Control
+  constructor(control: Control) { this.#control = control }
+  get id(): string { return this.#control.machineId }
+  get executions() { return this.#control.executions }
+  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {
+    return this.#control.start(target, input, permissions, limits)
+  }
+  run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
+  cancel(id: string): void { this.#control.cancel(id) }
+  inspect(id: string) { return this.#control.view(id) }
+  close(): void { this.#control.close() }
+}

@@ -11,8 +11,9 @@ one of them changes, deliberately and in the open.
 1. **A new kind of machine.** Language models made a new kind of computation
    possible. Routines are written as intentions, and models infer the next action
    rather than fetch it. We are designing the machine that runs such routines.
-   The first implementation will be software; the new runtime does not exist
-   yet. Its definition must remain independent of a particular implementation.
+   The first implementation is software. The implemented foundation and the
+   remaining stages are distinguished in the [implementation reference](docs/IMPLEMENTATION_REFERENCE.md).
+   Its definition must remain independent of a particular implementation.
 
 2. **A shared foundation for agents.** The machine provides resources, ports,
    and execution guarantees beneath native routine compositions and external

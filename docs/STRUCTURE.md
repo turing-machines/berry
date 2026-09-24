@@ -1,13 +1,19 @@
 # Language Machine: Structure and Composition
 
-Status: agreed structural direction, to be implemented incrementally.
+Status: foundation implemented; the broader structure is being built incrementally.
 Date: 2026-09-24.
 Updated: 2026-09-25.
 
 This document gives the responsibilities in the
 [implementation reference](IMPLEMENTATION_REFERENCE.md) their planned homes.
-The source trees below describe the intended layout, not existing functionality.
-Concrete method signatures and transaction boundaries still require design.
+The source trees below describe the full intended layout. The implemented subset
+is listed here; unlisted capabilities in those trees remain planned.
+
+Implemented: `machine/{machine.ts,control/,history/}`, `adapters/{stores/,clock/}`,
+`bundles/text/`, `composition/compose.ts`, `apps/cli/main.ts`, `scripts/`, and
+`tests/`. There are no model/provider connections, native routine parser, media
+ports, server, or external harness adapter in this first code slice. The working
+commands are in the root [README](../README.md).
 
 ## Design rule
 
@@ -128,9 +134,9 @@ rules; `History` provides the recording boundary. The selected model is one
 journal of atomic commits with content-addressed immutable values, explicit
 execution/call identities, and causal links. Execution positions and the call
 graph are derived; child progress does not require ancestor head selections.
-The initial adapter uses one file, one writer, and in-memory indexes rebuilt at
-startup. Exact schemas, method signatures, and the physical commit protocol
-remain open in [History and Storage](HISTORY.md).
+The initial adapter uses SQLite, one writer, and in-memory indexes rebuilt at
+startup. Its main file and temporary recovery journal, schemas, and recording
+API are specified in [History and Storage](HISTORY.md#7-implemented-initial-format).
 
 Keep value storage and journal acceptance behind that common recording
 boundary. The semantic distinction between values, commits, and projections

@@ -179,8 +179,14 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `MANIFESTO.md` | Design convictions for the language machine. |
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
+| `machine/` | Implemented Machine facade, Control, execution contracts, and History. |
+| `adapters/` | SQLite/memory storage and system-clock implementations. |
+| `bundles/text/` | First code program and its word-count Tool. |
+| `composition/` | Explicit construction of the initial machine and its bindings. |
+| `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
+| `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
-| Remaining root paths | New implementation as its architecture is deliberately established. |
+| `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |
 
 Update this map when actual new responsibilities have homes. Never present a
 proposed directory structure as an implemented one.

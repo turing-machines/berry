@@ -1,8 +1,7 @@
 # Language Machine: History and Storage
 
-Status: agreed logical model and initial storage constraints. Encoding, APIs,
-and the physical commit protocol remain open. The new implementation does not
-exist yet.
+Status: the first JSON history and SQLite adapter are implemented. The concrete
+recording contract is in section 7; verification scope is in section 8.
 Date: 2026-09-24.
 Updated: 2026-09-25.
 
@@ -118,7 +117,7 @@ The recording contract must establish these guarantees before implementation:
    identical targets and arguments, including two calls in the same batch,
    remain distinct; retries refer to the original call. Each independently
    started execution also has a distinct identity. Value deduplication must not
-   merge calls or executions. Identity allocation and encoding remain open.
+   merge calls or executions. Initial identity allocation is specified in section 7.
 6. A terminal result is accepted once and made available to its caller in the
    same transition. Recorded consumption prevents a duplicate notification from
    advancing that continuation again. This is not exactly-once network delivery.
@@ -165,16 +164,10 @@ Keep the initial implementation limited to the agreed storage guarantees:
 - Advance those indexes from newly committed data during ordinary execution.
 - Keep storage-specific recovery and physical IO behind the adapter contract.
 
-The encoding must define how to detect an incomplete final write, validate
-record boundaries, and distinguish that tail from corruption of previously
-committed data. Previously committed corruption must be reported, not silently
-treated as a harmless tail. The exact encoding and treatment of an incomplete
-tail before the next write remain design work.
-
-Neither a custom append format nor a database has been selected. Compare a
-candidate's actual persistence behavior with the one-file requirement before
-adopting it. Do not choose storage based only on the number of methods exposed
-by its interface.
+SQLite supplies the transaction boundary and rollback of interrupted writes.
+History additionally checks the canonical encoding, sequence, hash chain, and
+value addresses. Corruption in a committed record fails opening; it is never
+treated as an incomplete tail. The selected physical behavior is specified below.
 
 ## 5. Identity, relationships, and historical views
 
@@ -207,9 +200,8 @@ a transition actually concerns it, such as receiving a child's result; a
 child's internal progress alone does not require an ancestor-selection cascade.
 Resource or supervision rules may still require changes to other executions.
 
-Journal records may themselves be hashed or linked by hashes for integrity.
-Whether to do so, and the exact encoding, remain open. Such hashes must not
-replace the distinct identities of executions and calls.
+Journal records are linked by SHA-256 hashes for integrity, as specified below.
+These hashes do not replace the distinct identities of executions and calls.
 
 Historical inspection reads recorded facts and results. Starting a new execution
 from historical state requires a new execution identity and an explicit link to
@@ -265,13 +257,99 @@ indexes on representative executions. Add persisted snapshots, indexes,
 segments, or separate large-object storage only when a concrete measurement or
 requirement justifies them. Those changes must preserve the recording contract.
 
-Still to specify before coding: exact event and value schemas, machine identity
-and execution/call/commit identity scope and allocation, commit encoding and
-durability behavior, writer exclusion, interrupted-tail handling, and the public
-recording API. The journal plus content-addressed values is the selected logical
-model. Trajectory exports,
-long-term retention, and portability need concrete scenarios before their
+The initial schemas and recording API are specified below. Trajectory exports,
+long-term retention, and portability still need concrete scenarios before their
 formats are set.
 
 The [legacy review](HISTORY_REVIEW.md) records the evidence behind this choice.
 A performance advantage over the legacy system has not been verified.
+
+## 7. Implemented initial format
+
+The current sources are [History](../machine/history/history.ts),
+[JSON values](../machine/history/value.ts), the [Store port](../machine/history/store.ts),
+and the [file adapter](../adapters/stores/file.ts).
+
+**Values.** The first encoding accepts JSON: null, booleans, finite numbers,
+strings, dense arrays, and plain objects. Object keys sort by JavaScript's
+string ordering; JSON.stringify supplies scalar escaping and number spelling.
+Negative zero normalizes to zero. Undefined properties, accessors, cycles,
+non-JSON objects, and nesting beyond 128 levels are rejected. This is Berry's
+specified encoding, not a claim to implement an external canonical-JSON standard.
+An address is `sha256:` followed by the lowercase SHA-256 hex digest of those
+UTF-8 bytes. Accepted values are copied and deeply frozen. Binary/media storage
+contracts remain future work; JSON support does not establish multimodal IO.
+
+**Commits.** A Store record is canonical JSON `{ commit, hash }`, where `hash`
+addresses the encoded commit. A commit has exactly these fields:
+
+```text
+version:   1
+machineId: persistent machine identity
+sequence:  zero-based journal position
+previous:  previous commit hash, or null at origin
+events:    accepted execution events
+values:    map from value addresses to newly introduced JSON values
+```
+
+Sequence zero establishes machine identity and has empty events and values.
+Composition supplies a random UUID for a new machine; reopening retains the
+recorded identity. A commit's identity is `(machineId, sequence)`, independent
+of its content hash. Root execution IDs are `<machineId>/execution/<sequence>`;
+call IDs are `<machineId>/call/<sequence>/<slot>`; an attached child is
+`<callId>/execution`. Slots distinguish identical calls in the same step.
+An uncertain append stops the live History. Reopening inspects that sequence;
+Control continues from accepted facts instead of resubmitting the old transition.
+
+`History.commit(expectedRevision, events, values)` rejects a stale revision,
+freezes the proposal, and appends it atomically. Required new values accompany
+their events in that append. Only the successful durable acknowledgement updates
+the in-memory indexes. A storage exception makes subsequent commits unavailable.
+`value(address)` returns a frozen value. Control validates event meaning and
+references before this recording boundary; History owns encoding and integrity.
+
+**File adapter.** The adapter uses Node's built-in `node:sqlite` and
+`DatabaseSync`; there are no runtime npm dependencies.
+[Node 24 API source](https://github.com/nodejs/node/blob/v24.21.0/doc/api/sqlite.md)
+documents the API used here. The database has application ID `0x42455259`, user
+version 1, and one strict table, `commits(sequence INTEGER PRIMARY KEY, record
+TEXT NOT NULL)`. The sequence comparison and insertion use one SQLite transaction.
+New files are created with mode 0600; existing file permissions are preserved.
+
+The connection uses `locking_mode=EXCLUSIVE`, `journal_mode=DELETE`, and
+`synchronous=EXTRA`. Exclusive ownership lasts until close, including between
+commits. One main database owns machine records; SQLite's `-journal` companion
+may remain during exclusive ownership and after a crash until recovery. Preserve
+it with the database; never manually discard it or copy a live database alone.
+This is the one-authoritative-file decision, with SQLite's required recovery
+file explicitly acknowledged. [SQLite locking and synchronization](https://www.sqlite.org/pragma.html),
+[rollback journals](https://www.sqlite.org/tempfiles.html#rollback_journals)
+describe these mechanisms.
+
+On open, SQLite handles rollback and `quick_check` checks database structure.
+History then verifies every committed envelope and reconstructs its indexes.
+Unknown database identity/version, gaps, incorrect hashes, or invalid value
+addresses fail opening. Hashes detect accidental damage; they are not an
+authentication mechanism against someone who can rewrite the file and hashes.
+Durability relies on a local filesystem and storage honoring SQLite's locks
+and synchronization. Network-filesystem behavior and real power-loss survival
+have not been independently verified for this implementation.
+
+## 8. Verification of the first implementation
+
+[History tests](../machine/history/history.test.ts) check addressing, immutable
+snapshots, lossy-value rejection, stale revisions, reconstruction, and committed
+corruption. [Storage tests](../tests/storage.test.ts) kill a separate process
+before, inside, and after the actual FileStore transaction, then reopen and
+continue writing. The inside-transaction witness forces and verifies uncommitted
+page spill to disk before termination. These tests also check writer exclusion and preservation
+of a foreign database. [Control tests](../tests/control.test.ts) inject failed
+writes and lost acknowledgements at intent, dispatch, and result boundaries.
+
+These witnesses establish the tested process-crash and recording behavior.
+An independent mutation check removed the dispatch commit in an isolated copy;
+the lost-dispatch-acknowledgement witness failed as expected. The working source
+retains that commit.
+They do not simulate failing hardware or prove durability on every filesystem.
+There are no recovery snapshots, retention rules, media ports, or export tools
+in this first implementation.

@@ -1,12 +1,13 @@
 # Language Machine: Implementation Reference
 
-Status: design baseline, with proposals and open questions identified below.
+Status: design baseline with the first History, Control, and CLI implementation.
+Model integrations and the remaining stages are identified below.
 Date: 2026-09-24.
 Updated: 2026-09-25.
 
 This document records the current direction for the new implementation. It is a
-reference for designing contracts and evaluating code, not a claim that the new
-system exists. Earlier brainstorming and the protected [legacy implementation](../berry/)
+reference for designing contracts and evaluating code. The implemented subset
+is distinguished from planned features in section 7. Earlier brainstorming and the protected [legacy implementation](../berry/)
 provide evidence and examples; their terminology, formats, and mechanisms are
 not automatically requirements.
 
@@ -181,10 +182,10 @@ The journal records accepted transitions with explicit execution and call
 identities, causal links, and references to immutable values. One commit may
 affect several executions; child progress does not require selecting new heads
 through every ancestor. Initial storage uses one file and one writer, with
-indexes rebuilt in memory at startup. Exact schemas, identity allocation, and
-the physical commit protocol remain open; see [History and Storage](HISTORY.md).
-Before promising recovery, specify the outcome of a crash before dispatch,
-after dispatch, and after an external action but before its result is recorded.
+indexes rebuilt in memory at startup. The initial schemas, identity allocation,
+and SQLite protocol are specified in [History and Storage](HISTORY.md#7-implemented-initial-format).
+The finite implementation distinguishes a crash before dispatch, after dispatch,
+and after an external action but before its result is recorded.
 An accepted local result and an externally executed action require separate
 guarantees.
 
@@ -362,10 +363,15 @@ provider evaluations. Neither substitutes for the other.
 
 ## 7. Implementation order and decision gates
 
-The direction is sufficient to design the first contracts. It is not yet a
-complete executable specification. Close each stage's listed decisions in its
-owning document before implementing that behavior; do not treat an illustrative
-tree or interface sketch as the missing answer.
+The first recording and finite-control contracts have been implemented and
+tested. The current executable path is a code program calling a word-count Tool
+through Machine and the CLI. It establishes the foundation for stages 1 and 2;
+it does not implement the language/model path described in section 6. Exact
+implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
+and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
+
+Close subsequent stages' decisions in their owning documents before implementing
+their behavior; illustrative trees and sketches do not replace those contracts.
 
 | Stage | Decisions required | Deliverable and acceptance |
 |---|---|---|
@@ -401,5 +407,7 @@ The 2026-09-25 review aligns terminology, ownership, failure semantics, model
 resolution, and this implementation order across the design documents. Local
 links and illustrative data formats are checked separately from runtime behavior.
 Legacy evidence and public API research retain their stated dates and scope.
-New-machine correctness, throughput, live billing, and crash recovery remain
-unverified until the corresponding implementations and witnesses exist.
+The first implementation has local tests for history integrity, process-crash
+recovery, call lifecycle, attached children, resource limits, and the CLI.
+Throughput on representative workloads, power-loss recovery, live model quality,
+provider billing, native routines, and external harnesses remain unverified.

@@ -1,8 +1,8 @@
 # Language Machine: Tool Definitions, Calls, and Results
 
-Status: design reference. The ownership boundaries are the direction for the
-new implementation; the interface sketch and schema choices are proposals.
-Date: 2026-09-25. No runtime implementation is introduced here.
+Status: finite Tools and code-driven execution are implemented. Section 8 is the
+concrete initial contract; native routines and model integrations remain planned.
+Date: 2026-09-25.
 
 This document develops the [implementation reference](IMPLEMENTATION_REFERENCE.md)
 alongside [History and Storage](HISTORY.md) and
@@ -77,7 +77,7 @@ has the same properties or that the new design has already improved performance.
 
 ## 3. Minimal ToolDefinition and frontmatter
 
-Use the user's frontmatter vocabulary as the proposed common definition:
+Use the user's frontmatter vocabulary as the common definition:
 
 | Field | Meaning |
 |---|---|
@@ -118,11 +118,11 @@ MCP's argument envelope is object-shaped; text or other Berry argument forms
 need an explicit reversible encoding at that boundary.
 [MCP tool schemas](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool)
 
-Finalize omitted-schema behavior before writing the parser. The proposed small
-default is optional text input and a text result; omission must not silently
-mean arbitrary JSON. Distinguish an absent argument from an empty string and
-from null. Specify input and output defaults independently, including when only
-one schema is present. This default remains a proposal, not an implemented law.
+The implemented defaults are optional text input and a required text result.
+They apply independently: specifying only output does not change the input
+default. Absent input, an empty string, and null are distinct; null is accepted
+only under an explicit matching schema. The frontmatter parser is still future
+work; these rules already govern code-bound ToolDefinitions.
 
 Successful results must satisfy the declared output schema. Failures and
 cancellation have their own machine outcome and are not fabricated values that
@@ -137,7 +137,7 @@ routine's return boundary. The first routine format must specify these cases.
 ## 4. Tool: a small implementation interface
 
 Retain the legacy's useful shape: `definition` plus `execute`, with constructor
-dependencies for the actual operation. Proposed finite-call boundary:
+dependencies for the actual operation. Implemented finite-call boundary:
 
 ```ts
 export interface Tool {
@@ -150,10 +150,11 @@ export interface Tool {
 }
 ```
 
-This is an interface sketch, not a complete TypeScript module. `ToolDefinition`
-has the fields above. `ToolResult` denotes the tool's returned content or
-structured value and any declared operation error; its exact payload encoding
-is still open. Control adds authoritative call correlation and terminal state.
+The source interface is [Tool](../machine/control/tool.ts). `ToolResult` is
+`Readonly<{ isError: boolean; content: Json }>`. Successful content satisfies
+the output schema; error content is explicit operation evidence. Control adds
+authoritative call correlation and terminal state. The first boundary supports
+finite JSON values, not streaming or media-specific content blocks.
 
 The boundary has these rules:
 
@@ -230,8 +231,8 @@ memory, retries, or external side effects.
 
 ## 5. Calls, results, and binding identity
 
-The internal record needs these meanings; exact property names, ID allocation,
-and value-reference encoding remain to be finalized with [History](HISTORY.md):
+The internal record has these meanings. The concrete initial fields are in
+section 8; ID allocation and value encoding are in [History](HISTORY.md):
 
 | Record | Required information |
 |---|---|
@@ -350,8 +351,110 @@ The first implementation must demonstrate:
 6. Restart restores an accepted result and reconnects a routine call to its
    existing child execution.
 
-Before code, finalize the definition defaults and schema subset, ToolResult's
-payload/error form, persisted call/result fields, binding identity, the durable
-dispatch protocol, and the narrow ports needed by the first implementations.
-This document specifies responsibility and intended behavior; these witnesses
-have not yet been implemented or run for the new machine.
+The first finite implementation and its witnesses now exist; their concrete
+scope is below. Native frontmatter and live model behavior remain future work.
+
+## 8. Implemented finite execution contract
+
+Vocabulary remains grounded in the earlier sources: MCP names "Tool Result",
+"content", and "isError"; ADK names "State Changes" and "function_call_id".
+[MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools),
+[ADK events](https://adk.dev/events/). Berry retains the user's `input`, `output`,
+`execution`, and `Control` terminology. The protocol names inform our boundaries;
+the following JSON records are Berry's own internal format.
+
+### Definitions and bindings
+
+The schema subset supports explicit `type` (string, number, integer, boolean,
+null, array, object), `description`, `enum`, object `properties`, `required`,
+boolean `additionalProperties`, and array `items`. Arrays require an item schema;
+integers must fit JavaScript's safe-integer range. Unknown keywords fail binding
+admission, rather than pretending to enforce a schema. References, unions,
+patterns, numeric limits, and full JSON Schema compatibility are not implemented.
+
+A [Binding](../machine/control/step.ts) has `id`, `version`, and either an ordinary
+Tool or a definition plus synchronous `step` procedure. This second form supplies
+the persisted continuation for a program; it is not a second effect-execution
+interface. Both are callable through the same admitted call path. Starting a
+root selects a step binding; calling one starts an attached child. A Tool call
+does not allocate a child.
+
+The recorded target pins `id`, `version`, `kind`, and the copied definition.
+Missing or changed bindings fail before further computation or dispatch.
+Version is an assembly author's explicit code/connection version, not a proof
+or automatic hash of executable code. A deployment must change it when behavior,
+account, or connection identity changes. Arbitrary code upgrades are not replayed.
+
+### Continuations and authority
+
+A step receives frozen recorded `state`, original `input`, and available call
+`results`. It returns `state`, explicit `consume` IDs, outgoing `calls`, and an
+optional terminal `result`. Each call names a configured target and optional
+`args`; child `permissions` may narrow the caller's binding IDs. A state may
+encode an application's current phase or aggregation without exposing it to
+Control. Time and IO must be requested through configured Tools when a program
+needs them; a pure step must not read ambient clocks, randomness, or services.
+
+Control checks the history revision after computing a proposal. It validates
+consumption, arguments, authority, reservations, and completion before recording.
+It records state, consumed results, call intents, and child starts atomically.
+Only then are execution projections published. An invalid program transition
+fails its attached subtree. A rejected individual call becomes a failed result
+without dispatch. A completed program cannot leave open calls behind.
+
+Root limits are `calls`, `steps`, `concurrency`, and an absolute millisecond
+`deadline`. Calls and steps are cumulative shared allowances across that root's
+attached tree. Rejected calls also consume the accepted step's call allowance.
+Children inherit those limits and share reservations; they never receive an
+independent copy of the allowance. Tool attempts use both root and machine
+concurrency capacity. Waiting parents consume no Tool slot. Child authority can
+only narrow; parent cancellation closes the attached subtree in one commit.
+
+This version does not expose revocation, separate child quotas, detachment,
+retries, monetary reservations, arbitrary new input to a running execution, or
+untrusted code isolation. In-process steps must terminate cooperatively; a
+deadline cannot preempt synchronous code that blocks the JavaScript thread.
+
+### Recorded events and outcomes
+
+Every event has `type`, `executionId`, and observed wall-clock milliseconds `at`.
+The [event source](../machine/control/events.ts) defines the fields. Payload
+addresses refer to values recorded atomically with the events:
+
+| Type | Recorded meaning |
+|---|---|
+| `execution.started` | Pinned target, input address or absence, parent call or root, root ID, permissions, limits. |
+| `execution.stepped` | New state address, consumed result IDs, new calls with their IDs, targets, argument addresses, and optional child IDs. |
+| `call.dispatched` | A durable attempt marker recorded immediately before invoking an ordinary Tool. |
+| `call.completed` | One accepted outcome address and whether a live Tool completion was observed. |
+| `call.observed` | Late Tool evidence, or confirmation a deadline prevented sending, without reopening or redelivering the terminal call. |
+| `execution.completed` | Terminal outcome address; a child's parent-call completion is in the same commit. |
+
+An outcome value is `{ status, content }`. Status is `completed`, `failed`,
+`cancelled`, `deadline`, or `unknown`. It describes local execution knowledge,
+not proof that external side effects were undone. Tool exceptions and malformed
+results become `unknown`; explicit `isError` responses become `failed`.
+Original exception messages are not recorded automatically, since connection
+exceptions may contain credentials. Successful results are validated before
+acceptance; a late result does not resume the program again.
+
+An intent without a dispatch marker remains eligible under its recorded grants
+and current deadlines. A marker without a committed outcome becomes `unknown`
+on recovery. There is no automatic retransmission. A committed result is restored
+directly. Control checks deadlines again after durable dispatch recording; if
+the write consumed the remaining time, it records that no Tool was invoked.
+Cancellation and deadline outcomes retain unresolved attempt accounting;
+a live late completion can release that attempt's capacity. After a process
+loss, unresolved capacity stays reserved. There is no operator reconciliation
+API yet; this deliberately favors refusing further effects over assuming an
+external worker stopped. A returned Tool promise establishes adapter completion,
+not necessarily the completion of work a remote system started independently.
+
+The [Control tests](../tests/control.test.ts) cover equal calls, failure and lost
+acknowledgement at each recording boundary, cancellation/late evidence, deadline
+races, sibling allowances, child grants, atomic child completion, changed bindings,
+stale proposals, and immutable input. The [schema tests](../machine/control/tool-definition.test.ts)
+cover defaults and the supported subset. The [CLI test](../tests/cli.test.ts)
+runs a code program and a real word-count Tool across separate processes.
+No live model, Jev transport, external harness, or streaming behavior is claimed
+by these tests.

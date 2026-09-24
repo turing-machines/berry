@@ -1,0 +1,50 @@
+import { History } from '../machine/history/history.ts'
+import { Control } from '../machine/control/control.ts'
+import type { Binding, StepHandler } from '../machine/control/step.ts'
+import type { Tool } from '../machine/control/tool.ts'
+import type { Store } from '../machine/history/store.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+
+export class TestClock extends SystemClock {
+  time = 1_000
+  override now(): number { return this.time }
+}
+
+export const limits = { calls: 20, steps: 20, concurrency: 4, deadline: 10_000 }
+
+export function program(step: StepHandler, id = 'main'): Binding {
+  return { id, version: '1', definition: { name: id, description: 'Test program', output: { type: 'array', items: { type: 'string' } } }, step }
+}
+
+export function tool(execute: Tool['execute'], id = 'echo'): Binding {
+  return { id, version: '1', tool: { definition: { name: id, description: 'Test tool' }, execute } }
+}
+
+export const batch: StepHandler = ({ state, results }) => {
+  if (state === null) return { state: [], consume: [], calls: [{ target: 'echo', args: 'same' }, { target: 'echo', args: 'same' }] }
+  const next = [...state as readonly string[], ...results.map(result => String(result.outcome.content))]
+  return { state: next, consume: results.map(result => result.id), calls: [],
+    ...(next.length === 2 ? { result: { status: 'completed' as const, content: next } } : {}) }
+}
+
+export function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
+  const history = new History(store, () => 'test-machine')
+  const control = new Control(history, bindings, clock, capacity)
+  return { store, clock, history, control }
+}
+
+export async function flush(): Promise<void> { await new Promise(resolve => setImmediate(resolve)) }
+
+export class FaultStore implements Store {
+  readonly inner = new MemoryStore()
+  failAt = Infinity
+  after = false
+  read(): Iterable<string> { return this.inner.read() }
+  append(sequence: number, record: string): void {
+    if (sequence === this.failAt && !this.after) throw new Error('Injected persistence failure')
+    this.inner.append(sequence, record)
+    if (sequence === this.failAt) throw new Error('Injected lost acknowledgement')
+  }
+  close(): void { this.inner.close() }
+}
