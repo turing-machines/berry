@@ -37,6 +37,7 @@ for (const top of CHECKED) {
         if (test) continue
         if (from.startsWith("machine/") && !target.startsWith("machine/")) deny("the machine imports only the machine")
         if (from.startsWith("adapters/") && !target.startsWith("machine/") && ring(target) !== ring(file)) deny("an adapter imports only the machine and its own folder")
+        if (from.startsWith("routines/") && !target.startsWith("machine/") && !target.startsWith("routines/")) deny("routines import only the machine and routines")
         continue
       }
       if (test) continue
@@ -44,6 +45,7 @@ for (const top of CHECKED) {
         const allowed = MACHINE_BUILTINS[ring(file)] ?? []
         if (!allowed.includes(specifier)) deny(`ring ${ring(file)} may import only ${allowed.join(", ") || "the machine"}`)
       }
+      if (from.startsWith("routines/")) deny("routines use no packages or host modules")
     }
   }
 }

@@ -215,7 +215,10 @@ export class Control {
     const callee = this.#components.resolve(session.origin.owner)
     // A session whose owner is not assembled waits; it resumes when an assembly supplies one.
     if (callee === undefined || !("owner" in callee)) return
-    const input: TurnInput = { session: session.id, argument: session.origin.argument, state: session.state, last: session.last, inbox: session.inbox, open: ordered(session.open.values()) }
+    const input: TurnInput = {
+      session: session.id, parent: session.origin.parent, argument: session.origin.argument, state: session.state, last: session.last,
+      inbox: session.inbox, open: ordered(session.open.values()), read: address => this.#record.get(address),
+    }
     let output: TurnOutput
     try {
       if (!callee.owner.ready(input)) return

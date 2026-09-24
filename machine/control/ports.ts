@@ -12,12 +12,16 @@ export type Arrival =
 
 export type TurnInput = Readonly<{
   session: Address
+  /** The call this session answers; a root answers none, so its answers are never returned. */
+  parent: CallId | undefined
   argument: Address
   state: Address | undefined
   /** The session's latest turn: the turn part of the ids of the calls it made. */
   last: Address | undefined
   inbox: readonly Arrival[]
   open: readonly CallId[]
+  /** Reads immutable blocks, so a turn stays a function of what it is given. */
+  read: (address: Address) => Block | undefined
 }>
 
 /** A call to a target, or a message to a session. `timeout` is relative, so a turn stays deterministic; control

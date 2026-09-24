@@ -8,7 +8,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "arch": "node scripts/arch-check.ts",
-    "test": "node scripts/arch-check.ts && node --test --test-concurrency=4 \"machine/**/*.test.ts\" \"adapters/**/*.test.ts\"",
+    "test": "node scripts/arch-check.ts && node --test --test-concurrency=4 \"machine/**/*.test.ts\" \"adapters/**/*.test.ts\" \"routines/**/*.test.ts\"",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

@@ -19,6 +19,31 @@ context is only the argument of a call.
 - **Stage 2** is the same for every model.
 - **Stage 3** belongs to each target.
 
+## The neutral context
+
+A context is a block with five parts, each by address or plain value:
+
+| Part | What it is |
+|---|---|
+| `instructions` | The routine's text, as a text block. |
+| `tools` | The contracts offered, in order. |
+| `items` | The last link of the item chain. |
+| `output` | The schema the final answer must match, if any. |
+| `effort` | The effort the routine asks for, if any. |
+
+Items are the conversation:
+
+- **`user`**: something that arrived, with the source control stamped on it.
+  The argument is the first one.
+- **`assistant`**: a generator's answer as its adapter decoded it. It holds the
+  text, the tool calls with the model's own ids, why it stopped, and what served
+  it.
+- **`result`**: the fate of one tool call, matched to the model's call id.
+
+A link of the chain names the link before it and the items one step appended.
+Consecutive steps therefore share every earlier link. No item is copied, and the
+prefix stays byte-stable.
+
 ## Laws
 
 1. **Deterministic.** The same record and the same target produce the same bytes.

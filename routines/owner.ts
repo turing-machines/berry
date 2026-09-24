@@ -1,0 +1,174 @@
+import { Address } from "../machine/record/address.ts"
+import { Block } from "../machine/record/block.ts"
+import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../machine/record/canonical.ts"
+import type { Owner, Outgoing, TurnInput, TurnOutput } from "../machine/control/ports.ts"
+import { readText, textBlock, type Contract } from "../machine/components/contract.ts"
+import { mismatches } from "../machine/components/schema.ts"
+import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } from "../machine/compile/context.ts"
+import type { Routine } from "./routine.ts"
+
+/** A tool call this owner made in its previous turn, by slot, with the model's id for it. */
+type Pending = Readonly<{ slot: number; id: string }>
+
+/** What a turn cannot derive from its inbox: the conversation so far, which slot holds the model call, which
+ * slots hold tool calls, and messages that arrived while calls were open. */
+type State = Readonly<{ items: Address | undefined; model: number | undefined; pending: readonly Pending[]; deferred: readonly Address[] }>
+
+const EMPTY: State = { items: undefined, model: undefined, pending: [], deferred: [] }
+
+const json = (value: Json): Block => new Block(canonicalBytes(value), [])
+
+const stateBlock = (state: State): Block => new Block(canonicalBytes({
+  routine: {
+    items: state.items?.toString() ?? null,
+    model: state.model ?? null,
+    pending: state.pending.map(entry => ({ slot: entry.slot, id: entry.id })),
+    deferred: state.deferred.map(String),
+  },
+}), [...(state.items === undefined ? [] : [state.items]), ...state.deferred])
+
+const readState = (block: Block): State => {
+  const value = parseCanonical(block.data())
+  const body = isJsonObject(value) ? value["routine"] : undefined
+  if (!isJsonObject(body) || !Array.isArray(body["pending"]) || !Array.isArray(body["deferred"])) throw new Error(`block ${block.address} is not a routine's state`)
+  const state: State = {
+    items: body["items"] === null ? undefined : Address.parse(String(body["items"])),
+    model: body["model"] === null ? undefined : Number(body["model"]),
+    pending: body["pending"].map(entry => {
+      if (!isJsonObject(entry)) throw new Error("a pending call is not an object")
+      return { slot: Number(entry["slot"]), id: String(entry["id"]) }
+    }),
+    deferred: body["deferred"].map(entry => Address.parse(String(entry))),
+  }
+  if (!stateBlock(state).equals(block)) throw new Error(`block ${block.address} is not a routine state's canonical encoding`)
+  return state
+}
+
+/** A tool without `input` is offered with one optional `text` parameter, which becomes its text argument. */
+const textArgument = (block: Block): string => {
+  const value = canonicalOrUndefined(block.data())
+  if (value === undefined) return readText(block) ?? ""
+  return isJsonObject(value) && typeof value["text"] === "string" ? value["text"] : ""
+}
+
+/** Runs a routine on a generator. Each model step is a call whose argument is a compiled context; each tool call
+ * the model asks for is a call to that tool's contract. The owner waits until every call it made has settled,
+ * so results always follow the answer that asked for them, and messages that arrive meanwhile follow both. */
+export class RoutineOwner implements Owner {
+  readonly #routine: Routine
+  readonly #model: Address
+  readonly #tools: ReadonlyMap<string, Contract>
+  readonly #instructions: Block
+
+  constructor(routine: Routine, model: Address, tools: readonly Contract[]) {
+    const byName = new Map(tools.map(tool => [tool.name, tool]))
+    if (byName.size !== tools.length) throw new Error(`routine ${routine.contract.name} is offered two tools with one name`)
+    const missing = routine.tools.find(name => !byName.has(name))
+    if (missing !== undefined) throw new Error(`routine ${routine.contract.name} lists ${missing}, which no offered tool is named`)
+    this.#routine = routine
+    this.#model = model
+    this.#tools = byName
+    this.#instructions = textBlock(routine.text)
+  }
+
+  /** What a session of this routine asks from its caller's grant: its model and its tools. */
+  get wants(): readonly Address[] {
+    return [this.#model, ...[...this.#tools.values()].map(tool => tool.address)]
+  }
+
+  ready(input: TurnInput): boolean {
+    return input.open.length === 0
+  }
+
+  turn(input: TurnInput): TurnOutput {
+    const read = (address: Address | undefined): Block => {
+      const block = address === undefined ? undefined : input.read(address)
+      if (block === undefined) throw new Error(`the routine needs absent block ${address}`)
+      return block
+    }
+    const state = input.state === undefined ? EMPTY : readState(read(input.state))
+    const blocks: Block[] = []
+    const add = (block: Block): Address => {
+      blocks.push(block)
+      return block.address
+    }
+    const appended: Address[] = []
+    const deferred = [...state.deferred]
+    const outgoing: Outgoing[] = []
+    const pending: Pending[] = []
+    let answer: AssistantItem | undefined
+
+    // The argument is rendered once, as the first user message; an empty text argument renders nothing.
+    if (input.last === undefined && read(input.argument).dataSize > 0) appended.push(add(itemBlock({ kind: "user", content: input.argument, source: undefined })))
+    for (const arrival of input.inbox) {
+      if (arrival.kind === "message") {
+        deferred.push(add(itemBlock({ kind: "user", content: arrival.content, source: arrival.source })))
+        continue
+      }
+      if (!Address.same(arrival.call.turn, input.last)) throw new Error(`fate ${arrival.call} answers a call of an earlier turn`)
+      if (arrival.call.slot === state.model) {
+        if (arrival.outcome.kind !== "result") throw new Error(`the model call ended with ${arrival.outcome.kind}`)
+        const item = decodeItem(read(arrival.outcome.value))
+        if (item.kind !== "assistant") throw new Error(`the model answered with a ${item.kind} item`)
+        answer = item
+        appended.push(arrival.outcome.value!)
+        for (const call of item.calls) {
+          const tool = this.#tools.get(call.name)
+          if (tool === undefined) {
+            appended.push(add(itemBlock({ kind: "result", id: call.id, outcome: "error", content: add(json({ error: `no tool is named ${call.name}` })) })))
+            continue
+          }
+          pending.push({ slot: outgoing.length, id: call.id })
+          outgoing.push({ call: tool.address, argument: tool.input === undefined ? add(textBlock(textArgument(read(call.arguments)))) : call.arguments })
+        }
+        continue
+      }
+      const waiting = state.pending.find(entry => entry.slot === arrival.call.slot)
+      if (waiting === undefined) throw new Error(`fate ${arrival.call} answers no call this routine made`)
+      appended.push(add(itemBlock({ kind: "result", id: waiting.id, outcome: arrival.outcome.kind, content: arrival.outcome.value })))
+    }
+
+    const link = (): Address | undefined => appended.length === 0 ? state.items : add(itemsBlock(state.items, appended))
+    if (outgoing.length > 0) {
+      const items = link()
+      return { state: add(stateBlock({ items, model: undefined, pending, deferred })), blocks, outgoing }
+    }
+
+    // Nothing is awaited: the answer ends the session, or stands in a root, or the model is asked again.
+    const final = answer !== undefined && answer.calls.length === 0 && deferred.length === 0
+    appended.push(...deferred)
+    if (final && input.parent !== undefined) {
+      const verdict = this.#final(answer!)
+      if (verdict instanceof Block) {
+        const items = link()
+        return { state: add(stateBlock({ items, model: undefined, pending: [], deferred: [] })), blocks, return: add(verdict) }
+      }
+      appended.push(add(itemBlock({ kind: "user", content: add(verdict.refusal), source: undefined })))
+    }
+    const items = link()
+    if ((final && input.parent === undefined) || items === undefined) return { state: add(stateBlock({ items, model: undefined, pending: [], deferred: [] })), blocks }
+    const context = contextBlock({
+      instructions: add(this.#instructions),
+      tools: [...this.#tools.values()].map(tool => tool.address),
+      items,
+      output: this.#routine.contract.output,
+      effort: this.#routine.model.effort,
+    })
+    return { state: add(stateBlock({ items, model: 0, pending: [], deferred: [] })), blocks: [...blocks, context], outgoing: [{ call: this.#model, argument: context.address }] }
+  }
+
+  /** The final answer as the routine's return, or a refusal that carries the reason and the schema back into the
+   * same session so the model can correct itself within its budget. */
+  #final(answer: AssistantItem): Block | Readonly<{ refusal: Block }> {
+    const output = this.#routine.contract.output
+    if (output === undefined) return textBlock(answer.text ?? "")
+    let value: Json
+    try {
+      value = JSON.parse((answer.text ?? "").trim()) as Json
+    } catch {
+      return { refusal: json({ refused: "the final answer is not JSON", output }) }
+    }
+    const errors = mismatches(output, value)
+    return errors.length === 0 ? json(value) : { refusal: json({ refused: errors.join("; "), output }) }
+  }
+}

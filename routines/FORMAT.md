@@ -117,6 +117,12 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
   structured output and no tools are offered on that step, compilation uses it.
   Otherwise the schema travels in the instruction.
 - **Without `output`.** The final answer is text.
+- **A root never returns.** A session that answers no call has no one to return
+  to. Its final answer stays in the conversation, and the session waits for the
+  next message.
+- **Results follow their answer.** The routine asks its model again only after
+  every call of the previous answer has settled. A message that arrives
+  meanwhile follows the answer and its results.
 
 ## Model classes
 
