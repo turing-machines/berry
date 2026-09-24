@@ -2,6 +2,20 @@
 
 Guidance for coding agents working in `berry/`, the Berry language machine.
 
+## Top rule: fact-check every claim
+
+Never state a claim that has not been fact-checked. When you state a claim, you
+have fact-checked it first.
+
+- **Code, tests and results:** read the code or run the command, and quote what
+  it shows.
+- **Products, competitors, numbers, dates and API behavior:** fetch the primary
+  source now and cite it.
+- **Absolute negatives** ("no", "nobody", "no export"): check every layer
+  separately, then write "not found in <sources> as of <date>".
+- **Subagent reports are not fact-checks.**
+- **When a claim cannot be checked,** say "not verified".
+
 ## Contract
 
 `berry` is the single implementation of the machine and Glass for local and
