@@ -1,0 +1,342 @@
+# Language Machine: Structure and Composition
+
+Status: agreed structural direction, to be implemented incrementally.
+Date: 2026-09-24.
+Updated: 2026-09-25.
+
+This document gives the responsibilities in the
+[implementation reference](IMPLEMENTATION_REFERENCE.md) their planned homes.
+The source trees below describe the intended layout, not existing functionality.
+Concrete method signatures and transaction boundaries still require design.
+
+## Design rule
+
+The control unit defines execution rules. Components provide computation and
+interaction. Native routines provide reusable behavior; agents compose routines
+and tools or run through an external harness.
+
+A machine assembly declares components, resource access, ports, and startup
+configuration. The running machine supplies those resources and common
+execution guarantees. Native routine support and external harness integrations
+both sit above that common foundation.
+
+The machine's identity and persisted state are independent of its host process.
+Local and server placement use the same contracts; composition and adapters
+supply host-specific resources. Text, structured data, images, audio, and video
+belong to the IO scope, with each connection declaring its implemented support.
+
+The control unit must remain independent of provider formats, model-specific
+parameters, prompt construction, and application flows. A generation followed
+by a Jev check is one possible program, not the machine's mandatory loop.
+
+The architectural reference is Tim Sweeney and Martin Sweitzer's
+[Building a Flexible Game Engine](https://www.gdcvault.com/play/1013183/Building-a-Flexible-Game-Engine).
+The GDC description names "abstraction, indirection, and orthogonality".
+For Berry, we apply these as explicit contracts, replaceable implementations,
+and independently changeable responsibilities. This layout is our design, not
+a claim about Unreal's internal structure.
+
+## Repository layout
+
+```text
+berry/
+├── machine/             the language machine
+├── server/              optional network access to the public machine API
+├── routines/            native routine definitions and execution support
+├── adapters/            concrete infrastructure connections
+├── bundles/             application programs and associated resources
+├── assemblies/          declarations of particular machines
+├── composition/         construction and wiring of concrete objects
+├── apps/                entry points and user-facing applications
+│
+├── tests/               cross-component and failure scenarios
+├── evals/               task-quality evaluations against real models
+├── scripts/             repository tooling and architecture checks
+├── docs/
+│   ├── IMPLEMENTATION_REFERENCE.md
+│   ├── STRUCTURE.md
+│   ├── TOOLS.md         callable definitions, Tool interface, calls, and results
+│   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
+│   ├── HISTORY.md       selected history model and recording guarantees
+│   └── HISTORY_REVIEW.md legacy evidence and measurements
+│
+├── AGENTS.md
+└── berry/               protected legacy reference
+```
+
+`routines/` implements Berry's reusable callable format. Complete native agents,
+including the assistant's composition and application decisions, live in
+`bundles/`. External harness connections live in `adapters/`. A bundle must not
+need to edit the control unit to introduce a new program or composition of calls.
+
+Keep existing repository configuration and protected data in place. The tree
+above assigns architectural responsibilities; it is not an exhaustive listing.
+
+## The machine
+
+```text
+machine/
+├── machine.ts           public Machine object
+│
+├── control/
+│   ├── control.ts       execution coordination
+│   ├── execution.ts     one execution's state and transition rules
+│   ├── call.ts          call identity and lifecycle representation
+│   ├── step.ts          construction and validation of a transition
+│   ├── events.ts        execution events
+│   ├── tool-definition.ts common callable description
+│   ├── tool.ts          Tool implementation boundary and result contract
+│   ├── permissions.ts   authority representation and checks
+│   └── limits.ts        resource-limit rules
+│
+├── history/
+│   ├── history.ts       immutable values and the atomic commit journal
+│   └── store.ts         physical persistence contract
+│
+├── models/
+│   ├── catalog.ts       configured model descriptors and capability queries
+│   ├── generation.ts    generation contract
+│   └── classification.ts classification contract
+│
+├── ports/
+│   └── port.ts          information-exchange contracts
+│
+└── context/
+    ├── context.ts       representations of input information
+    └── compile.ts       shared input-preparation transformations
+```
+
+### Owners and procedures
+
+| Element | Responsibility and code form |
+|---|---|
+| `Machine` | Public lifecycle and access to the assembled machine: startup, input, observation, and shutdown. Receives its collaborators explicitly. |
+| `Control` | Coordinates events, transitions, and dispatch through generic execution contracts. Does not interpret prompts or select application flows. |
+| `Execution` | Owns the invariants of one execution: admissible events, outstanding calls, and legal completion. Other objects do not rewrite its internal fields. |
+| `History` | Owns immutable value addressing and the journal's atomic recording boundary. Uses an injected persistence implementation; execution-event meaning belongs to control. |
+| Calls and events | Explicit values and lifecycle representations. They need classes only where behavior or invariants justify them. |
+| Step, permission, limit, and context algorithms | Procedures where the responsibility is a transformation or check over explicit inputs. |
+
+Execution state and history must not become independently writable sources of
+truth. Specify the order of recording a transition and updating its in-memory
+representation, including rejection and concurrent modification, in the step
+contract before implementation.
+
+`Machine` is a public facade, not a second scheduler or a second owner of
+execution state. `Control` coordinates; `Execution` enforces its own transition
+rules; `History` provides the recording boundary. The selected model is one
+journal of atomic commits with content-addressed immutable values, explicit
+execution/call identities, and causal links. Execution positions and the call
+graph are derived; child progress does not require ancestor head selections.
+The initial adapter uses one file, one writer, and in-memory indexes rebuilt at
+startup. Exact schemas, method signatures, and the physical commit protocol
+remain open in [History and Storage](HISTORY.md).
+
+Keep value storage and journal acceptance behind that common recording
+boundary. The semantic distinction between values, commits, and projections
+does not introduce independent writable stores or require a new class for each
+role. Decompose their implementation when the actual contracts require it.
+
+The control unit should depend on the common Tool boundary described in
+[Tool Definitions, Calls, and Results](TOOLS.md), without importing generation,
+classification, routine parsing, or context compilation. Tool describes the
+implementation boundary; control owns call state. A parallel Executor interface
+with the same responsibility is unnecessary.
+History, clock, and host lifecycle ports are direct internal dependencies;
+they are not recursively dispatched as application Tool calls. The common
+calling boundary concerns computations and effects exposed to programs.
+The public machine object receives routine execution support and external
+harness bindings through contracts rather than constructing a particular agent
+or requiring Berry's native authoring format internally.
+
+### Context and provider compilation
+
+Shared context preparation belongs outside `control/`. It assembles permitted
+information into inputs appropriate to the requested operation. It must not
+force every operation into a chat transcript.
+
+Concrete provider encoding belongs in the adapter. Jev's request format and a
+realtime connection's configuration and event encoding must not appear inside
+the control unit. Semantic policies about what to retain, summarize, or inspect
+belong to programs; the shared preparation layer executes the declared choices.
+
+Expose connection constraints through contracts so preparation can account for
+them without checking provider names. Prompt optimization or substitution of
+models is application behavior, not an implicit serialization step.
+
+## Routines and agent compositions
+
+```text
+routines/
+├── definition.ts        representation of a routine definition
+├── parse.ts             frontmatter and body parsing
+└── routine.ts           native routine execution support
+
+bundles/
+└── assistant/
+    ├── main.md          entry routine for the assistant composition
+    ├── completion.md    completion-check program
+    ├── routing.md       routing program
+    └── fixtures/        examples of expected application behavior
+```
+
+Routine execution support connects a definition to the machine's mechanisms:
+prepare inputs, request computations, consume results, and continue or finish.
+Requests use the control unit's execution path; routine support does not acquire
+its own untracked provider connection or dispatch queue.
+Its continuation must be represented by recorded state and pending call IDs,
+not a suspended Promise. The transition contract carries the program's proposed
+state and calls through Control without teaching Control the routine's phases.
+
+A routine's frontmatter keeps model selection and invocation settings in `model`.
+It can name a model/provider or require capabilities; the assembly supplies
+available connections, credentials, and selection policy. Routine `input` and
+`output` remain separate argument/result contracts. Descriptor responsibilities
+and proposed syntax are in [Model Catalog and Selection](MODEL_CATALOG.md).
+The exact serialization is still open.
+
+Application names, Jev questions, thresholds, and call sequences remain in the
+application programs or their accompanying code. The control unit must not
+contain a completion check that runs after every generation, or an implicit
+fallback model. A classifier-backed program may compute once and finish; a
+generative program may continue through multiple calls.
+
+The control unit must support both without application-specific branches.
+
+An agent is the complete configured behavior assembled from these routines and
+tools, or supplied by an external harness. It need not correspond to one file,
+one model call, or one execution. Keep the agent's behavioral composition
+distinct from the machine's resource configuration. The exact agent packaging
+format and external harness protocol are still open.
+
+## Adapters
+
+```text
+adapters/
+├── <jev-connection>/
+│   ├── classifier.ts    Jev classification connection
+│   ├── encode.ts        protocol request encoding
+│   └── decode.ts        response decoding
+│
+├── <provider>/
+│   ├── generation.ts    generation implementation
+│   ├── encode.ts        connection-specific request format
+│   └── decode.ts        responses and events
+│
+├── <harness>/           external agent execution and resource-port integration
+│
+├── stores/
+│   ├── memory.ts        in-memory implementation for controlled scenarios
+│   └── file.ts          initial one-file persistence and index reconstruction
+│
+└── terminal/
+    └── terminal.ts      concrete terminal input/output
+```
+
+Angle-bracketed names denote future integrations, not literal directories.
+Group an adapter by its integration boundary: provider, protocol, or host
+facility. Do not create one adapter directory per model version. The choice of
+Jev's first transport remains open; the legacy connection is documented in the
+[implementation reference](IMPLEMENTATION_REFERENCE.md#5-jev-verified-legacy-reference).
+
+Separate encoding and decoding files when they have substantial independent
+logic. A small adapter can remain a single file. Share protocol code when
+multiple connections actually implement the same contract; do not duplicate it
+by provider or generalize it before the common behavior is established.
+
+Adapters implement contracts owned by the machine. They own external connection
+state and protocol details, not the machine's authoritative execution state.
+Connection buffers, caches, and provider session handles must have an explicit
+lifecycle without becoming a second execution history.
+
+An external harness may own internal state that Berry cannot reconstruct. Its
+adapter must declare what can be observed, cancelled, resumed, or supplied through
+machine ports. Persist that boundary honestly; do not promise replay of unseen
+internal actions or resource control the integration cannot enforce.
+
+## Assembly and startup
+
+```text
+assemblies/
+└── assistant.yaml       available components, ports, and initial agent
+
+composition/
+└── compose.ts           concrete construction and dependency wiring
+
+apps/
+└── cli/
+    └── main.ts          entry point for a selected assembly
+```
+
+These responsibilities are distinct:
+
+- An assembly is data describing the machine to construct.
+- Composition creates implementations and passes dependencies to their owners.
+- An application entry point starts that composition in a particular environment.
+
+Composition is where concrete implementations meet. Control does not construct
+a Jev adapter; history does not choose a filesystem; a routine does not resolve
+a provider client through ambient global services. Keep secret values outside
+routine definitions and assembly source files; inject them at the connection
+boundary.
+
+## Dependency walls
+
+`server/` is an optional transport module beside the machine. It owns network
+connections, authentication integration, protocol encoding, and stream transport.
+It uses the public machine API; Control retains execution, authority, budgets,
+and history. Machine never imports server. A physical server is infrastructure,
+not this source module. Local CLI execution does not require the network module.
+
+The directory layout does not prescribe deployment units. Start with one host
+process; remote components already fit behind adapters. Future scaling or
+communication between machines must use explicit contracts rather than exposing
+mutable execution internals. Do not create speculative network/federation layers
+now. Their framing is in the
+[implementation reference](IMPLEMENTATION_REFERENCE.md#placement-portability-and-connected-machines).
+
+The intended import graph is acyclic, not a single linear chain:
+
+| Area | Allowed direction and boundary |
+|---|---|
+| `machine/control/` | Its execution contracts and the history API; no routine implementation, model-operation contracts, context compilation, or adapters. |
+| `machine/history/` | Its values and persistence contract; no concrete store construction. |
+| `machine/models/`, `machine/ports/` | Capability and interaction contracts; no concrete provider or application imports. |
+| `machine/context/` | Input representations and relevant operation contracts; no concrete provider imports. |
+| `routines/` | Public machine contracts and context preparation; no adapter imports or mutation of control internals. |
+| `adapters/` | The contracts they implement; no access to mutable execution internals. |
+| `composition/` | Public construction APIs from machine, routine support, and adapters. |
+| `apps/` | Composition at startup and the public machine API during use. |
+| `server/` | Public machine contracts and injected transport/authentication dependencies; no execution-internal mutation or separate agent loop. |
+| `bundles/` | Definition formats and public capabilities; no dependency on internal execution classes. |
+
+No part of `machine/` imports `adapters/`, `routines/`, application bundles, or
+particular assemblies. Shared types remain with the contract that owns them;
+do not create a miscellaneous common module to conceal a circular dependency.
+
+Turn these walls into executable architecture checks as the source appears.
+The new implementation must not import the protected legacy tree.
+
+## Implementation discipline and sequence
+
+Objects own meaningful state and lifecycle. Procedures express algorithms.
+Use explicit constructor dependencies, immutable boundary values where
+appropriate, and narrow contracts. There is no requirement to make every file
+a class, or every dependency an interface. Avoid an all-purpose base class for
+models, agents, ports, and stores.
+
+Create source directories when their first real responsibility is implemented.
+
+The implementation order and the decisions required at each stage have one home:
+[Implementation Reference](IMPLEMENTATION_REFERENCE.md#7-implementation-order-and-decision-gates).
+This structure assigns responsibilities; it does not require creating every
+directory before a working path exists.
+
+Keep focused unit tests near their owners, cross-component and failure scenarios
+in `tests/`, and live model evaluation runners in `evals/`. Application fixtures
+remain with their bundle. A lifecycle test and a live quality evaluation answer
+different questions.
+
+New provider formats belong in adapters; new flows belong in programs. Change
+the control unit only for a demonstrated execution requirement that the existing
+contracts cannot express, formulated independently of the requesting provider.

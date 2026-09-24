@@ -1,9 +1,0 @@
-# The first machine: a person talks with it, and it hands longer questions to separate tasks.
-name: assistant
-models:
-  default:
-    class: generator
-    provider: openrouter
-    wire: deepseek/deepseek-v4-flash
-bundles: [conversation]
-root: chat

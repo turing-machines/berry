@@ -1,0 +1,405 @@
+# Language Machine: Implementation Reference
+
+Status: design baseline, with proposals and open questions identified below.
+Date: 2026-09-24.
+Updated: 2026-09-25.
+
+This document records the current direction for the new implementation. It is a
+reference for designing contracts and evaluating code, not a claim that the new
+system exists. Earlier brainstorming and the protected [legacy implementation](../berry/)
+provide evidence and examples; their terminology, formats, and mechanisms are
+not automatically requirements.
+
+The agreed directory layout, ownership boundaries, and dependency rules are in
+[Structure and Composition](STRUCTURE.md).
+The selected journal and content-addressed value model, recording guarantees,
+and single-file starting point are in [History and Storage](HISTORY.md).
+Model descriptors, settings, capability selection, prices, and provider research
+are in [Model Catalog and Selection](MODEL_CATALOG.md).
+The callable description, Tool interface, and call/result rules are in
+[Tool Definitions, Calls, and Results](TOOLS.md).
+
+## 1. Confirmed direction
+
+- **The machine is the layer between agents and infrastructure.** Models are
+  among the machine's computational components. Agents run on machines.
+- **The machine has a control unit.** The von Neumann analogy identifies a
+  responsibility: coordinating execution. It does not prescribe a hardware
+  instruction set, memory layout, or software class hierarchy.
+- **The control unit is provider- and flow-agnostic.** Provider-specific formats
+  belong in adapters. Shared context preparation stays outside the control unit.
+  Application programs determine call sequences, including whether to classify
+  a generated result at all.
+- **The machine provides input and output ports.** The intended scope includes
+  information in different forms, including text, structured data, files,
+  images, audio, video, and streams. Support must be implemented and declared
+  for each concrete connection.
+- **A routine's frontmatter puts model selection and invocation settings inside
+  `model`.** It can name a model/provider explicitly or require capabilities.
+  Routine `input` and `output` describe arguments and results separately. The
+  exact schema remains to be finalized; control executes the resolved call
+  rather than inventing a different selection.
+- **A machine starts by running a selected agent.** The initial agent is the
+  startup program; its application behavior is not built into the control unit.
+- **A routine is the native reusable computation; an agent is a complete
+  composition.** An agent can compose Berry routines and tools or execute through
+  an external harness. The machine supplies resources and guarantees beneath
+  both. An execution holds running state and may issue many calls. Invoking a
+  routine creates a child execution; an ordinary tool call need not.
+- **Different kinds of models connect through adapters.** The machine must be
+  able to expose their distinct computational capabilities to programs.
+- **TypeSafe Jev, a System One model, is the selected initial classifier.** Its
+  legacy integration is the first concrete reference alongside generation.
+- **History is one journal of atomic commits with content-addressed immutable
+  values.** Executions and calls have explicit identities. Causality, access,
+  and export scope have separate meanings; current state is derived.
+- **Initial physical storage is one file with one writer.** Rebuild in-memory
+  indexes at startup and add further storage mechanisms when justified.
+- **The machine is independent of its placement.** Its identity, configuration,
+  state, and contracts are separate from the host process. Local/server hosting,
+  later import/export, scaling, networking, and federation are part of its
+  intended scope. These are design constraints, not implemented features.
+
+Preserve the distinction between machine and agent. Honor explicit model/provider
+selection and resolve capability requirements through declared assembly policy
+when reconciling older design documents.
+
+```text
+Agents
+  complete behavior: native routine/tool compositions or external harnesses
+                         |
+Language machine
+  identity, configuration, resources
+  control unit, execution state, history
+  model components, tools, input/output ports
+  text, structured data, images, audio, video, supported streams
+                         |
+Adapters: bindings to concrete implementations
+                         |
+Infrastructure
+  hosted APIs, local inference, storage, network, processes, devices
+```
+
+A model is part of the logical machine's available compute. Its serving process
+or remote API belongs to the underlying infrastructure. An adapter connects
+the two. The initial agent and other agents use the assembled machine.
+
+### Placement, portability, and connected machines
+
+The logical machine is the unit being assembled, hosted, operated, and eventually
+transferred or connected to other machines. Agents use its capabilities through
+their native execution support or an external harness integration. A desktop
+client, host process, and machine are distinct; closing a client need not mean
+stopping a machine hosted elsewhere.
+
+Keep these directions separate:
+
+| Direction | Framing condition |
+|---|---|
+| Hosting | Local and server deployments share machine contracts. Host adapters and composition supply the physical capabilities; unsupported capabilities remain explicit. |
+| Import/export | Define a consistent boundary containing the selected configuration, programs, execution state/history, owned values, and external connection requirements. Specify what can resume and what needs reconnection. |
+| Scaling one machine | Add resources or distribute execution while preserving the machine's declared state ownership, commit, call, permission, and accounting guarantees. A distributed design must establish these guarantees explicitly. |
+| Networking and federation | Connect independent machines through explicit communication contracts. Each retains its own identity, state, resource ownership, and authority; communication does not merge their journals or automatically grant access. |
+
+Machine identity must survive a host-process restart and must not be derived
+from a process ID, filesystem path, or provider session. The exact representation
+and the scope of execution/call identifiers remain to be specified. Restoring
+the same machine and creating an independent copy require different identity and
+outstanding-effect rules; settle them before implementing import/export.
+
+Start with one host process, one writer, and one authoritative storage file.
+Models and other components may already be remote behind adapters. Keep host
+details behind those boundaries without introducing replication, distributed
+scheduling, or federation protocols until a concrete scenario requires them.
+Single-file persistence alone is not a portable machine export contract.
+
+## 2. Proposed ownership boundaries
+
+This is a responsibility overview. [Structure and Composition](STRUCTURE.md)
+records the agreed source layout; exact method signatures and transaction
+boundaries remain to be designed.
+
+| Owner | Responsibility |
+|---|---|
+| Routine definition | Native instructions, model settings, available tools, and callable input/output. |
+| Agent composition | Complete application behavior, assembled from routines and tools or provided by an external harness. |
+| Machine assembly | Available components, their concrete connections, exposed ports, and the initial agent. |
+| Control unit | Execution lifecycle, routing addressed events and results to executions, dispatch, waiting, cancellation, and enforcement of granted resources. |
+| Tool definition and implementation | The callable description and its implementation through the Tool boundary; control owns the invocation lifecycle. |
+| Model contract | The operation's inputs, results, supported interaction modes, and constraints. |
+| Model catalog | Configured model connections, effective capabilities, settings schemas, limits, and price metadata; independent of control. |
+| Context preparation | Selecting permitted information and constructing the input for an operation. |
+| Adapter | Concrete protocol translation, authentication, transport, and response/error decoding. |
+| Application policy | Semantic routing, completion criteria, thresholds, attention, and other decisions about meaning. |
+
+Semantic routing means deciding which task a request concerns. Delivering a
+result to its already identified caller belongs to execution. These must not
+become the same responsibility.
+
+Compose implementations explicitly. Use objects for state ownership and
+lifecycle; use procedures for transformations and algorithms. Introduce an
+interface where it represents a real boundary. Do not derive the decomposition
+from a target class count, file count, or line count.
+
+## 3. Startup and execution
+
+Proposed startup sequence:
+
+1. Construct the machine's components and connect its ports.
+2. Resolve the selected initial agent's entry point: a native composition or
+   an external harness binding.
+3. For a native routine, resolve its explicit model/provider or capability
+   requirements against configured connections using declared policy; validate
+   settings as described in [Model Catalog and Selection](MODEL_CATALOG.md).
+   For an external harness, validate the capabilities its integration exposes.
+4. Start the entry execution with the supplied startup argument, if any.
+5. Process subsequent input, model results, calls, and completions through the
+   control unit.
+
+An unavailable requested model or unsupported parameter should produce an
+explicit failure. Any fallback should be declared by the program or assembly,
+not introduced silently by an adapter.
+
+Keep a routine definition, a complete agent composition, and a running execution
+distinct. Multiple executions may use the same routine. Several agents may use
+one machine; starting another agent need not construct another machine. Define
+the state and resource relationship between their executions before delegation.
+For external harnesses, record the integration's observable lifecycle rather
+than claiming visibility into unobserved internal execution.
+
+The proposed execution boundary is:
+
+```text
+incoming event
+    -> validated state transition
+    -> recorded transition and outgoing requests
+    -> dispatch through the relevant contracts
+    -> incoming results
+```
+
+The journal records accepted transitions with explicit execution and call
+identities, causal links, and references to immutable values. One commit may
+affect several executions; child progress does not require selecting new heads
+through every ancestor. Initial storage uses one file and one writer, with
+indexes rebuilt in memory at startup. Exact schemas, identity allocation, and
+the physical commit protocol remain open; see [History and Storage](HISTORY.md).
+Before promising recovery, specify the outcome of a crash before dispatch,
+after dispatch, and after an external action but before its result is recorded.
+An accepted local result and an externally executed action require separate
+guarantees.
+
+## 4. Model operations and ports
+
+Describe a connection by what it supports rather than assigning every model to
+one mutually exclusive category. Keep these dimensions separate:
+
+- Operation: generation, classification, ranking, embeddings, transcription,
+  synthesis, or another explicitly defined computation.
+- Input and output forms: text, structured values, media, and other supported
+  representations.
+- Interaction: a finite request, incremental input/output, or a persistent
+  bidirectional interaction.
+- Constraints and parameters: the concrete operation's supported options and
+  limits, including provider-specific options when needed.
+
+This is a proposed organization of capabilities, not a closed taxonomy of ML.
+One model or adapter may implement several operations. The initial
+implementation should exercise generation and Jev classification; the other
+operations describe extension requirements, not completed support.
+
+Contracts belong to the machine; adapters implement them. An adapter must not
+choose application thresholds, decide whether a task is complete, or silently
+invoke a substitute model. A catalog describes available connections and their
+capabilities; it should not be restricted to models that run an agent loop.
+
+A port is a boundary for information exchange. A call is a particular
+interaction with a lifecycle. Their relationship must support both finite
+results and ongoing streams. Bidirectional interaction needs explicit rules for
+input, output, interruption, closure, and buffering; a streaming flag alone is
+not its specification.
+
+For context preparation, distinguish constructing the operation's input from
+encoding it for a provider. A classifier need not receive a chat transcript.
+Prompt rewriting or optimization is a separate behavior requiring evaluation;
+it must not be hidden inside request serialization.
+
+The extension criterion is:
+
+- A new model implementing an existing contract should require a connection
+  and adapter work, without changing the control unit.
+- A new operation requires a contract and an implementation, plus a consumer
+  that understands its result.
+- A genuinely new interaction lifecycle may require extending the machine.
+
+## 5. Jev: verified legacy reference
+
+The following describes the legacy code, not the new machine's prescribed API.
+Paths are relative to this document; symbol names identify the relevant code.
+
+### Connection and contract
+
+The legacy [catalog](../berry/catalog/models.yaml) binds `jev` to
+`typesafe/jev-1.13` through OpenRouter, with class `classifier`. Its classifier
+role resolves to that row. Legacy frontmatter usually says `model: classifier`;
+the role binding supplies the provider and wire ID. That binding scheme is
+historical and must not override the confirmed frontmatter direction above.
+
+The [System One adapter](../berry/adapters/models/systemone/classifier-model.ts),
+`ClassifierModel.classify`, sends `{model, state, questions}` to a decisions
+endpoint and reads `{answers, usage}`. It applies request-size limits, bounded
+retries, timeouts, cancellation, and response validation. This is a dedicated
+classification request, not a chat request asking for JSON.
+
+The legacy [model contracts](../berry/model.ts), `ClassifierQuestion` and
+`ClassifierAnswer`, preserve three question types:
+
+| Type | Question | Returned value |
+|---|---|---|
+| `noul` | Whether a stated condition holds, with optional true/false criteria. | A probability-valued `noul` in `[0, 1]`. |
+| `choice` | Which named option applies, with criteria for the options. | A choice, probabilities, and confidence. |
+| `score` | Where the state lies on declared ordered levels. | A numeric score, probabilities over levels, and confidence. |
+
+`classifierAnswers` checks the answer types, option names, ranges, distribution
+totals within its rounding tolerance, and correspondence to the questions.
+Structural validation does not establish that a judgment is correct.
+
+### Execution integration
+
+`classifierFrame` in [model.ts](../berry/model.ts) connects classification to the
+legacy frame mechanism:
+
+1. The invocation argument supplies the state.
+2. The program's text supplies context. When present, the state is packaged as
+   `{context, input}`. The window's message history is not automatically sent.
+3. Questions come from the program definition.
+4. Validated answers are serialized as JSON text in a generation-shaped result
+   with `finishReason: "stop"`, carrying usage when supplied.
+5. The existing frame return path delivers the structured answers to the caller.
+
+The [runtime composition](../berry/composition/runtime.ts) selects this bridge
+for classifier programs and applies its existing metering and guards.
+
+Preserve the common call lifecycle. Reconsider the JSON-text generation bridge:
+the new result contract may carry structured values directly. That choice is
+still open; classification should not require fabricated conversational output.
+
+### Application uses worth retaining as examples
+
+| Legacy program | Meaning of the questions |
+|---|---|
+| [completion](../berry/seed/completion.md) | Is the requested work covered? Are there unsupported action claims, concealed failures, unfinished work, or unanswered refinements? |
+| [routing](../berry/seed/routing.md) | Does a request continue one of the listed tasks or start new work? |
+| [attention](../berry/seed/attention.md) | How urgent is a message, and should it interrupt the person? |
+| [compact-fold](../berry/seed/compact-fold.md) | Does a call still matter, and must its full result remain in context? |
+| [intention-signal](../berry/seed/intention-signal.md) | Has an intention's cue occurred, or has the intention been invalidated? |
+| [reflection-signal](../berry/seed/reflection-signal.md) | Does an episode warrant reviewing current understanding? |
+| [reflection-assessment](../berry/seed/reflection-assessment.md) | Does a proposed revision add unsupported claims, lose independent information, or leave evidence unassessed? |
+
+Questions and criteria live with these programs. Decisions about how to act on
+the answers belong to their callers. For example:
+
+- [task.md](../berry/seed/task.md), `on_stop`, calls completion. It accepts the
+  candidate when `covered.noul >= 0.5` and the other four values are below `0.5`;
+  otherwise it requests continuation.
+- [Routing.choose](../berry/composition/routing.ts) uses the returned
+  distribution over the actual candidates and `new`, then applies its configured
+  threshold. It does not simply execute the returned choice string.
+
+These thresholds and policies are examples, not control-unit constants.
+
+### Provider evidence and validation limits
+
+TypeSafe describes Jev as a "System One model" and says domain rules belong in
+question instructions and criteria. Its native endpoint is `POST /v1/systemone`;
+the legacy OpenRouter decisions URL is a different connection. Keep those
+transport details in adapters. [TypeSafe models](https://docs.typesafe.ai/models),
+checked 2026-09-24.
+
+TypeSafe documents limitations involving numerical precision, indirect
+reasoning, and irrelevant state, and recommends arithmetic in code and focused
+questions. Retain task-specific evaluations when changing questions, thresholds,
+or model versions. [Jev 1.13 limitations](https://docs.typesafe.ai/model-jaggedness/jev-1.13),
+checked 2026-09-24.
+
+During the reference inspection, these two legacy test files passed all eight
+tests using a mock transport and scripted classifier:
+
+- [classifier.test.ts](../berry/tests/classifier.test.ts): request construction,
+  validation, retry, timeout, and cancellation behavior.
+- [classifier-frame.test.ts](../berry/tests/classifier-frame.test.ts): definition
+  parsing, state construction, and return through a called child frame.
+
+This verifies those local integration paths. It does not measure live Jev
+accuracy, calibration, latency, billing, or remote deduplication. The legacy
+[classifier evaluation script](../berry/scripts/classifiers-eval.ts) and
+[fixtures](../berry/tests/fixtures/classifiers/) are additional references for
+task-specific evaluation; live evaluations were not run in this inspection.
+
+## 6. Proposed first implementation witnesses
+
+Use a small executable path to test the boundaries before expanding the system:
+
+1. Start a machine with an initial agent composed from native routines; use the
+   model/provider settings from those routines. Unsupported settings fail explicitly.
+2. Let a generative routine call a classifier-backed routine, receive a structured
+   result, and continue according to its application policy.
+3. Change the classifier's questions and caller threshold without changing the
+   control unit or transport adapter.
+4. Run two independent invocations with identical targets and input in the same
+   batch and verify distinct call identities and, for routines, distinct child
+   executions. Exercise retries and duplicate result delivery separately.
+5. Exercise failures before dispatch and after an external action but before
+   recording its result. Preserve uncertainty where the connection cannot
+   establish the outcome.
+6. Verify that cancellation, resource limits, and malformed responses pass
+   through the same execution boundary for generation and classification.
+7. Connect an external harness through its actual supported lifecycle. Verify
+   the machine's boundary without treating its internal state as native routine
+   state or claiming control of resources that bypass the integration.
+
+Use controlled Tool implementations to verify lifecycle behavior, then run live
+provider evaluations. Neither substitutes for the other.
+
+## 7. Implementation order and decision gates
+
+The direction is sufficient to design the first contracts. It is not yet a
+complete executable specification. Close each stage's listed decisions in its
+owning document before implementing that behavior; do not treat an illustrative
+tree or interface sketch as the missing answer.
+
+| Stage | Decisions required | Deliverable and acceptance |
+|---|---|---|
+| 1. Recording | [History](HISTORY.md): value encoding and addressing; machine, execution, call, and commit identity and scope; minimal event records; atomic commit API; one-file encoding, durability, writer exclusion, and interrupted-tail handling. | One file and disposable indexes. Reopen, interrupt writes, lose acknowledgements, and detect committed corruption without partial acceptance or duplicate commits. |
+| 2. Control | [Tools](TOOLS.md): finite call/result schema and transitions; binding identity; persisted program continuation contract; dispatch attempts and recovery; consumed input; child authority, reservations, deadlines, and cancellation. | Controlled tools and a small code-driven execution. Distinct equal calls, competing results, stale transitions, sibling budgets, and crash recovery follow one recorded path. |
+| 3. Native routines and models | [Tools](TOOLS.md) and [Model Catalog](MODEL_CATALOG.md): frontmatter and schema subset; independent input/output defaults; completion semantics; descriptor/settings format and precedence; generation connection; Jev questions/state mapping and first transport. | A machine starts a native agent, calls generation and Jev through its programs, and resumes recorded children after restart. Adapter encoding and live quality are evaluated separately. |
+| 4. External harness boundary | The selected integration's start/result, cancellation, resume, and resource-port capabilities; permitted opaque state; connection and version identity. | One real harness integration exercises the common foundation. Record unsupported guarantees explicitly. Native format support is not required inside Control. |
+
+Stage 1's initial record schemas must be checked against stage 2's concrete
+scenarios before storage implementation, including parent/child completion and
+uncertain dispatch. This prevents choosing a physical format without knowing
+what its atomic boundary must preserve.
+
+Start with finite calls, trusted code, one host process, one writer, attached
+children, and explicitly configured model descriptors. Keep the first agent
+composition explicit and supplied with the machine. Its packaging can be small;
+it does not require a distribution format, marketplace, or third-party sandbox
+before the first working machine.
+
+Later work includes streaming and duplex lifecycle, untrusted extension
+isolation, detached work, dynamic installation/reconciliation, automatic catalog
+synchronization, cost optimization, branching, machine import/export, partial
+exports, retention, and persisted indexes. Scaling across hosts and machine
+networking/federation follow the framing above; no protocol or distributed
+storage architecture has been selected. These features must not be advertised
+as implemented.
+External harness integration remains a foundation check, not an optional rename
+of native routines.
+
+## 8. Documentation verification boundary
+
+The 2026-09-25 review aligns terminology, ownership, failure semantics, model
+resolution, and this implementation order across the design documents. Local
+links and illustrative data formats are checked separately from runtime behavior.
+Legacy evidence and public API research retain their stated dates and scope.
+New-machine correctness, throughput, live billing, and crash recovery remain
+unverified until the corresponding implementations and witnesses exist.

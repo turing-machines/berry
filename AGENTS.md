@@ -1,6 +1,65 @@
 # AGENTS.md
 
-Guidance for coding agents working in `berry/`, the Berry language machine.
+Persistent project instructions for coding agents working in
+`/home/costa-al/berry`, the Berry language machine.
+
+## Current development decision: a fresh implementation
+
+The user set these decisions on 2026-09-24:
+
+- Build the new implementation at the repository root, `/home/costa-al/berry`.
+  The user deliberately removed the previous root implementation. Preserve those
+  deletions; do not restore that code or its tooling without an explicit request.
+- `/home/costa-al/berry/berry/` is the protected legacy implementation. **Do not
+  delete it.** Keep it as a read-only reference unless the user explicitly asks
+  to change it. This includes its nested repositories, configuration, and state.
+- The legacy implementation is a source of examples, behavior, and failure
+  history. Its architecture and internal formats are not the contract for the
+  new implementation. Do not import it as a dependency or recreate its structure
+  by default. Check a reused idea against the new design deliberately.
+- The goal is a clean, coherent open-source reference implementation. Hold its
+  decomposition, composition, contracts, and documentation to that standard.
+- The implementation style is **object-oriented plus procedural**. The user's
+  architectural reference is **Tim Sweeney**: exceptional decomposition and
+  composition, with a reusable machine beneath its applications.
+- Use **Kubernetes platform practices** as design references for declarations,
+  lifecycle, reconciliation, ownership, and extension boundaries. Choose the
+  mechanisms that serve this machine's requirements.
+- A machine is assembled from components, like a classical computer. Models are
+  components drawn from a catalog across vendors; tools, channels, and other
+  capabilities participate through their own contracts. The machine must not
+  be architecturally tied to one model or provider.
+
+Terminology clarified by the user on 2026-09-25: an agent is a complete
+behavioral composition, built from Berry routines and tools or supplied through
+an external harness. The machine supplies configured resources, ports, and
+common execution guarantees beneath them. A routine is the native reusable
+unit in the current design. An execution holds running state and may issue many
+calls. Invoking a routine creates a child execution; an ordinary tool call need
+not. Keep machine configuration separate from agent composition. Native format
+support belongs in `routines/`; external harness details belong in adapters.
+
+Machine scope clarified by the user on 2026-09-25: the language machine has its
+own identity, configuration, state, resources, and multimodal IO ports. Keep
+these independent of a particular process, host, or provider. Local/server
+hosting, later import/export, scaling, networking, and federation belong to the
+machine's direction. Start with one process and one storage file; this does not
+require distributed mechanisms in the first implementation. The framing is in
+[the implementation reference](docs/IMPLEMENTATION_REFERENCE.md#placement-portability-and-connected-machines).
+
+Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
+[PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
+Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
+current design baseline and [docs/HISTORY.md](docs/HISTORY.md) for the selected
+history model and recording contract. Model descriptors, settings, selection,
+and pricing are described in [docs/MODEL_CATALOG.md](docs/MODEL_CATALOG.md).
+The callable boundary and call/result rules are described in
+[docs/TOOLS.md](docs/TOOLS.md).
+Legacy findings are documented separately in
+[docs/HISTORY_REVIEW.md](docs/HISTORY_REVIEW.md).
+Separate intended behavior, implemented behavior, and verified behavior. These
+instructions record durable user decisions; they are not a claim that the new
+implementation already exists.
 
 ## Top rule: fact-check every claim
 
@@ -39,87 +98,114 @@ hardware vocabulary where the canon names the thing. When the canon collides
 with an earlier explicit user decision, show the evidence and ask. The user set
 this rule on 2026-09-24.
 
-## Contract
+## Architecture practice
 
-`berry` is the single implementation of the machine and Glass for local and
-cloud deployments. Fix shared behavior here, never in a parallel cloud runtime.
-Platform adapters differ only where their physical environment requires it;
-`berry-cloud` owns hosting, account authority and billing policy.
+Apply the user's OOP and procedural direction as follows:
 
-Read `berry/ARCHITECTURE.md` before changing behavior. It is the implementation
-contract; code and behavioral witnesses render its laws. If behavior changes,
-change the governing law deliberately in the same patch. There is no separate
-frozen canon.
+1. Objects own meaningful state, invariants, behavior, and lifecycle. Make each
+   owner explicit and keep mutation behind its contract.
+2. Procedures express algorithms and ordered execution directly. Use plain
+   data and functions where they make the operation clearer; do not invent an
+   object hierarchy for every step.
+3. Compose collaborators through explicit dependencies and narrow contracts.
+   Prefer replaceable components to deep inheritance trees or an ever-growing
+   central object. An abstraction must remove a real coupling or express a
+   necessary guarantee.
+4. Separate machine mechanisms from application behavior and provider details.
+   Installing a capability or replacing a component should use the established
+   extension boundary. New core behavior requires an explicit invariant.
+5. Review a decomposition by its owners, dependencies, and composition: what
+   each part owns, what it requires, how it is assembled, and what can change
+   independently. More files and interfaces do not establish a better design.
 
-Berry has two irreducible halves: append-only graph Memory and Processor
-execution over it. Memory contains immutable, content-addressed Blocks. A
-computation's complete register state is `head`, `sessid`, and
-optional `frame`; it is derived from the standing graph. Machine owns
-lifecycle, World is the outside door, and clients render public projections.
+The Tim Sweeney reference is a user-selected architectural standard. For a
+primary source, GDC lists Tim Sweeney and Martin Sweitzer's
+[Building a Flexible Game Engine](https://www.gdcvault.com/play/1013183/Building-a-Flexible-Game-Engine),
+whose description names "abstraction, indirection, and orthogonality". The
+practices above are Berry's interpretation of the user's direction, not quotes
+or a claim that Sweeney prescribed this particular architecture.
 
-Before adding a type or operation, ask whether it is a finite composition of
-the standing algebra. Do not preserve legacy aliases. A tool invocation carries
-`args`; operator `input` is a distinct world event and must not be renamed or
-conflated with call arguments.
+Use Kubernetes references precisely:
+
+- **Desired and observed state:** declarations describe the intended assembly;
+  observations and status describe what actually exists.
+- **Controllers:** give each reconciliation responsibility a clear owner.
+  Kubernetes says, "Each controller tries to move the current cluster state
+  closer to the desired state."
+  [Controllers](https://kubernetes.io/docs/concepts/architecture/controller/)
+- **Extension boundaries:** configuration stays data, and independently
+  implemented behavior connects through explicit contracts. Kubernetes describes
+  controllers that read `.spec` and update `.status`.
+  [Extending Kubernetes](https://kubernetes.io/docs/concepts/extend-kubernetes/)
+- In Berry, reconciliation must respect cancellation, deadlines, budgets, and
+  recovery. Repeating reconciliation must not blindly repeat external effects.
+  Adopt a platform mechanism only when its guarantees justify its complexity.
+
+The computer analogy guides assembly and component replacement. Continue using
+the established LLM-era names for models, tools, channels, and other entities.
+Provider adapters implement vendor details; the machine and reusable routines
+depend on declared capabilities. Compatibility and acceptable task quality
+must be demonstrated when substituting a model.
+
+## Implementation contract
+
+Keep one shared machine implementation for local and hosted use. Isolate
+physical environment differences in adapters and compose host policy explicitly.
+Applications, personal assistants, and interfaces are built on that machine.
+
+Before changing behavior, read the governing design document for the new
+component. Change the governing law deliberately with the implementation and
+its behavioral witnesses. `berry/ARCHITECTURE.md` documents the protected legacy
+implementation; it is reference material for new work, not its governing law.
+
+Before adding a type or operation, ask whether existing components already
+compose to provide it. Keep tool invocation arguments distinct from new external
+user input. Do not copy legacy types, register layouts, or event formats merely
+because they existed in the old implementation.
 
 User preference (2026-09-20): this project is in active development. Remove
 superseded forms completely when refactoring, including stored execution
 formats, compiler output and runtime readers. Do not retain legacy aliases,
 compatibility layers, fallback readers or parallel representations for backward
 compatibility unless the user explicitly requests them. Keep one canonical form.
-This does not authorize erasing or rewriting the user's runtime Memory.
+This applies to the new implementation. It does not authorize removing the
+protected legacy tree or erasing or rewriting the user's runtime history.
 
 ## Repository map
 
 | Path | Responsibility |
 |---|---|
-| `berry/memory/` | Address, Block, Memory, graph closure, and Bundle. |
-| `berry/processor/` | Event codec, register fold, Context compilation, invocation semantics, and tool binding. |
-| `berry/machine.ts` | Head ownership, Model/frame/tool scheduling, and lifecycle. |
-| `berry/world/` | Serialized outside input, cancellation, and Computer tools. |
-| `berry/model/` | Model catalog. |
-| `berry/adapters/` | Concrete storage, provider, and Computer adapters. |
-| `berry/composition/` | Authority and policy assembly. |
-| `berry/server/` | HTTP/WebSocket transport and zero-import public wire shapes. |
-| `berry/indexer/` | Disposable recall projection over public machine doors. |
-| `berry/clients/app/` | Universal Expo/React Native Glass UI. |
-| `berry/clients/desktop/` | Electron desktop shell. |
-| `berry/seed/` | Operating-system source compiled on each runtime start; changed instructions are selected in the graph. |
-| `berry/tests/` | Behavioral and architectural witnesses using `node:test`. |
-| `berry/scripts/arch-check.ts` | Executable dependency and ownership walls. |
+| `AGENTS.md` | Persistent user decisions and contributor instructions. |
+| `MANIFESTO.md` | Design convictions for the language machine. |
+| `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
+| `docs/` | New implementation references, selected design contracts, and supporting reviews. |
+| `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
+| Remaining root paths | New implementation as its architecture is deliberately established. |
 
-Runtime state belongs in the configured `BERRY_DIR` and workspace, is ignored
-by Git, and must never be committed or hand-edited.
+Update this map when actual new responsibilities have homes. Never present a
+proposed directory structure as an implemented one.
+
+Runtime state belongs outside tracked source. Never commit or hand-edit user
+history, credentials, or provider keys. Preserve the legacy runtime state too.
 
 ## Invariants
 
-1. Blocks are immutable and append-only. Identity is derived and reverified on
-   every observation. A Block append requires every edge to
-   stand first.
-2. Physical persistence implements the two-operation `ByteStorage` port in an
-   adapter. Memory never selects or constructs an adapter.
-3. Every callable act records `invoke(tool Address, argument Address)`.
-   ContextDescriptor targets use request → fork → join; connected tool targets
-   use request → handler → result. Each result lands exactly once as it arrives,
-   and the caller Model resumes after its complete native tool-call batch.
-   Processor mints frames within a computation space and origins for independent
-   spaces. Machine schedules both through the same execution mechanism.
-4. The first machine-start argument and each invocation argument are arguments,
-   rendered once as the computation's first user message. World input remains
-   a distinct ordinary user message.
-5. Mutable state and authority have one owner. Dependencies, limits, secrets,
+1. Follow the manifesto's guarantees for history, invocation, authority,
+   budgets, supervision, and recovery. Establish their concrete representation
+   in the new implementation deliberately.
+2. Mutable state and authority have one owner. Dependencies, limits, secrets,
    time, randomness, storage, providers, and host capabilities are composed
    explicitly; no ambient service locators or duplicate state channels.
-6. Every wait/retry loop has a terminal bound or caller cancellation.
+3. Every wait/retry loop has a terminal bound or caller cancellation.
+4. New implementation code must not depend on the protected legacy tree.
 
 ## Dependency walls
 
-`berry/scripts/arch-check.ts` is the executable SSOT for import grants and
-ownership checks. Do not restate its full table here. In broad shape, Memory is
-pure except for `node:crypto`; Processor builds on Memory; Machine composes
-Processor; World exposes explicit ports; adapters absorb host/vendor details;
-composition may assemble all layers; server is transport; indexer consumes the
-public wire. Run the checker after moving an import or responsibility.
+Establish executable dependency and ownership checks alongside the new
+implementation. Keep dependencies pointed toward the contracts they implement;
+composition may assemble components, while components do not reach outward for
+their own dependencies. Once a checker exists, run it after moving an import or
+responsibility. The checker inside `berry/` governs the legacy implementation.
 
 ## Toolchain and style
 
@@ -151,25 +237,19 @@ or start several suites at once. This laptop reboots under sustained all-core
 load: a saturated WSL VM ended in bugcheck 0x1CA (SYNTHETIC_WATCHDOG_TIMEOUT),
 and whole test files died with SIGSEGV only while the host was contended.
 
-Run from `berry/`:
+Run new-implementation commands from `/home/costa-al/berry`, using the root
+toolchain when it exists. Run `npm run check` before finishing implementation
+work once that command is established. If the root manifest or command is
+absent, report that checks are unavailable; do not run legacy scripts as a
+substitute or recreate deleted tooling merely to obtain a passing check.
 
-```sh
-npm run typecheck        # backend + clients/app TypeScript
-npm run arch             # executable architecture walls
-npm test                 # all node:test witnesses, eight files at a time (runs arch first)
-npm run check            # typecheck + test
-npm run dev              # development stack
-npm run dev:fresh        # explicitly discard the selected runtime state
-npm run desktop          # rebuild and deploy the packaged Desktop
-npm run desktop:renderer # rebuild only the loose renderer (not app.asar)
-```
+For documentation-only work before the new toolchain exists, verify the edited
+documents, their local links, whitespace, and the scope of the diff. Do not claim
+runtime validation.
 
-Run `npm run check` before finishing. After every `clients/app` / Glass change,
-always run the full `npm run desktop` build and deployment. The packaged
-Desktop embeds its renderer in `app.asar`; `npm run desktop:renderer` updates
-only the loose source tree and can never be the final validation or delivery
-of a Glass fix. Typecheck does not replace either build.
+When new client delivery commands are established, a packaged desktop UI change
+requires the full build and deployment. A loose renderer update or typecheck
+alone cannot establish what the installed application contains. Do not invoke
+legacy build or deployment scripts for new-implementation work.
 
-Boot configuration and defaults are documented in `berry/README.md` and
-assembled in `berry/composition/runtime.ts`. Never print or commit `.env` or
-provider keys.
+Never print or commit `.env` or provider keys.

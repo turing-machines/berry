@@ -10,15 +10,20 @@ one of them changes, deliberately and in the open.
 
 1. **A new kind of machine.** Language models made a new kind of computation
    possible. Routines are written as intentions, and models infer the next action
-   rather than fetch it. We build the machine that runs such routines. For now it
-   is implemented in software, but its definition does not depend on any
-   implementation.
+   rather than fetch it. We are designing the machine that runs such routines.
+   The first implementation will be software; the new runtime does not exist
+   yet. Its definition must remain independent of a particular implementation.
 
-2. **Not a harness, not a product.** A harness is a loop around one model. A
-   product is one thing built for one audience. We build the machine that
-   assemblies are built on, the way a game engine stands under its games. The
-   measure: a new capability arrives as a component or a routine, never as a
-   change to the machine.
+2. **A shared foundation for agents.** The machine provides resources, ports,
+   and execution guarantees beneath native routine compositions and external
+   agent harnesses. A personal assistant is one application on that foundation.
+   The measure: a new capability connects through the machine's contracts
+   without adding application behavior to its control unit.
+
+   The machine has its own identity, configuration, state, and resources. Its
+   ports exchange text, structured data, images, audio, video, and supported
+   streams. Models are logical components of the machine; adapters connect
+   them to local inference or remote infrastructure.
 
 3. **A machine is an assembly.** A machine is assembled from components:
    - models of every class;
@@ -27,37 +32,40 @@ one of them changes, deliberately and in the open.
      camera, notifications.
 
    A model is one kind of component. Components come from many vendors and are
-   replaced the way parts of an assembly are replaced. There will be countless
-   assemblies, and routines must run on all of them.
+   replaced through declared contracts. A routine can run on an assembly that
+   meets its requirements. Behavioral suitability after a model change needs
+   evaluation; a matching interface alone is insufficient.
 
-4. **Every assembly is a machine.** An assembly is one named machine: what a
-   person talks to. The language machine is what every assembly is made of.
-   Sub-agents are child sessions: the tree of computations an assembly grows as
-   routines call routines. They are not primitives of the machine.
+4. **Machine configuration and agent composition are distinct.** A machine
+   assembly configures available components, resources, and ports. An agent is
+   complete behavior running on that machine: a composition of routines and
+   tools, or an implementation using an external harness. A routine is a native
+   reusable computation. An execution holds running state and may issue many
+   calls. A routine call starts a child execution; an ordinary tool call need
+   not. External internals are represented only to the extent their integration
+   exposes them.
 
 ## The center
 
-5. **The machine has one heart: the runner.** Every architecture grows around
-   one root idea, as a city grows around its center. Ours is the runner at the
-   core. Every input, call, reply and effect passes through it, and it is the only
-   place that decides what has become real.
+5. **The machine has one heart: Control.** Control owns the acceptance of
+   execution transitions and dispatch through the machine's ports. It records
+   what the machine accepted and what evidence came back. It cannot assert
+   unseen facts about an external system.
 
-6. **Models propose; the core decides what becomes real.** There are two centers,
-   and they must not be confused.
-   - The center of decisions is the model. What to do next is inferred, not coded.
-   - The center of truth and authority is the core. It knows what happened, what
-     is allowed, what it cost and how to recover.
+6. **Programs propose; Control admits and records.** A program may obtain its
+   next decision from a model, code, or a person. Control checks the proposed
+   transition against authority and resource rules without interpreting its
+   purpose. Unknown external outcomes and costs remain unknown.
 
-   Intelligence lives at the edges and improves with every generation. Guarantees
-   live at the center and must hold however capable the edges become.
+7. **The core owns execution guarantees.** Its responsibilities are:
+   - acceptance through one authoritative history;
+   - a common callable boundary and one accepted terminal outcome per finite call;
+   - structural validation and enforcement of granted authority;
+   - resource reservations, deadlines, cancellation, and supervision;
+   - recovery from recorded state, with explicit external uncertainty.
 
-7. **The core holds guarantees, never intelligence.** It holds exactly six things:
-   1. one history of truth;
-   2. one way to call anything, with exactly one reply per request;
-   3. admission that belongs to it alone: schemas, permissions, secrets;
-   4. budgets, deadlines and cancellation;
-   5. supervision, and recovery from the history;
-   6. a deterministic envelope around destructive calls.
+   Credential handling belongs to adapters. Approval policies supply scoped
+   authority; Control enforces it without inventing application policy.
 
    Everything that interprets meaning lives in models or in routines, never in the
    core. That includes routing, decomposition, judging completion, choosing what
@@ -72,35 +80,37 @@ one of them changes, deliberately and in the open.
 
 ## Truth and change
 
-9. **The history is the truth.** The machine's state is an append-only,
-   content-addressed history. Everything else is derived from it and can be
-   rebuilt: sessions, views, windows, indexes, portraits. The history outlives
-   every model, provider and host. It belongs to the person or organization whose
-   machine it is.
+9. **The history is the truth.** The machine records accepted execution in one
+   append-only journal of atomic commits referencing content-addressed immutable
+   values. Current execution state, windows and indexes are derived from that
+   record and can be rebuilt. The history outlives every model, provider and
+   host. It belongs to the person or organization whose machine it is.
 
-10. **The step is the only way anything changes.** A step consumes a message and
-    commits a new state and outgoing messages atomically. Each of these is a step:
-    - a model's answer being taken in;
-    - a handler's result;
-    - a channel event;
-    - a controller reconciling;
-    - an installation;
-    - a person's answer.
+   Executions and calls have explicit identities; equal values do not merge
+   intended actions. Causality, access permissions and export scope have separate
+   meanings. The first storage adapter uses one file, as specified in
+   [History and Storage](docs/HISTORY.md).
 
-    Commit first, then act. Recovery replays what was committed; it never guesses
-    what happened.
+10. **Accepted execution changes through committed transitions.** A step
+    consumes recorded input and proposes a transition with outgoing intents.
+    Their acceptance is atomic. An external action is outside that transaction.
+    Commit first, then act. Recovery reconstructs accepted state; it does not
+    rerun effects to discover what happened.
 
-11. **Every request meets exactly one result.** It is completed, failed, timed
-    out, cancelled, or honestly unknown. Nothing is silently lost or delivered
-    twice, and nothing claims to know what it does not.
+11. **A finite call has one accepted terminal outcome.** Competing results,
+    cancellation, and deadlines cannot complete it twice. Calls have bounded
+    waiting rules; reaching completion requires the machine and durable storage
+    to be available. Network retransmission and external execution have separate
+    guarantees. A timeout does not prove an action never happened.
 
 ## Components and routines
 
-12. **One object model, one way to call.** Everything in the machine is an
-    addressed object with a declared shape. Storage, history, inspection,
-    synchronization and presentation therefore work for every kind of object,
-    including kinds that did not exist when the machine was written. Every
-    component, whatever its body, is reached by the same call.
+12. **One callable boundary.** Programs invoke models, tools, routines, and
+    exposed agents through a common definition and call lifecycle. Their typed
+    operation contracts preserve different inputs and results. Internal storage
+    and clock ports remain explicit dependencies; using them must not recurse
+    through the application call machinery. Value addresses and invocation
+    identities have different purposes.
 
 13. **Who decides is separate from what acts.** A routine's decisions may come from
     a model, from code or from a person. A person answering a question is a
@@ -112,27 +122,39 @@ one of them changes, deliberately and in the open.
 
 15. **Capabilities are installed, not built into the machine.** They ship as
     bundles of routines, code, tool definitions and evals: memory, reflection, mail,
-    documents, a whole assistant. They are installed into a machine without
-    touching its core. The personal assistant is our first distribution, not our
-    architecture.
+    documents, a whole assistant. Compositions using existing execution
+    contracts require no core changes. A new interaction lifecycle needs its
+    own justified contract. The personal assistant is the first application.
 
 16. **Assemblies are declared and reconciled.** A machine is described by a
     declaration of its components, wiring, installed packages and rules.
-    Controllers bring what exists toward what is declared, and repeating that is
-    always safe. Routines select components by what they are, never by who made
-    them.
+    Reconciliation derives outstanding work from recorded state; it must not
+    blindly repeat external effects. Routines may select a model and provider
+    explicitly or declare required capabilities. Resolution follows assembly policy and
+    preserves explicit choices, as specified in
+    [Model Catalog and Selection](docs/MODEL_CATALOG.md).
 
 ## Portability and neutrality
 
-17. **Portability is behavioral, and it is proven.** Interfaces are tool definitions
-    with evals. What travels is a routine's source: tool definition, instruction, metric,
-    evals. Its adaptation to a particular model is derived from that source and
-    accepted only when the evals pass. Swapping a model is an operation with a
-    verdict, not a hope.
+17. **Portability requires evidence.** Callable schemas establish structural
+    compatibility; evals check the behavior required by the application. Source
+    adaptation is optional and must be evaluated separately. Provider encoding
+    must not silently rewrite instructions. Passing an eval establishes its
+    measured result, not universal equivalence between models.
 
 18. **Neutral by construction.** No model, provider, harness or host is privileged.
     Vendor harnesses and vendor agents are welcome as components behind our
-    tool definitions. Vendor-held state is a cache, never the truth.
+    tool definitions. Machine history is authoritative for accepted interactions
+    at its boundary. External harness state may be opaque; its persistence and
+    recovery guarantees must be declared rather than assumed equivalent to
+    native execution.
+
+    Machine identity and contracts are independent of a particular process or
+    host. Local and server deployments use the same machine model. Future work
+    includes machine import/export, scaling, and networks or federations of
+    autonomous machines. Each machine retains its own state and authority.
+    The initial single-process, single-file implementation establishes the
+    foundation; it does not claim those distributed capabilities already exist.
 
 19. **Open at the boundary.** We adopt the protocols the ecosystem already shares:
     for tools, for agent-to-agent exchange, for instructions and skills. Foreign
@@ -141,33 +163,32 @@ one of them changes, deliberately and in the open.
 
 ## Discipline
 
-20. **One canonical form.** No legacy aliases, no compatibility layers, no parallel
-    representations. When a law changes, the old form is removed.
+20. **One canonical form.** Remove superseded formats rather than maintaining
+    legacy aliases and fallback readers. Projections and provider encodings
+    are derived forms, not competing authorities. This does not authorize
+    rewriting or erasing user history.
 
-21. **Growth through the nearest ring.** Every new thing attaches to the core
-    through the layer nearest to it and never goes around it: no private stores,
-    no private queues, no private recovery. A feature that needs its own truth is
-    a design error.
+21. **One owner for accepted machine state.** Components must not create a
+    competing authoritative execution store. Disposable queues, caches, and
+    external session handles need explicit ownership and lifecycle. External
+    harness state remains external; the machine records its observable boundary.
 
 22. **Words from the language era.** We name things by their role in this new kind
     of machine, taking each name from the LLM-era canon where it names the thing:
     model, provider, tool, channel, routine, session, message, step, result,
-    runner, history, bundle. We do not borrow the vocabulary of older machines
+    control, history, bundle. We do not borrow the vocabulary of older machines
     where it misleads.
 
-## Lineage
+## Design references
 
-These convictions are old truths applied to a new machine:
+- Tim Sweeney and Martin Sweitzer's
+  [Building a Flexible Game Engine](https://www.gdcvault.com/play/1013183/Building-a-Flexible-Game-Engine)
+  supplies the user's reference for abstraction, indirection, and orthogonality.
+- [Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/)
+  supply a reference for reconciling observed and desired state.
+- Beren Millidge's
+  [Scaffolded LLMs as natural language computers](https://www.beren.io/2023-04-11-Scaffolded-LLMs-natural-language-computers/)
+  develops the language-computer analogy and its reliability questions.
 
-- **The end-to-end argument** (Saltzer, Reed and Clark, 1984): keep in the core
-  only what it can guarantee completely.
-- **Minimality** (Liedtke, 1995): only what cannot live outside belongs inside.
-- **The log is the truth** (Gray; ARIES; Helland, 2015).
-- **Declared state and reconciliation** (Borg, Omega, Kubernetes).
-- **One reflected object model** that outlives changing gameplay languages
-  (Unreal Engine).
-- **Let it crash** and recover under supervision (Armstrong, Erlang).
-- **Language models as computers**:
-  - with external memory, language models are universal computers (Schuurmans,
-    2023);
-  - scaffolded language models are natural-language computers (Millidge, 2023).
+These sources inform the design. They do not prove this machine's correctness,
+performance, or model portability; its own contracts and witnesses must do that.
