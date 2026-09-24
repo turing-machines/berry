@@ -7,8 +7,8 @@ import { canonicalBytes, parseCanonical, type Json } from "../record/canonical.t
 import { Record } from "../record/record.ts"
 import { Budget } from "../control/budget.ts"
 import { Control } from "../control/control.ts"
-import { decodeEvent, type Event, type Fate } from "../control/events.ts"
-import { Grant } from "../control/grant.ts"
+import { decodeEvent, type Event, type Result } from "../control/events.ts"
+import { Permissions } from "../control/permissions.ts"
 import type { Clock, Executor, TurnInput } from "../control/ports.ts"
 import { sessionHead } from "../control/sessions.ts"
 import { Tool, readText, textBlock } from "./tool.ts"
@@ -86,7 +86,7 @@ test("admission refuses an argument the tool definition rejects, and a result th
   const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT, output: { type: "object", required: ["text"] } })
   let performed = 0
   const wrong = json({ html: "<p>" })
-  const executor: Executor = { delivery: "at-least-once", effect: "read", perform: async () => { performed++; return { outcome: "result", value: wrong.address, blocks: [wrong], usage: { request: 1 } } } }
+  const executor: Executor = { delivery: "at-least-once", effect: "read", perform: async () => { performed++; return { status: "completed", value: wrong.address, blocks: [wrong], usage: { request: 1 } } } }
   const asker = new Tool({ name: "asker", description: "Ask for two pages." })
   const [bad, good] = [json({}), json({ url: "https://example.com" })]
   const registry = new Registry()
@@ -102,8 +102,8 @@ test("admission refuses an argument the tool definition rejects, and a result th
   const control = Control.open({ record, components: registry, clock })
   const argument = textBlock("go")
   const binary = new Block(Uint8Array.of(0xff, 0xfe), [])
-  assert.throws(() => control.open({ owner: asker.address, argument: binary.address, grant: new Grant([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
-  const session = control.open({ owner: asker.address, argument: argument.address, grant: new Grant([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
+  assert.throws(() => control.open({ owner: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
+  const session = control.open({ owner: asker.address, argument: argument.address, permissions: new Permissions([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
   await control.settled()
 
   const events: Event[] = []
@@ -112,12 +112,12 @@ test("admission refuses an argument the tool definition rejects, and a result th
     events.push(event)
     at = event.kind === "origin" ? undefined : event.previous
   }
-  const fates = new Map(events.filter((event): event is Fate => event.kind === "fate").map(fate => [fate.call.slot, fate]))
+  const results = new Map(events.filter((event): event is Result => event.kind === "result").map(result => [result.call.slot, result]))
   const read = (address: Address | undefined): Json => parseCanonical(record.get(address!)!.data())
   assert.equal(performed, 1, "the refused argument never reaches the executor")
-  assert.match(String((read(fates.get(0)!.outcome.value) as { control: Json }).control), /\/: lacks required property url/)
-  const refusedResult = fates.get(1)!
-  assert.equal(refusedResult.outcome.kind, "error")
+  assert.match(String((read(results.get(0)!.outcome.value) as { control: Json }).control), /\/: lacks required property url/)
+  const refusedResult = results.get(1)!
+  assert.equal(refusedResult.outcome.status, "failed")
   assert.deepEqual(read(refusedResult.outcome.value), { error: "the result does not match its schema: /: lacks required property text", result: wrong.address.toString() })
   assert.ok(record.has(wrong.address), "the refused result is kept, not lost")
   assert.deepEqual(refusedResult.usage, { request: 1 }, "usage still counts when the result is refused")

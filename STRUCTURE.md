@@ -13,7 +13,7 @@ around the center are described in [MANIFESTO.md](MANIFESTO.md).
 | **control** | The heart: it decides what has become real. |
 | **record** | The truth of what happened. |
 | **turn** | The only way anything changes. |
-| **message, call, fate** | What arrives, what is requested, and the one outcome of each request. |
+| **message, call, result** | What arrives, what is requested, and the one result of each request. |
 | **session** | A line of computation. A sub-agent is a child session. |
 | **context** | What one model is shown in one step, produced by compilation. |
 | **component** | A building block. Its kinds are model, tool and channel. A model is identified by its endpoint ([machine/components/MODELS.md](machine/components/MODELS.md)); everything a model can call is a tool, with one tool definition ([machine/components/TOOLS.md](machine/components/TOOLS.md)). |
@@ -35,7 +35,7 @@ berry/                        repository root
 │
 ├── machine/                  what every component lives in; neutral, no vendors, no domain words
 │   ├── record/               the truth: a graph of blocks, a commit spine, named heads, segments and packs (see record/LAWS.md)
-│   ├── control/              the heart: turns, calls, fates, grants, budgets, recovery
+│   ├── control/              the heart: turns, calls, results, permissions, budgets, recovery
 │   ├── compile/              record + owner state → vendor-neutral context
 │   ├── components/           the tool definition of everything a model can call (TOOLS.md), model classes and endpoints (MODELS.md), the registry
 │   ├── builtins/             neutral built-in tools: router over a classifier, gather, timer, state documents
@@ -134,19 +134,19 @@ machine/control/
 │
 │   values: immutable, with validating constructors
 ├── call-id.ts       CallId: call identity (turn, slot)
-├── outcome.ts       Outcome: exactly one of result, error, deadline, cancelled, unknown
-├── grant.ts         Grant: what a session may call and which irreversible effects are approved; narrows, never widens (permits, approves, narrow)
+├── outcome.ts       Outcome: how a call ended, with a status of completed, failed, cancelled, timed_out or unknown
+├── permissions.ts   Permissions: what a session may call and which destructive calls are approved; narrows, never widens (allows, approves, narrow)
 ├── budget.ts        Budget: limits per unit; a child is born with what its parent has left (refuses, remaining)
 ├── deadline.ts      Deadline: only narrows down the tree (narrow, expired)
-├── events.ts        Origin, Message, Turn, Fate: the four record events, each canonical in a Block
+├── events.ts        Origin, Message, Turn, Result: the four record events, each canonical in a Block
 │
 │   entities: derived from the record
 ├── session.ts       Session: one line derived from its head: inbox, open calls, spending, ending
 ├── sessions.ts      Sessions: index of every session, a disposable cache, never the truth
 │
 │   behavior
-├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (turns, fates, deliveries), then its actions
-├── admission.ts     admit: grants, approvals, budgets over the lineage, deadline, the callee's tool definition → admitted, or a refusal as a fate
+├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (turns, results, deliveries), then its actions
+├── admission.ts     admit: permissions, approvals, budgets over the lineage, deadline, the callee's tool definition → admitted, or a refusal as a result
 ├── dispatcher.ts    Dispatcher: acts after commit under the call's key, with cancellation; late answers still land
 ├── scheduler.ts     due: derives what is due from the sessions: turns to offer, expired deadlines, the next wake
 ├── control.ts       Control: composition root and public face: open, deliver, cancel, stop, settled, close
@@ -172,7 +172,7 @@ machine/control/
 
 ```
 bundles/<name>/
-├── bundle.md       manifest: name, version, interfaces required and provided, grants requested
+├── bundle.md       manifest: name, version, interfaces required and provided, permissions requested
 ├── routines/       *.md routines: frontmatter and instruction
 ├── handlers/       *.ts code components for exact logic, run sandboxed
 ├── kinds/          *.schema.json object kinds the bundle adds to a machine
@@ -190,7 +190,7 @@ agents/<name>/
 - a model descriptor.
 
 An unknown or misspelled field is refused, never ignored. A whole assembly,
-including its grants and policies, can be validated before it starts.
+including its permissions and policies, can be validated before it starts.
 
 **A foreign harness is one component.** Its adapter translates the harness's
 native output into record events, so its work is visible in the machine's record.

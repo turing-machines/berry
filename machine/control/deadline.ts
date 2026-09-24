@@ -1,4 +1,4 @@
-/** An instant on the machine's clock after which a call's fate is `deadline`. It only narrows down the tree. */
+/** An instant on the machine's clock after which a call's status is `timed_out`. It only narrows down the tree. */
 export class Deadline {
   readonly at: number
 

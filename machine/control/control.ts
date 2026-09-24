@@ -7,7 +7,7 @@ import { CallId } from "./call-id.ts"
 import type { Deadline } from "./deadline.ts"
 import { Dispatcher, type Landed } from "./dispatcher.ts"
 import { decodeEvent, eventBlock, note, SESSION_SOURCE, STOP_SOURCE, type Entry } from "./events.ts"
-import type { Grant } from "./grant.ts"
+import type { Permissions } from "./permissions.ts"
 import { Outcome } from "./outcome.ts"
 import type { Callee, Clock, Components, Executor, TurnInput, TurnOutput } from "./ports.ts"
 import { due } from "./scheduler.ts"
@@ -24,19 +24,19 @@ export type ControlOptions = Readonly<{
 }>
 
 /** A root session, opened by whoever runs the machine. */
-export type Root = Readonly<{ owner: Address; argument: Address; grant: Grant; budget: Budget; deadline?: Deadline; blocks?: readonly Block[] }>
+export type Root = Readonly<{ owner: Address; argument: Address; permissions: Permissions; budget: Budget; deadline?: Deadline; blocks?: readonly Block[] }>
 
-/** How a session ends, and so the fate of the call that opened it. */
-type Ending = Readonly<{ kind: "result"; value: Address } | { kind: "error" | "cancelled" | "deadline"; reason: string }>
+/** How a session ends, and so the result of the call that opened it. */
+type Ending = Readonly<{ status: "completed"; value: Address } | { status: "failed" | "cancelled" | "timed_out"; reason: string }>
 
 const RESERVED_SOURCES = ["control:", SESSION_SOURCE]
-const LANDABLE = new Set(["result", "error", "unknown"])
+const LANDABLE = new Set(["completed", "failed", "unknown"])
 
 const described = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const ordered = (calls: Iterable<OpenCall>): CallId[] => [...calls].map(call => call.id).sort((left, right) => left.toString() < right.toString() ? -1 : 1)
 
 /** The heart of the machine: it decides what has become real. It commits, delivers, gives every call exactly
- * one fate, checks authority and limits, and derives all due work from the record. It knows no model, no vendor
+ * one result, checks authority and limits, and derives all due work from the record. It knows no model, no vendor
  * and no domain word, and never reads content. */
 export class Control {
   readonly #record: Record
@@ -94,10 +94,10 @@ export class Control {
     const callee = this.#components.resolve(root.owner)
     if (callee === undefined || !("owner" in callee)) throw new Error(`no owner answers ${root.owner}`)
     const tx = new Transaction(this.#record)
-    this.#stage(tx, root.blocks ?? [], [root.owner, root.argument, ...root.grant.targets()])
+    this.#stage(tx, root.blocks ?? [], [root.owner, root.argument, ...root.permissions.allowed()])
     const refused = callee.admit?.(tx.get(root.argument)!)
     if (refused !== undefined) throw new Error(`the owner refuses the argument: ${refused}`)
-    const origin = eventBlock({ kind: "origin", owner: root.owner, argument: root.argument, grant: root.grant, budget: root.budget, deadline: root.deadline, parent: undefined })
+    const origin = eventBlock({ kind: "origin", owner: root.owner, argument: root.argument, permissions: root.permissions, budget: root.budget, deadline: root.deadline, parent: undefined })
     if (tx.head(origin.address) !== undefined) return origin.address
     tx.born(origin)
     this.#commit(tx)
@@ -117,7 +117,7 @@ export class Control {
     return event.address
   }
 
-  /** Cuts an open call: its fate is `cancelled`, or `unknown` when an effect may already be under way. A child
+  /** Cuts an open call: its result is `cancelled`, or `unknown` when an effect may already be under way. A child
    * session that answers the call ends with it. */
   cancel(call: CallId): boolean {
     const session = this.#caller(call)
@@ -134,7 +134,7 @@ export class Control {
     const session = this.#sessions.get(id)
     if (session === undefined || session.closed) return false
     const tx = new Transaction(this.#record)
-    this.#end(tx, session, { kind: "cancelled", reason: "stopped" })
+    this.#end(tx, session, { status: "cancelled", reason: "stopped" })
     this.#commit(tx)
     return true
   }
@@ -154,10 +154,10 @@ export class Control {
     for (const session of this.#sessions.all()) {
       for (const call of session.open.values()) {
         const callee = this.#components.resolve(call.entry.call)
-        if (callee === undefined) this.#fate(tx, session, call.id, new Outcome("error", this.#note(tx, "no component answers this target")))
+        if (callee === undefined) this.#result(tx, session, call.id, new Outcome("failed", this.#note(tx, "no component answers this target")))
         else if (!("executor" in callee)) continue
         else if (callee.executor.delivery === "at-least-once") again.push(() => this.#dispatcher.dispatch(session.id, call.id, call.entry, callee.executor))
-        else this.#fate(tx, session, call.id, new Outcome("unknown", this.#note(tx, "the machine stopped while the call was open")))
+        else this.#result(tx, session, call.id, new Outcome("unknown", this.#note(tx, "the machine stopped while the call was open")))
       }
     }
     for (const action of again) tx.act(action)
@@ -183,8 +183,8 @@ export class Control {
         const current = this.#sessions.get(session.id)!
         if (current.closed) continue
         const tx = new Transaction(this.#record)
-        if (self) this.#end(tx, current, { kind: "deadline", reason: "the session's deadline passed" })
-        else for (const call of calls) if (current.open.has(call.id.toString())) this.#cut(tx, current, call, "deadline", "the call's deadline passed")
+        if (self) this.#end(tx, current, { status: "timed_out", reason: "the session's deadline passed" })
+        else for (const call of calls) if (current.open.has(call.id.toString())) this.#cut(tx, current, call, "timed_out", "the call's deadline passed")
         this.#commit(tx)
       }
       for (const session of work.offered) {
@@ -263,18 +263,18 @@ export class Control {
       }
       const id = new CallId(turn.address, slot)
       const verdict = verdicts.get(slot)!
-      if (typeof verdict === "string") return this.#fate(tx, session, id, new Outcome("error", this.#note(tx, verdict)), {}, true)
+      if (typeof verdict === "string") return this.#result(tx, session, id, new Outcome("failed", this.#note(tx, verdict)), {}, true)
       if ("executor" in verdict.callee) {
         const executor = verdict.callee.executor
         return tx.act(() => this.#dispatcher.dispatch(session.id, id, entry, executor))
       }
       const origin = tx.born(eventBlock({
-        kind: "origin", owner: entry.call, argument: entry.argument, grant: session.origin.grant.narrow(verdict.callee.wants),
+        kind: "origin", owner: entry.call, argument: entry.argument, permissions: session.origin.permissions.narrow(verdict.callee.wants),
         budget: session.origin.budget.remaining(childSpent), deadline: entry.deadline, parent: id,
       }))
-      if (entry.start) this.#fate(tx, session, id, new Outcome("result", origin), {}, true)
+      if (entry.start) this.#result(tx, session, id, new Outcome("completed", origin), {}, true)
     })
-    if (output.return !== undefined) this.#end(tx, session, { kind: "result", value: output.return })
+    if (output.return !== undefined) this.#end(tx, session, { status: "completed", value: output.return })
     this.#commit(tx)
   }
 
@@ -292,18 +292,18 @@ export class Control {
   /** A session whose owner failed or answered malformed ends with an error its caller hears. */
   #fault(session: Session, reason: string): void {
     const tx = new Transaction(this.#record)
-    this.#end(tx, session, { kind: "error", reason })
+    this.#end(tx, session, { status: "failed", reason })
     this.#commit(tx)
   }
 
   /** Closes a session within a change: a stop is recorded on its line, its open calls are cut, and the call that
-   * opened it gets the ending as its fate, or, when that call was started, the caller receives it as a message. */
+   * opened it gets the ending as its result, or, when that call was started, the caller receives it as a message. */
   #end(tx: Transaction, session: Session, ending: Ending): void {
     const key = session.id.toString()
     if (tx.closed.has(key)) return
     tx.closed.add(key)
     let value: Address
-    if (ending.kind === "result") value = ending.value
+    if (ending.status === "completed") value = ending.value
     else {
       const reason = value = this.#note(tx, ending.reason)
       tx.append(session.id, previous => eventBlock({ kind: "message", session: session.id, previous, content: reason, source: STOP_SOURCE }))
@@ -313,34 +313,34 @@ export class Control {
     const parent = session.parent === undefined ? undefined : this.#sessions.get(session.parent)
     if (call === undefined || parent === undefined) return
     if (!session.started) {
-      if (parent.open.has(call.toString()) && !tx.settled.has(call.toString())) this.#fate(tx, parent, call, new Outcome(ending.kind, value))
+      if (parent.open.has(call.toString()) && !tx.settled.has(call.toString())) this.#result(tx, parent, call, new Outcome(ending.status, value))
     } else if (!parent.closed && !tx.closed.has(parent.id.toString())) {
       tx.append(parent.id, previous => eventBlock({ kind: "message", session: parent.id, previous, content: value, source: `${SESSION_SOURCE}${session.id}` }))
     }
   }
 
   /** Settles an open call from control's side. An executor already performing an effect that is not a read
-   * may have done it, so its honest fate is `unknown`. */
-  #cut(tx: Transaction, session: Session, call: OpenCall, kind: "cancelled" | "deadline", reason: string): void {
+   * may have done it, so its honest status is `unknown`. */
+  #cut(tx: Transaction, session: Session, call: OpenCall, status: "cancelled" | "timed_out", reason: string): void {
     if (tx.settled.has(call.id.toString())) return
     const child = this.#sessions.answering(call.id)
     if (child !== undefined) {
-      this.#fate(tx, session, call.id, new Outcome(kind, this.#note(tx, reason)))
-      if (!child.closed) this.#end(tx, child, { kind, reason })
+      this.#result(tx, session, call.id, new Outcome(status, this.#note(tx, reason)))
+      if (!child.closed) this.#end(tx, child, { status, reason })
       return
     }
     const flying = this.#dispatcher.flying(call.id)
-    this.#fate(tx, session, call.id, new Outcome(flying !== undefined && flying.effect !== "read" ? "unknown" : kind, this.#note(tx, reason)))
+    this.#result(tx, session, call.id, new Outcome(flying !== undefined && flying.effect !== "read" ? "unknown" : status, this.#note(tx, reason)))
     if (flying !== undefined) tx.act(() => this.#dispatcher.abort(call.id))
   }
 
-  /** Appends a fate to the caller's line. The first fate of a call wins; any later one is recorded late and
+  /** Appends a result to the caller's line. The first result of a call wins; any later one is recorded late and
    * never delivered. `fresh` marks a call made by the turn in this same change. */
-  #fate(tx: Transaction, session: Session, call: CallId, outcome: Outcome, usage: Amounts = {}, fresh = false): void {
+  #result(tx: Transaction, session: Session, call: CallId, outcome: Outcome, usage: Amounts = {}, fresh = false): void {
     const key = call.toString()
     const late = tx.settled.has(key) || !(fresh || session.open.has(key))
     tx.settled.add(key)
-    tx.append(session.id, previous => eventBlock({ kind: "fate", session: session.id, previous, call, outcome, usage, late }))
+    tx.append(session.id, previous => eventBlock({ kind: "result", session: session.id, previous, call, outcome, usage, late }))
   }
 
   #land(call: CallId, sessionId: Address, executor: Executor, landed: Landed): void {
@@ -352,25 +352,25 @@ export class Control {
       let usage: Amounts = {}
       const failed = (reason: string): Outcome => {
         tx = new Transaction(this.#record)
-        return new Outcome(executor.effect === "read" ? "error" : "unknown", this.#note(tx, reason))
+        return new Outcome(executor.effect === "read" ? "failed" : "unknown", this.#note(tx, reason))
       }
       if ("thrown" in landed) {
         this.#onError(landed.thrown)
         outcome = failed(`the executor failed: ${described(landed.thrown)}`)
       } else {
         try {
-          if (!LANDABLE.has(landed.outcome)) throw new Error(`an executor cannot answer ${landed.outcome}`)
+          if (!LANDABLE.has(landed.status)) throw new Error(`an executor cannot answer ${landed.status}`)
           const problem = tx.add(landed.blocks ?? [])
           if (problem !== undefined) throw new Error(problem)
           if (landed.value !== undefined && !tx.stands(landed.value)) throw new Error(`the value ${landed.value} stands nowhere`)
-          outcome = new Outcome(landed.outcome, landed.value)
+          outcome = new Outcome(landed.status, landed.value)
           usage = amounts(landed.usage ?? {}, "an executor's usage")
         } catch (error) {
           this.#onError(error)
           outcome = failed(`the executor answered malformed: ${described(error)}`)
         }
       }
-      this.#fate(tx, session, call, outcome, usage)
+      this.#result(tx, session, call, outcome, usage)
       this.#commit(tx)
     } catch (error) {
       this.#onError(error)

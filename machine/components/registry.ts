@@ -6,10 +6,10 @@ import type { Endpoint } from "./endpoint.ts"
 import type { Tool } from "./tool.ts"
 
 /** What stands behind a tool: code that performs the call, or an owner whose child session answers it with the
- * part of the caller's grant it wants. */
+ * part of the caller's permissions it wants. */
 export type Body = Readonly<{ executor: Executor }> | Readonly<{ owner: Owner; wants: readonly Address[] }>
 
-/** A code body's result is checked against a declared `output`. A result that breaks it becomes an `error`
+/** A code body's result is checked against a declared `output`. A result that breaks it becomes a `failed` one
  * that names the reason and keeps the result it refused, so nothing the executor produced is lost. */
 const enforced = (tool: Tool, executor: Executor): Executor => tool.output === undefined ? executor : {
   delivery: executor.delivery,
@@ -17,12 +17,12 @@ const enforced = (tool: Tool, executor: Executor): Executor => tool.output === u
   perform: async invocation => {
     const performed = await executor.perform(invocation)
     const address = performed.value
-    if (performed.outcome !== "result" || address === undefined) return performed
+    if (performed.status !== "completed" || address === undefined) return performed
     const value = performed.blocks?.find(block => block.address.equals(address)) ?? invocation.read(address)
     const reason = value === undefined ? "the result stands nowhere" : tool.refuseResult(value)
     if (reason === undefined) return performed
     const error = new Block(canonicalBytes(value === undefined ? { error: reason } : { error: reason, result: address.toString() }), value === undefined ? [] : [address])
-    return { outcome: "error", value: error.address, blocks: [...(value === undefined ? [] : performed.blocks ?? []), error], ...(performed.usage === undefined ? {} : { usage: performed.usage }) }
+    return { status: "failed", value: error.address, blocks: [...(value === undefined ? [] : performed.blocks ?? []), error], ...(performed.usage === undefined ? {} : { usage: performed.usage }) }
   },
 }
 
@@ -49,7 +49,7 @@ export class Registry implements Components {
     return this.#callees.get(target.toString())
   }
 
-  /** Every identifying block: calls and grants name them, so they stand in the record first. */
+  /** Every identifying block: calls and permissions name them, so they stand in the record first. */
   blocks(): readonly Block[] {
     return [...this.#blocks]
   }

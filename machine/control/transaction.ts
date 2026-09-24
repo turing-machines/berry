@@ -3,7 +3,7 @@ import type { Block } from "../record/block.ts"
 import { Conflict, type Committed, type Record } from "../record/record.ts"
 import { sessionHead } from "./sessions.ts"
 
-/** Control's one write path. Births, turns, fates and deliveries gather here and land as one atomic commit
+/** Control's one write path. Births, turns, results and deliveries gather here and land as one atomic commit
  * over every session line they touch, or not at all. */
 export class Transaction {
   readonly #record: Record

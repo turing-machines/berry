@@ -73,7 +73,7 @@ The body after the frontmatter is the routine's text.
    address, so a changed routine is a new routine. A built-in's name, such as
    `start`, cannot be taken by a component.
 6. **Authority is not declared here.** `tools` says what a routine may use. What a
-   running session may actually reach is its grant, which control checks at
+   running session may actually reach is its permissions, which control checks at
    dispatch ([control](../machine/control/LAWS.md)).
 
 ## Uses
@@ -85,21 +85,21 @@ as a tool, and its tool definition also shows its address.
 A tool call is one invocation, `invoke(target address, argument)`, whatever the
 target is. Only the executor differs:
 
-- **An adapter tool or a code component** performs the call and returns the fate.
+- **An adapter tool or a code component** performs the call and returns the result.
 - **A routine** makes control open a child session. The routine's owner runs it,
-  and the child's final answer is the fate.
+  and the child's final answer is the result.
 
 The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 
 | Use | How | What happens | What applies |
 |---|---|---|---|
-| **Tool call** | The model calls the routine like any other tool. | A child session opens, with the routine's text as its system prompt and the argument as its first user message. The child's final answer is the fate of the call. | `input`, `output`, `model`, `tools` |
-| **Start** | The built-in `start`, with the name of a routine the caller lists and an argument. | The same child session opens. The fate is an immediate receipt naming the session. The child's final answer arrives later as a message to the caller, naming that session. | `input`, `output`, `model`, `tools` |
+| **Tool call** | The model calls the routine like any other tool. | A child session opens, with the routine's text as its system prompt and the argument as its first user message. The child's final answer is the result of the call. | `input`, `output`, `model`, `tools` |
+| **Start** | The built-in `start`, with the name of a routine the caller lists and an argument. | The same child session opens. The result is an immediate receipt naming the session. The child's final answer arrives later as a message to the caller, naming that session. | `input`, `output`, `model`, `tools` |
 | **Load** | The built-in `load`, with any address. | `load` is the plain read of the record. The content at the address arrives as a tool result, whatever it is: a routine's text, a file, a page, an earlier result. Loading a routine is just loading its address. | — |
 
 - **Loaded routines bring their tools.** When the content brought in by `load` is a
   routine definition, compilation offers that routine's tools from then on,
-  within the session's grant ([compile](../machine/compile/LAWS.md), law 7).
+  within the session's permissions ([compile](../machine/compile/LAWS.md), law 7).
   Nothing else about the routine applies: no input, output or model.
 - **Built-ins must be listed.** `start` and `load` are offered only when they appear
   in `tools`, like any other tool.

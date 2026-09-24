@@ -8,7 +8,7 @@ import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } f
 import type { Routine } from "./routine.ts"
 
 /** A tool call this owner made in its previous turn, by slot, with the model's id for it. A started call's
- * fate is a receipt naming the new session. */
+ * result is a receipt naming the new session. */
 type Pending = Readonly<{ slot: number; id: string; start: boolean }>
 
 /** What a turn cannot derive from its inbox: the conversation so far, which slot holds the model call, which
@@ -95,7 +95,7 @@ export class RoutineOwner implements Owner {
     this.#instructions = textBlock(routine.text)
   }
 
-  /** What a session of this routine asks from its caller's grant: its model and its tools. */
+  /** What a session of this routine asks from its caller's permissions: its model and its tools. */
   get wants(): readonly Address[] {
     return [this.#model, ...[...this.#tools.values()].map(tool => tool.address)]
   }
@@ -129,9 +129,9 @@ export class RoutineOwner implements Owner {
         deferred.push(add(itemBlock({ kind: "user", content: arrival.content, source: arrival.source })))
         continue
       }
-      if (!Address.same(arrival.call.turn, input.last)) throw new Error(`fate ${arrival.call} answers a call of an earlier turn`)
+      if (!Address.same(arrival.call.turn, input.last)) throw new Error(`result ${arrival.call} answers a call of an earlier turn`)
       if (arrival.call.slot === state.model) {
-        if (arrival.outcome.kind !== "result") throw new Error(`the model call ended with ${arrival.outcome.kind}`)
+        if (arrival.outcome.status !== "completed") throw new Error(`the model call ended with status ${arrival.outcome.status}`)
         const item = decodeItem(read(arrival.outcome.value))
         if (item.kind !== "assistant") throw new Error(`the model answered with a ${item.kind} item`)
         answer = item
@@ -140,7 +140,7 @@ export class RoutineOwner implements Owner {
           if (call.name === "start" && this.#start !== undefined) {
             const started = this.#started(read(call.arguments))
             if (started instanceof Block) {
-              appended.push(add(itemBlock({ kind: "result", id: call.id, outcome: "error", content: add(started) })))
+              appended.push(add(itemBlock({ kind: "tool_result", callId: call.id, status: "failed", content: add(started) })))
               continue
             }
             pending.push({ slot: outgoing.length, id: call.id, start: true })
@@ -149,7 +149,7 @@ export class RoutineOwner implements Owner {
           }
           const tool = this.#tools.get(call.name)
           if (tool === undefined) {
-            appended.push(add(itemBlock({ kind: "result", id: call.id, outcome: "error", content: add(json({ error: `no tool is named ${call.name}` })) })))
+            appended.push(add(itemBlock({ kind: "tool_result", callId: call.id, status: "failed", content: add(json({ error: `no tool is named ${call.name}` })) })))
             continue
           }
           pending.push({ slot: outgoing.length, id: call.id, start: false })
@@ -158,10 +158,10 @@ export class RoutineOwner implements Owner {
         continue
       }
       const waiting = state.pending.find(entry => entry.slot === arrival.call.slot)
-      if (waiting === undefined) throw new Error(`fate ${arrival.call} answers no call this routine made`)
-      // A started call's fate is the new session's origin; the model is shown a receipt naming the session.
-      const receipt = waiting.start && arrival.outcome.kind === "result" ? add(json({ started: arrival.outcome.value!.toString() })) : arrival.outcome.value
-      appended.push(add(itemBlock({ kind: "result", id: waiting.id, outcome: arrival.outcome.kind, content: receipt })))
+      if (waiting === undefined) throw new Error(`result ${arrival.call} answers no call this routine made`)
+      // A started call's result is the new session's origin; the model is shown a receipt naming the session.
+      const receipt = waiting.start && arrival.outcome.status === "completed" ? add(json({ started: arrival.outcome.value!.toString() })) : arrival.outcome.value
+      appended.push(add(itemBlock({ kind: "tool_result", callId: waiting.id, status: arrival.outcome.status, content: receipt })))
     }
 
     const link = (): Address | undefined => appended.length === 0 ? state.items : add(itemsBlock(state.items, appended))

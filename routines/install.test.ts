@@ -7,7 +7,7 @@ import { canonicalBytes, parseCanonical, type Json } from "../machine/record/can
 import { Record } from "../machine/record/record.ts"
 import { Budget } from "../machine/control/budget.ts"
 import { Control } from "../machine/control/control.ts"
-import { Grant } from "../machine/control/grant.ts"
+import { Permissions } from "../machine/control/permissions.ts"
 import type { Clock, Executor } from "../machine/control/ports.ts"
 import { Tool, readText, textBlock } from "../machine/components/tool.ts"
 import { Endpoint } from "../machine/components/endpoint.ts"
@@ -40,8 +40,8 @@ const generator = (answer: (seen: Seen) => Step): { executor: Executor; seen: Se
       seen.push(view)
       const step = answer(view)
       const args = (step.calls ?? []).map(call => json(call.arguments))
-      const item = itemBlock({ kind: "assistant", text: step.text, calls: (step.calls ?? []).map((call, at) => ({ id: call.id, name: call.name, arguments: args[at]!.address })), stop: "stop", served: {} })
-      return { outcome: "result", value: item.address, blocks: [...args, item] }
+      const item = itemBlock({ kind: "assistant", text: step.text, calls: (step.calls ?? []).map((call, at) => ({ id: call.id, name: call.name, arguments: args[at]!.address })), finishReason: "stop", model: undefined, provider: undefined })
+      return { status: "completed", value: item.address, blocks: [...args, item] }
     },
   }
   return { executor, seen }
@@ -67,7 +67,7 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
     const last = view.items.at(-1)!
     if (view.instructions.startsWith("Research")) return { text: "Paris is the capital of France." }
     if (last.kind === "user" && last.source === undefined) return { calls: [{ id: "s1", name: "start", arguments: { routine: "research", argument: "What is the capital of France?" } }] }
-    if (last.kind === "result") return { text: "I started the research; I will tell you when it answers." }
+    if (last.kind === "tool_result") return { text: "I started the research; I will tell you when it answers." }
     return { text: "The research answered: Paris." }
   })
   const registry = new Registry()
@@ -80,14 +80,14 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
   const control = Control.open({ record, components: registry, clock, onError: error => errors.push(error) })
   const hello = textBlock("What is the capital of France?")
   const chat = routines[0]!.tool.address
-  const session = control.open({ owner: chat, argument: hello.address, grant: new Grant(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
+  const session = control.open({ owner: chat, argument: hello.address, permissions: new Permissions(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
   await control.settled()
 
   assert.deepEqual(errors, [])
   const chats = seen.filter(view => view.instructions.startsWith("Talk"))
   assert.deepEqual(chats[0]!.tools, ["research", "start"], "start is offered only because the routine lists it")
   const receipt = chats[1]!.items.at(-1)!
-  assert.ok(receipt.kind === "result")
+  assert.ok(receipt.kind === "tool_result")
   const started = (parseCanonical(chats[1]!.read(receipt.content!)!.data()) as { started: string }).started
   const research = seen.find(view => view.instructions.startsWith("Research"))!
   assert.deepEqual(research.items.map(item => item.kind === "user" ? readText(research.read(item.content)!) : item.kind), ["What is the capital of France?"])

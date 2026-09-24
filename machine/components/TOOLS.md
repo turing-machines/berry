@@ -25,7 +25,7 @@ tools. The OpenAI Agents SDK names the same idea "agents as tools".
 
 **What the model sees.** Compilation renders `name`, `description` and `input`
 into the target's native tool definition. The model does not see `output`; the
-tool definition uses it to check the result before the fate is recorded.
+tool definition uses it to check the result before it is recorded.
 
 **Schemas.** A tool definition's schemas use this part of JSON Schema:
 
@@ -45,8 +45,8 @@ that silently checks less than it says would be worse than none.
 
 | Body | What it is | How a call is carried out |
 |---|---|---|
-| **Code** | A binding to an adapter (a vendor API, MCP, the computer, the file system) or to code in a bundle. | The executor performs the call and returns the fate. |
-| **Routine** | Text, a model selection and a tool list ([routines/FORMAT.md](../../routines/FORMAT.md)). | Control opens a child session run by the routine's owner. The child's final answer is the fate. |
+| **Code** | A binding to an adapter (a vendor API, MCP, the computer, the file system) or to code in a bundle. | The executor performs the call and returns the result. |
+| **Routine** | Text, a model selection and a tool list ([routines/FORMAT.md](../../routines/FORMAT.md)). | Control opens a child session run by the routine's owner. The child's final answer is the result. |
 
 **Built-in tools** such as `start` are tools the machine itself provides. A model
 sees their definitions like any other.
@@ -67,10 +67,10 @@ by the routine that runs on it. Its argument is a compiled context.
      Evals belong to the tool, not to a body.
 3. **Admission checks the argument against `input`.** Control asks the callee's
    tool definition before dispatch, for every body. A refusal becomes the call's
-   fate and names each wrong field. The definition reads the argument; control
+   result and names each wrong field. The definition reads the argument; control
    only hands over its block.
 4. **A declared `output` is enforced.**
-   - For code, a result that does not match is an `error` fate. Its value names
+   - For code, a result that does not match becomes a `failed` one. Its value names
      the reason and keeps the refused result, so nothing is lost.
    - For a routine, a final answer that does not match is refused back into the
      same session, with the field error and the schema, within its budget.

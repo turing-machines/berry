@@ -31,12 +31,12 @@ record.watch(() => {
   const answers: string[] = []
   for (let at = head; at !== undefined && !(shown !== undefined && at.equals(shown));) {
     const event = decodeEvent(record.get(at)!)
-    if (event.kind === "fate" && event.outcome.kind === "result" && event.outcome.value !== undefined) {
+    if (event.kind === "result" && event.outcome.status === "completed" && event.outcome.value !== undefined) {
       try {
         const item = decodeItem(record.get(event.outcome.value)!)
         if (item.kind === "assistant" && item.text !== undefined) answers.push(item.text)
       } catch {
-        // A fate that is not a model's answer, such as a tool's result, is not shown.
+        // A result that is not a model's answer, such as a tool's result, is not shown.
       }
     }
     at = event.kind === "origin" ? undefined : event.previous

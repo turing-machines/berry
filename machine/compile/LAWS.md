@@ -38,7 +38,8 @@ Items are the conversation:
 - **`assistant`**: a generator's answer as its adapter decoded it. It holds the
   text, the tool calls with the model's own ids, why it stopped, and what served
   it.
-- **`result`**: the fate of one tool call, matched to the model's call id.
+- **`tool_result`**: the result of one tool call, matched to the model's call id
+  (Anthropic `tool_result`, OpenAI `call_id`).
 
 A link of the chain names the link before it and the items one step appended.
 Consecutive steps therefore share every earlier link. No item is copied, and the
@@ -62,7 +63,7 @@ prefix stays byte-stable.
    label, never raw bytes.
 7. **Offered tools are exactly what the routine declares, plus the tools of any
    routine definition it has loaded.** A catalog too large to offer, such as a registry of thousands of
-   tools, is never inlined. It is reached through a search tool whose fate is
+   tools, is never inlined. It is reached through a search tool whose result is
    tool definitions, and a definition loaded that way is appended after the
    stable prefix.
 
@@ -72,6 +73,6 @@ prefix stays byte-stable.
 2. A turn records the call carrying that context, and control dispatches it.
 3. The provider's adapter compiles the context into its target format and
    performs the call.
-4. The fate returns to the record.
+4. The result returns to the record.
 
 None of the four parts knows more than it needs about the others.

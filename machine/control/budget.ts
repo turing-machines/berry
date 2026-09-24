@@ -1,6 +1,6 @@
 import type { Json } from "../record/canonical.ts"
 
-/** Amounts per unit: calls, or any unit an executor reports with a fate. */
+/** Amounts per unit: calls, or any unit an executor reports with a result. */
 export type Amounts = Readonly<{ [unit: string]: number }>
 
 export const amounts = (value: unknown, what: string): Amounts => {

@@ -2,7 +2,7 @@
 
 Control is the heart of the machine: the center of the city that everything else
 grows around. It does one thing. It decides what has become real. It commits,
-delivers, gives every call exactly one fate, checks authority and limits, and
+delivers, gives every call exactly one result, checks authority and limits, and
 recovers from the record.
 
 Control knows no model. A model call is a call to a component like any other.
@@ -28,12 +28,12 @@ If control has to grow as models improve, the boundary is in the wrong place.
 
 | Concept | Meaning |
 |---|---|
-| **Session** | A line in the record. It has a head, a parent, an owner that takes its turns, grants, a budget, an inbox and open calls. A sub-agent is a child session. |
+| **Session** | A line in the record. It has a head, a parent, an owner that takes its turns, permissions, a budget, an inbox and open calls. A sub-agent is a child session. |
 | **Message** | Anything that arrives: channel input, a stop, a child session's ending. Control stamps the source; the sources `control:…` and `session:…` are its own, so content can never claim one. |
 | **Turn** | The atomic commit: consumed messages become a new state plus outgoing calls and messages. |
 | **Call** | An outgoing request made by a turn: a target component and an argument. Its identity is (turn, slot). |
-| **Fate** | The single outcome of a call: `result`, `error`, `deadline`, `cancelled` or `unknown`. |
-| **Grant** | What a session may call and see. Grants pass only by narrowing. |
+| **Result** | The single result of a call, with its status: `completed`, `failed`, `cancelled`, `timed_out` or `unknown`. The canon names it so: OpenAI `function_call_output`, MCP `CallToolResult`, Anthropic `tool_result`. |
+| **Permissions** | What a session may call: its allowed tools and models, and the destructive ones already approved. Permissions pass only by narrowing. |
 | **Budget** | Money, time, steps and concurrency over the session tree. A child never exceeds its parent. |
 
 ## Record events
@@ -41,10 +41,10 @@ If control has to grow as models improve, the boundary is in the wrong place.
 The record holds four kinds of event:
 
 ```
-origin  (owner, argument, grant, budget, deadline?, parent-call?)          a session is born
+origin  (owner, argument, permissions, budget, deadline?, parent-call?)    a session is born
 message (session, previous, content, source)                               something arrived
 turn    (session, previous, state?, outgoing[], return?, open[], spent)    the only change
-fate    (session, previous, call, outcome, value?, usage, late)            the one outcome of a call
+result  (session, previous, call, status, value?, usage, late)             the one result of a call
 ```
 
 A session is a line of these events. Its id is the address of its origin, each
@@ -52,8 +52,8 @@ later event names the one before it, and the head `session/<id>` points at the
 latest. A turn consumes every arrival since the session's previous turn. It
 records the calls of earlier turns still open and the session's spending, so a
 session is derived from its latest turn and the arrivals after it, never by
-walking its whole line. A fate lands on the caller's line; a `late` fate is a
-dead letter.
+walking its whole line. A result lands on the caller's line; a `late` result
+is a dead letter.
 
 Everything else is either derived from these events or belongs to an owner's
 state.
@@ -83,42 +83,43 @@ interface Executor {
 `Owner` is deterministic. A model is never part of a turn; it is a call the
 turn makes. An outgoing call carries a relative timeout, and control records the
 absolute deadline it admits. The assembly resolves each call target to an
-executor, or to an owner together with the part of the caller's grant it wants.
+executor, or to an owner together with the part of the caller's permissions it
+wants.
 
 A routine is a piece of text, used in one of three ways, and all three are
 ordinary calls ([format](../../routines/FORMAT.md)):
 
 - **Called.** A call to a routine opens a child session with the routine as its
-  system prompt. The child's final `return` becomes the fate of the parent's call.
+  system prompt. The child's final `return` becomes the result of the parent's call.
   One mechanism covers sub-agents and tasks alike.
-- **Started.** A call marked `start` opens the same child session, but its fate
+- **Started.** A call marked `start` opens the same child session, but its result
   is at once the child's origin, which names the session. The child's ending is
   later delivered to the caller's session as a message from the child's source.
   A model sees `start` as a built-in tool; the routine's owner turns it into
   this mark.
-- **Loaded.** `load` is the plain read of the record: a call whose fate is the
+- **Loaded.** `load` is the plain read of the record: a call whose result is the
   content at an address, whatever it is. Loading a routine is loading its address,
   so its text arrives in the current context.
 
 ## Laws
 
 1. **Only a turn changes a session.** A turn is atomic across every head it
-   touches: its own session, the recipients' inboxes, and fates.
+   touches: its own session, the recipients' inboxes, and results.
 2. **Commit first, then act.** Nothing leaves control before it is recorded.
-3. **Every call has exactly one fate.** The first committed fate wins. Later ones
+3. **Every call has exactly one result.** The first committed result wins. Later ones
    are recorded as dead letters and are never delivered.
 4. **Every call is bounded.** The bound is either a recorded deadline, which only
-   narrows down the tree, or forced cancellation. When it expires, the fate is
-   `deadline` or `unknown`. A call's deadline is also the deadline of the child
+   narrows down the tree, or forced cancellation. When it expires, the status is
+   `timed_out` or `unknown`. A call's deadline is also the deadline of the child
    session that answers it.
-5. **Admission belongs to control alone.** Control checks schemas, grants, budgets
-   and the envelope. Content cannot grant itself authority.
-6. **Grants and budgets only narrow** down the session tree. A call is admitted
+5. **Admission belongs to control alone.** Control checks schemas, permissions,
+   budgets and the envelope. Content cannot give itself authority.
+6. **Permissions and budgets only narrow** down the session tree. A call is admitted
    only while its session and every session above it has budget left. A budget
-   is charged one call at admission, plus the usage the call's fate reports.
+   is charged one call at admission, plus the usage the call's result reports.
 7. **Irreversible effects are dispatched only under an approval that covers
-   them.** An approval is held in the session's grant, so it only narrows and
-   content can never grant one.
+   them.** An approval is held in the session's permissions, so it only narrows
+   and content can never give one.
 8. **Recovery is not a mode.** Control always derives due work from the record, so
    recovery is the normal loop starting from an empty memory. In-memory alarms are
    never the truth. For an open call with nothing in flight:
@@ -128,7 +129,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
    assembly hands them to the adapters that need them; control never holds them.
 10. **Control knows no model, vendor, routine name or domain word, and never reads
     content.**
-11. **There is one write path.** Turns, fates and deliveries are all written
+11. **There is one write path.** Turns, results and deliveries are all written
     through the same atomic commit.
 12. **Idleness is derived, never guessed.** A machine is idle when no session is
     ready and no call is in flight. Control exposes this and its next deadline,
@@ -142,12 +143,12 @@ ordinary calls ([format](../../routines/FORMAT.md)):
       never erased.
 14. **Guarantees stop at the boundary control can see.** A foreign harness hosted
     as a component is governed at its edge: the calls it makes through the
-    machine, and the grants on what it can reach. What happens inside it is
+    machine, and the permissions on what it can reach. What happens inside it is
     reported as best-effort and never claimed as a guarantee.
 15. **A session ends once.** It ends when a turn returns, when it is stopped,
     when its deadline passes, when its owner fails or answers malformed, or when
     the call it answers is cut. Its open calls are cut, and its caller hears the
-    ending: as the fate of an awaited call, or as a message for a started one.
+    ending: as the result of an awaited call, or as a message for a started one.
 
 ## Requirements on the record
 
@@ -160,7 +161,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
 
 ## Not built yet
 
-- Asking for an approval during a session, as the fate of a call to a person or
+- Asking for an approval during a session, as the result of a call to a person or
   a policy component.
 - Concurrency limits in budgets.
 - Calls answered later from outside the running process, such as a person

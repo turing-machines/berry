@@ -3,7 +3,7 @@ import { join } from "node:path"
 import type { Address } from "../../machine/record/address.ts"
 import { Budget } from "../../machine/control/budget.ts"
 import type { Root } from "../../machine/control/control.ts"
-import { Grant } from "../../machine/control/grant.ts"
+import { Permissions } from "../../machine/control/permissions.ts"
 import type { Executor } from "../../machine/control/ports.ts"
 import { Endpoint } from "../../machine/components/endpoint.ts"
 import { textBlock } from "../../machine/components/tool.ts"
@@ -56,6 +56,6 @@ export const compose = (options: Readonly<{ repo: string; agent: string; env: En
   const argument = textBlock("")
   return {
     registry,
-    root: { owner: root.tool.address, argument: argument.address, grant: new Grant(owners.get(assembly.root)!.wants), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
+    root: { owner: root.tool.address, argument: argument.address, permissions: new Permissions(owners.get(assembly.root)!.wants), budget: new Budget(assembly.budget), blocks: [...registry.blocks(), argument] },
   }
 }

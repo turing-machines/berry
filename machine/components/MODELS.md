@@ -111,18 +111,20 @@ region: global
 quantization: fp8                    # or unknown
 limits: { window: 524288, window_unit: tokens, max_output: 262144, concurrency: 64 }
 price:
-  - { unit: token_in, usd_per_million: 0.30 }
-  - { unit: token_cached, usd_per_million: 0.06 }
-  - { unit: token_out, usd_per_million: 1.20 }
+  - { unit: input_tokens, usd_per_million: 0.30 }
+  - { unit: cache_read.input_tokens, usd_per_million: 0.06 }
+  - { unit: output_tokens, usd_per_million: 1.20 }
 compliance: { zdr: true, no_training: true }
 ```
 
 **Price.** Price is a list of items, and every item names its unit. A single price
 field whose unit silently changes with the class is a known trap. The units are:
 
-- tokens: `token_in`, `token_cached`, `token_cache_write`, `token_out`,
-  `token_reasoning`;
-- audio: `audio_token_in`, `audio_token_out`, `audio_second`;
+- tokens, named as OpenTelemetry's GenAI conventions name usage
+  (`gen_ai.usage.*`): `input_tokens`, `cache_read.input_tokens`,
+  `cache_write.input_tokens`, `output_tokens`, `reasoning.output_tokens`;
+- audio: `audio.input_tokens`, `audio.output_tokens` (OpenTelemetry), and
+  `audio_second`;
 - other: `character`, `image`, `megapixel`, `video_second`, `page`, `query`,
   `request`, `session_minute`.
 

@@ -4,11 +4,11 @@ import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "../reco
 import { amounts, amountsJson, Budget, type Amounts } from "./budget.ts"
 import { CallId } from "./call-id.ts"
 import { Deadline } from "./deadline.ts"
-import { Grant } from "./grant.ts"
-import { Outcome, type OutcomeKind } from "./outcome.ts"
+import { Permissions } from "./permissions.ts"
+import { Outcome, type Status } from "./outcome.ts"
 
 /** A session is born. A root has no parent call; a child answers the call that opened it. */
-export type Origin = Readonly<{ kind: "origin"; owner: Address; argument: Address; grant: Grant; budget: Budget; deadline: Deadline | undefined; parent: CallId | undefined }>
+export type Origin = Readonly<{ kind: "origin"; owner: Address; argument: Address; permissions: Permissions; budget: Budget; deadline: Deadline | undefined; parent: CallId | undefined }>
 
 /** Something arrived on a session's line. Control stamps the source; content cannot claim one. */
 export type Message = Readonly<{ kind: "message"; session: Address; previous: Address; content: Address; source: string }>
@@ -23,10 +23,11 @@ export type Entry = CallEntry | MessageEntry
  * derived from its latest turn and the arrivals after it, never by walking its whole line. */
 export type Turn = Readonly<{ kind: "turn"; session: Address; previous: Address; state: Address | undefined; outgoing: readonly Entry[]; return: Address | undefined; open: readonly CallId[]; spent: Amounts }>
 
-/** The one outcome of a call, on the caller's line. A fate for a call already settled is late: recorded, never delivered. */
-export type Fate = Readonly<{ kind: "fate"; session: Address; previous: Address; call: CallId; outcome: Outcome; usage: Amounts; late: boolean }>
+/** The one result of a call, on the caller's line (OpenAI `function_call_output`, MCP `CallToolResult`, Anthropic
+ * `tool_result`). A result for a call already settled is late: recorded, never delivered. */
+export type Result = Readonly<{ kind: "result"; session: Address; previous: Address; call: CallId; outcome: Outcome; usage: Amounts; late: boolean }>
 
-export type Event = Origin | Message | Turn | Fate
+export type Event = Origin | Message | Turn | Result
 
 /** The source control stamps on a stop, and the prefix of the source a child's ending carries to its caller. */
 export const STOP_SOURCE = "control:stop"
@@ -41,8 +42,8 @@ const shape = (event: Event): { data: Json; edges: Address[] } => {
   switch (event.kind) {
     case "origin":
       return {
-        data: { origin: { owner: text(event.owner), argument: text(event.argument), grant: event.grant.toJson(), budget: event.budget.toJson(), deadline: at(event.deadline), parent: event.parent?.toString() ?? null } },
-        edges: [event.owner, event.argument, ...event.grant.targets(), ...(event.parent === undefined ? [] : [event.parent.turn])],
+        data: { origin: { owner: text(event.owner), argument: text(event.argument), permissions: event.permissions.toJson(), budget: event.budget.toJson(), deadline: at(event.deadline), parent: event.parent?.toString() ?? null } },
+        edges: [event.owner, event.argument, ...event.permissions.allowed(), ...(event.parent === undefined ? [] : [event.parent.turn])],
       }
     case "message":
       return {
@@ -72,9 +73,9 @@ const shape = (event: Event): { data: Json; edges: Address[] } => {
           ...event.open.map(call => call.turn),
         ],
       }
-    case "fate":
+    case "result":
       return {
-        data: { fate: { session: text(event.session), previous: text(event.previous), call: event.call.toString(), outcome: event.outcome.kind, value: text(event.outcome.value), usage: amountsJson(event.usage), late: event.late } },
+        data: { result: { session: text(event.session), previous: text(event.previous), call: event.call.toString(), status: event.outcome.status, value: text(event.outcome.value), usage: amountsJson(event.usage), late: event.late } },
         edges: [event.session, event.previous, event.call.turn, ...(event.outcome.value === undefined ? [] : [event.outcome.value])],
       }
   }
@@ -118,7 +119,7 @@ export const decodeEvent = (block: Block): Event => {
     switch (kind) {
       case "origin": {
         const parent = field(body, "parent")
-        return { kind, owner: address(body, "owner"), argument: address(body, "argument"), grant: Grant.fromJson(field(body, "grant")), budget: Budget.fromJson(field(body, "budget")), deadline: maybeDeadline(body, "deadline"), parent: parent === null ? undefined : CallId.parse(String(parent)) }
+        return { kind, owner: address(body, "owner"), argument: address(body, "argument"), permissions: Permissions.fromJson(field(body, "permissions")), budget: Budget.fromJson(field(body, "budget")), deadline: maybeDeadline(body, "deadline"), parent: parent === null ? undefined : CallId.parse(String(parent)) }
       }
       case "message":
         return { kind, session: address(body, "session"), previous: address(body, "previous"), content: address(body, "content"), source: String(field(body, "source")) }
@@ -128,8 +129,8 @@ export const decodeEvent = (block: Block): Event => {
         if (!Array.isArray(outgoing) || !Array.isArray(open)) throw new Error("a turn's outgoing entries and open calls are lists")
         return { kind, session: address(body, "session"), previous: address(body, "previous"), state: maybeAddress(body, "state"), outgoing: outgoing.map(entry), return: maybeAddress(body, "return"), open: open.map(call => CallId.parse(String(call))), spent: amounts(field(body, "spent"), "a turn's spending") }
       }
-      case "fate":
-        return { kind, session: address(body, "session"), previous: address(body, "previous"), call: CallId.parse(String(field(body, "call"))), outcome: new Outcome(String(field(body, "outcome")) as OutcomeKind, maybeAddress(body, "value")), usage: amounts(field(body, "usage"), "a fate's usage"), late: field(body, "late") === true }
+      case "result":
+        return { kind, session: address(body, "session"), previous: address(body, "previous"), call: CallId.parse(String(field(body, "call"))), outcome: new Outcome(String(field(body, "status")) as Status, maybeAddress(body, "value")), usage: amounts(field(body, "usage"), "a result's usage"), late: field(body, "late") === true }
       default:
         throw new Error(`block ${block.address} is not an event`)
     }

@@ -56,7 +56,7 @@ export const chatRequest = (read: (address: Address) => Block | undefined, conte
       })
     } else {
       const content = item.content === undefined ? "" : render(need(item.content))
-      messages.push({ role: "tool", tool_call_id: item.id, content: item.outcome === "result" ? content : canonicalText({ outcome: item.outcome, detail: content }) })
+      messages.push({ role: "tool", tool_call_id: item.callId, content: item.status === "completed" ? content : canonicalText({ status: item.status, detail: content }) })
     }
   }
   return {

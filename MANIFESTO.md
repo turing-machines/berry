@@ -90,9 +90,9 @@ one of them changes, deliberately and in the open.
     Commit first, then act. Recovery replays what was committed; it never guesses
     what happened.
 
-11. **Every request meets exactly one fate.** The fate is a reply, an error, an
-    expired deadline, a cancellation, or an honest "outcome unknown". Nothing is
-    silently lost or delivered twice, and nothing claims to know what it does not.
+11. **Every request meets exactly one result.** It is completed, failed, timed
+    out, cancelled, or honestly unknown. Nothing is silently lost or delivered
+    twice, and nothing claims to know what it does not.
 
 ## Components and routines
 

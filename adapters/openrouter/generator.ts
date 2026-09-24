@@ -30,19 +30,20 @@ const argumentsBlock = (raw: unknown): Block => {
 
 const count = (value: unknown): number | undefined => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 
-/** Usage in the machine's units, as the router reports it. Cost is kept in micro-dollars so it stays an integer. */
+/** Usage under the OpenTelemetry GenAI names (`gen_ai.usage.*`), as the router reports it. Cost is kept in
+ * micro-dollars so it stays an integer. */
 const usage = (reported: unknown): Amounts => {
   if (!isJsonObject(reported)) return {}
   const prompt = isJsonObject(reported["prompt_tokens_details"]) ? reported["prompt_tokens_details"] : {}
   const completion = isJsonObject(reported["completion_tokens_details"]) ? reported["completion_tokens_details"] : {}
   const cost = typeof reported["cost"] === "number" && reported["cost"] >= 0 ? Math.round(reported["cost"] * 1_000_000) : undefined
   const units: Array<[string, number | undefined]> = [
-    ["token_in", count(reported["prompt_tokens"])],
-    ["token_cached", count(prompt["cached_tokens"])],
-    ["token_cache_write", count(prompt["cache_write_tokens"])],
-    ["token_out", count(reported["completion_tokens"])],
-    ["token_reasoning", count(completion["reasoning_tokens"])],
-    ["usd_micro", cost],
+    ["input_tokens", count(reported["prompt_tokens"])],
+    ["cache_read.input_tokens", count(prompt["cached_tokens"])],
+    ["cache_write.input_tokens", count(prompt["cache_write_tokens"])],
+    ["output_tokens", count(reported["completion_tokens"])],
+    ["reasoning.output_tokens", count(completion["reasoning_tokens"])],
+    ["cost.usd_micro", cost],
   ]
   return Object.fromEntries(units.filter((unit): unit is [string, number] => unit[1] !== undefined))
 }
@@ -86,7 +87,7 @@ export class OpenRouterGenerator implements Executor {
     const error = !isJsonObject(parsed) ? text.slice(0, 4000) : parsed["error"] ?? (isJsonObject(choice) ? choice["error"] : undefined)
     if (!response.ok || error !== undefined || !isJsonObject(choice) || !isJsonObject(choice["message"])) {
       const failure = json({ status: response.status, error: error ?? "the response holds no answer" })
-      return { outcome: "error", value: failure.address, blocks: [failure], usage: usage(isJsonObject(parsed) ? parsed["usage"] : undefined) }
+      return { status: "failed", value: failure.address, blocks: [failure], usage: usage(isJsonObject(parsed) ? parsed["usage"] : undefined) }
     }
     const message = choice["message"]
     const reply = parsed as { readonly [key: string]: Json }
@@ -98,16 +99,16 @@ export class OpenRouterGenerator implements Executor {
       return [{ id: String(call["id"]), name: String(call["function"]["name"]), arguments: args.address }]
     })
     const content = message["content"]
-    // What served the call, as the response reports it, next to what was asked for.
-    const served: { [field: string]: string } = { wire: this.#route.wire }
-    for (const field of ["model", "provider"]) if (typeof reply[field] === "string") served[field] = reply[field]
+    const reported = (field: string): string | undefined => typeof reply[field] === "string" ? reply[field] : undefined
     const answer = itemBlock({
       kind: "assistant",
       text: typeof content === "string" && content.length > 0 ? content : undefined,
       calls,
-      stop: typeof choice["finish_reason"] === "string" ? choice["finish_reason"] : "unknown",
-      served,
+      finishReason: typeof choice["finish_reason"] === "string" ? choice["finish_reason"] : "unknown",
+      // What served the call, as the response reports it.
+      model: reported("model"),
+      provider: reported("provider"),
     })
-    return { outcome: "result", value: answer.address, blocks: [...blocks, answer], usage: usage(reply["usage"]) }
+    return { status: "completed", value: answer.address, blocks: [...blocks, answer], usage: usage(reply["usage"]) }
   }
 }

@@ -7,7 +7,7 @@ import { canonicalBytes, parseCanonical, type Json } from "../../machine/record/
 import { Record } from "../../machine/record/record.ts"
 import { Budget } from "../../machine/control/budget.ts"
 import { Control } from "../../machine/control/control.ts"
-import { Grant } from "../../machine/control/grant.ts"
+import { Permissions } from "../../machine/control/permissions.ts"
 import type { Clock, Owner } from "../../machine/control/ports.ts"
 import type { Outcome } from "../../machine/control/outcome.ts"
 import { Tool, readText, textBlock } from "../../machine/components/tool.ts"
@@ -63,7 +63,7 @@ const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPa
       delivery: "at-least-once", effect: "read",
       perform: async invocation => {
         await fetchPage?.((parseCanonical(invocation.read(invocation.argument)!.data()) as { url: string }).url)
-        return { outcome: "result", value: page.address, blocks: [page] }
+        return { status: "completed", value: page.address, blocks: [page] }
       },
     },
   })
@@ -77,20 +77,20 @@ const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPa
   return { registry, record, store, control, requests, raw, routine, owner, errors }
 }
 
-/** A code owner that calls one target once and keeps the fate. */
-const caller = (target: Address, argument: Block): { owner: Owner; fate: () => Outcome | undefined } => {
-  let fate: Outcome | undefined
+/** A code owner that calls one target once and keeps how the call ended. */
+const caller = (target: Address, argument: Block): { owner: Owner; outcome: () => Outcome | undefined } => {
+  let outcome: Outcome | undefined
   return {
     owner: {
       ready: () => true,
       turn: input => {
         if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: target, argument: argument.address }] }
-        const arrived = input.inbox.find(arrival => arrival.kind === "fate")
-        if (arrived?.kind === "fate") fate = arrived.outcome
+        const arrived = input.inbox.find(arrival => arrival.kind === "result")
+        if (arrived?.kind === "result") outcome = arrived.outcome
         return {}
       },
     },
-    fate: () => fate,
+    outcome: () => outcome,
   }
 }
 
@@ -99,7 +99,7 @@ const openCaller = (machine: ReturnType<typeof assemble>, argument: Block) => {
   const self = new Tool({ name: "caller", description: "Calls the routine." })
   machine.registry.add(self, { owner: root.owner, wants: [] })
   const seed = textBlock("")
-  machine.control.open({ owner: self.address, argument: seed.address, grant: new Grant([machine.routine.tool.address, ...machine.owner.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
+  machine.control.open({ owner: self.address, argument: seed.address, permissions: new Permissions([machine.routine.tool.address, ...machine.owner.wants]), budget: new Budget({}), blocks: [...machine.registry.blocks(), seed] })
   return root
 }
 
@@ -109,11 +109,11 @@ test("stage 3 renders a context as a Chat Completions request", () => {
   const summarize = new Tool({ name: "summarize", description: "Summarize a text." })
   const question = keep(textBlock("Summarize the page."))
   const args = keep(json({ url: "https://example.com" }))
-  const answer = keep(itemBlock({ kind: "assistant", text: undefined, calls: [{ id: "call_1", name: "web_fetch", arguments: args }], stop: "tool_calls", served: {} }))
+  const answer = keep(itemBlock({ kind: "assistant", text: undefined, calls: [{ id: "call_1", name: "web_fetch", arguments: args }], finishReason: "tool_calls", model: undefined, provider: undefined }))
   const cut = keep(json({ control: "the call's deadline passed" }))
   const task = "ab".repeat(32)
   const ended = keep(itemBlock({ kind: "user", content: keep(textBlock("Done.")), source: `session:${task}` }))
-  const items = keep(itemsBlock(undefined, [keep(itemBlock({ kind: "user", content: question, source: undefined })), answer, keep(itemBlock({ kind: "result", id: "call_1", outcome: "deadline", content: cut })), ended]))
+  const items = keep(itemsBlock(undefined, [keep(itemBlock({ kind: "user", content: question, source: undefined })), answer, keep(itemBlock({ kind: "tool_result", callId: "call_1", status: "timed_out", content: cut })), ended]))
   const instructions = keep(textBlock("Be brief."))
   for (const tool of [FETCH, summarize]) keep(tool.block)
   const output: Json = { type: "object", required: ["summary"] }
@@ -124,7 +124,7 @@ test("stage 3 renders a context as a Chat Completions request", () => {
     { role: "system", content: `Be brief.\n\nYour final answer must be JSON matching this schema: {"required":["summary"],"type":"object"}` },
     { role: "user", content: "Summarize the page." },
     { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "web_fetch", arguments: '{"url":"https://example.com"}' } }] },
-    { role: "tool", tool_call_id: "call_1", content: '{"detail":"{\\"control\\":\\"the call\'s deadline passed\\"}","outcome":"deadline"}' },
+    { role: "tool", tool_call_id: "call_1", content: '{"detail":"{\\"control\\":\\"the call\'s deadline passed\\"}","status":"timed_out"}' },
     { role: "user", content: `{"ended":"Done.","session":"${task}"}` },
   ])
   assert.deepEqual((request["tools"] as Json[])[1], { type: "function", function: { name: "summarize", description: "Summarize a text.", parameters: { type: "object", properties: { text: { type: "string" } } } } }, "a tool without input takes one text parameter")
@@ -153,9 +153,9 @@ test("a called routine asks the model, runs the tool it chose, and returns the a
     { role: "assistant", content: null, tool_calls: [toolCall("call_1", "web_fetch", '{"url":"https://example.com"}')] },
     { role: "tool", tool_call_id: "call_1", content: '{"text":"page text"}' },
   ])
-  const fate = root.fate()
-  assert.equal(fate?.kind, "result")
-  assert.equal(readText(machine.record.get(fate!.value!)!), "The page says: page text.")
+  const outcome = root.outcome()
+  assert.equal(outcome?.status, "completed")
+  assert.equal(readText(machine.record.get(outcome!.value!)!), "The page says: page text.")
   for (const address of machine.store.addresses()) {
     assert.ok(!new TextDecoder().decode(machine.store.read(address)).includes(KEY), "the key never enters the record")
   }
@@ -174,13 +174,13 @@ test("a final answer that breaks the routine's output is refused back into the s
   assert.deepEqual(JSON.parse(refusal.content), { output, refused: "the final answer is not JSON" })
   const mismatch = (machine.requests[2]!["messages"] as Array<{ role: string; content: string }>).at(-1)!
   assert.deepEqual(JSON.parse(mismatch.content), { output, refused: "/answer: expected string, found integer" }, "JSON of the wrong shape is refused with the field that is wrong")
-  assert.deepEqual(parseCanonical(machine.record.get(root.fate()!.value!)!.data()), { answer: "42" })
+  assert.deepEqual(parseCanonical(machine.record.get(root.outcome()!.value!)!.data()), { answer: "42" })
 })
 
 test("a root session keeps its answer and waits; the next message continues the same conversation", async () => {
   const machine = assemble([completion({ content: "Hello." }), completion({ content: "Again, hello." })], { tools: [] })
   const hi = textBlock("Hi")
-  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   await machine.control.settled()
   assert.ok(!machine.control.session(session)!.closed, "a root has no caller to return to")
 
@@ -193,16 +193,16 @@ test("a root session keeps its answer and waits; the next message continues the 
     { role: "assistant", content: "Hello." },
     { role: "user", content: "Say it again" },
   ])
-  assert.deepEqual(machine.control.session(session)!.spent, { calls: 2, token_cached: 8, token_in: 20, token_out: 10, usd_micro: 240 })
+  assert.deepEqual(machine.control.session(session)!.spent, { calls: 2, "cache_read.input_tokens": 8, input_tokens: 20, output_tokens: 10, "cost.usd_micro": 240 })
 })
 
-test("a router error is the model call's fate, and the routine's caller hears the failure", async () => {
+test("a router error is the model call's result, and the routine's caller hears the failure", async () => {
   const machine = assemble([{ status: 429, body: { error: { code: 429, message: "rate limited" } } }], { tools: [] })
   const root = openCaller(machine, textBlock("Anything"))
   await machine.control.settled()
-  const fate = root.fate()
-  assert.equal(fate?.kind, "error")
-  assert.deepEqual(parseCanonical(machine.record.get(fate!.value!)!.data()), { control: "the owner failed: the model call ended with error" })
+  const outcome = root.outcome()
+  assert.equal(outcome?.status, "failed")
+  assert.deepEqual(parseCanonical(machine.record.get(outcome!.value!)!.data()), { control: "the owner failed: the model call ended with status failed" })
 })
 
 test("the model is asked again only once every tool call it made has settled", async () => {
@@ -220,7 +220,7 @@ test("the model is asked again only once every tool call it made has settled", a
   assert.equal(machine.requests.length, 2)
   const results = (machine.requests[1]!["messages"] as Array<{ role: string; tool_call_id?: string }>).filter(message => message.role === "tool").map(message => message.tool_call_id)
   assert.deepEqual(results.sort(), ["a", "b"])
-  assert.equal(root.fate()?.kind, "result")
+  assert.equal(root.outcome()?.status, "completed")
 })
 
 test("a message that arrives while the model answers follows the answer and the results it asked for", async () => {
@@ -230,7 +230,7 @@ test("a message that arrives while the model answers follows the answer and the 
     completion({ content: "Done, and noted." }),
   ])
   const hi = textBlock("Read the page.")
-  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, grant: new Grant(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
+  const session = machine.control.open({ owner: machine.routine.tool.address, argument: hi.address, permissions: new Permissions(machine.owner.wants), budget: new Budget({}), blocks: [...machine.registry.blocks(), hi] })
   for (let turn = 0; turn < 50 && machine.requests.length === 0; turn++) await new Promise(resolve => setImmediate(resolve))
   const also = textBlock("Also check the date.")
   machine.control.deliver(session, also.address, "chat", [also])

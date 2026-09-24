@@ -1,20 +1,23 @@
 import { Address } from "../record/address.ts"
 import { Block } from "../record/block.ts"
 import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "../record/canonical.ts"
-import { OUTCOME_KINDS, type OutcomeKind } from "../control/outcome.ts"
+import { STATUSES, type Status } from "../control/outcome.ts"
 
 /** Something that arrived: the argument, or a message with the source control stamped on it. */
 export type UserItem = Readonly<{ kind: "user"; content: Address; source: string | undefined }>
 
 export type ToolCall = Readonly<{ id: string; name: string; arguments: Address }>
 
-/** A generator's answer, exactly as its adapter decoded it: text, tool calls, why it stopped, and what served it. */
-export type AssistantItem = Readonly<{ kind: "assistant"; text: string | undefined; calls: readonly ToolCall[]; stop: string; served: Readonly<{ [field: string]: string }> }>
+/** A generator's answer, exactly as its adapter decoded it: text, tool calls, why it finished, and the model and
+ * provider the response reports (OpenTelemetry `gen_ai.response.finish_reasons`, `gen_ai.response.model`,
+ * `gen_ai.provider.name`). */
+export type AssistantItem = Readonly<{ kind: "assistant"; text: string | undefined; calls: readonly ToolCall[]; finishReason: string; model: string | undefined; provider: string | undefined }>
 
-/** The fate of one tool call, matched to the model's own call id. */
-export type ResultItem = Readonly<{ kind: "result"; id: string; outcome: OutcomeKind; content: Address | undefined }>
+/** The result of one tool call, matched to the model's own call id (Anthropic `tool_result`, OpenAI
+ * `function_call_output` with its `call_id`). */
+export type ToolResultItem = Readonly<{ kind: "tool_result"; callId: string; status: Status; content: Address | undefined }>
 
-export type Item = UserItem | AssistantItem | ResultItem
+export type Item = UserItem | AssistantItem | ToolResultItem
 
 /** What one model is shown in one step, vendor-neutral. Every part is by address, so a folded item stays
  * reachable and consecutive steps share their prefix byte for byte. */
@@ -38,12 +41,13 @@ export const itemBlock = (item: Item): Block => {
         assistant: {
           text: item.text ?? null,
           calls: item.calls.map(call => ({ id: call.id, name: call.name, arguments: call.arguments.toString() })),
-          stop: item.stop,
-          served: item.served,
+          finish_reason: item.finishReason,
+          model: item.model ?? null,
+          provider: item.provider ?? null,
         },
       }), item.calls.map(call => call.arguments))
-    case "result":
-      return new Block(canonicalBytes({ result: { id: item.id, outcome: item.outcome, content: text(item.content) } }), optional(item.content))
+    case "tool_result":
+      return new Block(canonicalBytes({ tool_result: { call_id: item.callId, status: item.status, content: text(item.content) } }), optional(item.content))
   }
 }
 
@@ -64,15 +68,14 @@ const string = (value: Json | undefined, what: string): string => {
 }
 
 export const decodeItem = (block: Block): Item => {
-  const [kind, fields] = body(block, ["user", "assistant", "result"])
+  const [kind, fields] = body(block, ["user", "assistant", "tool_result"])
   const item = ((): Item => {
     switch (kind) {
       case "user":
         return { kind, content: address(fields["content"]), source: fields["source"] === null ? undefined : string(fields["source"], "a source") }
       case "assistant": {
         const calls = fields["calls"]
-        const served = fields["served"]
-        if (!Array.isArray(calls) || !isJsonObject(served)) throw new Error(`block ${block.address} is not an assistant item`)
+        if (!Array.isArray(calls)) throw new Error(`block ${block.address} is not an assistant item`)
         return {
           kind,
           text: fields["text"] === null ? undefined : string(fields["text"], "an answer's text"),
@@ -80,14 +83,15 @@ export const decodeItem = (block: Block): Item => {
             if (!isJsonObject(call)) throw new Error("a tool call is not an object")
             return { id: string(call["id"], "a call id"), name: string(call["name"], "a tool name"), arguments: address(call["arguments"]) }
           }),
-          stop: string(fields["stop"], "a stop reason"),
-          served: Object.fromEntries(Object.entries(served).map(([field, value]) => [field, string(value, `served ${field}`)])),
+          finishReason: string(fields["finish_reason"], "a finish reason"),
+          model: fields["model"] === null ? undefined : string(fields["model"], "a model"),
+          provider: fields["provider"] === null ? undefined : string(fields["provider"], "a provider"),
         }
       }
       default: {
-        const outcome = string(fields["outcome"], "an outcome") as OutcomeKind
-        if (!OUTCOME_KINDS.includes(outcome)) throw new Error(`${outcome} is not an outcome`)
-        return { kind: "result", id: string(fields["id"], "a call id"), outcome, content: maybe(fields["content"]) }
+        const status = string(fields["status"], "a status") as Status
+        if (!STATUSES.includes(status)) throw new Error(`${status} is not a status`)
+        return { kind: "tool_result", callId: string(fields["call_id"], "a call id"), status, content: maybe(fields["content"]) }
       }
     }
   })()

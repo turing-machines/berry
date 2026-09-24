@@ -23,7 +23,7 @@ export class Session {
   readonly inbox: readonly Arrival[]
   readonly open: ReadonlyMap<string, OpenCall>
   readonly spent: Amounts
-  /** A session ends when a turn returns or control stops it; nothing but late fates follows. */
+  /** A session ends when a turn returns or control stops it; nothing but late results follows. */
   readonly closed: boolean
 
   private constructor(fields: Omit<Session, "offered">) {
@@ -84,11 +84,11 @@ export class Session {
     let spent = turn?.event.spent ?? {}
     let closed = turn?.event.return !== undefined
     for (const { address, event: arrival } of after.reverse()) {
-      if (arrival.kind === "fate") {
+      if (arrival.kind === "result") {
         spent = addAmounts(spent, arrival.usage)
         if (arrival.late) continue
         open.delete(arrival.call.toString())
-        inbox.push({ kind: "fate", event: address, call: arrival.call, outcome: arrival.outcome })
+        inbox.push({ kind: "result", event: address, call: arrival.call, outcome: arrival.outcome })
       } else if (arrival.kind === "message") {
         if (arrival.source === STOP_SOURCE) closed = true
         else inbox.push({ kind: "message", event: address, content: arrival.content, source: arrival.source })

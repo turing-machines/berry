@@ -8,7 +8,7 @@ import type { Outcome } from "./outcome.ts"
 /** What a session has received since its previous turn. */
 export type Arrival =
   | Readonly<{ kind: "message"; event: Address; content: Address; source: string }>
-  | Readonly<{ kind: "fate"; event: Address; call: CallId; outcome: Outcome }>
+  | Readonly<{ kind: "result"; event: Address; call: CallId; outcome: Outcome }>
 
 export type TurnInput = Readonly<{
   session: Address
@@ -25,7 +25,7 @@ export type TurnInput = Readonly<{
 }>
 
 /** A call to a target, or a message to a session. `timeout` is relative, so a turn stays deterministic; control
- * records the absolute deadline it admits. A started call's fate is at once the child session's origin, and the
+ * records the absolute deadline it admits. A started call's result is at once the child session's origin, and the
  * child's ending reaches the caller later as a message. */
 export type Outgoing =
   | Readonly<{ call: Address; argument: Address; timeout?: number; start?: boolean }>
@@ -58,7 +58,7 @@ export type Invocation = Readonly<{
 }>
 
 export type Performed = Readonly<{
-  outcome: "result" | "error" | "unknown"
+  status: "completed" | "failed" | "unknown"
   value?: Address
   blocks?: readonly Block[]
   usage?: Amounts
@@ -72,7 +72,7 @@ export interface Executor {
 }
 
 /** What a call target resolves to: an executor that answers it, or an owner whose child session answers it with
- * the part of the caller's grant it wants. `admit` checks an argument against the callee's tool definition; control
+ * the part of the caller's permissions it wants. `admit` checks an argument against the callee's tool definition; control
  * hands it the argument's block and never reads it itself. */
 export type Callee = Readonly<{ admit?: (argument: Block) => string | undefined }> & (
   | Readonly<{ executor: Executor }>
