@@ -110,7 +110,9 @@ test("stage 3 renders a context as a Chat Completions request", () => {
   const args = keep(json({ url: "https://example.com" }))
   const answer = keep(itemBlock({ kind: "assistant", text: undefined, calls: [{ id: "call_1", name: "web_fetch", arguments: args }], stop: "tool_calls", served: {} }))
   const cut = keep(json({ control: "the call's deadline passed" }))
-  const items = keep(itemsBlock(undefined, [keep(itemBlock({ kind: "user", content: question, source: undefined })), answer, keep(itemBlock({ kind: "result", id: "call_1", outcome: "deadline", content: cut }))]))
+  const task = "ab".repeat(32)
+  const ended = keep(itemBlock({ kind: "user", content: keep(textBlock("Done.")), source: `session:${task}` }))
+  const items = keep(itemsBlock(undefined, [keep(itemBlock({ kind: "user", content: question, source: undefined })), answer, keep(itemBlock({ kind: "result", id: "call_1", outcome: "deadline", content: cut })), ended]))
   const instructions = keep(textBlock("Be brief."))
   for (const contract of [FETCH, summarize]) keep(contract.block)
   const output: Json = { type: "object", required: ["summary"] }
@@ -122,6 +124,7 @@ test("stage 3 renders a context as a Chat Completions request", () => {
     { role: "user", content: "Summarize the page." },
     { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "web_fetch", arguments: '{"url":"https://example.com"}' } }] },
     { role: "tool", tool_call_id: "call_1", content: '{"detail":"{\\"control\\":\\"the call\'s deadline passed\\"}","outcome":"deadline"}' },
+    { role: "user", content: `{"ended":"Done.","session":"${task}"}` },
   ])
   assert.deepEqual((request["tools"] as Json[])[1], { type: "function", function: { name: "summarize", description: "Summarize a text.", parameters: { type: "object", properties: { text: { type: "string" } } } } }, "a tool without input takes one text parameter")
   assert.equal(request["response_format"], undefined, "with tools offered, the schema travels in the instruction")

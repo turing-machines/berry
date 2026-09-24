@@ -1,6 +1,7 @@
 import type { Address } from "../../machine/record/address.ts"
 import type { Block } from "../../machine/record/block.ts"
 import { canonicalOrUndefined, canonicalText, type Json } from "../../machine/record/canonical.ts"
+import { SESSION_SOURCE } from "../../machine/control/events.ts"
 import { Contract, readText } from "../../machine/components/contract.ts"
 import { materialize, type Context } from "../../machine/compile/context.ts"
 
@@ -42,7 +43,11 @@ export const chatRequest = (read: (address: Address) => Block | undefined, conte
   ].filter(part => part.length > 0)
   const messages: Json[] = instructions.length === 0 ? [] : [{ role: "system", content: instructions.join("\n\n") }]
   for (const item of materialize(read, context.items)) {
-    if (item.kind === "user") messages.push({ role: "user", content: render(need(item.content)) })
+    if (item.kind === "user") {
+      const content = render(need(item.content))
+      // A started session's ending names the session it came from, so the model knows which task answered.
+      messages.push({ role: "user", content: item.source?.startsWith(SESSION_SOURCE) === true ? canonicalText({ session: item.source.slice(SESSION_SOURCE.length), ended: content }) : content })
+    }
     else if (item.kind === "assistant") {
       messages.push({
         role: "assistant",

@@ -2,13 +2,14 @@ import { Address } from "../machine/record/address.ts"
 import { Block } from "../machine/record/block.ts"
 import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../machine/record/canonical.ts"
 import type { Owner, Outgoing, TurnInput, TurnOutput } from "../machine/control/ports.ts"
-import { readText, textBlock, type Contract } from "../machine/components/contract.ts"
+import { Contract, readText, textBlock } from "../machine/components/contract.ts"
 import { mismatches } from "../machine/components/schema.ts"
 import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } from "../machine/compile/context.ts"
 import type { Routine } from "./routine.ts"
 
-/** A tool call this owner made in its previous turn, by slot, with the model's id for it. */
-type Pending = Readonly<{ slot: number; id: string }>
+/** A tool call this owner made in its previous turn, by slot, with the model's id for it. A started call's
+ * fate is a receipt naming the new session. */
+type Pending = Readonly<{ slot: number; id: string; start: boolean }>
 
 /** What a turn cannot derive from its inbox: the conversation so far, which slot holds the model call, which
  * slots hold tool calls, and messages that arrived while calls were open. */
@@ -22,7 +23,7 @@ const stateBlock = (state: State): Block => new Block(canonicalBytes({
   routine: {
     items: state.items?.toString() ?? null,
     model: state.model ?? null,
-    pending: state.pending.map(entry => ({ slot: entry.slot, id: entry.id })),
+    pending: state.pending.map(entry => ({ slot: entry.slot, id: entry.id, start: entry.start })),
     deferred: state.deferred.map(String),
   },
 }), [...(state.items === undefined ? [] : [state.items]), ...state.deferred])
@@ -36,13 +37,29 @@ const readState = (block: Block): State => {
     model: body["model"] === null ? undefined : Number(body["model"]),
     pending: body["pending"].map(entry => {
       if (!isJsonObject(entry)) throw new Error("a pending call is not an object")
-      return { slot: Number(entry["slot"]), id: String(entry["id"]) }
+      return { slot: Number(entry["slot"]), id: String(entry["id"]), start: entry["start"] === true }
     }),
     deferred: body["deferred"].map(entry => Address.parse(String(entry))),
   }
   if (!stateBlock(state).equals(block)) throw new Error(`block ${block.address} is not a routine state's canonical encoding`)
   return state
 }
+
+/** The built-in `start`, offered with the routines this routine may start. The model names a routine, never an
+ * address, and passes its argument as text, which is read as JSON when the routine declares an input. */
+const startContract = (routines: readonly string[]): Contract => new Contract({
+  name: "start",
+  description: "Start one of your routines as a separate task and continue at once. Its final answer arrives later as a message.",
+  input: {
+    type: "object",
+    required: ["routine"],
+    properties: {
+      routine: { type: "string", enum: [...routines] },
+      argument: { type: "string", description: "The routine's argument: text, or JSON text when the routine takes an object." },
+    },
+    additionalProperties: false,
+  },
+})
 
 /** A tool without `input` is offered with one optional `text` parameter, which becomes its text argument. */
 const textArgument = (block: Block): string => {
@@ -58,16 +75,23 @@ export class RoutineOwner implements Owner {
   readonly #routine: Routine
   readonly #model: Address
   readonly #tools: ReadonlyMap<string, Contract>
+  readonly #start: Contract | undefined
   readonly #instructions: Block
 
-  constructor(routine: Routine, model: Address, tools: readonly Contract[]) {
+  /** `tools` are the contracts the routine's names resolved to; `startable` names those that are routines. */
+  constructor(routine: Routine, model: Address, tools: readonly Contract[], startable: readonly string[] = []) {
+    const name = routine.contract.name
     const byName = new Map(tools.map(tool => [tool.name, tool]))
-    if (byName.size !== tools.length) throw new Error(`routine ${routine.contract.name} is offered two tools with one name`)
-    const missing = routine.tools.find(name => !byName.has(name))
-    if (missing !== undefined) throw new Error(`routine ${routine.contract.name} lists ${missing}, which no offered tool is named`)
+    if (byName.size !== tools.length || byName.has("start")) throw new Error(`routine ${name} is offered two tools with one name`)
+    const missing = routine.tools.find(tool => tool !== "start" && !byName.has(tool))
+    if (missing !== undefined) throw new Error(`routine ${name} lists ${missing}, which no offered tool is named`)
+    const stray = startable.find(tool => !byName.has(tool))
+    if (stray !== undefined) throw new Error(`routine ${name} could start ${stray}, which it does not list`)
+    if (routine.tools.includes("start") && startable.length === 0) throw new Error(`routine ${name} lists start, but none of its tools is a routine`)
     this.#routine = routine
     this.#model = model
     this.#tools = byName
+    this.#start = routine.tools.includes("start") ? startContract(startable) : undefined
     this.#instructions = textBlock(routine.text)
   }
 
@@ -113,19 +137,31 @@ export class RoutineOwner implements Owner {
         answer = item
         appended.push(arrival.outcome.value!)
         for (const call of item.calls) {
+          if (call.name === "start" && this.#start !== undefined) {
+            const started = this.#started(read(call.arguments))
+            if (started instanceof Block) {
+              appended.push(add(itemBlock({ kind: "result", id: call.id, outcome: "error", content: add(started) })))
+              continue
+            }
+            pending.push({ slot: outgoing.length, id: call.id, start: true })
+            outgoing.push({ call: started.call, argument: add(started.argument), start: true })
+            continue
+          }
           const tool = this.#tools.get(call.name)
           if (tool === undefined) {
             appended.push(add(itemBlock({ kind: "result", id: call.id, outcome: "error", content: add(json({ error: `no tool is named ${call.name}` })) })))
             continue
           }
-          pending.push({ slot: outgoing.length, id: call.id })
+          pending.push({ slot: outgoing.length, id: call.id, start: false })
           outgoing.push({ call: tool.address, argument: tool.input === undefined ? add(textBlock(textArgument(read(call.arguments)))) : call.arguments })
         }
         continue
       }
       const waiting = state.pending.find(entry => entry.slot === arrival.call.slot)
       if (waiting === undefined) throw new Error(`fate ${arrival.call} answers no call this routine made`)
-      appended.push(add(itemBlock({ kind: "result", id: waiting.id, outcome: arrival.outcome.kind, content: arrival.outcome.value })))
+      // A started call's fate is the new session's origin; the model is shown a receipt naming the session.
+      const receipt = waiting.start && arrival.outcome.kind === "result" ? add(json({ started: arrival.outcome.value!.toString() })) : arrival.outcome.value
+      appended.push(add(itemBlock({ kind: "result", id: waiting.id, outcome: arrival.outcome.kind, content: receipt })))
     }
 
     const link = (): Address | undefined => appended.length === 0 ? state.items : add(itemsBlock(state.items, appended))
@@ -147,14 +183,36 @@ export class RoutineOwner implements Owner {
     }
     const items = link()
     if ((final && input.parent === undefined) || items === undefined) return { state: add(stateBlock({ items, model: undefined, pending: [], deferred: [] })), blocks }
+    const offered = [...this.#tools.values(), ...(this.#start === undefined ? [] : [this.#start])]
+    for (const tool of offered) add(tool.block)
     const context = contextBlock({
       instructions: add(this.#instructions),
-      tools: [...this.#tools.values()].map(tool => tool.address),
+      tools: offered.map(tool => tool.address),
       items,
       output: this.#routine.contract.output,
       effort: this.#routine.model.effort,
     })
     return { state: add(stateBlock({ items, model: 0, pending: [], deferred: [] })), blocks: [...blocks, context], outgoing: [{ call: this.#model, argument: context.address }] }
+  }
+
+  /** The call a `start` asks for, or the reason it cannot be made, as a block the model reads. */
+  #started(block: Block): Readonly<{ call: Address; argument: Block }> | Block {
+    const value = canonicalOrUndefined(block.data())
+    const routine = isJsonObject(value) && typeof value["routine"] === "string" ? this.#tools.get(value["routine"]) : undefined
+    if (routine === undefined || !this.#startable(routine)) return json({ error: "start names no routine this routine may start" })
+    const text = isJsonObject(value) && typeof value["argument"] === "string" ? value["argument"] : ""
+    if (routine.input === undefined) return { call: routine.address, argument: textBlock(text) }
+    try {
+      return { call: routine.address, argument: json(JSON.parse(text) as Json) }
+    } catch {
+      // Unparsable text goes on as text, so admission refuses it with the contract's own reason.
+      return { call: routine.address, argument: textBlock(text) }
+    }
+  }
+
+  #startable(tool: Contract): boolean {
+    const input = this.#start?.input as { properties: { routine: { enum: readonly string[] } } } | undefined
+    return input?.properties.routine.enum.includes(tool.name) === true
   }
 
   /** The final answer as the routine's return, or a refusal that carries the reason and the schema back into the
