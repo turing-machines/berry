@@ -134,24 +134,24 @@ machine/control/
 │   values: immutable, with validating constructors
 ├── call-id.ts       CallId: call identity (turn, slot)
 ├── outcome.ts       Outcome: exactly one of result, error, deadline, cancelled, unknown
-├── grant.ts         Grant: narrows, never widens (narrow, permits)
-├── budget.ts        Budget: never overspent; a child never exceeds its parent (reserve, charge, narrow)
+├── grant.ts         Grant: what a session may call and which irreversible effects are approved; narrows, never widens (permits, approves, narrow)
+├── budget.ts        Budget: limits per unit; a child is born with what its parent has left (refuses, remaining)
 ├── deadline.ts      Deadline: only narrows down the tree (narrow, expired)
 ├── events.ts        Origin, Message, Turn, Fate: the four record events, each canonical in a Block
 │
 │   entities: derived from the record
-├── session.ts       Session: one line's invariants: inbox, open calls, grant, budget
-├── sessions.ts      Sessions: index of live sessions, a disposable cache, never the truth
+├── session.ts       Session: one line derived from its head: inbox, open calls, spending, ending
+├── sessions.ts      Sessions: index of every session, a disposable cache, never the truth
 │
 │   behavior
-├── commit.ts        Commit: the only write path; one atomic change over several heads (turns, fates, deliveries)
-├── admission.ts     Admission: schemas, grants, budget, deadline, envelope → admitted, or a refusal as a fate
-├── dispatcher.ts    Dispatcher: acts after commit with the idempotency key, secrets and cancellation; follows the executor's delivery mode
-├── scheduler.ts     Scheduler: derives what is due from the record: ready sessions, expired deadlines
-├── control.ts       Control: composition root and public face: deliver, settle, cancel, run, stop
+├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (turns, fates, deliveries), then its actions
+├── admission.ts     admit: grants, approvals, budgets over the lineage, deadline, the callee's input contract → admitted, or a refusal as a fate
+├── dispatcher.ts    Dispatcher: acts after commit under the call's key, with cancellation; late answers still land
+├── scheduler.ts     due: derives what is due from the sessions: turns to offer, expired deadlines, the next wake
+├── control.ts       Control: composition root and public face: open, deliver, cancel, stop, settled, close
 │
 │   ports: interfaces at the ring boundary
-└── ports.ts         Owner, Executor, the record port, Clock, Secrets
+└── ports.ts         Owner, Executor, Components (resolves a call target), Clock
 ```
 
 **Why nothing else is needed:**
@@ -163,7 +163,9 @@ machine/control/
   - `at-least-once` is retried with the same key;
   - `at-most-once` gets `unknown`.
 - **There are no separate deliver or settle classes.** Delivery and settlement are
-  writes through the same `Commit`.
+  writes through the same `Transaction`.
+- **There is no record port and no secrets port.** Control uses the record ring
+  directly, and secrets reach adapters through the assembly.
 
 The target size is on the order of a thousand lines. If control has to grow as
 models improve, the boundary is in the wrong place.

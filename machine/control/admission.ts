@@ -1,0 +1,45 @@
+import type { Address } from "../record/address.ts"
+import type { Amounts } from "./budget.ts"
+import { Deadline } from "./deadline.ts"
+import type { Callee } from "./ports.ts"
+import type { Session } from "./session.ts"
+
+export type Admitted = Readonly<{ callee: Callee; deadline: Deadline | undefined }>
+
+export type Candidate = Readonly<{
+  call: Address
+  argument: Address
+  timeout?: number
+  start?: boolean
+}>
+
+/** Admission belongs to control alone. A call is admitted, or refused with a reason that becomes its fate.
+ * `lineage` is the calling session and every session above it; `spent` is what each has spent with its
+ * descendants, and `pending` the calls this turn has already admitted. */
+export const admit = (input: Readonly<{
+  candidate: Candidate
+  callee: Callee | undefined
+  lineage: readonly Session[]
+  spent: (session: Session) => Amounts
+  pending: number
+  now: number
+}>): Admitted | string => {
+  const { candidate, callee } = input
+  const session = input.lineage[0]!
+  const grant = session.origin.grant
+  if (callee === undefined) return "no component answers this target"
+  if (!grant.permits(candidate.call)) return "the session's grant does not reach this target"
+  if (candidate.start === true && !("owner" in callee)) return "only a call answered by a session can be started"
+  if ("executor" in callee && callee.executor.effect === "irreversible" && !grant.approves(candidate.call)) return "an irreversible effect needs an approval the grant does not hold"
+  for (const holder of input.lineage) {
+    const unit = holder.origin.budget.refuses(input.spent(holder), { calls: input.pending + 1 })
+    if (unit !== undefined) return holder === session ? `the session's budget of ${unit} is spent` : `the budget of ${unit} above this session is spent`
+  }
+  const timeout = candidate.timeout
+  if (timeout !== undefined && (!Number.isSafeInteger(timeout) || timeout <= 0)) return "a timeout is a positive whole number of milliseconds"
+  const deadline = Deadline.narrow(session.origin.deadline, timeout === undefined ? undefined : new Deadline(input.now + timeout))
+  if (deadline?.expired(input.now) === true) return "the deadline has passed"
+  const refused = callee.admit?.(candidate.argument)
+  if (refused !== undefined) return refused
+  return { callee, deadline }
+}
