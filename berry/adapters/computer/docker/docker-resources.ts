@@ -3,14 +3,17 @@ import { isAbsolute } from "node:path"
 import { DockerSandbox, sandboxName } from "./docker-sandbox.ts"
 import { DOCKER_WIRE_BYTES, packFile, unpackFile } from "./docker-file-value.ts"
 import { DockerFileChannel, FILE_CHANNEL_LIFETIME_MS } from "./docker-file-channel.ts"
+import { SURVEY_MS } from "../host-computer.ts"
 import { parseJson } from "../../../utils/parse-json.cjs"
 import type { Computer, ComputerLaunch, ComputerProcess, ComputerEvent, ProcessStatus } from "../../../world/computer.ts"
 import type { Files, FileStat } from "../../../world/files.ts"
 
 /** One container namespace supplies both existing public resource ports. */
 export class DockerResources implements Computer {
-  readonly description = "Bash with pipefail inside the Linux container. Use $NAME for environment variables and Bash syntax."
+  /** The shell's words and what the container hosts, as its own survey said when this resource pair opened. */
+  get description(): string { return `Bash with pipefail inside the Linux container. Use $NAME for environment variables and Bash syntax.${this.#facts === "" ? "" : ` ${this.#facts}`}` }
   readonly files: Files
+  #facts = ""
   readonly #sandbox: DockerSandbox
   readonly #id: string
   readonly #bridge: string
@@ -27,6 +30,12 @@ export class DockerResources implements Computer {
       read: async path => { const value = await this.#file({ op: "read", path }); return value === null ? undefined : unpackFile(value) },
       write: async (path, value) => { await this.#file({ op: "write", path, value: await packFile(value) }) },
       stat: async path => { const value = await this.#file({ op: "stat", path }); return value === null ? undefined : fileStat(value) },
+      list: async path => {
+        const value = await this.#file({ op: "list", path })
+        if (value === null) return undefined
+        if (!Array.isArray(value) || value.length > 10_000 || value.some(name => typeof name !== "string" || name.length > 255)) throw new Error("invalid Docker directory listing")
+        return value as string[]
+      },
       survey: async entries => {
         const value = await this.#file({ op: "survey", entries }) as { files: unknown[]; partial: boolean }
         if (!value || !Array.isArray(value.files) || value.files.length > entries || typeof value.partial !== "boolean") throw new Error("invalid Docker survey")
@@ -40,7 +49,15 @@ export class DockerResources implements Computer {
     if (!isAbsolute(bridge) || bridge.includes("\0") || bridge.length > 4096) throw new Error("Docker bridge must have an explicit absolute image path")
     if (!await sandbox.running(id)) throw new Error("Docker sandbox is not running")
     lifetime.throwIfAborted()
-    return new DockerResources(sandbox, id, bridge, lifetime)
+    const resources = new DockerResources(sandbox, id, bridge, lifetime)
+    // The container surveys itself within its own bound, well inside this request's, so the answer always arrives and
+    // never leaves the file channel fenced at birth; a survey that fails is said, and the machine is born without it.
+    try {
+      const facts = await resources.#file({ op: "facts" }, SURVEY_MS + 5000)
+      resources.#facts = typeof facts === "string" ? facts : ""
+    } catch (error) { resources.#facts = `The survey of this container failed: ${error instanceof Error ? error.message : String(error)}.` }
+    lifetime.throwIfAborted()
+    return resources
   }
 
   #args(mode: string): string[] {

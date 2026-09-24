@@ -722,3 +722,18 @@ test("a task title comes from its argument; deterministic calls receive their ex
   assert.equal(last.request, "Run the morning digest. asked-routine")
   assert.equal(last.elaboration, undefined)
 })
+
+test("a task reads the person's own words beside the request the chat wrote for them", { timeout: 10_000 }, async t => {
+  // Phone 2026-09-20..23: the chat turned seven words into a 1 353-byte specification, and chose a city the person
+  // never named; the task worked to the chat's reading. The observation states what the person said.
+  let task: Context | undefined
+  const f = await scenario(turn => {
+    if (turn.name === "chat") return launched(turn.context).length ? ScriptedModel.say("Underway") : f.launch("Build a dark cinematic single-page site with neon accents, fog, glitch effects and a monospace font")
+    if (turn.name === "task") { task ??= turn.context; return ScriptedModel.say("Done") }
+    return ScriptedModel.say("")
+  })
+  t.after(() => f.close())
+  await f.say("Make a Blade Runner site")
+  await until(() => task !== undefined)
+  assert.match(JSON.stringify(task!.messages), /What the person said, in their own words\.\*\* Make a Blade Runner site/, "the person's words stand beside the chat's reading of them")
+})

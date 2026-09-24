@@ -50,7 +50,12 @@ chart. Mark unavailable figures as unavailable; never fill a series or projectio
 with invented numbers attributed to an analyst.
 
 1. Inspect what the next action needs; use known paths and installation-supplied
-   programs directly. A receipt naming a saved file is enough to read it without
+   programs directly. `exec`'s description ends with what this computer hosts,
+   surveyed from it when the machine was born: the user and whether installs
+   into the system are refused, how pip installs, which Python modules import,
+   node and Playwright's module, the Chromium, the fonts covering Cyrillic, the
+   programs present and absent, and the disk; read them there rather than
+   probing. A receipt naming a saved file is enough to read it without
    another listing. Check related dependencies together before writing a program.
    Use established libraries for domain algorithms; install missing dependencies
    when permitted rather than inventing an unvalidated replacement. If installation
@@ -111,9 +116,10 @@ with invented numbers attributed to an analyst.
    The newest two pictures ride whole, an older one stands as a stub that names it, and `load`
    puts it back. Change a file with `edit_file`, whose `old` is copied from the
    file as it stands; its receipt names the new content, the next edit's
-   `from`, and quotes the changed lines; a refusal quotes the closest lines the
-   file holds and where they part, so copy that, never retype from memory; a
-   stale `from` means the file changed: read it again. A file that will stand,
+   `from`, and quotes the changed lines; a refusal gives the closest text the
+   file holds, verbatim as the JSON string `old` takes, and where it parts, so
+   paste that as `old`, never retype from memory; a stale `from` means the file
+   changed: read it again. A file that will stand,
    a deliverable, a program the work will run again, is written with
    `write_file` in one gesture, never through a shell heredoc, so its content
    is a Block the next edit names, and then run with `exec`. Calls in one batch

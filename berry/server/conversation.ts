@@ -8,6 +8,7 @@ import { decodeUtf8 } from "../utils/utf8.ts"
 import { MessageMedia, mediaParts } from "./media.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
 import { contextDescriptorAt } from "../processor/context-descriptor.ts"
+import { returnWords } from "../processor/session-view.ts"
 import type { WireConversation, WireMessage, WirePart, WireRecording, WireSession } from "./wire.ts"
 
 /** A window onto a session's line, the one law every long feed reads by: the messages older than an event, or
@@ -243,7 +244,11 @@ export class Conversation {
           continue
         }
         if (event.origin?.via === RETURN_VIA) {
-          for (const part of returned(event, address)) if (part.kind === "data") attachments.set(part.address, part)
+          // A result delivered without waking the chat is the message the person reads, with what it attached; a
+          // result that woke the chat is evidence for its reply, which carries the attachments.
+          const words = event.wake === false ? returnWords({ get: at => this.#world.read(at) }, event.contentAddress ?? address) : undefined
+          if (words !== undefined) add(address, { role: "assistant", address: (event.contentAddress ?? address).toString(), origin: event.origin!, content: [{ kind: "text", text: words }, ...returned(event, address)] })
+          else for (const part of returned(event, address)) if (part.kind === "data") attachments.set(part.address, part)
           continue
         }
         const recording = opening(event)

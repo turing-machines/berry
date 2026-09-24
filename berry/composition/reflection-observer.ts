@@ -68,7 +68,10 @@ const batchOf = (value: Json | undefined): Batch | undefined => {
   return { through: value.through, done: value.done.filter((to): to is number => typeof to === "number"), passages: value.passages, attempts: value.attempts }
 }
 const assessingOf = (value: Json | undefined): Assessing | undefined => isJsonObject(value) && typeof value.to === "number" && typeof value.attempts === "number" ? { to: value.to, attempts: value.attempts } : undefined
-const heardOrSaid = (episode: Episode): boolean => episode.passages.some(held => held.passage.role === "person" || held.passage.role === "heard")
+/** Only the person's own words make an episode theirs: heard voices are never attributed to them, so an episode of
+ * those alone holds nothing a review may learn (2026-09-23: two reviews of a recording of other speakers each spent a
+ * generation to answer that nothing in it was the person's). */
+const said = (episode: Episode): boolean => episode.passages.some(held => held.passage.role === "person")
 
 /** Reflection on-action. Whatever the channel, an episode closes when quiet on every channel closes it; one cheap
  * classification tags it; a salient episode, or weak ones that add up, are reviewed together in one bounded batch,
@@ -76,6 +79,8 @@ const heardOrSaid = (episode: Episode): boolean => episode.passages.some(held =>
  * waiting episodes are graph data, never a second queue or a clock poll. */
 export class ReflectionObserver {
   readonly #records: RecordedValues
+  /** The understanding's revision receipts, by the identity of the review that wrote them. */
+  readonly #receipts: RecordedValues
   readonly #abort = new AbortController()
   #unsubscribe: (() => void) | undefined
   #running: Promise<void> | undefined
@@ -118,6 +123,7 @@ export class ReflectionObserver {
     this.timeoutMs = options.timeoutMs ?? 8000
     this.retryMs = retryMs
     this.#records = new RecordedValues(memory, VIA)
+    this.#receipts = new RecordedValues(memory, "host:reflection")
   }
   get busy(): boolean { return this.#running !== undefined || this.#retry !== undefined }
   start(): void {
@@ -188,7 +194,7 @@ export class ReflectionObserver {
     const { episodes, closes } = this.episodes.closed(assessed)
     const next = episodes[0]
     if (next !== undefined) {
-      if (!heardOrSaid(next)) return { kind: "settle", episode: next }
+      if (!said(next)) return { kind: "settle", episode: next }
       // A failed classification waits for the retry timer, as a failed batch does; one that failed every attempt waits
       // weightless. Retrying every half minute without end spent a classifier call each time (staging 2026-09-23).
       const tried = assessingOf(record?.assessing)
@@ -293,10 +299,14 @@ export class ReflectionObserver {
   }
 
   async #review(batch: Batch, passages: readonly Passage[], resumed: boolean): Promise<void> {
-    if (!resumed || this.#record()?.status !== "running") await this.#publish(() => ({ status: "running", batch }))
+    const id = jsonText({ batch: batch.passages, attempt: batch.attempts })
+    // The revision and its acknowledgment are two publications: a batch resumed after a restart between them has
+    // landed, and a second review would write its facts again under the newer snapshot.
+    const landed = resumed ? this.#receipts.at(this.world().head).get(id)?.address : undefined
+    if (landed === undefined && (!resumed || this.#record()?.status !== "running")) await this.#publish(() => ({ status: "running", batch }))
     let result: Address
     try {
-      result = await this.reflection.run(passages, this.#focus(), jsonText({ batch: batch.passages, attempt: batch.attempts }), undefined, this.#abort.signal)
+      result = landed ?? await this.reflection.run(passages, this.#focus(), id, undefined, this.#abort.signal)
     } catch (error) {
       this.#abort.signal.throwIfAborted()
       return this.#fail({ ...batch, attempts: batch.attempts + 1 }, error)

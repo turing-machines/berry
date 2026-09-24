@@ -18,6 +18,8 @@ const INPUT_BYTES = 1024 * 1024
 // element it needs by target.
 export const OUTPUT_BYTES = 96 * 1024
 const PREVIEW_BYTES = 4 * 1024
+/** The pictures one reply carries to the machine at most, beside the reply and outside its bound. */
+const MEDIA_CARRIED_BYTES = 4 * 1024 * 1024
 /** A linked text artifact past the reply's bound rides by its head this long, marked with what is left: a page's
  * snapshot begins with its banner, menus, filters and first rows, which is what the next decision needs (WebArena
  * 2026-09-16: every click on the 237 KB orders grid answered with a path alone, and the model spent a generation on
@@ -92,6 +94,19 @@ const evaluatedValue = (text: string): Json => {
   try { return parseJson(raw, { repair: false }) as Json } catch { return raw }
 }
 const finalUrl = (text: string): string | undefined => /^- Page URL: (.+)$/m.exec(text)?.[1]?.trim()
+
+/** The road under which the machine serves its own pages to the browser this server drives: the drive endpoint the
+ * machine hands the server (`<door>/browser/<drive token>/drive`, world/browser.ts) names the door and the token, and
+ * the machine's server reads `<door>/browser/<drive token>/own/<path>` as the path itself, relayed or not. Absent for
+ * a server that drives no browser of the machine's. */
+const DRIVE_ENDPOINT = /(?:^|=)(wss?):\/\/(\S+\/browser\/[^/?#\s]+)\/drive$/
+const ownRoad = (args: readonly string[]): string | undefined => {
+  for (const arg of args) {
+    const match = DRIVE_ENDPOINT.exec(arg)
+    if (match !== null) return `${match[1] === "wss" ? "https" : "http"}://${match[2]}/own`
+  }
+  return undefined
+}
 
 /** The page's own ways out, read once per origin: every link of its navigation, hidden ones included, with the path of
  * its menu, so the next page is named by its address instead of guessed or reached by two clicks (WebArena
@@ -330,11 +345,14 @@ export class McpClient {
   #calls = 0
   /** The origins whose links were read once already. */
   readonly #origins = new Set<string>()
+  /** Where the machine serves its own pages to the browser this server drives (ownRoad). */
+  readonly #own: string | undefined
   #finish: () => void = () => {}
   readonly #finished = new Promise<void>(resolve => { this.#finish = resolve })
 
   constructor(command: string, args: readonly string[], root: string) {
     this.#root = resolve(root)
+    this.#own = ownRoad(args)
     this.#child = spawn(command, [...args], { cwd: this.#root, stdio: ["pipe", "pipe", "pipe"] })
     this.#child.stderr.pipe(process.stderr)
     this.#child.once("error", error => this.#fail(error))
@@ -412,11 +430,30 @@ export class McpClient {
     return { ready: true, operational: false, tools: listed.map(tool => tool["name"]!), toolCount: tools.length, required: Object.fromEntries(required) }
   }
 
-  /** The catalog as offered: the server's tools, and the client's own page reader where the server can navigate and evaluate. */
+  /** The catalog as offered: the server's tools, and the client's own page reader where the server can navigate and
+   * evaluate. A server that drives the machine's browser offers no close of its own: the machine's session owns the
+   * page's lifetime (its host refuses Page.close), so the server's browser_close only let go of its own automation, the
+   * page stood and its tools answered no more; the next opens were new sessions until the limit refused them (dev
+   * 2026-09-20 21:26: browser_close twice, a refusal "session limit reached", browser list, two closes). browser
+   * {action:"close"} is the one close. */
   async #offered(deadline: number): Promise<readonly Record<string, Json>[]> {
-    const tools = await this.#tools(deadline)
+    const declared = await this.#tools(deadline)
+    const tools = this.#own === undefined ? declared : declared.filter(tool => tool["name"] !== "browser_close")
     const names = new Set(tools.map(tool => tool["name"]))
     return names.has("browser_navigate") && names.has("browser_evaluate") && !names.has(READ_PAGES) ? [...tools, READ_PAGES_TOOL] : tools
+  }
+
+  /** A page address as the browser tool admits it (world/browser.ts): a path of the machine's own, or a file URL into
+   * the workspace read as that path, is the page at the machine's own road; any other address stands as it is. One
+   * admission for every gesture (dev 2026-09-20..23: browser_navigate answered ok:false on every own path that
+   * browser open had accepted, and tasks reloaded through evaluate, reopened, or typed the relay's own URL by hand,
+   * eight generations in one chain). */
+  #address(url: string, notes: string[]): string {
+    const path = url.startsWith("file:///workspace/") ? url.slice("file://".length) : url
+    if (!/^\/(?!\/)/.test(path)) return url
+    if (this.#own === undefined) throw new Error(`url ${url} is a path of this machine, and this server drives no browser of the machine's: open the page with browser {action:"open",url:"${path}"}`)
+    notes.push(`url ${url} read as this machine's own page${path === url ? "" : ` ${path}`}`)
+    return `${this.#own}${path}`
   }
 
   async #tools(deadline: number): Promise<readonly Record<string, Json>[]> {
@@ -450,8 +487,10 @@ export class McpClient {
     return path
   }
 
-  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json; artifacts?: readonly string[]; artifactText?: Readonly<Record<string, string>> }>> {
+  async #project(value: Json): Promise<Readonly<{ path: string; cwd: string; bytes: number; result: Json; artifacts?: readonly string[]; artifactText?: Readonly<Record<string, string>>; media?: readonly Json[] }>> {
     let result = value
+    const media: Json[] = []
+    let carried = 0
     if (isJsonObject(value) && Array.isArray(value["content"])) {
       const content: Json[] = []
       for (const part of value["content"]) {
@@ -461,6 +500,10 @@ export class McpClient {
           const path = await this.#save(bytes, extensions[part["mimeType"]] ?? "bin")
           const { data: _data, ...metadata } = part
           content.push({ ...metadata, path, bytes: bytes.length })
+          // A picture rides to the machine beside the reply, outside the reply's bound: the machine stores it and the
+          // receipt shows it, so a screenshot is never followed by a read of its own file (phone 2026-09-20..23: every
+          // browser_take_screenshot of 30 was followed by read_file of the PNG it named).
+          if (part["type"] === "image" && (carried += bytes.length) <= MEDIA_CARRIED_BYTES) media.push({ path, mimeType: part["mimeType"], data: part["data"] })
         } else content.push(part)
       }
       result = { ...value, content }
@@ -469,7 +512,7 @@ export class McpClient {
     const path = await this.#save(bytes, "json")
     const artifacts = linkedArtifacts(value, this.#root)
     const artifactText = artifacts.length ? await linkedText(artifacts, OUTPUT_BYTES - Math.min(bytes.length, OUTPUT_BYTES)) : {}
-    return { path, cwd: this.#root, bytes: bytes.length, ...(artifacts.length ? { artifacts } : {}), ...(Object.keys(artifactText).length ? { artifactText } : {}), result: bytes.length <= OUTPUT_BYTES ? result
+    return { path, cwd: this.#root, bytes: bytes.length, ...(artifacts.length ? { artifacts } : {}), ...(Object.keys(artifactText).length ? { artifactText } : {}), ...(media.length ? { media } : {}), result: bytes.length <= OUTPUT_BYTES ? result
       : { note: "Preview only; read the complete JSON at the reply's path before using its contents", preview: bytes.subarray(0, PREVIEW_BYTES).toString("utf8") } }
   }
 
@@ -509,11 +552,12 @@ export class McpClient {
       const found = typeof name === "string" ? tools.find(item => item["name"] === name) : undefined
       if (typeof name !== "string" || found === undefined) throw new Error("Unknown MCP tool; list the catalog before calling it")
       if (describe !== undefined) return { id, ok: true, ...await this.#project(found) }
+      const notes: string[] = []
+      const plain = plainTargets(input["args"] ?? {}, notes)
+      const args = name === "browser_navigate" && isJsonObject(plain) && typeof plain["url"] === "string" ? { ...plain, url: this.#address(plain["url"], notes) } : plain
       if (Date.now() >= deadline) throw new Error("Request expired before dispatch")
       dispatched = true
       if (name === READ_PAGES) return { id, ...await this.#readPages(input["args"] ?? {}, deadline) }
-      const notes: string[] = []
-      const args = plainTargets(input["args"] ?? {}, notes)
       const result = await this.#request("tools/call", { name, arguments: args }, deadline)
       const failed = isJsonObject(result) && result["isError"] === true
       // The reply the model reads: its page compacted; the server's own file beside it stays whole.
@@ -635,7 +679,7 @@ export class McpClient {
     for (const url of urls) {
       if (deadline - Date.now() < PAGE_BUDGET_MS * (back && origin !== undefined ? 2 : 1)) { unreached.push(url); continue }
       try {
-        const navigated = await this.#request("tools/call", { name: "browser_navigate", arguments: { url } }, deadline)
+        const navigated = await this.#request("tools/call", { name: "browser_navigate", arguments: { url: this.#address(url, []) } }, deadline)
         const text = replyText(navigated)
         lastUrl = finalUrl(text) ?? url
         lastView = pageView(compactReplyText(text), {}, this.#root)

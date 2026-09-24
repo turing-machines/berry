@@ -30,6 +30,10 @@ class TreeFiles implements Files {
     const names = [...new Set([...this.#held.keys()].filter(name => name.startsWith(at)).map(name => name.slice(at.length).split("/")[0]!))]
     return names.length === 0 ? undefined : { kind: "directory", entries: names.sort().map(name => ({ name, value: this.read(`${at}${name}`)! })) }
   }
+  list(path: string): readonly string[] | undefined {
+    const value = this.read(path)
+    return value?.kind === "directory" ? value.entries.map(entry => entry.name) : undefined
+  }
   write(): void { throw new Error("a published page writes nothing") }
 }
 
@@ -37,15 +41,27 @@ const limits = { bytes: 1_000_000, entries: 64, depth: 8 }
 const said = (text: string): Generation => ({ items: [{ kind: "text", text }], finishReason: "stop" })
 const words = (generation: Generation): string => generation.items.flatMap(item => item.kind === "text" ? [item.text] : []).join("")
 
-test("public prose refuses naked internal addresses while named links and structured results retain them", async () => {
+test("public prose loses the internal addresses it said and stands, while named links and structured results retain them", async () => {
   const memory = volatileMemory(), pages = new Pages(new TreeFiles({}), memory, limits)
   const address = appendValue(memory, "a session or file")
-  for (const text of [`Working in ${reference(address)}.`, `Session \`${reference(address)}\` is running.`, `Saved ${address}.`, `[${reference(address)}](${reference(address)})`]) {
-    const refused = await pages.publish(said(text))
-    assert.equal(refused.finishReason, "limit")
-    assert.equal(refused.cause, "unpublished_reference")
-    assert.match(refused.limit!, /human-readable title/)
+  const mended: [string, string][] = [
+    [`Working in ${reference(address)}.`, "Working in."],
+    [`Session \`${reference(address)}\` is running.`, "Session is running."],
+    [`Saved ${address}.`, "Saved."],
+    [`The report (${reference(address)}) is ready, see [the report](${reference(address)}).`, `The report is ready, see [the report](${reference(address)}).`],
+    [`\`\`\`js\nconst a = '${reference(address)}'\n\`\`\`\nDone in ${reference(address)}.`, `\`\`\`js\nconst a = '${reference(address)}'\n\`\`\`\nDone in.`],
+  ]
+  for (const [text, expected] of mended) {
+    const report = await pages.published(said(text))
+    assert.equal(report.generation.finishReason, "stop", text)
+    assert.equal(words(report.generation), expected, "the door removes what the refusal asked the model to remove, and nothing else")
+    assert.equal(report.unsaid, 1, "and the log says it did")
   }
+  // An address that is a link's whole title cannot be removed without leaving a link nobody sees: those words are refused.
+  const refused = await pages.publish(said(`[${reference(address)}](${reference(address)})`))
+  assert.equal(refused.finishReason, "limit")
+  assert.equal(refused.cause, "unpublished_reference")
+  assert.match(refused.limit!, /human-readable title/)
   for (const text of [`[Your report](${reference(address)})`, `[Current task](session:${reference(address)})`, "The work is underway.", `\`\`\`js\nconst address = '${reference(address)}'\n\`\`\``]) assert.equal((await pages.publish(said(text))).finishReason, "stop")
   assert.equal((await pages.published(said(JSON.stringify({ value: reference(address) })), false)).generation.finishReason, "stop")
   const calling: Generation = { ...said(reference(address)), finishReason: "tool", items: [{ kind: "call", tool: "load", arguments: { from: reference(address) } }] }
@@ -58,7 +74,8 @@ test("the window's label the model echoes around its words is notation, never an
   for (const text of [`Passed on to the task. [address=${reference(address)}]`, `Passed on to the task.[${reference(address)}]`, `[${reference(address)}]\nPassed on to the task.`, `[address=${reference(address)}]\nPassed on to the task.`]) {
     assert.equal((await pages.publish(said(text))).finishReason, "stop", text)
   }
-  assert.equal((await pages.publish(said(`Passed on to the task ${reference(address)}, as asked.`))).finishReason, "limit", "an address inside the words stays the model's own")
+  const inside = await pages.publish(said(`Passed on to the task ${reference(address)}, as asked.`))
+  assert.equal(words(inside), "Passed on to the task, as asked.", "an address inside the words is the model's own, and the door removes it")
 })
 
 test("a page is published by the link that names its path: the machine stores the screen, titled by the link, and the link names it", async () => {

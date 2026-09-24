@@ -9,7 +9,7 @@ import { join, relative, resolve, sep } from "node:path"
 import type { Writable } from "node:stream"
 import type { Computer, ComputerEvent, ComputerLaunch, ComputerProcess, ProcessStatus } from "../../world/computer.ts"
 
-import { hostPlatform, type HostPlatform } from "./host-platform.ts"
+import { hostPlatform, surveyWords, type HostPlatform } from "./host-platform.ts"
 
 const ISOLATOR = "bwrap"
 const ISOLATOR_ARGS_FD = 3
@@ -28,6 +28,8 @@ const LEFT_NAMED = 10
 const KILL_SETTLE_MS = 1000
 
 const READ_CHUNK = 256 * 1024
+/** The survey's wall: past it the words say what arrived and that the rest was not surveyed. */
+export const SURVEY_MS = 10_000
 
 export type HostComputerOptions = Readonly<{
   root: string
@@ -67,7 +69,13 @@ export class HostComputer implements Computer {
   readonly #identity: string
   readonly #root: string
   readonly #platform: HostPlatform
-  get description(): string { return this.#platform.description }
+  /** The shell's words and what this computer hosts, surveyed once, the first time a tool is described. */
+  get description(): string {
+    const facts = this.facts
+    return facts === undefined ? this.#platform.description : `${this.#platform.description} ${facts}`
+  }
+  /** The survey's words once made; null until the first description. */
+  #facts: string | undefined | null = null
   readonly #temporary: string | undefined
   readonly #environment: Readonly<Record<string, string | undefined>>
   readonly #hidden: readonly string[]
@@ -105,6 +113,31 @@ export class HostComputer implements Computer {
     this.#grace = options.terminationGraceMs ?? 2_000
     if (!Number.isSafeInteger(this.#grace) || this.#grace <= 0) throw new Error("terminationGraceMs must be a positive integer")
     if (this.#isolated && !HostComputer.isolationAvailable()) throw new Error("Computer isolation is unavailable; install bubblewrap or explicitly compose isolated: false")
+  }
+
+  /** What this computer hosts, in words, surveyed from the computer itself as a line runs: its user, environment and
+   * sandbox; undefined where the platform writes no survey. Surveyed once, lazily, since the description is read when
+   * the tools are made and a bridge makes this computer anew for every request it serves. */
+  get facts(): string | undefined {
+    if (this.#facts === null) this.#facts = this.#survey()
+    return this.#facts
+  }
+
+  #survey(): string | undefined {
+    const line = this.#platform.survey
+    if (line === undefined) return undefined
+    const shell = this.#platform.shell(line)
+    const argv = shell.argv
+    const isolated = this.#isolated ? this.#isolate(this.#root, argv) : undefined
+    const env = this.#isolated
+      ? { ...this.#environment, HOME: SANDBOX_WORKSPACE, ...(this.#temporary === undefined ? {} : { TMPDIR: "/tmp" }), ...shell.environment }
+      : { ...this.#environment, ...shell.environment }
+    // The sandbox takes its options on stdin, the one pipe a synchronous run offers; the survey reads nothing there.
+    const result = isolated === undefined
+      ? spawnSync(argv[0] as string, argv.slice(1), { cwd: this.#root, env, encoding: "utf8", timeout: SURVEY_MS, maxBuffer: 1024 * 1024, windowsHide: true })
+      : spawnSync(ISOLATOR, ["--args", "0", "--", ...isolated.command], { cwd: this.#root, env, input: Buffer.concat(isolated.options.map(word => Buffer.from(`${word}\0`))), encoding: "utf8", timeout: SURVEY_MS, maxBuffer: 1024 * 1024 })
+    const stopped = result.error === undefined ? undefined : (result.error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? `its ${SURVEY_MS / 1000} s bound` : result.error.message
+    return surveyWords(result.stdout ?? "", stopped)
   }
 
   static isolationAvailable(): boolean {

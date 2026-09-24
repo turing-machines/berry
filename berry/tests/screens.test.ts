@@ -478,5 +478,125 @@ test("a path of the machine's own opens at the machine's door: a page made with 
   assert.equal(prefixed.open("own", `/screen/frame?address=${address}`, "My page").url, `http://localhost:8787/berry/screen/frame?address=${address}`, "a door under a prefix keeps it")
   assert.throws(() => browsers.open("other", "//evil.example/screen", "X"), /absolute HTTP\(S\) URL/, "a scheme-relative URL is no path of the machine's")
   assert.throws(() => browsers.open("file", "file:///etc/passwd", "X"), /absolute HTTP\(S\) URL/)
+  assert.equal(browsers.open("site", "file:///workspace/shop/index.html", "Shop").url, "http://localhost:8787/workspace/shop/index.html", "a file URL into the workspace opens as the workspace path it names")
   assert.throws(() => browsers.open("bare", "screen/frame", "X"), /\/workspace\/<workspace-relative path>/, "the refusal explains how to inspect a created file")
+})
+
+/** The model's browser gestures as the tool takes them, each call its own invocation, and the receipt each lands. */
+const gestures = (browsers: Browsers) => {
+  const memory = volatileMemory()
+  let slot = 0
+  const call = (args: Record<string, string>) => {
+    const argument = appendValue(memory, args)
+    return browsers.execute(memory, { request: argument, tool: argument, argument, slot: slot++ })
+  }
+  const receipt = async (pending: ReturnType<Browsers["execute"]>): Promise<Record<string, any>> => parseJson(decodeUtf8(memory.get(await pending)!.data())) as Record<string, any>
+  return { call, receipt }
+}
+/** The page's events as its host relays them once a driver attached: under the page's own session, which the host names. */
+const PAGE_SESSION = JSON.stringify({ method: "Target.attachedToTarget", params: { sessionId: "berry-page", targetInfo: { type: "page" } } })
+const pageEvent = (method: string, params: unknown): string => JSON.stringify({ method, params, sessionId: "berry-page" })
+
+test("a page already open is loaded afresh in its own session, and the receipt says so: one page, one session", async () => {
+  const time = clock()
+  const browsers = new Browsers(time.options)
+  const { call, receipt } = gestures(browsers)
+  const first = call({ action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  const host = peer()
+  const session = browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!
+  const gone = session.host(host.wire, "glass")
+  const opened = await receipt(first)
+  const driver = peer()
+  session.driver(driver.wire)
+  session.fromHost(host.wire, PAGE_SESSION)
+  session.fromDriver(driver.wire, '{"id":1,"method":"Page.enable","sessionId":"berry-page"}')
+  session.fromDriver(driver.wire, '{"id":2,"method":"Runtime.enable","sessionId":"berry-page"}')
+  // The same page again, spelled as the workspace's file URL: its host loads it afresh at its address, which the door
+  // resolves again, so the page shows the file as it stands now.
+  const again = call({ action: "open", url: "file:///workspace/shop/index.html", title: "Shop" })
+  const navigate = parseJson(host.messages.at(-1)!) as { id: number; method: string; params: unknown }
+  assert.deepEqual([navigate.method, navigate.params], ["Page.navigate", { url: opened.url }])
+  session.fromHost(host.wire, JSON.stringify({ id: navigate.id, result: { frameId: "main", loaderId: "second" } }))
+  session.fromHost(host.wire, pageEvent("Page.frameNavigated", { frame: { id: "main", url: "http://localhost:8787/site/abc/" } }))
+  session.fromHost(host.wire, pageEvent("Runtime.exceptionThrown", { timestamp: 5, exceptionDetails: { text: "Uncaught", url: "http://localhost:8787/site/abc/app.js", lineNumber: 11, exception: { description: "TypeError: draw is not a function\n    at app.js:12:3" } } }))
+  session.fromHost(host.wire, pageEvent("Page.loadEventFired", { timestamp: 6 }))
+  const reloaded = await receipt(again)
+  assert.match(reloaded["reloaded"], /already showed this page: it was loaded afresh at its address in that session, whose automation drives it still/)
+  assert.equal(reloaded["id"], opened["id"])
+  assert.deepEqual(reloaded["consoleErrors"], ["TypeError: draw is not a function (http://localhost:8787/site/abc/app.js:12)"], "the receipt carries what the page said as it loaded")
+  assert.equal(browsers.list().length, 1, "one page, one session")
+  // A reload its host refuses, the person's hand on the page, is refused in the host's words; the page stays theirs.
+  const held = call({ action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  const refused = parseJson(host.messages.at(-1)!) as { id: number }
+  session.fromHost(host.wire, JSON.stringify({ id: refused.id, error: { code: -32000, message: "The user is controlling this browser; retry after they release it" } }))
+  await assert.rejects(held, /^Error: The user is controlling this browser; retry after they release it$/)
+  assert.deepEqual(browsers.list().map(item => item.id), [opened["id"]])
+  // A page whose host is gone cannot load so: its session ends, and a new one opens the page.
+  gone()
+  const reopening = call({ action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(browsers.list().length, 1)
+  browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!.host(peer().wire, "glass")
+  const reopened = await receipt(reopening)
+  assert.notEqual(reopened["id"], opened["id"])
+  assert.equal(reopened["reloaded"], undefined)
+})
+
+test("an open's receipt names the errors the page's console said, those said before its automation listened among them", async () => {
+  const time = clock()
+  const host = peer(), driver = peer()
+  // The page as Chromium tells it to a client that enables its Runtime and Log: what the document already said,
+  // again to every client that attaches.
+  const said = [
+    pageEvent("Runtime.consoleAPICalled", { type: "log", timestamp: 1, args: [{ type: "string", value: "ready" }] }),
+    pageEvent("Runtime.consoleAPICalled", { type: "error", timestamp: 2, args: [{ type: "string", value: "chart failed:" }, { type: "object", description: "Error: no data" }] }),
+    pageEvent("Log.entryAdded", { entry: { source: "network", level: "error", text: "Failed to load resource: the server responded with a status of 404 (Not Found)", url: "http://localhost:8787/favicon.ico", timestamp: 3 } }),
+  ]
+  const connections: (() => void)[] = []
+  const browsers: Browsers = new Browsers({ ...time.options, automation: {
+    // The automation attaches as the browser server does: it enables the page's Runtime, and hears the replay.
+    connect: async (drive: string) => {
+      const session = browsers.find(/\/browser\/([^/]+)\/drive$/.exec(drive)![1]!, "drive")!
+      connections.push(session.driver(driver.wire))
+      session.fromHost(host.wire, PAGE_SESSION)
+      session.fromDriver(driver.wire, '{"id":1,"method":"Runtime.enable","sessionId":"berry-page"}')
+      for (const message of [...said, ...said]) session.fromHost(host.wire, message)
+      return { connection: "browser-1", tools: ["browser_snapshot"] }
+    },
+    disconnect: async () => {},
+  } })
+  const { call, receipt } = gestures(browsers)
+  const opening = call({ action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!.host(host.wire, "glass")
+  const opened = await receipt(opening)
+  assert.deepEqual(opened["consoleErrors"], ["chart failed: Error: no data", "Failed to load resource: the server responded with a status of 404 (Not Found) (http://localhost:8787/favicon.ico)"], "errors alone, each once, however often the page repeated them to a new listener")
+  // A page its automation no longer drives is opened anew, and its automation connected again.
+  connections[0]!()
+  const again = call({ action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  await new Promise(resolve => setImmediate(resolve))
+  browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!.host(peer().wire, "glass")
+  const reopened = await receipt(again)
+  assert.equal(reopened["reloaded"], undefined)
+  assert.notEqual(reopened["id"], opened["id"])
+  assert.equal(connections.length, 2, "the new session's automation is connected")
+  assert.equal(browsers.list().length, 1)
+  // A page nobody listens to says nothing: the receipt names no errors rather than an empty list that reads as none.
+  const unheard = new Browsers(time.options)
+  const quiet = gestures(unheard)
+  const pending = quiet.call({ action: "open", url: "https://example.com", title: "Docs" })
+  unheard.find(unheard.list()[0]!.host.split("/")[2]!, "host")!.host(peer().wire, "glass")
+  assert.equal("consoleErrors" in await quiet.receipt(pending), false)
+})
+
+test("every browser refusal names its road: an address it cannot read, the session limit, a close of no session", async () => {
+  const time = clock()
+  const browsers = new Browsers({ ...time.options, open: () => {} })
+  const { call, receipt } = gestures(browsers)
+  await assert.rejects(call({ action: "open", url: "ftp://example.com/x" }), /^Error: browser url "ftp:\/\/example\.com\/x" is neither an absolute HTTP\(S\) URL without credentials nor a path of this machine: open a workspace file as \/workspace\/<workspace-relative path>/)
+  await assert.rejects(call({ action: "open" }), /^Error: browser takes \{action:"open",url:/)
+  for (const name of ["session-one:0", "b", "c", "d"]) browsers.open(name, `https://example.com/${name}`)
+  await assert.rejects(call({ action: "open", url: "https://example.com/e" }), /^Error: browser session limit reached: 4 pages stand, the most this machine holds \(standing: session-one:0 \(https:\/\/example\.com\/session-one:0\), b .*\); close one with browser \{action:"close",session:"<id>"\}, or open a page that stands again/)
+  await assert.rejects(call({ action: "close", session: "z" }), /^Error: browser close: no session z stands; standing: session-one:0 /, "a close of no session is refused, never answered closed")
+  assert.deepEqual(await receipt(call({ action: "close", session: "session-one" })), { closed: "session-one:0" }, "a prefix only one session has names it")
+  assert.equal(browsers.list().length, 3)
 })

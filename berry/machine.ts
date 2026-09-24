@@ -17,7 +17,7 @@ import { reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions, type PersonClock } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, readContextDescriptor, toolLabelAt } from "./processor/context-descriptor.ts"
-import { callSubject, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
+import { callSubject, returnWords, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 import { validateSchema } from "./utils/schema.ts"
@@ -1451,6 +1451,10 @@ export class Machine {
             const clock = utc === undefined ? undefined : this.#latestClock(computationStart(state.registers), state.registers.head, read)
               ?? this.#latestClock(this.#processor.execution(this.head, read).registers.sessid, this.head, read)
             const background = this.#background?.(state.compiled.target, state.registers)
+            // What the person said, in their own words, beside the request the asking line wrote for them: a chat
+            // turned seven words into a 1 353-byte specification, another chose the city for "show a weather widget",
+            // and the task worked to the chat's reading (phone 2026-09-20..23, 25 launches of 44).
+            const asked = state.registers.frame === undefined ? sessionAsked(this.#memory, state.registers.sessid, read) : undefined
             const value = this.#memory.append(encodeJson({
               ...(background === undefined ? {} : { background: { source: reference(background), value: decodeJson(this.#memory.get(background)!.data()) } }),
               ...(utc === undefined ? {} : { utc }),
@@ -1464,6 +1468,7 @@ export class Machine {
               },
               computation: {
                 request: state.compiled.context.request,
+                ...(asked === undefined ? {} : { asked }),
                 modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: Math.max(0, frameLimit - frameSteps - 1) }) },
                 // The return cycle: the observation states that this is the frame's last admitted generation; the
                 // processor then compiles it without tools, so a frame at its step limit ends with words.
@@ -1652,11 +1657,18 @@ export class Machine {
       const to = this.#standing(head, this.#processor.registers(origin.parent).sessid)
       const content = decodeContent(this.#memory.get(end.value)!)
       if (content.every(part => part.kind === "text" && part.text.trim() === "")) { this.#settled.add(from); this.#undelivered.delete(key); continue }
-      const cancelled = "cancelled" in (sessionEnd(this.#memory, session.head, read) ?? {})
+      const ending = sessionEnd(this.#memory, session.head, read) ?? {}
+      const cancelled = "cancelled" in ending
+      // A result the person reads as it stands is shown to them as it is and reaches the chat as evidence that wakes
+      // nothing: woken, the chat re-told 32 of 44 endings in four days of a phone's tape, 577 s of generation, the words
+      // the check had judged replaced by a paraphrase no check read. The chat is woken where words of its own are owed:
+      // a failure, a result its check left unconfirmed, and any ending for a line that is not the person's conversation
+      // (a call speaks it, a task goes on with it).
+      const said = "returned" in ending && end.unconfirmed === undefined && to.equals(this.#processor.registers(head).sessid) && returnWords(this.#memory, end.value) !== undefined
       const receiver = this.#tree.locate(head, to)
       if (receiver === undefined) { this.#undelivered.add(key); continue }
-      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled ? { wake: false } : {}), ...(end.unconfirmed === undefined ? {} : { unconfirmed: end.unconfirmed }) }))
-      deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled })
+      head = this.#tree.replace(receiver, this.#processor.input(receiver.state.registers.head, end.value, { source: "machine", origin: { via: RETURN_VIA, from }, ...(cancelled || said ? { wake: false } : {}), ...(end.unconfirmed === undefined ? {} : { unconfirmed: end.unconfirmed }) }))
+      deliveries.push({ from: session.sessid.toString(), to: to.toString(), value: end.value.toString(), wake: !cancelled && !said })
       this.#settled.add(from)
       this.#undelivered.delete(key)
     }

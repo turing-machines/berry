@@ -186,7 +186,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const main = readContextDescriptor(memory, root)
   const tools = routinesOf(memory, main).map((address) => readContextDescriptor(memory, address))
   assert.equal(main.name, "chat", "the chat, the language program's entry point, in seed/chat.md")
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["reflection-signal", "task"], "reflect is a connected host tool; the reducer and other maintenance programs are private")
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["task"], "reflect is a connected host tool; the reducer, the reflection classifier and other maintenance programs are private")
   const task = tools.find(tool => tool.name === "task")!
   const language = routinesOf(memory, task).map((address) => readContextDescriptor(memory, address)).find(tool => tool.name === "language")
   assert.ok(language !== undefined)
@@ -212,7 +212,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["reflection-signal", "task", "load", "store", "history", "diff", "referrers", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["task", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   assert.doesNotMatch(context.system, /computer-work/, "chat holds no computer skill")
@@ -1597,6 +1597,41 @@ test("a call takes the defaults its tool's schema states: a field both required 
   assert.deepEqual(admitted({ area: { width: 3 } }), { scale: "css", area: { width: 3, unit: "px" } }, "and so at any depth of objects the call holds")
   const head = processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("shot", { scale: "huge" }))
   assert.match(messageText(processor.compile(head).messages.at(-1)), /shot arguments\.scale: expected one of \["css","device"\]/, "a value outside the schema is still refused, by name")
+})
+
+test("a call's nested JSON quoted as a string is read by the shape its schema asks: an edit sent as JSON text is the edit, and a field that may be text stays text", () => {
+  // Phone 2026-09-21: an edit_file call sent its edits as JSON strings, was refused twice, and retyped a 7.9 KB block
+  // each time. A string where only an object or an array is asked, that parses as one, is that value.
+  const memory = volatileMemory()
+  const edit: Tool = { definition: { name: "edit", description: "edit a file", parameters: { type: "object", additionalProperties: false, required: ["path", "edits"],
+    properties: { path: { type: "string" }, note: { type: ["string", "object"] }, edits: { type: "array", items: { type: "object", required: ["old", "new"], properties: { old: { type: "string" }, new: { type: "string" } } } } } } },
+    execute: async (_held, invocation) => invocation.argument }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, edit.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [edit] })
+  const admitted = (args: Json): Json => {
+    const pending = processor.state(processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("edit", args)))
+    assert.equal(pending.status, "waiting", "the call is admitted")
+    return pending.status === "waiting" ? decodeJson(memory.get(pending.tools[0]!.argument)!.data()) : null
+  }
+  assert.deepEqual(admitted({ path: "a.html", edits: ['{"old":"a","new":"b"}'] }), { path: "a.html", edits: [{ old: "a", new: "b" }] }, "an item quoted as JSON is the item")
+  assert.deepEqual(admitted({ path: "a.html", edits: '[{"old":"a","new":"b"}]' }), { path: "a.html", edits: [{ old: "a", new: "b" }] }, "and so is a whole array")
+  assert.deepEqual(admitted({ path: "{\"x\":1}", note: "{\"y\":2}", edits: [] }), { path: "{\"x\":1}", note: "{\"y\":2}", edits: [] }, "a field that may be a string stays the string it is")
+})
+
+test("a picture a receipt names is shown as the picture: a screenshot's receipt is never followed by a read of its file", async () => {
+  // Phone 2026-09-20..23: every one of 30 browser screenshots was followed by read_file of the PNG its receipt named.
+  const memory = volatileMemory()
+  const png = memory.append(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]), [])
+  const shot: Tool = { definition: { name: "shot", description: "screenshot", parameters: { type: "object", additionalProperties: false } },
+    execute: async () => appendValue(memory, { ok: true, media: [{ path: ".mcp/results-x/1.png", mimeType: "image/png", image: reference(png) }] }) }
+  const root = descriptor(memory, "root", "ROOT", [toolDefinitionAddress(memory, shot.definition)])
+  const processor = new Processor(memory, { ...processorOptions, tools: [shot] })
+  const waiting = processor.state(processor.step(processor.state(processor.origin(root, argument(memory))), ScriptedModel.call("shot", {})))
+  assert.equal(waiting.status, "waiting")
+  const tool = waiting.status === "waiting" ? waiting.tools[0]! : undefined
+  const head = processor.result(waiting.registers.head, tool!.request, tool!.slot, await shot.execute(memory, tool!))
+  const receipt = processor.compile(head).messages.findLast(message => message.role === "tool")!
+  assert.ok(receipt.content.some(part => part.kind === "data" && part.mediaType === "image/png" && part.address === png.toString()), "the receipt carries the picture itself")
 })
 
 test("a field a tool does not take is refused with what it does take, read from its schema: a tool that takes nothing says pass {}", () => {

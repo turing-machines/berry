@@ -33,7 +33,7 @@ const until = async (condition: () => boolean) => {
 
 const words = (context: Context) => context.messages.flatMap(message => message.content.flatMap(part => part.kind === "text" ? [part.text] : [])).join("\n")
 
-test("a summary routine returns to its initiating chat, whose model writes the displayed reply", async t => {
+test("a summary routine's words are the person's message as they stand, and reach its initiating chat as evidence that wakes nothing", async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
   let world!: World
   // The summary programs are the machine's own, roots of their own beside the chat's: the registry is handed them by name.
@@ -72,17 +72,19 @@ test("a summary routine returns to its initiating chat, whose model writes the d
   assert.equal(named.began, "2026-09-17T11:50:00.000Z")
   assert.equal(named.unread, undefined)
   assert.ok(named.session.length >= 19, "what else the owner named rides along")
-  // The routine's words reach the feed as Berry's own message, a notice carries them, and the root never generated.
-  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "Done"))
+  // The routine's words reach the feed as Berry's own message, a notice carries them, and the root never generated:
+  // the chat re-telling what a routine said to the person cost 32 of 44 endings a generation of their own (phone,
+  // 2026-09-20..23).
+  const said = "Summary of 0:00 you: Let us fix the roof first | 0:07 someone: The quote comes on Monday"
+  const delivered = () => new Conversation(world).page(world.head).messages.filter(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === said))
   await until(() => delivered().length === 1)
   const [message] = delivered()
-  assert.deepEqual(message!.content, [{ kind: "text", text: "Done" }])
-  assert.equal(noticeBody(message!), "Done")
-  assert.equal(typeof message!.address, "string", "the caller authored the displayed answer")
+  assert.deepEqual(message!.content, [{ kind: "text", text: said }])
+  assert.equal(noticeBody(message!), said)
+  assert.equal(typeof message!.address, "string", "the displayed answer is the routine's own value")
   assert.equal(message!.files, undefined)
   await until(() => !world.busy)
-  assert.equal(turns.filter(turn => turn.name === "root").length, 1, "the initiating chat answers after the routine returns")
-  assert.ok(turns.some(turn => /Machine initiated these invocations/.test(words(turn.context))), "the interface uses an actual invocation")
+  assert.equal(turns.filter(turn => turn.name === "root").length, 0, "the initiating chat is not woken to say it again")
   assert.equal(delivered().length, 1, "a delivery is made once")
   const sessions = world.sessions({ ended: true }).slice(1)
   assert.equal(sessions.length, 1, "the routine ran as a session of its own")
@@ -92,6 +94,7 @@ test("a summary routine returns to its initiating chat, whose model writes the d
   await until(() => !world.busy)
   const reply = turns.find(turn => turn.name === "root")
   assert.ok(reply !== undefined, "the person's message wakes the root")
+  assert.match(words(reply.context), /Machine initiated these invocations/, "the interface used an actual invocation")
   assert.ok(reply.context.messages.some(entry => entry.role === "user" && "source" in entry && entry.source === "machine" && entry.origin?.via === RETURN_VIA
     && entry.content.some(part => part.kind === "text" && part.text.includes("Summary of"))), "the root reads the delivered summary as the machine's evidence")
 

@@ -25,12 +25,14 @@ export type FileStat = Readonly<{ path: string; size: number; mtimeMs: number }>
 
 /** The host filesystem boundary. Paths and mutable directory state stop here. A computer that can survey its
  * workspace lists its regular files within an entries bound, `partial` when the walk is incomplete, and stats one.
+ * list names one directory's entries, never entering them; undefined when no directory stands at the path.
  * Consumers await completion: an in-memory observation may be immediate, external transport may suspend. */
 export interface Files {
   read(path: string): FileValue | undefined | Promise<FileValue | undefined>
   write(path: string, value: FileValue): void | Promise<void>
   survey?(entries: number): Readonly<{ files: readonly FileStat[]; partial: boolean }> | Promise<Readonly<{ files: readonly FileStat[]; partial: boolean }>>
   stat?(path: string): FileStat | undefined | Promise<FileStat | undefined>
+  list?(path: string): readonly string[] | undefined | Promise<readonly string[] | undefined>
 }
 
 export type FileLimits = Readonly<{
@@ -184,6 +186,9 @@ const editArguments = (value: Json | undefined): readonly Edit[] => {
     const replacement = held["new"]
     if (typeof replacement !== "string") throw new Error(`edit_file edit ${at + 1}.new must be a string; ${EDIT_SHAPES}`)
     if (held["after"] !== undefined) {
+      // An insertion is one site, so a count of one is its own: expect 1 beside after says what the insertion is
+      // (d8c19e5d 2026-09-21 04:30: {after, new, expect} refused as a mix of shapes, and the 9 KB call retyped).
+      if (held["expect"] === 1) delete held["expect"]
       const named = Object.keys(held).filter((key) => !["new", "after"].includes(key) && !(key === "all" && held[key] === false))
       if (named.length > 0) throw new Error(`edit_file edit ${at + 1} mixes the two shapes: a replacement is {old, new}, an insertion is {after, new}; give one of them (received after with ${named.join(", ")})`)
       if (!Number.isSafeInteger(held["after"]) || (held["after"] as number) < 0) throw new Error(`edit_file edit ${at + 1}.after must be a non-negative integer: the number of the line the insertion follows, 0 for the top; to place text after a passage, replace the passage with itself and the text (install-windows-3.11 2026-09-10: a text given as after, refused without this road, and the file rewritten whole)`)
@@ -360,7 +365,7 @@ const closestFragment = (text: string, lines: readonly string[], old: string): s
   const oldPart = target.slice(prefix, target.length - suffix)
   const filePart = fragment.slice(prefix, fragment.length - suffix)
   const parting = oldPart === "" && filePart === "" ? "" : oldPart === "" ? ` (the file has ${JSON.stringify(filePart)} where old has nothing)` : filePart === "" ? ` (old has ${JSON.stringify(oldPart)} where the file has nothing)` : ` (old says ${JSON.stringify(oldPart)} where the file says ${JSON.stringify(filePart)})`
-  return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(clip(fragment, prefix, 200))}${parting}; copy the file's text exactly`
+  return `old text does not occur; the closest text is at line ${line}, column ${column}: ${JSON.stringify(fragment)}${parting}; copy the file's text exactly`
 }
 
 /** Lines from through to, 1-based, each with its number; a long line is clipped. */
@@ -388,7 +393,10 @@ const absence = (lines: readonly string[], old: string, text: string, path: stri
   // slip (won\'t for won't, build-pov-ray 2026-09-08) is read from the refusal and not hunted for.
   const parting = wanted.findIndex((line, k) => line !== (lines[best.at + k] ?? "").trim())
   const part = parting < 0 ? "" : `; they part first at line ${from + parting}: the file has "${clip((lines[best.at + parting] ?? "").trim(), 0, 160)}", old has "${clip(wanted[parting]!, 0, 160)}"`
-  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text)${part}, copy them exactly:\n${quoteLines(lines, from, to)}`
+  // The block rides verbatim as the JSON string old takes, whole lines unclipped with their own whitespace, so the
+  // next call pastes it: numbered and clipped lines were retyped, and the edit refused again or read with cat -A
+  // (d8c19e5d 2026-09-21 04:30–04:31: an 8.5 KB call refused at 97% was retyped, then sed -n '450,465p' | cat -A).
+  return `old text does not occur; the closest lines are ${from === to ? `line ${from}` : `lines ${from}-${to}`} (they hold ${Math.min(99, Math.round(best.score * 100))}% of old's text)${part}; the file's text there, exactly, to copy as old: ${JSON.stringify(lines.slice(best.at, best.at + wanted.length).join("\n"))}`
 }
 
 const locate = (text: string, lines: readonly string[], edit: Extract<Edit, { kind: "replace" }>, at: number, path: string): Site[] => {
@@ -452,18 +460,24 @@ const fileTool = (definition: ToolDefinition, execute: Tool["execute"], window?:
 
 const NEAREST_NAMED = 12
 /** A refusal for an absent path names what stands nearest to it, as edit_file quotes the closest lines: the entries
- * of its directory, those sharing its name's beginning first, so the retry is a copy of a name that stands. */
+ * of its directory, those sharing its name's beginning first, so the retry is a copy of a name that stands. The
+ * directory is listed, never read: a read is the whole tree, and the absence was refused for an unrelated entry
+ * beneath it (dev tape 2026-09-23 06:39:54: read_file picture.jpeg answered "filesystem value is a symbolic link:
+ * ./venv/bin/python3.11", and the next generation searched the web for a connectivity check). What the listing
+ * meets is said after the absence, never in its place. */
 export const absent = async (files: Files, path: string): Promise<string> => {
   const cut = path.lastIndexOf("/")
   const directory = cut > 0 ? path.slice(0, cut) : cut === 0 ? "/" : "."
-  const held = await files.read(directory)
-  if (held === undefined) return `filesystem value does not stand: ${path}; its directory ${directory} does not stand either`
-  if (held.kind !== "directory") return `filesystem value does not stand: ${path}; ${directory} is a file`
+  const stood = `filesystem value does not stand: ${path}`
+  if (files.list === undefined) return stood
+  let listed: readonly string[] | undefined
+  try { listed = await files.list(directory) } catch (error) { return `${stood}; ${directory} could not be listed: ${error instanceof Error ? error.message : String(error)}` }
+  if (listed === undefined) return (await files.stat?.(directory)) === undefined ? `${stood}; its directory ${directory} does not stand either` : `${stood}; ${directory} is a file`
   const wanted = path.slice(cut + 1)
   const shared = (name: string): number => { let n = 0; while (n < name.length && n < wanted.length && name[n] === wanted[n]) n += 1; return n }
-  const names = held.entries.map((entry) => entry.name).sort((left, right) => shared(right) - shared(left) || compareText(left, right))
-  if (names.length === 0) return `filesystem value does not stand: ${path}; ${directory} is empty`
-  return `filesystem value does not stand: ${path}; ${directory} holds ${names.slice(0, NEAREST_NAMED).join(", ")}${names.length > NEAREST_NAMED ? ` and ${names.length - NEAREST_NAMED} more` : ""}`
+  const names = [...listed].sort((left, right) => shared(right) - shared(left) || compareText(left, right))
+  if (names.length === 0) return `${stood}; ${directory} is empty`
+  return `${stood}; ${directory} holds ${names.slice(0, NEAREST_NAMED).join(", ")}${names.length > NEAREST_NAMED ? ` and ${names.length - NEAREST_NAMED} more` : ""}`
 }
 
 /** An optional reference field the model sent empty or null is absent: a placeholder is not a value. */

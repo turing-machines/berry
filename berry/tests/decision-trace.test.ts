@@ -87,7 +87,7 @@ test("the log explains artifact admission, declared calls, classifier results an
   assert.equal(passed!.data.made, 1)
   assert.match(returned.data.words, /^The page is ready and published/)
   const delivered = of("machine.return").find(line => line.data.from === task)!
-  assert.deepEqual([delivered.data.from, delivered.data.to, delivered.data.wake], [task, runtime.world.sessions()[0]!.sessid.toString(), true])
+  assert.deepEqual([delivered.data.from, delivered.data.to, delivered.data.wake], [task, runtime.world.sessions()[0]!.sessid.toString(), false], "a passed result is the person's message, and the log says it woke no one")
   assert.equal(delivered.data.value, returned.data.value, "the delivery references the actual routine return")
   assert.doesNotMatch(readFileSync(log, "utf8"), /fixture-key-never-logged/)
 

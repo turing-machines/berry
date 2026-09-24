@@ -5,13 +5,6 @@ session: true
 description: Summarize one finished voice call with Berry from its execution history.
 tools:
   - write_file
-returns:
-  type: object
-  additionalProperties: false
-  required: [text]
-  properties:
-    text: {type: string, minLength: 1}
-    artifact: {type: string, pattern: '^sha256:[0-9a-f]{12,64}$'}
 parameters:
   type: object
   required:
@@ -48,12 +41,8 @@ copy event JSON, wake/source flags, tool receipts, register names, block address
 or other execution metadata into either. Use that evidence only to distinguish
 what was said from background speech. Describe missing or unclear speech in
 ordinary language; omit empty technical sections.
-Store its existing screen descriptor with store:
-{value: {title: "A short descriptive title", content: "the write_file receipt's file reference", mediaType: "text/markdown"}}.
-Return text with a brief account in the person's language, without links, file
-paths, addresses or storage details. Return the descriptor reference from store
-in artifact when a report was stored, and the interface displays its named
-chip; with no report, return text alone and no artifact. An address is only
-ever copied from a receipt in this window, never composed. The caller will answer
-the person. The report may be long; the returned text should be brief. Do not
-modify the call's record.
+Then end the turn with a brief account in the person's language, the message
+the person reads as it stands, ending with the report's named link,
+`[A short descriptive title](summaries/<the file>.md)`: the machine publishes
+the file by that link. No other link, path or address. The report may be long;
+the returned text is brief. Do not modify the call's record.

@@ -198,6 +198,25 @@ test("a dropped live wire is redialed with a fresh paid operation and the call c
   } finally { await host.close() }
 })
 
+test("a provider that admits every redial and fails at once is redialed on a growing backoff, never at the pace of its answers", { timeout: 15_000 }, async () => {
+  const opened: number[] = []
+  const host = await endpoint(async (_operation, _model, options) => {
+    opened.push(performance.now())
+    // The session fails right after the handshake answered, as a provider that cannot serve this context does.
+    setTimeout(() => options.onEvent({ kind: "end", error: new LiveFault("live_provider_failed") }), 20)
+    return { rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) }
+  })
+  let client: LiveSession | undefined
+  try {
+    client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: () => {} })
+    await delay(1_600)
+    // Waits of 250, 500 and 1000 ms after each loss: at most four dials in 1.6 s. A recovery that a handshake reset
+    // redialed every 250 ms plus a handshake, six or more times.
+    assert.ok(opened.length >= 2, "the lost wire is redialed")
+    assert.ok(opened.length <= 4, `redials back off across answers that fail at once: ${opened.length} dials in 1.6 s`)
+  } finally { client?.close(); await host.close() }
+})
+
 test("a refusal the account cannot outlive ends the remote session with its reviewed code", { timeout: 10_000 }, async () => {
   const host = await endpoint(async () => ({ rate: { input: 16000, output: 24000 }, input() {}, close() {}, generate: async () => ({ items: [], finishReason: "yield" }) }))
   let ended!: (error: Error | undefined) => void
@@ -233,6 +252,26 @@ test("a burst of sound after a client's stall never ends the call: the backlog i
     assert.ok(heard >= 150 * 640 + 300 * 640, "while what the bucket holds is heard")
     assert.ok(traces.some(trace => trace.startsWith("audio_dropped:")), "and the trace says sound was dropped")
     assert.equal((await client.generate(context)).finishReason, "yield", "the session goes on")
+    client.close()
+  } finally { await host.close() }
+})
+
+test("a context past the live road's bound rides with its oldest files by address, never refused as too large", { timeout: 10_000 }, async () => {
+  // Phone 2026-09-23T08:37Z: a call's line took in a task's return with its files, the next open passed 8 MiB, the
+  // Cloud refused it as too large, and the call ended mid-sentence.
+  let received: Context | undefined
+  const host = await endpoint(async () => ({ rate: { input: 16000, output: 24000 }, input() {}, close() {},
+    generate: async (sent: Context) => { received = sent; return { items: [], finishReason: "yield" } } }))
+  const file = (address: string): Context["messages"][number] => ({ role: "user", content: [{ kind: "data", address, data: new Uint8Array(5 * 1024 * 1024), mediaType: "application/pdf", name: "report.pdf" }] })
+  const heavy: Context = { ...context, messages: [file("a".repeat(64)), file("b".repeat(64)), { role: "user", content: [{ kind: "text", text: "Send it" }] }] }
+  let ended: Error | undefined, finished = false
+  try {
+    const client = await RemoteLiveSession.open(host.url, "fixture", "voice", { context, onInput: () => "", onEvent: event => { if (event.kind === "end") { finished = true; ended = event.error } } })
+    assert.equal((await client.generate(heavy)).finishReason, "yield", "the generation is served")
+    assert.equal(finished, false, `the call goes on: ${ended?.message ?? ""}`)
+    const parts = received!.messages.flatMap(message => message.content)
+    assert.equal(parts.filter(part => part.kind === "data").length, 1, "the newest file rides whole")
+    assert.ok(parts.some(part => part.kind === "text" && part.text.includes(`sha256:${"a".repeat(64)}: not carried on the call`)), "the oldest rides by its address")
     client.close()
   } finally { await host.close() }
 })

@@ -17,7 +17,6 @@ tools:
   - recall
   - understanding
   - reflect
-  - reflection-signal
 # The call's session ends at the hangup with nothing to deliver; the report of what was said is voice-summary,
 # the machine's own routine, launched on the chat's line by the call's owner once the call has ended and only when
 # someone spoke.

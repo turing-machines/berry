@@ -192,6 +192,28 @@ export class FileSystem implements Files {
     return { files: Object.freeze(files.sort((left, right) => compareText(left.path, right.path))), partial }
   }
 
+  /** One directory's entry names, within the entries bound, without entering any of them: a link or a special file
+   * beneath is a name like any other. Undefined when no directory stands at the path. */
+  async list(path: string): Promise<readonly string[] | undefined> {
+    const target = this.#target(path)
+    return this.#io.observe(this, async () => {
+      try {
+        await this.#ancestors(target, path)
+        if (!(await lstat(target)).isDirectory()) return undefined
+        const names: string[] = []
+        for await (const entry of await opendir(target)) {
+          if (entry.name.startsWith(".berry-write-")) continue
+          names.push(entry.name)
+          if (names.length >= this.#limits.entries) break
+        }
+        return names
+      } catch (error) {
+        if (FileSystem.#missing(error)) return undefined
+        throw error
+      }
+    })
+  }
+
   /** One file as it stands, its path spelled relative to the root when it lies under it, else as given. */
   async stat(path: string): Promise<FileStat | undefined> {
     return this.#io.observe(this, () => this.#stat(path))

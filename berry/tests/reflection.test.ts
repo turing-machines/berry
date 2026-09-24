@@ -43,7 +43,7 @@ const until = async (ready: () => boolean) => {
 }
 const QUIET = 250
 async function fixture(options: {
-  generate?: (input: Packet, turn: number) => Promise<Json>
+  generate?: (input: Packet, turn: number, context: Context) => Promise<Json>
   /** The episode score: fixed, or read from the episode's words. */
   review?: number | ((words: string) => number)
   memory?: Memory
@@ -86,7 +86,7 @@ async function fixture(options: {
           const input = packet(context)
           prepared.push(input)
           const turn = reviews++
-          return ScriptedModel.say(JSON.stringify(await options.generate?.(input, turn) ?? unchanged))
+          return ScriptedModel.say(JSON.stringify(await options.generate?.(input, turn, context) ?? unchanged))
         }
         contexts.push(context)
         return address.equals(voice) ? { items: options.voiceReply ? [{ kind: "text" as const, text: "Here is the explanation." }] : [], finishReason: "yield" as const } : ScriptedModel.say("Here is the requested explanation.")
@@ -261,6 +261,25 @@ test("a captured recording is an episode like any other: the person's own voice 
   assert.deepEqual(observation.map(held => [held.role, held.via, held.text]), [["person", "recording", "I will present the roadmap on Friday."], ["heard", "recording", "Great, send it to the team."]])
 })
 
+test("an episode with no passage of the person costs no classification and no generation", async t => {
+  // 2026-09-23: two reviews of a recording of other speakers each spent a generation to answer that nothing was the person's.
+  const f = await fixture({ generate: async input => proposal(first(input)) }); t.after(f.close)
+  f.observer.start()
+  const manifest = decodeJson(f.memory.get(await f.recordings.open({ source: "microphone", began: new Date().toISOString(), rate: 16000 }))!.data()) as Record<string, Json>
+  const id = manifest.id as string
+  await f.recordings.append(id, 0, { kind: "utterance", start: 0, end: 800, text: "The match opens with a proxy gate.", model: "m", owner: { label: "other" } })
+  await f.recordings.append(id, 1, { kind: "utterance", start: 800, end: 1600, text: "The map favours the defender.", model: "m", owner: { label: "other" } })
+  await f.recordings.close(id)
+  await f.quiet()
+  assert.equal(f.classifications(), 0, "heard voices alone are not classified")
+  assert.equal(f.reviews(), 0, "heard voices alone are not reviewed")
+  assert.equal(f.record()!.status, "settled")
+  const source = await f.say("I decided to learn this game.")
+  await f.quiet()
+  assert.equal(f.reviews(), 1)
+  assert.deepEqual(f.prepared[0]!.prepared.input.observation.filter(held => held.role !== "assistant").map(held => [held.role, held.source]), [["person", reference(source)]], "the settled voices are not read again")
+})
+
 test("a slow review blocks no conversation, and what came meanwhile is reviewed after it", async t => {
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -367,6 +386,26 @@ test("a restart during a review resumes its recorded batch and the standing exec
   assert.equal(updates.length, 2, "one execution per reviewed batch; none launched beside the standing one")
   release()
   await held.close()
+})
+
+test("a batch whose revision landed before its acknowledgment is acknowledged after a restart, never reviewed again", async t => {
+  // 2026-09-23: writers reran over reviewed material after a restart and one fact was written three times in 20 minutes.
+  const f = await fixture({ generate: async input => proposal(first(input)) }); t.after(f.close)
+  const receipts = new RecordedValues(f.memory, "host:reflection")
+  let between: ReturnType<typeof f.world.export> | undefined
+  f.world.subscribe(() => { if (between === undefined && receipts.at(f.world.head).size > 0) between = f.world.export() })
+  f.observer.start()
+  const source = await f.say("I am interested in AI agents.")
+  await f.quiet()
+  assert.equal(f.reviews(), 1)
+  const memory = volatileMemory(), head = importBundle(memory, between!)
+  assert.equal(new RecordedValues(memory, "host:reflection-observer").at(head).get("reflection")!.value.status, "running", "the restart falls between the two publications")
+  const restored = await fixture({ memory, head, generate: async input => proposal(first(input)) }); t.after(restored.close)
+  restored.observer.start()
+  await until(() => restored.record()?.status === "reviewed" && !restored.observer.busy)
+  assert.equal(restored.reviews(), 0, "the landed revision is acknowledged, not written again")
+  assert.equal(restored.record()!.receipt, reference(receipts.at(f.world.head).values().next().value!.address))
+  assert.deepEqual(restored.understanding.read().entries, { interest: claim(reference(source)) })
 })
 
 test("a failed batch keeps its remaining attempts across a restart", async t => {
@@ -695,6 +734,38 @@ test("newer conversation evidence cancels a pending semantic assessment before i
   await assert.rejects(running, /superseded/)
   release()
   assert.equal(f.understanding.read().revision, null)
+})
+
+test("one topic stands under one key: a second spelling of a standing key is reconsidered, never committed", async t => {
+  // 2026-09-23: `spoken-languages`, `languages` and `language` were proposed for one fact in four minutes.
+  const f = await fixture({ generate: async (input, turn) => {
+    const value = claim(input.prepared.input.observation[0]!.source, "Prefers to talk in Russian")
+    if (turn === 0) return { operations: [{ op: "set", path: ["languages"], value }], reason: "A stated language preference." }
+    assert.match(JSON.stringify(input.feedback), /keys language and languages spell one topic/)
+    return { operations: [{ op: "set", path: ["language"], value }], reason: "The standing entry holds the preference." }
+  } }); t.after(f.close)
+  const earlier = await f.say("I speak Russian.")
+  await f.understanding.revise({ expected: null, evidence: [reference(earlier)], changes: [{ key: "language", entry: claim(reference(earlier), "Speaks Russian") }] })
+  const source = await f.say("Talk to me in Russian.")
+  await f.reflection.run([passage(f.memory, source)], "Review", reference(source))
+  assert.equal(f.reviews(), 2)
+  assert.deepEqual(f.understanding.read().entries, { language: claim(reference(source), "Prefers to talk in Russian") })
+})
+
+test("the writer reads nothing itself: the reducer holds the standing snapshot inline and is offered no tool", async t => {
+  // 2026-09-22: a reflect frame had to read the understanding itself and could not; it answered changed: false three
+  // times in one call, and the person's stated name and form of address never reached the understanding.
+  let f!: Awaited<ReturnType<typeof fixture>>
+  f = await fixture({ generate: async (input, _turn, context) => {
+    assert.deepEqual(context.tools, [], "no read and no write is the reducer's own")
+    assert.deepEqual(input.prepared.input.state, f.understanding.read().entries, "the standing snapshot is supplied")
+    return { operations: [{ op: "set", path: ["address"], value: claim(first(input), "Asks to be called Kostya", { scope: "Conversations" }) }], reason: "A stated form of address." }
+  } }); t.after(f.close)
+  const earlier = await f.say("I am interested in AI agents.")
+  await f.understanding.revise({ expected: null, evidence: [reference(earlier)], changes: [{ key: "interest", entry: claim(reference(earlier)) }] })
+  const source = await f.say("Call me Kostya.")
+  await f.reflection.run([passage(f.memory, source)], "Review", reference(source))
+  assert.deepEqual(Object.keys(f.understanding.read().entries as object).sort(), ["address", "interest"])
 })
 
 test("topic names matching Object properties remain ordinary entry keys", async t => {

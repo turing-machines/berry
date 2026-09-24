@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -226,7 +226,7 @@ test("import_directory admits the whole tree before its first Block and names th
   let appends = 0
   const memory = new Memory(new VolatileStorage(), (event) => { if (event.kind === "memory.append") appends += 1 })
   const tree = directory(["small.txt", file("ok")], ["nested", directory(["big.bin", file("x".repeat(64))])])
-  const files: Files = { read: (path) => path === "tree" ? tree : path === "tree/small.txt" ? file("ok") : undefined, write: () => undefined }
+  const files: Files = { read: (path) => path === "tree" ? tree : path === "tree/small.txt" ? file("ok") : undefined, write: () => undefined, list: (path) => path === "tree" ? ["small.txt", "nested"] : undefined }
   const argument = materialize(memory, context(), { path: "tree" }, "import_directory arguments")
 
   const small = new FileTools(files, { bytes: 32, entries: 1_000, depth: 32 })
@@ -390,7 +390,7 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   let standing = source
   const files: Files = { read: () => file(standing), write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "gamma tree", new: "x" }]), /old text does not occur; the closest text is at line 3, column 1: "gamma three" \(the file has "h" where old has nothing\); copy the file's text exactly/)
-  await assert.rejects(applied(files, memory, "b.txt", [{ old: "alpha one\nbeta tw0", new: "x" }]), /the closest lines are lines 1-2 \(they hold \d+% of old's text\); they part first at line 2: the file has "beta two", old has "beta tw0", copy them exactly:\n1\talpha one\n2\tbeta two/)
+  await assert.rejects(applied(files, memory, "b.txt", [{ old: "alpha one\nbeta tw0", new: "x" }]), /the closest lines are lines 1-2 \(they hold \d+% of old's text\); they part first at line 2: the file has "beta two", old has "beta tw0"; the file's text there, exactly, to copy as old: "alpha one\\nbeta two"$/)
   const paragraph = "He said no more, but we have always been unusually communicative in a reserved way, and I understood that he meant a great deal more than that. " + "In consequence I am inclined to reserve all judgments. ".repeat(20)
   let longLine = paragraph
   const prose: Files = { read: () => file(longLine), write: async (_path, value) => { if (value.kind === "file") longLine = text(await value.read()) } }
@@ -412,6 +412,26 @@ test("edit_file refusals teach: the closest lines for an absent anchor, the site
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "zzzz qqqq wwww", new: "x" }]), /edit_file edit 1: old text does not occur in b\.txt as it stands \(4 lines\); read_file the region and copy old from what it shows/, "where nothing is close the refusal names the file, its length and the road")
   await assert.rejects(applied(files, memory, "b.txt", [{ old: "beta two", new: "x", expect: 3 }]), /edit_file edit 1 expected 3 matches, found 2 at lines 2, 4/)
   await assert.rejects(applied(files, memory, "b.txt", [{ after: 99, new: "x\n" }]), /edit_file edit 1\.after 99 is past the last line 4/)
+})
+
+// d8c19e5d 2026-09-21 04:30–04:31: an 8.5 KB edit refused as a mix of {after, expect}, then at 97% with numbered
+// lines, was retyped whole each time and the bytes finally read with cat -A.
+test("a near miss's refusal carries the file's block verbatim, and the next call copies it as old", async () => {
+  const memory = volatileMemory()
+  const cell = `<td class="cell">${"wide ".repeat(60)}</td>`
+  const source = `<section>\n\t<div id="hero">\n\t\t${cell}  \n\t</div>\n</section>\n`
+  let standing = source
+  const files: Files = { read: () => file(standing), write: async (_path, value) => { if (value.kind === "file") standing = text(await value.read()) } }
+  const retyped = `<div id="hero">\n  ${cell.replace("wide </td>", "wlde </td>")}\n</div>`
+  let refusal = ""
+  await assert.rejects(applied(files, memory, "index.html", [{ old: retyped, new: "<p>new</p>" }]), error => { refusal = (error as Error).message; return true })
+  const block = `\t<div id="hero">\n\t\t${cell}  \n\t</div>`
+  assert.ok(refusal.endsWith(`the file's text there, exactly, to copy as old: ${JSON.stringify(block)}`), refusal)
+  const copied = JSON.parse(refusal.slice(refusal.indexOf("to copy as old: ") + "to copy as old: ".length)) as string
+  assert.equal(await applied(files, memory, "index.html", [{ old: copied, new: "\t<p>new</p>" }]), "<section>\n\t<p>new</p>\n</section>\n", "the block as the refusal gave it is the old the file holds")
+  standing = source
+  assert.equal(await applied(files, memory, "index.html", [{ after: 1, expect: 1, new: "\t<h1>title</h1>\n" }]), source.replace("<section>\n", "<section>\n\t<h1>title</h1>\n"), "an insertion is one site: expect 1 says so")
+  await assert.rejects(applied(files, memory, "index.html", [{ after: 1, expect: 2, new: "x\n" }]), /mixes the two shapes: .*\(received after with expect\)/)
 })
 
 test("overlapping edits refuse atomically and teach a combined replacement against the original", async () => {
@@ -620,6 +640,7 @@ test("a refusal for an absent path names what stands nearest, and a placeholder 
     read: (path) => path === "src" ? { kind: "directory", entries: [{ name: "knot.py", value: file("k") }, { name: "kn_util.py", value: file("u") }, { name: "README", value: file("r") }] }
       : path === "src/knot.py" ? file("k") : undefined,
     write: () => undefined,
+    list: (path) => path === "src" ? ["knot.py", "kn_util.py", "README"] : undefined,
   }
   const tools = new FileTools(held, limits)
   const read = selected(tools, "read_file")
@@ -635,6 +656,23 @@ test("a refusal for an absent path names what stands nearest, and a placeholder 
   const k = memory.append(bytes("k"), [])
   const edit = selected(tools, "edit_file")
   await assert.rejects(edit.execute(memory, invocation(memory, edit, materialize(memory, context([k]), { path: "src", from: reference(k), edits: [{ old: "k", new: "j" }] }, "edit_file arguments"))), /edit_file changes one file and src is a directory; name a file under it/)
+})
+
+// dev tape 2026-09-23 06:39:54: read_file picture.jpeg was refused "filesystem value is a symbolic link:
+// ./venv/bin/python3.11": the absence's nearest names were read as the whole tree beneath the directory.
+test("an absent path's refusal lists its directory and never reads the tree beneath it", async () => {
+  const root = mkdtempSync(join(tmpdir(), "berry-absent-"))
+  try {
+    writeFileSync(join(root, "picture.jpg"), "jpeg")
+    for (const directory of ["venv", "venv/bin"]) mkdirSync(join(root, directory))
+    symlinkSync("/usr/bin/python3", join(root, "venv", "bin", "python3.11"))
+    const memory = volatileMemory()
+    const read = selected(new FileTools(new FileSystem({ root }), limits), "read_file")
+    const call = (path: string) => read.execute(memory, invocation(memory, read, materialize(memory, context(), { path }, "read_file arguments")))
+    await assert.rejects(call("picture.jpeg"), /^Error: filesystem value does not stand: picture\.jpeg; \. holds picture\.jpg, venv$/, "the absence leads, then the directory's names, whatever stands beneath them")
+    await assert.rejects(call("venv/bin/python"), /^Error: filesystem value does not stand: venv\/bin\/python; venv\/bin holds python3\.11$/, "a link is a name like any other")
+    await assert.rejects(call("venv/lib/site.py"), /^Error: filesystem value does not stand: venv\/lib\/site\.py; its directory venv\/lib does not stand either$/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test("from names content: a write receipt or a call argument given as from is refused with the content it names", async () => {

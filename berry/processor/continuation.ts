@@ -245,6 +245,12 @@ export const continuationMatches = (value: Json, schema: Json): boolean => {
  * window, and held a finished page 12 times until the chat cancelled it; the person received neither). */
 export const CONTINUATION_RESUMES = 2
 
+/** The condition name a stop is admitted with when the check its condition calls could not run: a check whose refusal
+ * is a bounded resume is advisory, and a check that cannot answer is its bound spent, never a refusal and never a
+ * failure of the work it was to judge (phone 2026-09-20: a finished site's check got 502 twelve times on its 113 KB of
+ * facts, the task went back to work, a second check failed the same way, and the site never reached the person). */
+export const UNCHECKED = "unchecked"
+
 /** The names a tested value misses its condition by: an object's fields read against the schema's own field (or its
  * additionalProperties), a required field that is absent by its name, and a value that is no object, or a condition
  * that names no fields, as `condition`. Empty when the value matches. */

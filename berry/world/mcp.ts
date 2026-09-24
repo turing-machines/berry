@@ -2,6 +2,7 @@ import type { ProcessAttachment } from "./process-attachment.ts"
 import type { Observation } from "./receipt.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { isJsonObject, type Json } from "../utils/json.ts"
+import { decodeBase64 } from "../utils/base64.ts"
 import type { Memory } from "../memory/memory.ts"
 import type { Address } from "../memory/address.ts"
 import type { ToolDefinition } from "../model.ts"
@@ -105,6 +106,18 @@ export type ConnectionSecrets = Readonly<{
   secrets?: Pick<Secrets, "resolve" | "substitute">
   variable?: (name: string) => string
 }>
+
+/** The pictures a reply carried beside it stand as Blocks the reply names, so its receipt shows each picture instead of
+ * a path to read; the bytes never ride the reply's words. */
+const pictured = (memory: Memory, reply: Json): Json => {
+  if (!isJsonObject(reply) || !Array.isArray(reply["media"])) return reply
+  const media = reply["media"].flatMap(item => {
+    if (!isJsonObject(item) || typeof item["data"] !== "string") return []
+    const { data, ...named } = item
+    try { return [{ ...named, image: reference(memory.append(decodeBase64(data), [])) }] } catch { return [] }
+  })
+  return { ...reply, media }
+}
 
 /** The handle a server's line or environment names a secret by, never the value: the one spelling every tool reads. */
 const HANDLE = /\{secret:([A-Za-z0-9_]+)\}/g
@@ -342,6 +355,6 @@ export class Mcp implements Tool {
     const timeout = Math.max(1, Math.floor(Math.min(CALL_TIMEOUT_MS, invocation.remainingMs ?? Infinity)))
     const reply = await connection.link.request(request, { tool: definition.name, args }, timeout, signal)
     if (isJsonObject(reply) && reply["indeterminate"] === true) this.#connections.delete(id)
-    return appendValue(memory, reply)
+    return appendValue(memory, pictured(memory, reply))
   }
 }

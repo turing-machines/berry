@@ -88,7 +88,7 @@ for (const continuation of [false, true]) test(`application result fields cannot
   assert.deepEqual(sessionEnd(memory, world.execution(session)!.registers.head), { returned: true })
 })
 
-for (const trigger of ["interface", "model"] as const) test(`${trigger} invocation returns structured data and a large artifact once; the caller writes the answer`, async t => {
+for (const trigger of ["interface", "model"] as const) test(`${trigger} invocation returns structured data and a large artifact once; its words are the person's message and the caller is not woken`, async t => {
   const memory = volatileMemory(), heads = new VolatileHead()
   const report = memory.append(Buffer.from("# Meeting report\n" + "A recorded decision.\n".repeat(20000)), [])
   const artifact = appendValue(memory, { title: "Meeting report", content: reference(report), mediaType: "text/markdown" })
@@ -133,15 +133,13 @@ for (const trigger of ["interface", "model"] as const) test(`${trigger} invocati
   assert.equal(request.kind, "output")
   assert.equal(request.kind === "output" ? request.source : undefined, trigger === "interface" ? "machine" : undefined)
   const returned = contexts.filter(context => context.messages.some(message => message.role === "user" && message.origin?.via === RETURN_VIA))
-  assert.equal(returned.length, 1)
-  assert.match(JSON.stringify(returned[0]!.messages), /Keep the reply short/)
-  assert.match(JSON.stringify(returned[0]!.messages), /We agreed on the next step/)
-  assert.ok(JSON.stringify(returned[0]!.messages).length < 20000, "the full report stays in its file")
+  assert.equal(returned.length, 0, "the caller is not woken to say the returned words again")
   const page = new Conversation(world).page()
   const attachments = page.messages.flatMap(message => message.content.filter(part => part.kind === "data" && part.address === report.toString()))
   assert.equal(attachments.length, 1, "the artifact chip does not depend on the caller copying its address")
   assert.equal(attachments[0]!.kind === "data" ? attachments[0]!.name : undefined, "Meeting report")
-  assert.ok(page.messages.some(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "The report is ready. We agreed on the next step.")))
+  assert.ok(page.messages.some(message => message.role === "assistant" && message.content.some(part => part.kind === "text" && part.text === "We agreed on the next step.")), "the returned words stand as the person's message")
+  assert.ok(!JSON.stringify(page.messages).includes("A recorded decision.\\nA recorded decision."), "the full report stays in its file")
   assert.deepEqual(new Screens(world).list(world.trace()), [{ address: artifact.toString(), title: "Meeting report" }])
   const receipts = () => world.trace().events.filter(entry => entry.event.kind === "input" && entry.event.origin?.via === RETURN_VIA)
   assert.equal(receipts().length, 1)

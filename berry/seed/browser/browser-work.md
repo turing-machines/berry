@@ -16,9 +16,14 @@ browser {action:"open",url:"https://example.com",title:"Research"}.
 Opening a page connects its automation: the receipt's automation names the
 connection and the browser tools now offered by name, such as browser_snapshot,
 browser_navigate, browser_click, browser_type and browser_evaluate. Call them
-directly, as any tool; nothing is started by hand. The receipt's id selects the
-session for browser {action:"close",session:"<id>"}, which ends the automation
-with the page; the driver URL is the page's, not a CDP targetId or sessionId.
+directly, as any tool; nothing is started by hand. The receipt's consoleErrors
+lists the errors the page's console reported since it loaded. The receipt's id
+selects the session for browser {action:"close",session:"<id>"}, which ends the
+automation with the page; the driver URL is the page's, not a CDP targetId or
+sessionId. Opening a page that is already open loads it afresh in its session,
+with its automation, and the receipt says reloaded: after changing a page's
+files, open it again. A workspace path is resolved to the file's content when it
+is opened, so location.reload() shows the version the page loaded.
 The Browser panel shows the live page. connected:true in browser {action:"list"}
 establishes the browser host connection; the initial connected:false can precede
 host startup. Cloud starts the browser on its worker; Desktop mounts its local
@@ -80,12 +85,15 @@ Use the browser's ready operations:
   fresh references from this page; navigation and DOM changes can invalidate them.
 - browser_navigate, browser_click, browser_type and browser_press_key perform
   ordinary interaction. Read their returned page observations before acting again.
+  browser_navigate and browser_read_pages take this machine's own addresses as
+  browser open does: /workspace/<path> and file:///workspace/<path>.
   A click that times out because another element intercepts pointer events
   (a styled toggle's label over its checkbox) succeeds on the intercepting
   element, or through browser_evaluate on the control itself.
-- browser_take_screenshot captures evidence. Describe its schema before supplying
-  optional fields. Desktop captures the current viewport in PNG or JPEG; scroll
-  to inspect another region instead of requesting fullPage.
+- browser_take_screenshot captures evidence, and its reply shows the picture
+  itself (`media`): look at it there, never read its file. Describe its schema
+  before supplying optional fields. Desktop captures the current viewport in PNG
+  or JPEG; scroll to inspect another region instead of requesting fullPage.
 - browser_evaluate or browser_run_code_unsafe handle extraction and operations such as
   scrolling when the ordinary tools do not suffice. Describe the tool first;
   these are MCP calls, not a separate JavaScript command protocol.
@@ -100,8 +108,8 @@ links in a tool result resolve from it: a file the browser wrote unasked, a page
 snapshot, a console log, a download, stands under .mcp/browser there, and a file
 you named with filename stands where you named it. Read the named artifact with read_file;
 do not repeat an operation merely to rediscover a file it already saved.
-Use read_file on an image path to inspect it; publish final files as described by
-computer-work. Large
+A picture a reply carries is shown with the reply; publish final files as
+described by computer-work. Large
 replies include only a preview; read the saved result before using page references
 or treating it as complete. MCP may itself return artifact paths in text.
 Keep source text unchanged; derived scores and normalized fields belong beside
@@ -150,6 +158,6 @@ Do not invent selectors, tokens or page contents.
 
 The MCP server attaches to one existing page and its descendants with
 noDefaults:true. Do not request a separate browser, isolated context or new tab.
-The machine's browser host owns page lifetime: use browser to open/close sessions, not MCP's
-browser_close or tab-creation commands. Recent real user input temporarily owns
-control; let the user finish and inspect the page before retrying.
+The machine's browser host owns page lifetime: browser opens and closes sessions;
+do not create tabs. Recent real user input temporarily owns control; let the user
+finish and inspect the page before retrying.

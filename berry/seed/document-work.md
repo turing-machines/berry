@@ -9,12 +9,17 @@ tools:
 ---
 # document work
 
-When creating a PDF, check the renderer and its dependencies with a small sample
-before writing the full report. An installed Python package does not guarantee its
-native libraries are available. Prefer an available renderer; do not repeat system
-package installation after permission is denied. Embed fonts covering the report's
-language. Verify the finished PDF by extracting its text and inspecting rendered
-pages containing tables and charts. A successful conversion alone proves neither
+Render a PDF from HTML with the Chromium and Playwright's module that `exec`'s
+description names, in a script run with node:
+`const { chromium } = require("<Playwright's module>")`, then
+`chromium.launch({ executablePath: "<the Chromium>" })`, `page.goto("file://<absolute
+path of the HTML>")` and `page.pdf({ path, printBackground: true })`. Where it names
+no Chromium, choose among the programs and modules it names, and check that
+renderer on a small sample first: an installed Python package does not bring its
+native libraries. Name in CSS a font family that covers the report's language;
+the description lists those covering Cyrillic. Verify the finished PDF with
+`read_file`, which reads its text page by page, and view rendered pages
+containing tables and charts. A successful conversion alone proves neither
 readability nor layout. Deliver the PDF itself with its named file link; source
 HTML and build scripts are additional deliverables only when requested.
 

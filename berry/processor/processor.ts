@@ -2,7 +2,7 @@ import { decodeUtf8, encodeUtf8 } from "../utils/utf8.ts"
 import { errorMessage } from "../utils/errors.cjs"
 import { observeSafely } from "../utils/observation.ts"
 import { decodeJson, isJsonObject, jsonObject, jsonText } from "../utils/json.ts"
-import { validateSchema, withSchemaDefaults } from "../utils/schema.ts"
+import { validateSchema, withSchemaDefaults, withSchemaShapes } from "../utils/schema.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import type { Json } from "../utils/json.ts"
 import { mediaType } from "../utils/media.ts"
@@ -19,7 +19,7 @@ import { contextDescriptorAt, readContextDescriptor } from "./context-descriptor
 import { historyEvents } from "./history.ts"
 import { argumentObject, decodeInvocation, CALL_NAME, materialize, visibleAddress, ToolSet, type Tool, type ToolInvocation, singleIntent } from "./invocation.ts"
 import { canonicalized, parseReference, reference, spokenReferences } from "./references.ts"
-import { CONTINUATION_RESUMES, continuationAt, continuationJson, continuationMatches, continuationValue, unmetConditions, type ContinuationValue } from "./continuation.ts"
+import { CONTINUATION_RESUMES, UNCHECKED, continuationAt, continuationJson, continuationMatches, continuationValue, unmetConditions, type ContinuationValue } from "./continuation.ts"
 import { processorTools, toolName, PROCESSOR_TOOL_NAMES } from "./tools.ts"
 import { inspectionReader, DEFAULT_INSPECTION_LIMITS, type InspectionLimits } from "./inspection.ts"
 import { sessionCalls, stopLinks, stopSources, type SessionCall } from "./session-view.ts"
@@ -39,14 +39,17 @@ class Rejected extends Error {
     this.record = { ...(cause === undefined ? {} : { cause }), ...(value === undefined ? {} : { value }), ...(usage === undefined ? {} : { usage }) }
   }
 }
+/** A declared check that could not answer: its call failed, or its classifier left a question unanswered. */
+class Unchecked extends Error {}
 export const LAST_GENERATION_CALL_REASON = "this is the frame's last admitted generation: no call is accepted, the words that end the turn are its return; answer from what the receipts already say"
 /** The contract's word: a frame under a result schema returns that JSON value; the refusal names the contract, not
  * only the parser's token (WebArena 2026-09-16: three narrations before the JSON were refused as "Unexpected token 'I'").
  * Words before the value are its notes, kept beside the return; a value that is not the JSON asked for, or none, is refused. */
 export const RESULT_SCHEMA_REASON = "this frame returns one JSON value matching its result schema: the value ends the turn, alone or after the words that led to it, and nothing follows it"
 /** Words that announce an act and stop: the road is the act in the same generation, not the words again (WebArena 290,
- * 2026-09-16: eight generations in a row said "let me extract the data" and made no call). */
-export const WORDS_WITHOUT_VALUE_REASON = `${RESULT_SCHEMA_REASON}; these words end with no JSON value: to act, put the tool call in this same generation after the words; to answer, end with the JSON`
+ * 2026-09-16: eight generations in a row said "let me extract the data" and made no call). The refusal states
+ * RESULT_SCHEMA_REASON once before it (desktop 2026-09-23: the reason read that sentence twice). */
+const WORDS_WITHOUT_VALUE = "these words end with no JSON value: to act, put the tool call in this same generation after the words; to answer, end with the JSON"
 
 /** The JSON value the words end with: the text whole, or its tail from the first opening brace or bracket whose suffix
  * parses, a closing fence stripped; the words before it are the notes. The reader is total here as everywhere: a
@@ -163,7 +166,7 @@ const invocation = (memory: Memory, tools: ToolSet, item: Extract<GenerationItem
   // Routine contracts validate the supplied value identically for named and addressed calls. Default filling
   // and wrapper repair belong to the connected-tool boundary, whose foreign schemas and emissions need them.
   const isRoutine = target !== undefined && contextDescriptorAt(memory, target) !== undefined
-  const args = isRoutine ? supplied : withSchemaDefaults(singleIntent(supplied, definition), definition.parameters) as Readonly<Record<string, Json>>
+  const args = isRoutine ? supplied : withSchemaDefaults(withSchemaShapes(singleIntent(supplied, definition), definition.parameters), definition.parameters) as Readonly<Record<string, Json>>
   const held: Invocation = item.tool === CALL_NAME ? decodeInvocation(memory, context, tools, args)
     : { kind: "invoke", tool: routine?.address ?? tools.named(item.tool)!.address, argument: materialize(memory, context, args, `${item.tool} arguments`) }
   const connected = tools.addressed(held.tool)
@@ -520,17 +523,19 @@ export class Processor {
           if (receipt?.kind !== "result") throw suspended
           retain(receipt.value)
           const contract = contextDescriptorAt(this.#memory, parseReference(target, "continuation call"))
-          const value = this.#controlValue(receipt.value, contract?.returns !== undefined || contract?.questions !== undefined)
+          let value: Json
+          try { value = this.#controlValue(receipt.value, contract?.returns !== undefined || contract?.questions !== undefined) }
+          catch (error) { throw new Unchecked(`continuation call failed: ${errorMessage(error)}`) }
           try { decodeContent(this.#memory.get(receipt.value)!).forEach(part => { if (part.kind === "data") retain(part.address) }) } catch { /* Ordinary JSON already carries its bindings. */ }
           if (isJsonObject(value) && typeof value["error"] === "string") {
             const selected = since.find(({ event }) => event.kind === "selection" && contextInvocation(this.#memory, this.execution(event.head).registers).request === requestId(request, 0))?.event
             const ending = selected?.kind === "selection" ? read(selected.head) : undefined
-            if (contract === undefined || ending?.kind !== "return" || ending.source === "machine") throw new Error(`continuation call failed: ${value["error"]}`)
+            if (contract === undefined || ending?.kind !== "return" || ending.source === "machine") throw new Unchecked(`continuation call failed: ${value["error"]}`)
           }
           // A classifier answers every question it asks, or it did not answer: a receipt with a question missing is
           // the check's fault, never a refusal the resume bound would carry an answer past unconfirmed.
           const silent = contract?.questions === undefined ? [] : Object.keys(contract.questions).filter(name => !isJsonObject(value) || !isJsonObject(value[name]))
-          if (silent.length > 0) throw new Error(`continuation call failed: ${contract!.name} gave no answer to ${silent.join(", ")}`)
+          if (silent.length > 0) throw new Unchecked(`continuation call failed: ${contract!.name} gave no answer to ${silent.join(", ")}`)
           forwarded.set(key(at), receipt.value)
           return value
         }
@@ -541,7 +546,15 @@ export class Processor {
     if (state.children.length > 0 || state.tools.length > 0) return head
     try {
       if ("if" in node) {
-        const tested = continuationJson(evaluate(node.if, [...branchPath, "if"]))
+        // A check refused by a bounded resume is advisory: when it cannot answer, the stop is admitted by the accepting
+        // branch as its spent bound admits it, UNCHECKED; a check whose refusal is anything else stays a gate that fails.
+        let tested: Json
+        try { tested = continuationJson(evaluate(node.if, [...branchPath, "if"])) }
+        catch (error) {
+          if (!(error instanceof Unchecked) || !("resume" in node.else)) throw error
+          this.#observe?.({ kind: "processor.branch", head: head.toString(), sessid: snapshot.sessid.toString(), ...(snapshot.frame === undefined ? {} : { frame: snapshot.frame.toString() }), path: branchPath, tested: error.message.slice(0, 1000), matches: node.matches, selected: "then" })
+          return checkpoint([...branchPath, "then"])
+        }
         const selected = continuationMatches(tested, node.matches) ? "then" : "else"
         this.#observe?.({ kind: "processor.branch", head: head.toString(), sessid: snapshot.sessid.toString(), ...(snapshot.frame === undefined ? {} : { frame: snapshot.frame.toString() }), path: branchPath, tested: jsonText(tested).slice(0, 1000), matches: node.matches, selected })
         return checkpoint([...branchPath, selected])
@@ -562,7 +575,9 @@ export class Processor {
       // does not meet, which only the bound above does. The return keeps their names for the ending to say.
       const unconfirmed = branchPath.flatMap((selected, index) => {
         const condition = continuationAt(continuation, branchPath.slice(0, index))
-        return selected === "then" && "if" in condition ? unmetConditions(continuationJson(evaluate(condition.if, [...branchPath.slice(0, index), "if"])), condition.matches) : []
+        if (selected !== "then" || !("if" in condition)) return []
+        try { return unmetConditions(continuationJson(evaluate(condition.if, [...branchPath.slice(0, index), "if"])), condition.matches) }
+        catch (error) { if (error instanceof Unchecked) return [UNCHECKED]; throw error }
       })
       const at = [...branchPath, "return"]
       const evaluated = evaluate(node.return, at)
@@ -679,7 +694,7 @@ export class Processor {
         try {
           if (items.some(item => item.kind !== "text")) throw new Error("structured result must contain JSON text only")
           found = trailingJson(items.map(item => item.kind === "text" ? item.text : "").join(""))
-          if (found === undefined) throw new Error(WORDS_WITHOUT_VALUE_REASON)
+          if (found === undefined) throw new Error(WORDS_WITHOUT_VALUE)
           validateSchema(found.value, compiled.context.responseSchema, "result")
         } catch (error) { throw new Error(`${RESULT_SCHEMA_REASON}; ${errorMessage(error)}; expected schema: ${jsonText(compiled.context.responseSchema)}`) }
         // The notes rest beside the return: the words before the value are the frame's working, kept as data the

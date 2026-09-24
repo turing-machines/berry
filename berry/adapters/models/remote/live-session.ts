@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import WebSocket from "ws"
 import type { Context, Generation, GenerationOptions, LiveEvent, LiveOptions, LiveSession } from "../../../model.ts"
 import { LiveFault } from "../../../model.ts"
-import { decodeLive, encodeLive } from "./live-codec.ts"
+import { decodeLive, encodeLive, liveContext } from "./live-codec.ts"
 import { LiveIngress } from "../live-ingress.ts"
 
 /** Refusals no redial can outlive: the account, the policy or the caller's own duration ended the call. */
@@ -10,8 +10,12 @@ const FINAL = /^(?:live_access_ended|live_allowance_ended|live_duration_expired|
 const isFinal = (error: Error): boolean => error instanceof LiveFault && FINAL.test(error.code)
 /** A lost wire is redialed within this window; beyond it the session ends with the last cause. */
 const RECOVERY_MS = 60_000
+/** A redialed wire ends the recovery only once it has stood this long. A handshake alone proves nothing: a provider
+ * that admits the dial and fails at once reset the window and the backoff at every answer, and the call redialed a
+ * fresh paid operation every 1.8 s, 27 times in 46 s (phone, 2026-09-21T22:53Z). */
+const STANDING_MS = 10_000
 type Pending = { id: string; context: Context; options: GenerationOptions | undefined; resolve(value: Generation): void; reject(error: Error): void; release(): void }
-type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; error: Error }
+type Recovery = { since: number; attempt: number; timer: ReturnType<typeof setTimeout> | undefined; standing: ReturnType<typeof setTimeout> | undefined; error: Error }
 type Dialed = Readonly<{ wire: WebSocket; rate: LiveSession["rate"] }>
 
 /** Remote Model transport. Graph input occurrences remain owned by its caller. A lost wire, a cancelled or
@@ -77,7 +81,7 @@ export class RemoteLiveSession implements LiveSession {
       wire.once("close", fail)
       options.signal?.addEventListener("abort", fail, { once: true })
       wire.once("open", () => {
-        try { wire.send(encodeLive({ type: "open", operation: randomUUID(), model, context, voice: options.voice, maxDurationMs: options.maxDurationMs, ...(options.languages === undefined ? {} : { languages: [...options.languages] }) })) }
+        try { wire.send(encodeLive({ type: "open", operation: randomUUID(), model, context: liveContext(context), voice: options.voice, maxDurationMs: options.maxDurationMs, ...(options.languages === undefined ? {} : { languages: [...options.languages] }) })) }
         catch { fail() }
       })
     })
@@ -156,8 +160,8 @@ export class RemoteLiveSession implements LiveSession {
     const pending = this.#pending
     if (!pending || this.#wire === undefined) return
     const context = { ...pending.context, messages: pending.context.messages.map(message => message.event && this.#occurrences.has(message.event)
-      ? { ...message, event: this.#occurrences.get(message.event) } : message) }
-    this.#send({ type: "generate", id: pending.id, context, options: pending.options })
+      ? { ...message, event: this.#occurrences.get(message.event)! } : message) }
+    this.#send({ type: "generate", id: pending.id, context: liveContext(context), options: pending.options })
   }
 
   #send(value: unknown): void {
@@ -171,7 +175,13 @@ export class RemoteLiveSession implements LiveSession {
     return this.#connecting ??= RemoteLiveSession.#dial(this.#endpoint, this.#key, this.#model, this.#options, this.#lastContext).then(dialed => {
       if (this.#ended) { dialed.wire.terminate(); return }
       if (dialed.rate.input !== this.rate.input || dialed.rate.output !== this.rate.output) { dialed.wire.terminate(); this.#end(new LiveFault("live_rate_changed")); return }
-      if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
+      const recovery = this.#recovery
+      if (recovery) {
+        clearTimeout(recovery.timer)
+        clearTimeout(recovery.standing)
+        recovery.standing = setTimeout(() => { if (this.#recovery === recovery && this.#wire === dialed.wire) this.#recovery = undefined }, STANDING_MS)
+        recovery.standing.unref()
+      }
       this.#attach(dialed.wire)
       this.#flush()
     }, error => { this.#recover(error instanceof Error ? error : new Error(String(error))); throw error })
@@ -191,8 +201,8 @@ export class RemoteLiveSession implements LiveSession {
         this.#options.onEvent({ kind: "cut" })
       } catch { /* A failed observer cannot keep the session from redialing. */ }
     }
-    if (this.#recovery === undefined) this.#recovery = { since: performance.now(), attempt: 0, timer: undefined, error }
-    else this.#recovery.error = error
+    if (this.#recovery === undefined) this.#recovery = { since: performance.now(), attempt: 0, timer: undefined, standing: undefined, error }
+    else { clearTimeout(this.#recovery.standing); this.#recovery.error = error }
     this.#schedule()
   }
 
@@ -213,7 +223,7 @@ export class RemoteLiveSession implements LiveSession {
     if (this.#ended) return
     this.#ended = true
     this.#options.signal?.removeEventListener("abort", this.#abort)
-    if (this.#recovery) { clearTimeout(this.#recovery.timer); this.#recovery = undefined }
+    if (this.#recovery) { clearTimeout(this.#recovery.timer); clearTimeout(this.#recovery.standing); this.#recovery = undefined }
     const pending = this.#pending
     this.#pending = undefined
     pending?.release()

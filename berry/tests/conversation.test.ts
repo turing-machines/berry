@@ -282,9 +282,10 @@ test("the conversation pages over its line by the one window law: a tail, older 
     [["user", "2026-09-16T12:00:00.000Z"], ["assistant", "2026-09-16T12:00:00.000Z"]], "the since message is read again with the clock that followed it")
 })
 
-test("what the person sees of the machine's own inputs is one law: a host's words that wake no line, and nothing else", () => {
+test("what the person sees of the machine's own inputs is one law: words that wake no line, a host's or a result's, and nothing else", () => {
   // Phone tape 2026-09-20T01:45Z: a failed task's ending, the waking input of the chat, stood in the feed in the
-  // machine's English above the chat's own account of it. Every kind of machine input is listed here with its fate.
+  // machine's English above the chat's own account of it. A result that wakes no line is the person's message as it
+  // stands (the chat re-told 32 of 44 of them otherwise). Every kind of machine input is listed here with its fate.
   const memory = volatileMemory()
   const target = appendValue(memory, {})
   let head = appendEvent(memory, { kind: "origin", target, argument: target })
@@ -307,6 +308,6 @@ test("what the person sees of the machine's own inputs is one law: a host's word
   head = appendEvent(memory, { kind: "input", predecessor: head, source: "machine", content: note, contentAddress: appendContent(memory, note) })
   const page = new Conversation({ head, read: address => memory.get(address) }).page()
   assert.deepEqual(page.messages.map(message => [message.role, message.content.map(part => part.kind === "text" ? part.text : part.kind).join("")]),
-    [["user", "Build the page"], ["assistant", "Time to water the ferns."]])
+    [["user", "Build the page"], ["assistant", "The page is built."], ["assistant", "Time to water the ferns."]])
   assert.ok(!page.messages.some(message => "source" in message && message.source === "machine"), "no machine input crosses the wire as words")
 })

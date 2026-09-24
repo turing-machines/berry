@@ -98,6 +98,18 @@ test("new work can open a fresh channel after the old handler's maximum lifetime
   assert.equal(children.length, 2, "only the new request runs; the failed effect is never replayed")
 })
 
+// dev tape 2026-09-23 06:38:57–06:39:33: four exec lines were refused "awaiting the previous handler's deadline"
+// with no time named, each at once, while the fence stood for a minute.
+test("a fenced channel's refusal says in how many seconds it frees", async t => {
+  const { channel } = fixture(t)
+  let now = performance.now()
+  t.mock.method(performance, "now", () => now)
+  await assert.rejects(channel.request("disconnect", 3000))
+  await assert.rejects(channel.request("too early", 3000), /^Error: Docker file channel frees in 62 s, when the handler of an earlier request is past its deadline; that request's effect is uncertain: Docker file channel disconnected/)
+  now += 40_500
+  await assert.rejects(channel.request("still early", 3000), /^Error: Docker file channel frees in 22 s,/)
+})
+
 test("a delayed timer cannot admit expired queued work or report late success", async t => {
   const { channel, children } = fixture(t)
   let now = performance.now()

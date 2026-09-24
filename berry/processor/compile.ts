@@ -20,7 +20,7 @@ import { PROCESSOR_TOOL_NAMES, toolName } from "./tools.ts"
 import { binaryMediaType, isModelMedia } from "../utils/media.ts"
 import type { Window } from "./invocation.ts"
 import { REASONING_WALL_CAUSE, invocationMetadata } from "../model.ts"
-import { CONTINUATION_RESUMES, continuationAt, unmetConditions, type Continuation } from "./continuation.ts"
+import { CONTINUATION_RESUMES, UNCHECKED, continuationAt, unmetConditions, type Continuation } from "./continuation.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 
 /** Native media bytes one piece carries whole: an input's picture or clip, a result's file. A phone clip of a few
@@ -28,6 +28,8 @@ import { parseJson } from "../utils/parse-json.cjs"
  * the model went to ffmpeg for one frame). The gateway admits the album this bound composes; larger files remain
  * addressable through file tools, which cut frames or a clip. */
 const MEDIA_BYTES = 20 * 1024 * 1024
+/** The pictures one receipt shows by the references it names; more ride by their load road. */
+const RESULT_PICTURES = 4
 /** The newest exchange's album rides whole within this many bytes; a piece past the budget stands by reference. */
 const MEDIA_ALBUM_BYTES = 48 * 1024 * 1024
 /** The pictures scroll: media (image, video, audio) stands in the window newest first within this many bytes; the
@@ -431,12 +433,20 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
   // A completed child may hand off an artifact. An explicit read/write already
   // selects its value and must not also unfold that value's neighbors.
   let remaining = returnedContent === undefined ? 0 : Math.min(resultBytes, 4096)
+  // A picture a receipt names is shown as the picture, a few a receipt: a screenshot's receipt named its file and every
+  // one of 30 screenshots was followed by a read of it (phone 2026-09-20..23). The window's recency law scrolls them.
+  const pictures: MessagePart[] = []
   const references = block.edges.map(address => {
     const media = returnedContent?.find(part => part.kind === "data" && part.address === address.toString())
     if (media?.kind === "data") return { address: reference(address), contentShown: true, mediaType: media.mediaType }
     const linked = memory.get(address)
     if (linked === undefined) throw new Error(`result reference does not stand: ${address}`)
     const size = linked.data().length
+    const picture = pictures.length < RESULT_PICTURES && size <= MEDIA_BYTES && window?.kind !== "bytes" ? binaryMediaType(linked.data()) : undefined
+    if (picture !== undefined && picture.startsWith("image/") && isModelMedia(picture)) {
+      pictures.push({ kind: "data", address: address.toString(), data: linked.data(), mediaType: picture })
+      return { address: reference(address), contentShown: true, mediaType: picture, bytes: size }
+    }
     // The size is the one fact that decides whether to load; every unshown entry carries it with the load road.
     const unloaded = { address: reference(address), bytes: size, contentShown: false, load: { from: reference(address) } }
     if (remaining === 0 || size > remaining) return unloaded
@@ -479,6 +489,7 @@ const resultProjection = (memory: Memory, result: Extract<Event, { kind: "result
       { kind: "text", text: JSON.stringify(evidence) },
       ...(media !== undefined && block.data().length <= MEDIA_BYTES ? [{ kind: "data" as const, address: block.address.toString(), data: block.data(), mediaType: media }] : []),
       ...(returnedContent?.filter(part => part.kind === "data") ?? []),
+      ...pictures,
     ],
     addresses,
   }
@@ -751,7 +762,8 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
         for (const edge of block.edges) if (text.includes(reference(edge))) addresses.add(edge.toString())
       }
       // An ending the bound admitted says so beside its words: the reader never takes it for a confirmed one.
-      const unconfirmed: readonly MessagePart[] = event.unconfirmed === undefined ? [] : [{ kind: "text", text: `The machine delivered this result without confirming it: its declared check still found ${event.unconfirmed.join(", ")} unmet when its refusals ran out. Do not say it was verified; tell the person plainly what may be missing when it matters.` }]
+      const unmet = event.unconfirmed?.filter(name => name !== UNCHECKED) ?? []
+      const unconfirmed: readonly MessagePart[] = event.unconfirmed === undefined ? [] : [{ kind: "text", text: `The machine delivered this result without confirming it: ${unmet.length === 0 ? "its declared check could not run" : `its declared check still found ${unmet.join(", ")} unmet when its refusals ran out`}. Do not say it was verified; tell the person plainly what may be missing when it matters.` }]
       deliver({ role: "user", address: reference(event.contentAddress ?? address), event: reference(address), content: [...contentParts(memory, event.content), ...unconfirmed], ...(event.source === undefined ? {} : { source: event.source }),
         ...(event.origin === undefined ? {} : { origin: event.origin }), ...(event.wake === undefined ? {} : { wake: event.wake }) })
     }

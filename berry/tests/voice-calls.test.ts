@@ -72,7 +72,8 @@ test("a client attaches to an already invoked voice routine without launching a 
   await f.world.resume()
   assert.equal(opens, 1)
   assert.equal(f.summaries().length, 1)
-  assert.ok(replies.some(context => context.messages.some(message => message.role === "user" && message.origin?.via === "runtime:return")))
+  assert.ok(f.world.trace().events.some(({ event }) => event.kind === "input" && event.origin?.via === "runtime:return" && event.wake === false), "the summary's words reach the chat as evidence that wakes nothing")
+  assert.ok(!replies.some(context => context.messages.some(message => message.role === "user" && message.origin?.via === "runtime:return" && message.content.some(part => part.kind === "text" && part.text.includes("Call summary")))), "the chat is not woken to say the summary again")
   const before = f.world.head
   await tick()
   await assert.rejects(f.calls.start({ model: "test", sessid: `sha256:${sessid}`, onEvent: () => {} }), /open voice invocation/)
@@ -103,8 +104,7 @@ const fixture = async (models?: LiveModels, rootModel: Model = { generate: async
     tools: [new MessageTool(async (...args) => (await machine.send(...args)))],
     model: (target, registers) => calls.select(target, registers) ?? (target.equals(voiceSummary) ? { generate: async () => {
       const file = memory.append(Buffer.from("# Call summary"), [])
-      const artifact = appendValue(memory, { title: "Call summary", content: `sha256:${file}`, mediaType: "text/markdown" })
-      return { ...ScriptedModel.say(JSON.stringify({ text: "Call summary", artifact: `sha256:${artifact}` })), made: [artifact.toString()] }
+      return { ...ScriptedModel.say(`Call summary [Call summary](sha256:${file})`), made: [file.toString()] }
     } } : rootModel),
   })
   await machine.start(exportBundle(memory, root), appendValue(memory, {}))
@@ -150,7 +150,8 @@ test("the person's words in a call wake the call alone: a fresh root that never 
     await call.close()
     assert.equal(f.machine.sessionsView({ ended: true }).find(session => `sha256:${session.sessid}` === call.sessid)?.status, "terminal", "the call's session ends at the hangup, before any report is written")
     for (let n = 0; n < 20; n++) await tick()
-    assert.equal(rootTurns, 1, "the returned summary wakes the initiating chat")
+    assert.equal(rootTurns, 0, "the returned summary is the person's message as it stands: the initiating chat is not woken to say it again")
+    assert.ok(f.world.trace().events.some(({ event }) => event.kind === "input" && event.origin?.via === "runtime:return" && event.wake === false), "and it reached the chat as evidence")
   } finally { await f.world.shutdown() }
 })
 

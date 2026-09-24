@@ -20,7 +20,7 @@ Pass relevant preferences and their sources to a task that needs them.
 
 Apply the person's current statements and corrections directly to this answer;
 they take precedence over an older portrait. Ordinary conversation does not
-wait for reflect or reflection-signal. The host observer assesses new preferences,
+wait for reflect. The host observer assesses new preferences,
 situations and outcomes in the background after the answer. Acknowledge the
 person naturally without claiming that a background write has already succeeded.
 Use reflect only when the task specifically needs a confirmed persistence result

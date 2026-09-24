@@ -5,14 +5,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { McpClient, OUTPUT_BYTES, READ_PAGES, lines, foldSnapshot } from "../seed/mcp/client.ts"
 import { INLINE_BYTES } from "../world/receipt.ts"
-import { jsonObject, type Json } from "../utils/json.ts"
+import { decodeJson, jsonObject, type Json } from "../utils/json.ts"
 import { parseJson } from "../utils/parse-json.cjs"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { BROWSER_OUTPUT } from "../composition/runtime.ts"
+import { Browsers } from "../world/browser.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { appendValue } from "../processor/invocation.ts"
 
-const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
+/** `server` is the fixture server's own command line after its script: a browser server's names the drive endpoint. */
+const fixture = async (t: { after(fn: () => Promise<void>): void }, server: readonly string[] = []) => {
   const root = await mkdtemp(join(tmpdir(), "berry-mcp-"))
-  const client = new McpClient(process.execPath, [join(import.meta.dirname, "fixtures/mcp-server.mjs")], root)
+  const client = new McpClient(process.execPath, [join(import.meta.dirname, "fixtures/mcp-server.mjs"), ...server], root)
   t.after(async () => { await client.close(); await rm(root, { recursive: true, force: true }) })
   const ready = jsonObject(await client.start(), "ready")
   const call = async (value: Json) => jsonObject(await client.execute(JSON.stringify(value)), "reply")
@@ -22,7 +26,7 @@ const fixture = async (t: { after(fn: () => Promise<void>): void }) => {
 test("ordinary MCP process negotiates once, traverses the catalog and retains exact foreign arguments", async t => {
   const { ready, call, root } = await fixture(t)
   assert.equal(ready["operational"], false)
-  assert.equal(ready["toolCount"], 13, "the server's twelve tools and the client's own page reader")
+  assert.equal(ready["toolCount"], 14, "the server's thirteen tools and the client's own page reader")
   assert.ok((ready["tools"] as Json[]).includes(READ_PAGES), "the reader is offered beside the server's tools")
   assert.deepEqual(ready["required"], { error: { reason: "why it fails" }, browser_read_pages: { urls: "the pages to read, in order", function: "the JavaScript function to run on each page, as browser_evaluate takes it: () => { … } returning a JSON value" } }, "the ready line spells each tool's required arguments, with their meaning, from the running server's schema and the client's own tool")
   const catalog = jsonObject((await call({ id: 0 }))["result"], "catalog")
@@ -185,12 +189,59 @@ test("the client's page reader takes many pages with one function in one call an
   assert.match(String(jsonObject(described["result"], "description")["description"]), /many pages with one function/)
 })
 
+/** The machine's own page as browser open admits it behind a relay, and the driver its receipt hands the server. */
+const ownPage = async () => {
+  let token = 0
+  const browsers = new Browsers({ door: "http://relay.internal:9/machine/0f0e", relayed: true, limit: 4, clock: () => 0, token: () => `token-${++token}`, later: () => () => {} })
+  const memory = volatileMemory()
+  const argument = appendValue(memory, { action: "open", url: "/workspace/shop/index.html", title: "Shop" })
+  const opening = browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 })
+  browsers.find(browsers.list()[0]!.host.split("/")[2]!, "host")!.host({ send: () => {}, close: () => {} }, "glass")
+  return jsonObject(decodeJson(memory.get(await opening)!.data()), "open receipt")
+}
+
+test("a page of this machine's own is one address for every browser gesture: navigate and the page reader open it where browser open does", async t => {
+  const opened = await ownPage()
+  const page = String(opened["url"])
+  assert.match(page, /^http:\/\/relay\.internal:9\/machine\/0f0e\/browser\/token-\d+\/own\/workspace\/shop\/index\.html$/)
+  const { root, call } = await fixture(t, ["--cdp-endpoint", String(opened["driver"]), "--output-dir", ".mcp/browser"])
+  const navigated = await call({ id: "path", tool: "browser_navigate", args: { url: "/workspace/shop/index.html" } })
+  assert.equal(navigated["ok"], true)
+  assert.match(String(navigated["note"]), /url \/workspace\/shop\/index\.html read as this machine's own page/, "the reply states what it read")
+  const file = await call({ id: "file", tool: "browser_navigate", args: { url: "file:///workspace/shop/index.html" } })
+  assert.match(String(file["note"]), /url file:\/\/\/workspace\/shop\/index\.html read as this machine's own page \/workspace\/shop\/index\.html/)
+  assert.equal((await call({ id: "web", tool: "browser_navigate", args: { url: "https://example.com/docs" } }))["ok"], true)
+  const read = await call({ id: "pages", tool: READ_PAGES, args: { urls: ["/workspace/shop/about.html"], function: "() => 1", return: false } })
+  assert.equal(read["ok"], true)
+  const navigations = (await readFile(join(root, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.name === "browser_navigate").map(entry => entry.args.url)
+  assert.deepEqual(navigations, [page, page, "https://example.com/docs", page.replace("index.html", "about.html")], "the path and the workspace's file URL open the page browser open opened; the web stands as it is")
+  // A server that drives no browser of the machine's has no road to its pages: the refusal names the one that does.
+  const plain = await fixture(t)
+  const refused = await plain.call({ id: "own", tool: "browser_navigate", args: { url: "/workspace/shop/index.html" } })
+  assert.equal(refused["ok"], false)
+  assert.equal(refused["indeterminate"], undefined, "nothing was dispatched")
+  assert.match(String(refused["error"]), /this server drives no browser of the machine's: open the page with browser \{action:"open",url:"\/workspace\/shop\/index\.html"\}/)
+})
+
+test("the machine's page has one close: a server that drives it offers no browser_close of its own", async t => {
+  const opened = await ownPage()
+  const { ready, call } = await fixture(t, ["--cdp-endpoint", String(opened["driver"])])
+  assert.ok(!(ready["tools"] as Json[]).includes("browser_close"), "the session's close is browser {action:\"close\"}")
+  assert.equal((await call({ id: "close", tool: "browser_close", args: {} }))["ok"], false)
+  const catalog = jsonObject((await call({ id: "catalog", catalog: true }))["result"], "catalog")
+  assert.ok(!(catalog["tools"] as Json[]).some(tool => jsonObject(tool, "tool")["name"] === "browser_close"), "the machine binds no second close")
+  const plain = await fixture(t)
+  assert.ok((plain.ready["tools"] as Json[]).includes("browser_close"), "a server driving a browser of its own keeps its close")
+})
+
 test("MCP images and oversized results become complete ordinary files", async t => {
   const { call } = await fixture(t)
   const image = jsonObject((await call({ id: "image", tool: "image" }))["result"], "result")
   const part = jsonObject((image["content"] as Json[])[0], "image")
   assert.equal(part["data"], undefined)
   assert.deepEqual(await readFile(String(part["path"])), Buffer.from([1, 2, 3]))
+  const carried = await call({ id: "carried", tool: "image" })
+  assert.deepEqual(carried["media"], [{ path: jsonObject((jsonObject(carried["result"], "result")["content"] as Json[])[0], "image")["path"], mimeType: "image/png", data: "AQID" }], "a picture rides to the machine beside the reply, never inside the reply's words")
   const large = await call({ id: "large", tool: "large" })
   assert.ok(Buffer.byteLength(JSON.stringify(large)) < OUTPUT_BYTES, "past the bound the reply carries a preview and the path, never the result")
   assert.match(String(jsonObject(large["result"], "preview")["note"]), /Preview only/)

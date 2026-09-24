@@ -583,7 +583,7 @@ class Runtime {
             const absent = pages.links.some(link => link.outcome === "absent")
             return { ...this.#assistant.tag(registers.sessid), request: context.request, turn: context.messages.length, ...(registers.frame === undefined ? {} : { frame: registers.frame.toString() }),
               finish: generation.finishReason, characters: generation.items.reduce((sum, item) => item.kind === "text" ? sum + item.text.length : sum, 0), generationMs: Math.round(arrived - began), doorMs: Math.round(performance.now() - arrived),
-              pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}) },
+              pages: { ran: pages.skipped === undefined, ...(pages.skipped === undefined ? {} : { skipped: pages.skipped }), links: pages.links.slice(0, 16), ...(pages.links.length > 16 ? { links_more: pages.links.length - 16 } : {}), ...(absent ? { refused: true } : {}), ...(pages.unsaid === undefined ? {} : { unsaid: pages.unsaid }) },
               admitted: admitted.finishReason !== "limit", ...(admitted.cause === undefined ? {} : { cause: admitted.cause }), ...(admitted.limit === undefined ? {} : { reason: admitted.limit.slice(0, 300) }),
               ...(admitted.made === undefined ? {} : { made: admitted.made.length }) }
           })

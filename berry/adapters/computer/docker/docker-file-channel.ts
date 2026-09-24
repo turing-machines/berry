@@ -32,7 +32,10 @@ export class DockerFileChannel {
   async request(args: unknown, timeoutMs: number): Promise<unknown> {
     this.#lifetime.throwIfAborted()
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > FILE_CHANNEL_LIFETIME_MS - STARTUP_MS) return Promise.reject(new Error("invalid Docker file request deadline"))
-    if (performance.now() < this.#blockedUntil) return Promise.reject(new Error(`Docker file channel is awaiting the previous handler's deadline; its last effect is uncertain: ${this.#blockedReason}`))
+    // The fence says when it lifts: without the seconds, four exec lines were retried into it in 35 s, each refused
+    // at once (dev tape 2026-09-23 06:38:57–06:39:33).
+    const fenced = this.#blockedUntil - performance.now()
+    if (fenced > 0) return Promise.reject(new Error(`Docker file channel frees in ${Math.ceil(fenced / 1000)} s, when the handler of an earlier request is past its deadline; that request's effect is uncertain: ${this.#blockedReason}`))
     const id = ++this.#serial
     const line = JSON.stringify({ id, args }) + "\n"
     const bytes = Buffer.byteLength(line)

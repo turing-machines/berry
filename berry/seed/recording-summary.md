@@ -4,13 +4,6 @@ name: recording-summary
 description: Summarize one captured recording from its transcript, keeping who said what and what was not heard.
 tools:
   - write_file
-returns:
-  type: object
-  additionalProperties: false
-  required: [text, artifact]
-  properties:
-    text: {type: string, minLength: 1}
-    artifact: {type: string, pattern: '^sha256:[0-9a-f]{12,64}$'}
 parameters:
   type: object
   required:
@@ -56,9 +49,8 @@ copy source addresses, snapshot IDs, JSON fields, flags such as wake, or markers
 such as unread into either. Explain a gap naturally, for example "Some speech
 near the end could not be transcribed", with a useful time offset if known.
 Do not include empty technical sections or a checklist of absent metadata.
-Store its existing screen descriptor with store:
-{value: {title: "A short descriptive title", content: "the write_file receipt's file reference", mediaType: "text/markdown"}}.
-Return text with a brief account in the person's language, without links, file
-paths, addresses or storage details. Return the descriptor reference from store
-only in artifact; the interface displays its named chip. The caller will answer
-the person. The recording itself is not changed.
+Then end the turn with a brief account in the person's language, the message
+the person reads as it stands, ending with the report's named link,
+`[A short descriptive title](summaries/<the file>.md)`: the machine publishes
+the file by that link. No other link, path or address. The recording itself is
+not changed.

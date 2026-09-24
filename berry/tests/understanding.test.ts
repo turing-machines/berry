@@ -201,8 +201,7 @@ test("reflection loads sources and commits a structured proposal without model-s
     return { answers: { review: { type: "noul", noul: 0.9 } } }
   } }, generate: async (name, context, turn) => {
     if (name === "chat") {
-      if (turn === 0) return ScriptedModel.call("reflection-signal", { observations: [{ source, text: "For status updates, give me only the essentials." }], current: "" })
-      if (turn === 1) return ScriptedModel.call("reflect", { evidence: [source] })
+      if (turn === 0) return ScriptedModel.call("reflect", { evidence: [source] })
       assert.doesNotMatch(JSON.stringify(context.messages), /"error"/)
       return ScriptedModel.say("I will keep status updates concise.")
     }
@@ -215,7 +214,7 @@ test("reflection loads sources and commits a structured proposal without model-s
   } }); t.after(f.close)
   await f.world.resume()
   assert.equal(f.world.status, "terminal")
-  assert.equal(classified, 1)
+  assert.equal(classified, 0, "the reflection classifier is the machine's own, never a tool the chat calls")
   assert.deepEqual(f.understanding.read().entries, { "status-detail": entry(source) })
   assert.equal(f.turns.get("reflection-update"), 2, "malformed final text is corrected inside the recorded routine")
   assert.equal(f.world.sessions({ ended: true }).length, 2, "the host runs one private recorded reflection")

@@ -131,16 +131,28 @@ test("missing branch data fails instead of certifying completion", async () => {
   await assert.rejects(f.machine.run(5), /continuation field is unavailable/)
 })
 
-test("a failed continuation call cannot become a negative verdict and restart the caller", async () => {
+test("a check refused by a bounded resume that cannot answer admits the stop unchecked: never a refusal that restarts the caller, never a failure of its work", async () => {
   let generations = 0, checks = 0
   const f = await fixture(source, name => ({ generate: async () => {
     if (name === "check") { checks++; throw new Error("classification refused") }
     generations++
     return ScriptedModel.say("candidate")
   } }))
-  await assert.rejects(f.machine.run(10), /continuation call failed:.*classification refused/)
-  assert.equal(generations, 1)
+  await f.machine.run(10)
+  assert.equal(generations, 1, "the caller is not sent back to work by a check that did not answer")
   assert.equal(checks, 1)
+  const returned = standingReturn(f.memory, f.machine.head)!
+  assert.deepEqual(decodeContent(f.memory.get(returned.value)!), [{ kind: "text", text: "candidate" }], "the work stands, as the spent bound would admit it")
+  assert.deepEqual(returned.unconfirmed, ["unchecked"], "and it is never approved: the ending says it went unchecked")
+})
+
+test("a check whose refusal is no resume stays a gate: when it cannot answer, the invocation fails", async () => {
+  const gate = source.replace("  else: {resume: true}", "  else:\n    return: $($head.edges[json($head.data()).content])")
+  const f = await fixture(gate, name => ({ generate: async () => {
+    if (name === "check") throw new Error("classification refused")
+    return ScriptedModel.say("candidate")
+  } }))
+  await assert.rejects(f.machine.run(10), /continuation call failed:.*classification refused/)
   assert.equal(standingReturn(f.memory, f.machine.head), undefined, "an unavailable check cannot approve the candidate")
 })
 

@@ -5,9 +5,120 @@ import { LinuxProcesses } from "./linux-processes.ts"
 
 export type ShellLaunch = Readonly<{ argv: readonly string[]; environment: Readonly<Record<string, string>> }>
 
+/** The computer's facts, surveyed from the computer itself: one POSIX shell line run as a line of the machine runs,
+ * with its user, environment and sandbox, whose `key<TAB>value` output becomes the words the exec tool states. A task
+ * rediscovered this in every session, about forty generations over three days of tapes (dev 2026-09-20..23: `which
+ * weasyprint chromium`, pip refused by PEP 668 then --break-system-packages and venvs, apt-get then sudo then whoami,
+ * Cyrillic fonts hunted with fc-match and fontTools, Chromium found by `find` under /opt/playwright, ffmpeg and
+ * whisper probed). The questions are fixed here; every answer is the computer's own. */
+const PROGRAMS = "ffmpeg ffprobe tesseract pdftotext pdfinfo pdftoppm qpdf pandoc wkhtmltopdf xelatex pdflatex libreoffice soffice convert magick rsvg-convert inkscape git curl wget gcc make sqlite3 jq zip unzip"
+const MODULES = "PIL numpy pandas matplotlib reportlab fpdf weasyprint xhtml2pdf fitz pypdf pdfminer fontTools docx openpyxl cv2 pytesseract faster_whisper whisper bs4 lxml requests"
+
+const PYTHON = [
+  "import importlib.util, os, sys, sysconfig",
+  "print('python\\t' + sys.version.split()[0])",
+  "print('managed\\t' + ('yes' if os.path.isfile(os.path.join(sysconfig.get_paths()['stdlib'], 'EXTERNALLY-MANAGED')) else 'no'))",
+  "print('pip\\t' + ('yes' if importlib.util.find_spec('pip') else 'no'))",
+  "print('venv\\t' + ('yes' if importlib.util.find_spec('venv') and importlib.util.find_spec('ensurepip') else 'no'))",
+  "def found(name):",
+  "    try: return importlib.util.find_spec(name) is not None",
+  "    except Exception: return False",
+  `for name in '${MODULES}'.split(): print(('module' if found(name) else 'nomodule') + '\\t' + name)`,
+].join("\n")
+
+/** Playwright is looked for where the machine's own browser server finds it, and asked where its Chromium stands. */
+const NODE = [
+  "const fs = require('node:fs'), path = require('node:path')",
+  "console.log('node\\t' + process.version)",
+  "const from = [process.env.BERRY_BROWSER_SERVER ? path.dirname(process.env.BERRY_BROWSER_SERVER) : process.cwd()]",
+  "try {",
+  "  const root = path.dirname(require.resolve('playwright/package.json', { paths: from }))",
+  "  console.log('playwright\\t' + root)",
+  "  const executable = require(root).chromium.executablePath()",
+  "  if (fs.existsSync(executable)) console.log('chromium\\t' + executable)",
+  "} catch {}",
+].join("\n")
+
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`
+
+const SURVEY_LINE = [
+  "exec </dev/null",
+  "say() { printf '%s\\t%s\\n' \"$1\" \"$2\"; }",
+  "say user \"$(id -un 2>/dev/null || echo unnamed) $(id -u)\"",
+  "if [ \"$(id -u)\" = 0 ]; then say sudo root; elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then say sudo yes; else say sudo no; fi",
+  "if [ -w /usr ]; then say system writable; else say system readonly; fi",
+  `for name in ${PROGRAMS}; do if command -v "$name" >/dev/null 2>&1; then say program "$name"; else say missing "$name"; fi; done`,
+  `if command -v python3 >/dev/null 2>&1; then python3 -c ${quoted(PYTHON)}; fi`,
+  "node=\"${BERRY_NODE:-$(command -v node)}\"",
+  `if [ -n "$node" ]; then ELECTRON_RUN_AS_NODE=1 "$node" -e ${quoted(NODE)} 2>/dev/null; fi`,
+  "for name in chromium chromium-browser google-chrome google-chrome-stable; do if command -v \"$name\" >/dev/null 2>&1; then say chromium \"$(command -v \"$name\")\"; fi; done",
+  "if command -v fc-list >/dev/null 2>&1; then say fonts \"$(fc-list : family 2>/dev/null | cut -d, -f1 | sort -u | wc -l)\"; say cyrillic \"$(fc-list :lang=ru family 2>/dev/null | cut -d, -f1 | sort -u | head -12 | paste -sd, -)\"; fi",
+  "df -Pk . 2>/dev/null | awk 'NR==2 { print \"space\\tthe workspace \" $2 }'",
+  "df -Pk \"${TMPDIR:-/tmp}\" 2>/dev/null | awk -v at=\"${TMPDIR:-/tmp}\" 'NR==2 { print \"space\\t\" at \" \" $2 }'",
+].join("\n")
+
+const sized = (kilobytes: number): string => kilobytes >= 1024 * 1024 ? `${Math.round(kilobytes / 1024 / 1024)} GiB` : `${Math.round(kilobytes / 1024)} MiB`
+const listed = (names: readonly string[]): string => names.join(", ")
+
+/** The survey's lines in words: facts and the road each fact implies, never a verdict. `stopped` names why the survey
+ * ended early, when it did. */
+export const surveyWords = (output: string, stopped?: string): string => {
+  const values = new Map<string, string[]>()
+  for (const line of output.split("\n")) {
+    const tab = line.indexOf("\t")
+    if (tab <= 0) continue
+    const key = line.slice(0, tab)
+    const value = line.slice(tab + 1).trim()
+    if (value !== "") values.set(key, [...values.get(key) ?? [], value])
+  }
+  const one = (key: string): string | undefined => values.get(key)?.[0]
+  const all = (key: string): readonly string[] => values.get(key) ?? []
+  const words: string[] = []
+  const [name, uid] = (one("user") ?? "").split(" ")
+  const root = one("sudo") === "root"
+  if (name !== undefined && name !== "") {
+    const system = one("system") === "writable" ? "" : ", and /usr is read-only"
+    words.push(`Lines run as ${name} (uid ${uid ?? "?"})${root ? `, root${system}` : one("sudo") === "yes" ? `, with sudo without a password${system}` : `, not root and without sudo${system}: apt-get and installs into the system are refused`}.`)
+  }
+  const python = one("python")
+  if (python !== undefined) {
+    const pip = one("pip") === "yes"
+    const venv = one("venv") === "yes"
+    const installs = one("managed") === "yes"
+      ? `pip refuses installs outside a virtual environment (externally managed, PEP 668), --user included; ${venv ? "python3 -m venv DIR makes one, and DIR/bin/pip install NAME installs into it" : "python3 -m venv is unavailable"}`
+      : pip ? `pip install NAME installs ${root || one("system") === "writable" ? "into the system" : "for this user"}${venv ? "; python3 -m venv DIR makes a separate environment" : ""}`
+      : venv ? "pip is absent; python3 -m venv DIR makes an environment with its own pip" : "pip and venv are absent"
+    const present = all("module")
+    const absent = all("nomodule")
+    words.push(`python3 ${python}: ${installs}.${present.length === 0 ? "" : ` Importable: ${listed(present)}.`}${absent.length === 0 ? "" : ` Not importable: ${listed(absent)}.`}`)
+  }
+  const node = one("node")
+  const playwright = one("playwright")
+  const chromium = [...new Set(all("chromium"))]
+  if (node !== undefined) words.push(`node ${node}${playwright === undefined ? "" : `; Playwright's module stands at ${playwright} (require that path)`}.`)
+  words.push(chromium.length === 0 ? "No Chromium was found on PATH or through Playwright." : `Chromium: ${listed(chromium)}.`)
+  const fonts = one("fonts")
+  if (fonts !== undefined) {
+    const cyrillic = one("cyrillic")
+    words.push(`Fonts: ${fonts} families; covering Cyrillic: ${cyrillic === undefined ? "none" : cyrillic.replaceAll(",", ", ")}.`)
+  }
+  const present = all("program")
+  const missing = all("missing")
+  if (present.length + missing.length > 0) words.push(`${present.length === 0 ? "" : `Programs present: ${listed(present)}. `}${missing.length === 0 ? "" : `Absent: ${listed(missing)}.`}`.trim())
+  const space = all("space").flatMap(entry => {
+    const cut = entry.lastIndexOf(" ")
+    const kilobytes = Number(entry.slice(cut + 1))
+    return cut > 0 && Number.isFinite(kilobytes) ? [`${entry.slice(0, cut)} is ${sized(kilobytes)}`] : []
+  })
+  if (space.length > 0) words.push(`Disk: ${listed(space)}.`)
+  return `This computer, as surveyed when this machine was born: ${words.join(" ")}${stopped === undefined ? "" : ` The survey stopped early (${stopped}); what it did not reach was not surveyed.`}`
+}
+
 /** OS operations, never process ownership, journals, graph state or tool policy. */
 export interface HostPlatform {
   readonly description: string
+  /** The line in this platform's shell that surveys what the computer hosts; absent where none is written. */
+  readonly survey?: string
   readonly detached: boolean
   shell(command: string): ShellLaunch
   snapshot(): ReadonlyMap<number, number>
@@ -29,6 +140,7 @@ export class PosixPlatform implements HostPlatform {
   }
   readonly detached = true
   readonly description: string = "Bash with pipefail on POSIX. Use $NAME for environment variables and Bash syntax."
+  readonly survey: string = SURVEY_LINE
   shell(command: string): ShellLaunch {
     return { argv: ["/bin/bash", "-lc", 'set -o "$BERRY_SHELLOPT"; eval "$BERRY_LINE"'], environment: { BERRY_LINE: command, BERRY_SHELLOPT: "pipefail" } }
   }

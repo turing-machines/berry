@@ -25,8 +25,11 @@ const send = async (value: unknown): Promise<void> => {
   await new Promise<void>((resolve, reject) => process.stdout.write(line, error => error ? reject(error) : resolve()))
 }
 const input = lines()
+// A line finds the image's browsers where the image put them: Playwright reads PLAYWRIGHT_BROWSERS_PATH, and without
+// it looked under HOME (dev tape 2026-09-21: `ls ~/.cache/ms-playwright`, then `find` for /opt/playwright/chromium-1237).
 const computer = () => new HostComputer({ root: "/workspace", isolated: false, environment: { HOME: "/workspace", TMPDIR: "/tmp", PATH: "/usr/local/bin:/usr/bin:/bin",
   BERRY_NODE: process.execPath, BERRY_MCP_CLIENT: process.env.BERRY_MCP_CLIENT, BERRY_BROWSER_SERVER: process.env.BERRY_BROWSER_SERVER, BERRY_TERMINAL: process.env.BERRY_TERMINAL,
+  PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
 }, journal: "/tmp/berry-journal", journalBytes: 4 * 1024 * 1024 })
 if (process.argv[2] === "files") {
   const files = new FileSystem({ root: "/workspace", confinement: "/" })
@@ -41,11 +44,13 @@ if (process.argv[2] === "files") {
     try {
       if (args.op === "reset") { await resetContainerResources(); result = null }
       else if (args.op === "attached") result = computer().attached()
+      else if (args.op === "facts") result = computer().facts ?? null
       else if (args.op === "survey" && Number.isSafeInteger(args.entries) && Number(args.entries) > 0 && Number(args.entries) <= 10_000) result = await files.survey(Number(args.entries))
       else if (typeof args.path !== "string" || !args.path || args.path.length > 4096) throw new Error("invalid Docker file path")
       else if (args.op === "read") { const value = await files.read(args.path); result = value ? await packFile(value) : null }
       else if (args.op === "write") { await files.write(args.path, unpackFile(args.value)); result = null }
       else if (args.op === "stat") result = await files.stat(args.path) ?? null
+      else if (args.op === "list") result = await files.list(args.path) ?? null
       else throw new Error("invalid Docker file operation")
       await send({ id: request.id, value: result })
     } catch (error) { await send({ id: request.id, error: error instanceof Error ? error.message : "Docker file operation failed" }) }

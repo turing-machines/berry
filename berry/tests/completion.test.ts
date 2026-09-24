@@ -89,21 +89,26 @@ test("negative checks resume one task at most twice, then its answer is delivere
   assert.match(text(f.delivered()[0]!), /Result 3/)
 })
 
-test("malformed checks and provider failures cannot turn into successful task returns", { timeout: 10_000 }, async t => {
+test("malformed checks and provider failures never approve a task return, and never lose it: it is delivered unchecked", { timeout: 10_000 }, async t => {
+  // Phone 2026-09-20: a finished site's check failed on the provider twelve times, the task was sent back to work, and
+  // the site never reached the person; an unanswered check is the resume bound spent, never a refusal or a failure.
   for (const response of ["not JSON", "{}", "error"] as const) {
-    let f!: Scenario
+    let f!: Scenario, work = 0
     f = await scenario(turn => {
       if (turn.name === "chat") return chat(() => f, "Check this")(turn)
       if (turn.name === "completion") {
         if (response === "error") throw new Error("classifier unavailable")
         return ScriptedModel.say(response)
       }
+      work++
       return ScriptedModel.say("Unverified success")
     }, { completion: {}, maxSteps: 8 })
     t.after(() => f.close())
     await f.say("Check this")
-    await until(() => endings(f).some(value => typeof value["error"] === "string"))
-    assert.ok(!f.delivered().some(message => text(message).startsWith("Unverified success")))
+    await until(() => f.delivered().length === 1)
+    assert.equal(work, 1, `the work is not redone over a check that did not answer (${response})`)
+    assert.ok(!endings(f).some(value => typeof value["error"] === "string"), "the task did not fail")
+    assert.ok(endings(f).some(value => /check could not run/.test(String(value["text"]))), "the ending says it went unchecked, never that it was verified")
   }
 })
 

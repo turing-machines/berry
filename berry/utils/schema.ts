@@ -1,4 +1,5 @@
 import { isJsonObject, jsonText, type Json } from "./json.ts"
+import { parseJson } from "./parse-json.cjs"
 
 /** The portable schema subset used by machine contracts. Unsupported constraints
  * fail at definition time rather than being silently ignored at admission. */
@@ -51,6 +52,25 @@ export const withSchemaDefaults = (value: Json, schema: Json, depth = 0): Json =
   // A union told apart by a constant (`kind`) states its defaults in the alternative the value names.
   const alternative = Array.isArray(schema.oneOf) ? named(filled, schema.oneOf) : []
   return alternative.length === 1 ? withSchemaDefaults(filled, alternative[0]!, depth + 1) : filled
+}
+
+/** A value read by the shapes its schema asks: a string where only an object or only an array is asked, and that
+ * parses as one, is that value, at any depth of the objects and arrays the value holds. A model's prior quotes nested
+ * JSON: an edit_file call sent its edits as JSON strings, was refused twice and retyped a 7.9 KB block each time (phone
+ * 2026-09-21). Nothing else is read differently, and a field that may be a string stays one. */
+export const withSchemaShapes = (value: Json, schema: Json, depth = 0): Json => {
+  if (depth > 64 || !isJsonObject(schema)) return value
+  const types = typeof schema.type === "string" ? [schema.type] : Array.isArray(schema.type) ? schema.type : []
+  if (typeof value === "string") {
+    if (types.length === 0 || types.some(type => type !== "object" && type !== "array")) return value
+    let parsed: Json
+    try { parsed = parseJson(value, { repair: false }) as Json } catch { return value }
+    return (types.includes("object") && isJsonObject(parsed)) || (types.includes("array") && Array.isArray(parsed)) ? withSchemaShapes(parsed, schema, depth + 1) : value
+  }
+  if (Array.isArray(value)) return schema.items === undefined ? value : value.map(item => withSchemaShapes(item, schema.items!, depth + 1))
+  if (!isJsonObject(value) || !isJsonObject(schema.properties)) return value
+  const properties = schema.properties
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, Object.hasOwn(properties, key) ? withSchemaShapes(item, properties[key]!, depth + 1) : item]))
 }
 
 /** The alternatives of a union a value names: those whose constant fields the value's own equal. A union told apart

@@ -127,7 +127,8 @@ test("launch records one independent origin and receipt atomically and never joi
     assert.deepEqual(JSON.parse(new TextDecoder().decode(f.memory.get(next.event.value)!.data())), { sessid: reference(session.sessid) })
     await f.finish(session.sessid)
     await running
-    assert.equal(rootTurns, 3, "the independent result wakes its caller")
+    assert.equal(rootTurns, 2, "a result with words for the person reaches the root, the person's conversation, as its message: it wakes nothing")
+    assert.ok(f.world.trace().events.some(({ event }) => event.kind === "input" && event.origin?.via === "runtime:return" && event.wake === false), "and it stands on the root's line as evidence")
   } finally { await f.world.shutdown() }
 })
 

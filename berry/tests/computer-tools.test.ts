@@ -1,8 +1,9 @@
 import { systemOf } from "../scripts/eval-value.ts"
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync, existsSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync, rmSync, realpathSync, mkdirSync, existsSync, symlinkSync } from "node:fs"
+import { execFileSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
 import { HostComputer } from "../adapters/computer/host-computer.ts"
 import { LinuxPlatform } from "../adapters/computer/host-platform.ts"
@@ -30,6 +31,56 @@ const encoder = new TextEncoder()
 const resultBytes = 1_000_000
 const decoder = new TextDecoder()
 const schema = Object.freeze({ type: "object" as const, additionalProperties: true })
+
+/** A computer whose programs are the test's own: the coreutils the survey reads with, linked, and fakes that answer
+ * as a hosted container did (dev tapes 2026-09-20..23): an externally managed Python, Playwright beside the browser
+ * server, Cyrillic fonts, ffmpeg. PATH names that directory alone, as the computer spells it. */
+const surveyedComputer = (root: string, spelled: string): string => {
+  const bin = join(root, ".bin")
+  mkdirSync(bin)
+  for (const tool of ["id", "cut", "sort", "wc", "head", "paste", "df", "awk", "cat"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bin, tool))
+  const fake = (name: string, body: string): void => { writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, name), 0o755) }
+  fake("python3", `echo surveyed >> ${spelled}/.surveys\nprintf 'python\\t3.11.2\\nmanaged\\tyes\\npip\\tyes\\nvenv\\tyes\\nmodule\\tPIL\\nnomodule\\tweasyprint\\n'`)
+  fake("node", "printf 'node\\tv24.13.1\\nplaywright\\t/opt/berry/node_modules/playwright\\nchromium\\t/opt/playwright/chromium-1237/chrome-linux/chrome\\n'")
+  fake("fc-list", `if [ "$1" = ":lang=ru" ]; then printf 'DejaVu Sans\\nFreeSans\\n'; else printf 'DejaVu Sans\\nFreeSans\\nNoto Sans CJK JP\\n'; fi`)
+  fake("ffmpeg", "exit 0")
+  return `${spelled}/.bin`
+}
+
+// dev tapes 2026-09-20..23: about forty generations rediscovered the computer in every session (which weasyprint
+// chromium, pip refused by PEP 668 then --break-system-packages, apt-get then sudo then whoami, fc-match for Cyrillic,
+// find for /opt/playwright/chromium-1237, ffmpeg and whisper probes). The computer states its facts where exec is read.
+test("exec's description states the computer's facts, surveyed from the computer itself once", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "berry-survey-")))
+  try {
+    const path = surveyedComputer(root, root)
+    const computer = new HostComputer({ root, isolated: false, environment: { PATH: path, HOME: root, BERRY_NODE: join(path, "node") } })
+    const exec = new ComputerTools(computer, resultBytes).tools.find(tool => tool.definition.name === "exec")!.definition.description
+    const facts = exec.slice(exec.indexOf("This computer, as surveyed when this machine was born: "))
+    assert.ok(exec.includes(`The attached command environment: Bash with pipefail on POSIX. Use $NAME for environment variables and Bash syntax. ${facts}`), "the shell's words, then the facts, once, at the end")
+    assert.match(facts, /^This computer, as surveyed when this machine was born: Lines run as \S+ \(uid \d+\), (?:not root and without sudo(?:, and \/usr is read-only)?: apt-get and installs into the system are refused|root)\./)
+    assert.ok(facts.includes("python3 3.11.2: pip refuses installs outside a virtual environment (externally managed, PEP 668), --user included; python3 -m venv DIR makes one, and DIR/bin/pip install NAME installs into it. Importable: PIL. Not importable: weasyprint."), facts)
+    assert.ok(facts.includes("node v24.13.1; Playwright's module stands at /opt/berry/node_modules/playwright (require that path). Chromium: /opt/playwright/chromium-1237/chrome-linux/chrome."), facts)
+    assert.ok(facts.includes("Fonts: 3 families; covering Cyrillic: DejaVu Sans, FreeSans."), facts)
+    assert.ok(facts.includes("Programs present: ffmpeg. Absent: ffprobe, tesseract, pdftotext,"), facts)
+    assert.match(facts, /Disk: the workspace is \d+ (?:MiB|GiB), \/tmp is \d+ (?:MiB|GiB)\.$/)
+    assert.equal(computer.description, computer.description)
+    new ComputerTools(computer, resultBytes)
+    assert.equal(readFileSync(join(root, ".surveys"), "utf8"), "surveyed\n", "one survey, however often the computer is described")
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("an isolated computer is surveyed inside its sandbox", { skip: !HostComputer.isolationAvailable(), timeout: 10_000 }, async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "berry-survey-")))
+  try {
+    // PATH is spelled as the sandbox sees the workspace: outside it no /workspace stands and nothing would be found.
+    // The sandbox itself is found through the same PATH, so its directory rides after.
+    const path = surveyedComputer(root, "/workspace")
+    const sandbox = dirname(execFileSync("/bin/sh", ["-c", "command -v bwrap"], { encoding: "utf8" }).trim())
+    const computer = new HostComputer({ root, isolated: true, environment: { PATH: `${path}:${sandbox}`, BERRY_NODE: join(path, "node") } })
+    assert.match(computer.description, /python3 3\.11\.2: pip refuses installs.*Programs present: [^.]*\bffmpeg\b.*Disk: the workspace is \d+/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 
 test("failed asynchronous liveness does not consume output and an exit during a look is delivered", async () => {
   let exit!: () => void

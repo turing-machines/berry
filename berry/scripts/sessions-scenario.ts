@@ -18,6 +18,7 @@ import { MessageTool, SEND_DEFINITION } from "../world/message-tool.ts"
 import { InterruptTool, INTERRUPT_DEFINITION } from "../world/interrupt-tool.ts"
 import { AssistantSessions } from "../composition/assistant-sessions.ts"
 import { RETURN_VIA } from "../processor/invocation.ts"
+import { returnWords } from "../processor/session-view.ts"
 import { Routing } from "../composition/routing.ts"
 import { continuationCalls, type Continuation } from "../processor/continuation.ts"
 import { parseReference } from "../processor/references.ts"
@@ -137,7 +138,8 @@ export async function scenario(script: Script, options: Readonly<{ maxSteps?: nu
   sessions = born()
   const reborn = (): void => { sessions = born() }
   const delivered = () => world.trace().events.flatMap(({ address, event }) => {
-    if (event.kind !== "input" || event.origin?.via !== RETURN_VIA || event.wake === false) return []
+    // A delivery is every ending that reached a line, woken or said to the person as it stands; a cancellation is none.
+    if (event.kind !== "input" || event.origin?.via !== RETURN_VIA || (event.wake === false && returnWords(memory, event.contentAddress ?? address) === undefined)) return []
     return [{ address: address.toString(), content: event.content, to: reference(machine.identityOf(address)), from: event.origin.from }]
   })
   const close = async () => { await world.shutdown() }

@@ -81,7 +81,7 @@ bookkeeping.
 
 **Which decisions need a generative model.** A choice among a few named
 options on facts the machine holds — route this request, is this return done,
-speak now — is a classifier's: about 0.4 s and $0.00002 against a
+speak now — is a classifier's: about 0.4 s and 0.00002 USD against a
 generation's seconds, proven on a fixture AT the machine's threshold, run by
 the machine before the generation. Never a tool the generative model calls: a
 triage tool cost a generation to fill its arguments and failed its scenario.

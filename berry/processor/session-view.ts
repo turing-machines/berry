@@ -3,6 +3,7 @@ import type { Memory } from "../memory/memory.ts"
 import { toolLabelAt } from "./context-descriptor.ts"
 import { decodeContent, isInvocation, readEvent, requestId, wakesInput, type Event, type EventReader } from "./record.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
+import { parseJson } from "../utils/parse-json.cjs"
 import { parseReference } from "./references.ts"
 import { resultText } from "./compile.ts"
 
@@ -111,6 +112,24 @@ export type SessionEnd = Readonly<{ returned: true }> | Cancellation | Failure
  * 2026-09-20T00:22-00:25Z: a task's generation failed after 165 s, its return was `{"error":"invalid_model_request"}`,
  * and with no reader of that the chip read "Ended · 2:59" as a success does, the feed and the notices showed nothing
  * and the chat that had promised a result was never woken). */
+/** The words a returned value says to the person: its text, or the `text` of a structured result (a summary's). None
+ * when it carries no words: a lifecycle return, or a result of fields a model reads. */
+export const returnWords = (memory: Pick<Memory, "get">, value: Address): string | undefined => {
+  const said = (result: Json): string | undefined => isJsonObject(result) && typeof result["text"] === "string" && result["text"].trim() !== "" ? result["text"].trim() : undefined
+  try {
+    const parts = decodeContent(memory.get(value)!)
+    const text = parts.flatMap(part => part.kind === "text" ? [part.text] : []).join("").trim()
+    if (text !== "") {
+      // A structured result is written as its JSON text: its words are its `text`, never the JSON itself.
+      let result: Json
+      try { result = parseJson(text, { repair: false }) as Json } catch { return text }
+      return isJsonObject(result) ? said(result) : text
+    }
+    if (parts.length !== 1 || parts[0]!.kind !== "data" || parts[0]!.mediaType !== "application/json") return undefined
+    return said(decodeJson(memory.get(parts[0]!.address)!.data()))
+  } catch { return undefined }
+}
+
 export const sessionEnd = (memory: Pick<Memory, "get">, head: Address, read: Read = address => readEvent(memory, address)): SessionEnd | undefined => {
   try {
     let cursor: Address | undefined = head

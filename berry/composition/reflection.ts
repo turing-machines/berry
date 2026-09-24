@@ -42,6 +42,9 @@ const cited = (before: Json, after: Json, passages: readonly Passage[]): readonl
   }
   return refs.size ? [...refs] : passages.map(held => held.source)
 }
+/** A topic key's words in the singular: keys of one spelling name one topic, and a fact under both would stand twice
+ * (2026-09-23: `spoken-languages`, `languages` and `language` were proposed for one fact in four minutes). */
+const topicOf = (key: string): string => key.split("-").map(word => word.length > 3 && /[^isu]s$/.test(word) ? word.slice(0, -1) : word).join("-")
 
 export const REFLECT_DEFINITION: ToolDefinition = {
   name: "reflect",
@@ -60,7 +63,10 @@ export class Reflection implements Tool {
   readonly world: () => World
   readonly understanding: Understanding
   readonly target: () => Address | undefined
-  readonly timeoutMs: number
+  /** The machine's wall on one generation. A review's execution is one generation, so its wait stands at that wall and
+   * never at a constant of reflection's own: a 60 s default cut two of three reviews at their normal length
+   * (2026-09-22); 23 reviews on the tapes of 2026-09-22 and 23 took one generation each, the longest 211 s. */
+  readonly generationWallMs: number
   readonly assessmentTarget: () => Address | undefined
   readonly assessmentMs: number
   readonly logger: Logger | undefined
@@ -73,13 +79,13 @@ export class Reflection implements Tool {
     world: () => World,
     understanding: Understanding,
     target: () => Address | undefined,
-    timeoutMs: number,
+    generationWallMs: number,
     assessmentTarget: () => Address | undefined = () => undefined,
     assessmentMs = 8000,
     logger?: Logger,
     context: Readonly<{ windowOf?: (target: Address) => number | undefined; reviewTokens?: number }> = {},
   ) {
-    for (const bound of [timeoutMs, assessmentMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection requires a positive execution bound")
+    for (const bound of [generationWallMs, assessmentMs]) if (!Number.isSafeInteger(bound) || bound < 1 || bound > 2_147_483_647) throw new Error("reflection requires a positive execution bound")
     const reviewTokens = context.reviewTokens ?? REVIEW_TOKENS
     if (!Number.isSafeInteger(reviewTokens) || reviewTokens < 4096) throw new Error("a review needs at least 4096 tokens")
     this.windowOf = context.windowOf ?? (() => undefined)
@@ -88,7 +94,7 @@ export class Reflection implements Tool {
     this.world = world
     this.understanding = understanding
     this.target = target
-    this.timeoutMs = timeoutMs
+    this.generationWallMs = generationWallMs
     this.assessmentTarget = assessmentTarget
     this.assessmentMs = assessmentMs
     this.logger = logger
@@ -133,7 +139,7 @@ export class Reflection implements Tool {
       const preparedAddress = appendValue(this.memory, prepared as unknown as Json)
       const argument: Record<string, Json> = { id, expected: snapshot.revision, prepared: prepared as unknown as Json, feedback }
       if (snapshot.account !== undefined) argument.account = snapshot.account
-      const execution = await this.#execute(target, argument, this.timeoutMs, signal, current)
+      const execution = await this.#execute(target, argument, this.generationWallMs, signal, current)
       const ending = execution.ending()
       if (ending?.data === undefined) throw new Error("reflection returned no structured assessment")
       let result
@@ -146,6 +152,12 @@ export class Reflection implements Tool {
         }
         for (const entry of Object.values(result.state as Record<string, Json>)) if (isJsonObject(entry)) {
           for (const field of [entry.evidence, entry.counterevidence]) if (Array.isArray(field)) for (const source of field) if (typeof source !== "string" || !allowed.has(source)) throw new Error("reflection cites evidence outside its prepared sources")
+        }
+        const topics = new Map<string, string>()
+        for (const key of Object.keys(result.state as object)) {
+          const other = topics.get(topicOf(key))
+          if (other !== undefined && !(Object.hasOwn(snapshot.entries as object, key) && Object.hasOwn(snapshot.entries as object, other))) throw new Error(`understanding keys ${other} and ${key} spell one topic: one fact stands under one key, so set that entry or name a distinct topic in other words`)
+          topics.set(topicOf(key), key)
         }
       } catch (error) {
         if (attempt === 0) { feedback = { rejected: ending.data, error: error instanceof Error ? error.message : String(error) }; this.#reconsider(id, feedback.error as string); continue }

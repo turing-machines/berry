@@ -24,7 +24,7 @@ const BESIDE = /\b(?:src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi
 /** What the door made of one workspace link: a page published alone or as its directory, a file's bytes spelled as
  * their address, or nothing standing there, which refuses the words. The log's view; nothing of it reaches a model. */
 export type PageLink = Readonly<{ path: string; outcome: "page" | "directory" | "file" | "absent"; as?: string; error?: string }>
-export type PagesReport = Readonly<{ generation: Generation; skipped?: "not_an_ending" | "words_beside_a_call"; links: readonly PageLink[] }>
+export type PagesReport = Readonly<{ generation: Generation; skipped?: "not_an_ending" | "words_beside_a_call"; links: readonly PageLink[]; unsaid?: number }>
 const LOGGED = 240
 
 /** The targets of the links words name, in order and once each, by the one reading of a link: code is quoted, never
@@ -42,6 +42,31 @@ const workspacePath = (target: string): string | undefined => {
   return path === "" || ELSEWHERE.test(path) ? undefined : path.replace(/^\.\//, "")
 }
 const PAGE = /\.html?$/i
+
+// An address said in prose or a code span, with a backtick or parenthesis pair that held it alone; a link's
+// destination (`](sha256:…)`, `](screen:sha256:…)`) and a fence are never said words.
+const SAID = /(`|\()?(?<!\]\((?:[a-z]+:)?)\b(sha256:[a-f0-9]{12,64}|[a-f0-9]{64})\b(`|\))?/g
+const FENCED = /```[\s\S]*?(?:```|$)/g
+
+/** The words without the internal addresses they said: the refusal only ever asked the model to remove them, and it
+ * cost a whole generation to do so, 22 times in four days of a phone's and a desktop's tapes (2026-09-20..23). An
+ * address alone in a code span or parentheses goes with them; a space it leaves before punctuation goes too. */
+const unsaid = (text: string, said: ReadonlySet<string>): string => {
+  const fenced = [...text.matchAll(FENCED)].map(match => [match.index, match.index + match[0].length] as const)
+  let out = "", from = 0
+  for (const match of text.matchAll(SAID)) {
+    const token = match[2]!, open = match[1], close = match[3]
+    if (!said.has(token) || fenced.some(([start, end]) => match.index >= start && match.index < end)) continue
+    const paired = (open === "`" && close === "`") || (open === "(" && close === ")")
+    let start = paired ? match.index : match.index + (open?.length ?? 0)
+    const end = paired ? match.index + match[0].length : start + token.length
+    const next = text[end]
+    if (start > from && /[ \t]/.test(text[start - 1]!) && (next === undefined || /[\s,.;:!?)]/.test(next))) start -= 1
+    out += text.slice(from, start)
+    from = end
+  }
+  return out + text.slice(from)
+}
 
 /** Whether a page's reference names something that stands under the page's own directory. */
 const stands = (directory: FileValue, target: string): boolean => {
@@ -124,20 +149,29 @@ export class Pages {
   /** `publish`, with what the door did beside it, for the log: every workspace link it found and what became of it,
    * or why it read nothing. A door that says nothing of a return leaves "published" unexplained afterwards
    * (2026-09-20: a site task's ending could not be told from the log to have passed here at all). */
-  async published(generation: Generation, prose = true): Promise<PagesReport> {
-    if ((generation.finishReason !== "stop" && generation.finishReason !== "yield") || generation.items.some(item => item.kind === "call")) return { generation, skipped: generation.items.some(item => item.kind === "call") ? "words_beside_a_call" : "not_an_ending", links: [] }
+  async published(given: Generation, prose = true): Promise<PagesReport> {
+    if ((given.finishReason !== "stop" && given.finishReason !== "yield") || given.items.some(item => item.kind === "call")) return { generation: given, skipped: given.items.some(item => item.kind === "call") ? "words_beside_a_call" : "not_an_ending", links: [] }
+    let generation = given, unsaidCount: number | undefined
     // The words are judged as the record will hold them: the window's label the model echoes around them is notation
     // the processor strips, not an address it wrote. Judged raw, a reply that ended on that label was refused and
     // generated again, twenty times in a day (2026-09-21), for words the record would have kept as they were.
-    if (prose && generation.items.some(item => item.kind === "text" && proseReferences(bareContent(item.text)).some(ref => ref.startsWith("sha256:") || this.#memory.get(Address.parse(ref)) !== undefined))) {
-      return { generation: { ...generation, finishReason: "limit", cause: "unpublished_reference", limit: "The reply contains an internal address in its visible text. Remove internal addresses from prose and inline code. When a reference is useful, put it only in the destination of a Markdown link with a human-readable title. Do not invent a screen descriptor for a file. Return the corrected answer." }, links: [] }
+    const saidIn = (text: string): readonly string[] => proseReferences(bareContent(text)).filter(ref => ref.startsWith("sha256:") || this.#memory.get(Address.parse(ref)) !== undefined)
+    const said = new Set(prose ? generation.items.flatMap(item => item.kind === "text" ? saidIn(item.text) : []) : [])
+    if (said.size > 0) {
+      // The door removes the addresses the words said and the words stand; only words it cannot mend so, an address
+      // that was a link's whole title, are refused, since removing it would leave a link nobody can see.
+      const items = generation.items.map(item => item.kind === "text" ? { ...item, text: unsaid(item.text, said) } : item)
+      const mended = items.every(item => item.kind !== "text" || (saidIn(item.text).length === 0 && !/\[\s*\]\(/.test(item.text)))
+      if (!mended) return { generation: { ...generation, finishReason: "limit", cause: "unpublished_reference", limit: "The reply contains an internal address in its visible text. Remove internal addresses from prose and inline code. When a reference is useful, put it only in the destination of a Markdown link with a human-readable title. Do not invent a screen descriptor for a file. Return the corrected answer." }, links: [] }
+      generation = { ...generation, items }
+      unsaidCount = said.size
     }
     // The cards the words draw are read here by the reading Glass draws by (utils/cards.ts): a fence that does not
     // read refuses the words as an absent page does, in words that name the card and what to fix, so a person sees
     // a card or nothing, never its JSON.
     const faults = generation.items.flatMap(item => item.kind === "text" ? drawnCards(item.text).faults : [])
     if (faults.length > 0) {
-      return { generation: { ...generation, finishReason: "limit", cause: INVALID_CARD_CAUSE, limit: `The reply draws a card that does not read, so nothing of these words was said and the person would see no card: ${faults.join("; ")}. A card fence holds one JSON object {"state": {…}, "root": {"type": …, "props": {…}, "children": […]}} in the grammar of the screen-work catalogue. Correct it and answer again.` }, links: [] }
+      return { generation: { ...generation, finishReason: "limit", cause: INVALID_CARD_CAUSE, limit: `The reply draws a card that does not read, so nothing of these words was said and the person would see no card: ${faults.join("; ")}. A card fence holds one JSON object {"state": {…}, "root": {"type": …, "props": {…}, "children": […]}} in the grammar of the screen-work catalogue. Correct it and answer again.` }, links: [], ...(unsaidCount === undefined ? {} : { unsaid: unsaidCount }) }
     }
     const made = new Map<string, Address>(), links: PageLink[] = []
     try {
@@ -153,9 +187,9 @@ export class Pages {
         items.push({ kind: "data", data, mediaType: fileMediaType(data, name), name })
         attached.add(address.toString())
       }
-      return { generation: made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }, links }
+      return { generation: made.size === 0 ? generation : { ...generation, items, made: [...new Set([...generation.made ?? [], ...[...made.values()].map(String)])] }, links, ...(unsaidCount === undefined ? {} : { unsaid: unsaidCount }) }
     } catch (error) {
-      return { generation: { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }, links }
+      return { generation: { ...generation, finishReason: "limit", limit: errorMessage(error), cause: ABSENT_PAGE_CAUSE }, links, ...(unsaidCount === undefined ? {} : { unsaid: unsaidCount }) }
     }
   }
 

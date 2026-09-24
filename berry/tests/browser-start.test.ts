@@ -43,6 +43,8 @@ test("a road whose start failed answers at once with its cause, names what still
   time.advance(30_000)
   await assert.rejects(open("/workspace/madrid/index.html"), /did not answer its navigation.*This road failed 30 s ago; opening it again before 5 minutes have passed answers the same\.$/s)
   assert.equal(hosted.length, 1, "the remembered cause answers without another start")
+  await assert.rejects(open("file:///workspace/madrid/index.html"), /This machine's own page is out of the browser's reach.*This road failed 30 s ago/s, "the workspace's file URL is the own page's road, one admission for both spellings")
+  assert.equal(hosted.length, 1)
   await assert.rejects(open("https://example.com"), /^Error: web refused\.$/)
   assert.equal(hosted.length, 2, "the web's road is not the own page's")
   time.advance(BROWSER_FAILURE_MS)

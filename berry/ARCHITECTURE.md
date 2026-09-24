@@ -884,8 +884,11 @@ line and is visible to a resumed model without becoming operator input. `resume`
 keeps the same invocation; its next stop starts the continuation again. A declared
 continuation resumes a model at most twice between waking inputs; the next stop is
 admitted by its accepting branch, and the return names the conditions it still
-missed as `unconfirmed`, which its delivery says to the line that asked. JSON
-templates bind arguments explicitly; schemas validate inputs and branch values.
+missed as `unconfirmed`, which its delivery says to the line that asked. A check
+whose refusal is such a bounded resume is advisory: when its call cannot answer,
+the stop is admitted by its accepting branch as the spent bound admits it, with
+`unconfirmed: [unchecked]`, never as success and never as a failure of the work.
+JSON templates bind arguments explicitly; schemas validate inputs and branch values.
 Unknown data, unavailable targets and execution failure do not select success.
 An expression names an address with `head` and dereferences it with `$head`.
 Own-field and array selection use ordinary dot/bracket access. YAML quotes
@@ -922,6 +925,14 @@ input text still grants none. That input is the
 delivery receipt; scanning selected trajectories prevents duplicate delivery,
 including after its recipient ends or the machine restarts. No second journal exists.
 Cancellation is returned as non-waking data; empty Content creates no answer.
+A returned value with words for the person (its text, or a structured result's
+`text`) that its check passed, delivered to the person's conversation (the root
+line), is the message the person reads as it stands: the conversation shows it
+with its files and it wakes nothing, standing in the root's window as evidence. A
+failure, a result delivered `unconfirmed`, and any delivery to another line (a
+call speaks it, a task goes on with it) wake the line, since words of its own are
+owed there (phone 2026-09-20..23: woken, the chat re-told 32 of 44 results, 577 s
+of generation, the words the check had judged replaced by a paraphrase no check read).
 An internal host computation without an invoking request has no implicit return
 destination. Ordinary nested calls retain their existing frame join contract.
 No application role, routine name or model class selects a delivery mechanism.
@@ -1154,7 +1165,9 @@ one, which has no waiter left. An explicit caller's evidence-current
 guard cancels an obsolete execution; automatic background review instead finishes
 its immutable batch while new input accumulates for the next pass. Writer admission
 compares the current understanding revision in either case. Schema errors, semantic concerns
-and snapshot conflicts share the same single reconsideration budget.
+and snapshot conflicts share the same single reconsideration budget. One topic stands
+under one key: a candidate that adds a second spelling of a standing key (the same
+words in the singular) is refused as a schema error is, and reconsidered.
 
 The person's interaction with the machine is read in episodes, one notion for every
 channel: the chat, a call and a captured recording are the same kind of evidence.
@@ -1178,6 +1191,8 @@ episode goes on, and the portrait a conversation reads does not change under it
 from its own words. Both generation and classifier must be available for
 automatic review. Reflection starts from the instant it is first started; history
 before it is not reviewed afresh. The timer that notices quiet keeps nothing awake.
+An episode of heard voices alone, with no passage of the person's, is settled with
+no classification and no generation.
 Each closed episode receives one classification over the whole episode and what is
 already understood, within the classifier's window: the understanding takes at
 most a quarter of it, whole when it fits and as its compact portrait otherwise,
@@ -1215,7 +1230,9 @@ scores, and the day's reviews; nothing assessed is assessed again after restart.
 A batch is published, with its addressed passages, the instant it reviews through
 and its attempt count, before its first generation. A restart resumes that exact batch rather than
 a window recomputed from the live graph, so the standing execution is adopted,
-never duplicated beside it. Failure leaves watermarks and waiting episodes unchanged.
+never duplicated beside it. A resumed batch whose revision receipt already stands is
+acknowledged with that receipt, never reviewed again: a restart between the revision
+and its acknowledgment wrote the same facts twice. Failure leaves watermarks and waiting episodes unchanged.
 Up to two background retries wait 30 and 60 seconds, with separate attempt
 identities so an abandoned generation cannot be reused while cancellation settles;
 the attempt count is graph data and survives restart. An exhausted batch's episodes
@@ -1833,9 +1850,13 @@ the work, it never withholds made work forever (Stan staging trace 2026-09-23: a
 finished page was refused 12 times and never reached the person; a search was checked
 63 times for 14.46 M input tokens). There is no TypeScript completion gate or
 completion-off switch. Invalid classifier answers, a receipt that answers none of a
-question, unavailable classifiers and provider failures fail the invocation. A failure receipt
-without a successful child return cannot become branch data, even if it has an `error`
-field just like a valid structured return. Cancellation
+question, unavailable classifiers and provider failures never become branch data, even
+when a failure receipt has an `error` field just like a valid structured return: the
+check could not run, so the candidate is delivered with `unconfirmed: [unchecked]` and
+its delivery says the check could not run (phone 2026-09-20: a finished site's check
+failed on the provider twelve times, the task was sent back to work and the site never
+reached the person). A check whose refusal is not a resume stays a gate, and its
+failure fails the invocation. Cancellation
 ends the check and its owner. The resume bound, model bounds and a deterministic-transition
 bound of 64 times the run step allowance prevent unbounded continuation work.
 Outside input received after the candidate forces model resumption before return.

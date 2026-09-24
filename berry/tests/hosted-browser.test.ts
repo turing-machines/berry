@@ -16,6 +16,8 @@ import { once } from "node:events"
 import { McpClient } from "../seed/mcp/client.ts"
 import { jsonObject } from "../utils/json.ts"
 import { eraseDirectory } from "../adapters/storage/erase-directory.ts"
+import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
+import { appendValue } from "../processor/invocation.ts"
 
 const { chromium } = createRequire(import.meta.url)("playwright")
 const executable = process.env.BERRY_TEST_CHROMIUM ?? chromium.executablePath()
@@ -31,7 +33,7 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   const root = mkdtempSync(join(tmpdir(), "berry-hosted-browser-"))
   const site = createServer((_req, res) => {
     res.setHeader("content-type", "text/html")
-    res.end('<!doctype html><title>Hosted fixture</title><style>body{margin:0}button{width:150px;height:80px}input{display:block}</style><button onclick="this.textContent=\'Clicked\'">Click me</button><input aria-label="Note"><a href="/popup" target="_blank">Popup</a>')
+    res.end('<!doctype html><title>Hosted fixture</title><style>body{margin:0}button{width:150px;height:80px}input{display:block}</style><button onclick="this.textContent=\'Clicked\'">Click me</button><input aria-label="Note"><a href="/popup" target="_blank">Popup</a><script>console.error("fixture console error")</script>')
   })
   await new Promise<void>(resolve => site.listen(0, "127.0.0.1", resolve))
   const sitePort = (site.address() as { port: number }).port
@@ -69,6 +71,17 @@ test("a process browser serves the same CDP page and cast without Desktop", { sk
   await page.waitForLoadState("domcontentloaded", { timeout: 5000 })
   assert.equal(await page.evaluate("document.title"), "Hosted fixture", "frame initialization precedes its main execution context")
   assert.equal(await page.title(), "Hosted fixture")
+  // Chromium tells the automation what the page said before it listened, and the relay keeps the page's errors.
+  assert.deepEqual(session.consoleErrors(), ["fixture console error"])
+  // The model's open of the page that stands loads it afresh in its session, the automation still on it.
+  const memory = volatileMemory()
+  const argument = appendValue(memory, { action: "open", url: `http://127.0.0.1:${sitePort}`, title: "Hosted fixture" })
+  const reloaded = jsonObject(parseJson(new TextDecoder().decode(memory.get(await runtime.browsers.execute(memory, { request: argument, tool: argument, argument, slot: 0 }))!.data())), "reloaded receipt")
+  assert.equal(reloaded["id"], session.id)
+  assert.match(String(reloaded["reloaded"]), /loaded afresh at its address in that session, whose automation drives it still/)
+  assert.deepEqual(reloaded["consoleErrors"], ["fixture console error"], "the reloaded page said it again, and it stands once")
+  assert.equal(runtime.browsers.list().length, 1)
+  assert.equal(await page.evaluate("document.title"), "Hosted fixture", "the automation drives the reloaded page")
   assert.equal((await page.screenshot()).subarray(1, 4).toString(), "PNG")
   await page.getByRole("button").click()
   assert.equal(await page.getByRole("button").innerText(), "Clicked")
