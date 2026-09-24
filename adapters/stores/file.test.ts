@@ -1,0 +1,101 @@
+import assert from "node:assert/strict"
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, test } from "node:test"
+import type { Address } from "../../machine/record/address.ts"
+import { Block } from "../../machine/record/block.ts"
+import { canonicalBytes } from "../../machine/record/canonical.ts"
+import { Conflict, Record, type Committed } from "../../machine/record/record.ts"
+import { FileStore } from "./file.ts"
+
+const dirs: string[] = []
+const fresh = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "berry-record-"))
+  dirs.push(dir)
+  return dir
+}
+after(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }) })
+
+const json = (value: Parameters<typeof canonicalBytes>[0], edges: Address[] = []): Block => new Block(canonicalBytes(value), edges)
+const binary = (size: number, seed: number): Block => new Block(Uint8Array.from({ length: size }, (_, at) => (at * 31 + seed) & 0xff), [])
+const committed = (outcome: Committed | Conflict): Committed => {
+  if (outcome instanceof Conflict) throw new Error(outcome.reason)
+  return outcome
+}
+const advance = (record: Record, head: string, blocks: Block[]): Committed =>
+  committed(record.commit({ expected: record.tip, moves: [{ head, before: record.head(head), after: blocks.at(-1)!.address }], blocks }))
+
+test("the record survives close and open with its spine, heads and blocks", () => {
+  const dir = fresh()
+  const store = FileStore.open(dir)
+  const record = Record.open(store)
+  const audio = binary(4096, 7)
+  const event = json({ event: "heard", audio: audio.address.toString() }, [audio.address])
+  advance(record, "session/a", [audio, event])
+  advance(record, "session/a", [json({ event: "said" }, [event.address])])
+  store.close()
+
+  const reopened = Record.open(FileStore.open(dir))
+  assert.equal(reopened.length, 2)
+  assert.ok(reopened.tip!.equals(record.tip!))
+  assert.ok(reopened.get(audio.address)!.equals(audio))
+  assert.equal(reopened.scrub(), 5)
+})
+
+test("canonical JSON blocks are readable lines; other bytes go to packs", () => {
+  const dir = fresh()
+  const store = FileStore.open(dir)
+  const record = Record.open(store)
+  advance(record, "h", [binary(100, 1), json({ readable: "yes" })])
+  store.close()
+  const segment = readFileSync(join(dir, "segments", "000001.jsonl"), "utf8")
+  const lines = segment.trim().split("\n").map(line => JSON.parse(line) as { data: unknown; commit?: boolean })
+  assert.deepEqual(lines.map(line => line.commit === true), [false, true])
+  assert.deepEqual(lines[0]!.data, { readable: "yes" })
+  assert.equal(readdirSync(join(dir, "packs")).length, 1)
+})
+
+test("a torn tail after the last commit is cut back on open", () => {
+  const dir = fresh()
+  const store = FileStore.open(dir)
+  const record = Record.open(store)
+  const kept = advance(record, "h", [json({ n: 1 })])
+  store.close()
+  appendFileSync(join(dir, "segments", "000001.jsonl"), '{"address":"00","edges":[],"da')
+  appendFileSync(join(dir, "packs", "000001.pack"), Uint8Array.of(1, 2, 3))
+
+  const reopenedStore = FileStore.open(dir)
+  const reopened = Record.open(reopenedStore)
+  assert.ok(reopened.tip!.equals(kept.commit.address))
+  advance(reopened, "h", [json({ n: 2 })])
+  reopenedStore.close()
+  assert.equal(Record.open(FileStore.open(dir)).length, 2, "the record keeps appending after the cut")
+})
+
+test("damage before a later commit is a fault, never a silent cut", () => {
+  const dir = fresh()
+  const store = FileStore.open(dir)
+  const record = Record.open(store)
+  advance(record, "h", [json({ n: 1 })])
+  advance(record, "h", [json({ n: 2 })])
+  store.close()
+  const path = join(dir, "segments", "000001.jsonl")
+  const lines = readFileSync(path, "utf8").split("\n")
+  lines[0] = lines[0]!.replace('"n":1', '"n":9')
+  writeFileSync(path, lines.join("\n"))
+  assert.throws(() => FileStore.open(dir), /damaged/)
+})
+
+test("segments rotate only between commits, and the record reads across them", () => {
+  const dir = fresh()
+  const store = FileStore.open(dir, { segmentBytes: 400, packBytes: 1024 })
+  const record = Record.open(store)
+  for (let n = 0; n < 12; n++) advance(record, "h", [json({ n, padding: "x".repeat(40) }), binary(300, n)])
+  store.close()
+  assert.ok(readdirSync(join(dir, "segments")).length > 1)
+  assert.ok(readdirSync(join(dir, "packs")).length > 1)
+  const reopened = Record.open(FileStore.open(dir, { segmentBytes: 400, packBytes: 1024 }))
+  assert.equal(reopened.length, 12)
+  assert.equal(reopened.scrub(), 36)
+})

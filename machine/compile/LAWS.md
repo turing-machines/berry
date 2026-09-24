@@ -1,0 +1,51 @@
+# Compile
+
+Compilation turns what the machine knows into what one model is shown. It sits in
+the ring around [control](../control/LAWS.md). Control never compiles: a compiled
+context is only the argument of a call.
+
+## Three stages
+
+| Stage | From → to | When | Where |
+|---|---|---|---|
+| **1. For a model** | A routine's source becomes a variant for one model: an instruction and a tool set adapted to it. | When the assembly changes a model (rare). | The assembly controller. A variant is accepted only after its evals pass. |
+| **2. Context** | The record plus the owner's state become a vendor-neutral context: instructions, messages, tool contracts, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
+| **3. Target format** | The context becomes the provider's wire format, with cache hints: Anthropic Messages, OpenAI Responses, Gemini, Chat Completions, classifier decisions, realtime session configuration. | Every step. | The provider's adapter, `adapters/<provider>/compile`. The target format is that provider's dialect. |
+
+**What each stage is for:**
+
+- **Stage 1** is where portability lives. The source travels; the variant is
+  derived from it and must pass acceptance.
+- **Stage 2** is the same for every model.
+- **Stage 3** belongs to each target.
+
+## Laws
+
+1. **Deterministic.** The same record and the same target produce the same bytes.
+2. **Recorded before dispatch.** The turn records the compiled request before
+   control dispatches it. The request's address is the idempotency key. A retry
+   after a crash receives the same answer instead of paying for a new generation.
+3. **Stable prefix.** Compilation keeps the committed part of the context
+   byte-stable so the prompt cache can hit. The target stage adds the cache hints
+   (`cache_control`, `prompt_cache_key` and the like).
+4. **Lossless by reference.** A folded item stays in the context as its address
+   and can be brought back with a load.
+5. **Compilation decides no meaning.** A policy routine decides what to fold;
+   compilation only carries out the decision.
+6. **Target capabilities are declared.** Compilation never sends what the target
+   cannot take. For example, an image sent to a model without vision becomes a
+   label, never raw bytes.
+7. **Offered tools are exactly what the routine declares, plus the tools of any
+   routine definition it has loaded.** A catalog too large to offer, such as a registry of thousands of
+   tools, is never inlined. It is reached through a search tool whose fate is
+   contracts, and a contract loaded that way is appended after the stable prefix.
+
+## One model step
+
+1. The session's owner compiles the context (`machine/compile`).
+2. A turn records the call carrying that context, and control dispatches it.
+3. The provider's adapter compiles the context into its target format and
+   performs the call.
+4. The fate returns to the record.
+
+None of the four parts knows more than it needs about the others.

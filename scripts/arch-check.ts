@@ -1,431 +1,55 @@
-import { readdirSync, readFileSync } from "node:fs"
-import { dirname, join, relative } from "node:path"
-import { fileURLToPath } from "node:url"
-import ts from "typescript"
+import { readdirSync, readFileSync, statSync } from "node:fs"
+import { dirname, join, relative, resolve, sep } from "node:path"
 
-/**
- * The architecture checker — the dependency walls as one executable
- * fact (§23). CI runs the CLI; the witness suite runs
- * `checkArchitecture()`; both consult this one table, so the walls and
- * their enforcement cannot drift.
- *
- * Three laws:
- *
- * 1. DIRECTION — each layer names exactly what it may reach, and the
- *    table is the whole grant: core is pure (its one host import is
- *    node:crypto, for the deterministic primitives §2.3 names — sha256
- *    identity and the Ed25519 seal; secrets are minted in composition),
- *    ports state boundaries above core, MMI composes over core
- *    and ports without ever resolving into the dispatcher, machine
- *    orchestrates below the adapters, adapters speak platform and
- *    vendor wire without touching machine, the server is transport over
- *    machine, composition is the one assembly root, and the app reaches
- *    the repo only through the zero-import wire contract.
- *
- * 2. NO VALUE CYCLE — a value cycle evaluates a partially initialized
- *    module and works only until someone touches a binding at module
- *    top level (machine → step → user-tools → machine held exactly so
- *    before it died). Type-only edges are erased at runtime and stay
- *    lawful — the step ⇄ user-tools type edge is the precedent.
- *
- * 3. SEALED DOORS — `server/wire.ts` imports nothing, so the app bundle
- *    stays core-free (§23.3); `server/http.ts` is transport only and
- *    commits nothing (§11.14) — machine/ingress.ts owns every landing.
- *
- * Imports are read with the TypeScript parser, never a regex — a
- * multi-line import clause is one statement to the compiler and must be
- * one statement to the wall.
- */
+/** The executable dependency walls of the new machine. Every import points toward the center. */
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url))
+const ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..")
+const CHECKED = ["machine", "adapters", "routines"]
 
-type Layer = Readonly<{
-  /** The layers this one may import — the whole grant (§17.2). */
-  may: readonly string[]
-  /** Allowed `node:*` imports: an exact list, or "any" for layers that
-   * own transport and platform (§2.3/§20: core's sole host need is the
-   * deterministic crypto — identity hashing and the §15 seal). */
-  platform: readonly string[] | "any"
-  /** May this layer import vendor packages? `true` opens the layer
-   * (adapters, apps — vendor QUIRK absorbers stop at adapters,
-   * §17.1); a NAME LIST grants exactly the protocol automata the
-   * layer is made of — the owner's ruling: only core is
-   * dependency-free by law, and a proven automaton (an RFC state
-   * machine, an emulator, a parser) is bought, never hand-rolled;
-   * each name here is a conscious amendment like an ownership row. */
-  npm: boolean | readonly string[]
-}>
-
-const LAYERS: Readonly<{ [name: string]: Layer }> = {
-  core: { may: ["core"], platform: ["node:crypto"], npm: false },
-  ports: { may: ["core", "ports"], platform: [], npm: false },
-  mmi: { may: ["core", "ports", "mmi"], platform: [], npm: false },
-  machine: { may: ["core", "ports", "mmi", "machine"], platform: [], npm: false },
-  adapters: { may: ["core", "ports", "adapters"], platform: "any", npm: true },
-  // `ws`: the server IS transport, and RFC 6455 is a protocol
-  // automaton — hand-rolled here once, replaced by the proven wire.
-  // `werift` (WebRTC: ICE/DTLS/SRTP — a tower of RFC state machines)
-  // and `opusscript` (the RFC 6716 codec) are the stream door's media
-  // transport (docs/LIVE.md, server/display/rtc.ts) — the same
-  // conscious grant: proven automata bought, never hand-rolled.
-  server: { may: ["core", "ports", "machine", "server"], platform: "any", npm: ["ws", "werift", "opusscript"] },
-  // §21 Recall: the projection is a CLIENT of the machine's doors — it
-  // reads their documented JSON envelopes and NOTHING from inside the
-  // walls, so it works over any records adapter or a remote machine
-  // unchanged; the wall makes that decoupling executable.
-  indexer: { may: ["indexer"], platform: "any", npm: false },
-  composition: { may: ["core", "ports", "mmi", "machine", "adapters", "server", "indexer", "composition"], platform: "any", npm: false },
-  // The shared product packages (the OneKey/Turborepo canon: apps
-  // are shippables, packages are the meat): shell-api is the pure
-  // capability contract between product and shells; protocol is the
-  // machine-client layer (the ONE place berry-cloud adds auth) and
-  // may read the wire contract; ui is the design system (react-native
-  // is its surface stack).
-  "clients/packages/shell-api": { may: ["clients/packages/shell-api"], platform: [], npm: false },
-  "clients/packages/protocol": { may: ["clients/packages/protocol", "clients/packages/shell-api"], platform: [], npm: false },
-  "clients/packages/ui": { may: ["clients/packages/ui"], platform: [], npm: true },
-  // The one glass (clients/glass): the universal product UI, compiled
-  // three ways; reaches the repo only through the packages and the
-  // zero-import wire contract.
-  "clients/glass": { may: ["clients/glass", "clients/packages/shell-api", "clients/packages/protocol", "clients/packages/ui"], platform: [], npm: true },
-  // Shells (clients/desktop): platform hosts for the one glass. A shell
-  // may reach the shell-api contract (it IMPLEMENTS the seam the
-  // product owns) and its own platform/vendor surface — never the
-  // machine's insides; it is a client like any other.
-  "clients/desktop": { may: ["clients/desktop", "clients/packages/shell-api"], platform: "any", npm: true },
-  // The checker itself and the audit scripts stand under the walls too —
-  // an unwalled scripts/ could grow an npm dependency unnoticed. The
-  // typescript import below is this table's own grant.
-  scripts: { may: ["core", "ports", "mmi", "machine", "adapters", "server", "indexer", "composition", "scripts"], platform: "any", npm: true },
-  // Witnesses lawfully reach everything — including scripts (the walls
-  // witness runs this very checker) and the app (pure-fold UI laws).
-  tests: {
-    may: ["core", "ports", "mmi", "machine", "adapters", "server", "indexer", "composition", "scripts", "tests", "clients/glass", "clients/desktop", "clients/packages/shell-api", "clients/packages/protocol", "clients/packages/ui"],
-    platform: "any",
-    npm: true,
-  },
+/** Node built-ins each ring of the machine may use; any ring not listed may use none. */
+const MACHINE_BUILTINS: Readonly<Record<string, readonly string[]>> = {
+  "machine/record": ["node:crypto"],
 }
 
-/** §23.3: the one crack in the product wall — the self-contained
- * wire contract, itself held to zero imports below; granted to the
- * glass (direct type reads) and the protocol package (the machine
- * client). */
-const WIRE = "server/wire.ts"
-const WIRE_GRANTED = new Set(["clients/glass", "clients/packages/protocol"])
+const IMPORT = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\sfrom\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g
 
-/** §23.3: EVERY server module is transport — no store commit, no blob
- * write, no block minted; machine/ingress.ts owns the landing. The
- * check is symbol-resolved through the type checker, so an alias, a
- * destructure or a helper module evades nothing — the earlier form was
- * three text substrings over two hardcoded files, and a renamed field
- * or a `server/landing.ts` walked straight through it. */
-const DOOR_FORBIDDEN: readonly Readonly<{ member: string; declaredIn: string; law: string }>[] = [
-  { member: "commit", declaredIn: "ports/record-store.ts", law: "no RecordStore commit at the door" },
-  { member: "put", declaredIn: "ports/blob-store.ts", law: "no blob write at the door" },
-  { member: "create", declaredIn: "core/block.ts", law: "no block minted at the door" },
-]
+const sources = (dir: string): string[] => readdirSync(dir).flatMap(name => {
+  const path = join(dir, name)
+  if (statSync(path).isDirectory()) return sources(path)
+  return path.endsWith(".ts") ? [path] : []
+})
 
-/** §16.1 THE STEP IS THE ONE APPENDER: inside machine/, only the
- * appenders and coordinators may even IMPORT the commit-capable record
- * port — handlers, engines, admission and every composer receive a
- * bare `snapshot` thunk instead, so a writing handler is
- * unrepresentable at the type AND the wall refuses the import that
- * would represent it. The list is the whole grant. */
-const RECORD_PORT = "ports/record-store.ts"
-const MACHINE_APPENDERS = new Set([
-  "machine/step.ts", // the pass's one appender (settlement, barriers, the callee driver)
-  "machine/machine.ts", // scheduler + the waking/announcing store wrappers
-  "machine/ingress.ts", // the doors' landing
-  "machine/recovery.ts", // restart/interrupt settlement
-  "machine/fence.ts", // the one CAS-retry road for out-of-Step head mutations
-  "machine/process-manager.ts", // the async delivery road (§11)
-])
+const ring = (path: string): string => relative(ROOT, path).split(sep).slice(0, 2).join("/")
 
-/** A dynamic import whose specifier is not one string literal cannot be
- * audited — inside the walls it is refused outright. */
-const COMPUTED_SPECIFIER = " computed"
-
-export type Violation = Readonly<{
-  rule: "layer" | "platform" | "npm" | "cycle" | "dangling" | "wire" | "door" | "appender"
-  file: string
-  detail: string
-}>
-
-type Edge = Readonly<{ to: string; specifier: string; typeOnly: boolean }>
-type Module = Readonly<{ edges: readonly Edge[]; externals: readonly Readonly<{ specifier: string }>[] }>
-
-const SKIP_DIRS = new Set(["node_modules", ".git", ".berry", ".expo", "dist", "build"])
-
-const listSources = (dir: string, out: string[] = []): readonly string[] => {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (entry.isDirectory()) {
-      if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) listSources(join(dir, entry.name), out)
-    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
-      out.push(join(dir, entry.name))
-    }
-  }
-  return out
-}
-
-const posix = (path: string): string => path.split("\\").join("/")
-
-/** Relative specifiers resolve against the importer; the app omits
- * extensions, the machine states them — both are one file on disk. */
-const resolveRelative = (from: string, specifier: string, known: ReadonlySet<string>): string | undefined => {
-  const base = posix(join(dirname(from), specifier))
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
-    if (known.has(candidate)) return candidate
-  }
-  return undefined
-}
-
-/** One statement to the compiler is one statement to the wall: import
- * declarations, side-effect imports and re-exports, each with the
- * compiler's own type-only verdict — PLUS every dynamic `import()` and
- * `require()` anywhere in the tree. Dynamic edges are value edges, and
- * a computed specifier is unauditable, so it reads as the sentinel the
- * caller refuses. Statement-walking alone once left `await import(...)`
- * invisible to every wall. */
-const readImports = (path: string, source: string): readonly Readonly<{ specifier: string; typeOnly: boolean }>[] => {
-  const kind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, false, kind)
-  const found: Readonly<{ specifier: string; typeOnly: boolean }>[] = []
-  for (const statement of file.statements) {
-    if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
-      found.push({ specifier: statement.moduleSpecifier.text, typeOnly: statement.importClause?.isTypeOnly === true })
-    } else if (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined && ts.isStringLiteral(statement.moduleSpecifier)) {
-      found.push({ specifier: statement.moduleSpecifier.text, typeOnly: statement.isTypeOnly })
-    }
-  }
-  const dynamic = (node: ts.Node): void => {
-    if (ts.isCallExpression(node)) {
-      const isImportCall = node.expression.kind === ts.SyntaxKind.ImportKeyword
-      const isRequireCall = ts.isIdentifier(node.expression) && node.expression.text === "require"
-      if (isImportCall || isRequireCall) {
-        const argument = node.arguments[0]
-        found.push({
-          specifier: argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : COMPUTED_SPECIFIER,
-          typeOnly: false,
-        })
-      }
-    }
-    ts.forEachChild(node, dynamic)
-  }
-  dynamic(file)
-  return found
-}
-
-/** §23.3 as a symbol fact: does this call/access/destructure reach one
- * of the forbidden member declarations? Resolved through the checker,
- * so renames and aliases cannot slip past a text match. */
-const doorViolations = (): readonly Violation[] => {
-  const serverFiles = listSources(join(ROOT, "server")).map((path) => posix(path))
-  const program = ts.createProgram(serverFiles, {
-    allowImportingTsExtensions: true,
-    noEmit: true,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    target: ts.ScriptTarget.ES2023,
-  })
-  const checker = program.getTypeChecker()
-  const violations: Violation[] = []
-  const declaredIn = (symbol: ts.Symbol | undefined): string | undefined => {
-    const declaration = symbol?.declarations?.[0]
-    return declaration === undefined ? undefined : posix(relative(ROOT, declaration.getSourceFile().fileName))
-  }
-  const judge = (file: string, symbol: ts.Symbol | undefined, member: string): void => {
-    const home = declaredIn(symbol)
-    for (const forbidden of DOOR_FORBIDDEN) {
-      if (member === forbidden.member && home === forbidden.declaredIn) {
-        violations.push({ rule: "door", file, detail: `${forbidden.law} (§23.3) — reaches ${forbidden.declaredIn}#${member}; machine/ingress.ts owns the landing` })
-      }
-    }
-  }
-  /** The property symbol as the TYPE of the reached expression declares
-   * it — a destructured or element-accessed member resolves the same
-   * way a dotted one does. */
-  const propertyOf = (expression: ts.Node, member: string): ts.Symbol | undefined =>
-    checker.getTypeAtLocation(expression).getProperty(member)
-  for (const sourcePath of serverFiles) {
-    const file = posix(relative(ROOT, sourcePath))
-    if (file === WIRE) continue
-    const source = program.getSourceFile(sourcePath)
-    if (source === undefined) continue
-    const walk = (node: ts.Node): void => {
-      if (ts.isPropertyAccessExpression(node)) {
-        judge(file, checker.getSymbolAtLocation(node.name) ?? propertyOf(node.expression, node.name.text), node.name.text)
-      } else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-        judge(file, propertyOf(node.expression, node.argumentExpression.text), node.argumentExpression.text)
-      } else if (ts.isBindingElement(node) && ts.isIdentifier(node.name) && ts.isObjectBindingPattern(node.parent)) {
-        const property = node.propertyName ?? node.name
-        if (ts.isIdentifier(property)) judge(file, propertyOf(node.parent, property.text), property.text)
-      }
-      ts.forEachChild(node, walk)
-    }
-    walk(source)
-  }
-  return violations
-}
-
-/** Tarjan over the value-edge subgraph: each strongly connected
- * component larger than one module is one cycle violation. */
-const valueCycles = (modules: ReadonlyMap<string, Module>): readonly (readonly string[])[] => {
-  const next = new Map<string, readonly string[]>()
-  for (const [file, module] of modules) {
-    next.set(file, module.edges.filter((edge) => !edge.typeOnly).map((edge) => edge.to))
-  }
-  const index = new Map<string, number>()
-  const low = new Map<string, number>()
-  const onStack = new Set<string>()
-  const stack: string[] = []
-  const found: (readonly string[])[] = []
-  let counter = 0
-  const strong = (node: string): void => {
-    index.set(node, counter)
-    low.set(node, counter)
-    counter += 1
-    stack.push(node)
-    onStack.add(node)
-    for (const target of next.get(node) ?? []) {
-      if (!next.has(target)) continue
-      if (!index.has(target)) {
-        strong(target)
-        low.set(node, Math.min(low.get(node) as number, low.get(target) as number))
-      } else if (onStack.has(target)) {
-        low.set(node, Math.min(low.get(node) as number, index.get(target) as number))
-      }
-    }
-    if (low.get(node) === index.get(node)) {
-      const members: string[] = []
-      for (;;) {
-        const member = stack.pop() as string
-        onStack.delete(member)
-        members.push(member)
-        if (member === node) break
-      }
-      if (members.length > 1 || (next.get(node) ?? []).includes(node)) found.push([...members].sort())
-    }
-  }
-  for (const node of next.keys()) {
-    if (!index.has(node)) strong(node)
-  }
-  return found
-}
-
-export const checkArchitecture = (): readonly Violation[] => {
-  const files = Object.keys(LAYERS)
-    .flatMap((layer) => listSources(join(ROOT, layer)))
-    .map((path) => posix(relative(ROOT, path)))
-    .sort()
-  const known = new Set(files)
-  // Longest-prefix, because nested layer keys (clients/glass,
-  // clients/desktop) carry DIFFERENT grants — a first-segment cut would
-  // merge the glass's wire-only wall into the shell's platform grant.
-  const layerKeys = Object.keys(LAYERS).sort((a, b) => b.length - a.length)
-  const layerOf = (file: string): string => layerKeys.find((key) => file.startsWith(`${key}/`)) ?? (file.split("/")[0] as string)
-
-  const violations: Violation[] = []
-  const modules = new Map<string, Module>()
+const violations: string[] = []
+for (const top of CHECKED) {
+  let files: string[]
+  try { files = sources(join(ROOT, top)) } catch { continue }
   for (const file of files) {
-    const source = readFileSync(join(ROOT, file), "utf8")
-    const edges: Edge[] = []
-    const externals: Readonly<{ specifier: string }>[] = []
-    for (const { specifier, typeOnly } of readImports(file, source)) {
-      if (specifier === COMPUTED_SPECIFIER) {
-        violations.push({ rule: "dangling", file, detail: "dynamic import/require with a computed specifier — unauditable inside the walls" })
-      } else if (specifier.startsWith("./") || specifier.startsWith("../")) {
-        const to = resolveRelative(file, specifier, known)
-        if (to === undefined) {
-          violations.push({ rule: "dangling", file, detail: `imports ${specifier}, which resolves to no source file inside the walls` })
-        } else {
-          edges.push({ to, specifier, typeOnly })
-        }
-      } else {
-        externals.push({ specifier })
+    const from = relative(ROOT, file)
+    const test = file.endsWith(".test.ts")
+    for (const match of readFileSync(file, "utf8").matchAll(IMPORT)) {
+      const specifier = match[1] ?? match[2]!
+      const deny = (why: string): void => { violations.push(`${from}: ${specifier} — ${why}`) }
+      if (specifier.startsWith(".")) {
+        const target = relative(ROOT, resolve(dirname(file), specifier))
+        if (target.startsWith("..") || target.split(sep)[0] === "berry") { deny("imports outside the new machine"); continue }
+        if (test) continue
+        if (from.startsWith("machine/") && !target.startsWith("machine/")) deny("the machine imports only the machine")
+        if (from.startsWith("adapters/") && !target.startsWith("machine/") && ring(target) !== ring(file)) deny("an adapter imports only the machine and its own folder")
+        continue
       }
-    }
-    modules.set(file, { edges, externals })
-  }
-
-  for (const [file, module] of modules) {
-    const layer = LAYERS[layerOf(file)] as Layer
-    for (const edge of module.edges) {
-      const target = layerOf(edge.to)
-      if (layer.may.includes(target)) continue
-      if (WIRE_GRANTED.has(layerOf(file)) && edge.to === WIRE) continue
-      violations.push({
-        rule: "layer",
-        file,
-        detail: `imports ${edge.to} — ${layerOf(file)} may reach ${layer.may.join("|")}${WIRE_GRANTED.has(layerOf(file)) ? ` and ${WIRE}` : ""}`,
-      })
-    }
-    for (const external of module.externals) {
-      if (external.specifier.startsWith("node:")) {
-        if (layer.platform === "any" || layer.platform.includes(external.specifier)) continue
-        violations.push({
-          rule: "platform",
-          file,
-          detail: `imports ${external.specifier} — ${layerOf(file)} allows ${layer.platform.length === 0 ? "no platform module" : layer.platform.join("|")}`,
-        })
-      } else if (layer.npm !== true) {
-        const packageRoot = external.specifier.startsWith("@")
-          ? external.specifier.split("/").slice(0, 2).join("/")
-          : (external.specifier.split("/")[0] as string)
-        if (layer.npm === false || !layer.npm.includes(packageRoot)) {
-          const granted = layer.npm === false || layer.npm.length === 0 ? "no packages" : `only ${layer.npm.join("|")}`
-          violations.push({ rule: "npm", file, detail: `imports ${external.specifier} — ${layerOf(file)} imports ${granted}; vendor quirk absorbers stop at adapters (§17.1), named protocol automata are conscious LAYERS grants` })
-        }
+      if (test) continue
+      if (from.startsWith("machine/")) {
+        const allowed = MACHINE_BUILTINS[ring(file)] ?? []
+        if (!allowed.includes(specifier)) deny(`ring ${ring(file)} may import only ${allowed.join(", ") || "the machine"}`)
       }
     }
   }
-
-  const wire = modules.get(WIRE)
-  if (wire === undefined) {
-    // A missing wire is a broken seal, not a passed check — the app's
-    // one lawful reach must exist to be verified.
-    violations.push({ rule: "wire", file: WIRE, detail: "the wire contract file is missing — the app wall's one crack must exist and stay zero-import" })
-  } else if (wire.edges.length > 0 || wire.externals.length > 0) {
-    violations.push({ rule: "wire", file: WIRE, detail: "the wire contract is self-contained — zero imports, so the app bundle stays core-free (§23.3)" })
-  } else {
-    // A triple-slash reference smuggles types past the import walk.
-    const wireSource = ts.createSourceFile(WIRE, readFileSync(join(ROOT, WIRE), "utf8"), ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
-    if (wireSource.referencedFiles.length > 0 || wireSource.typeReferenceDirectives.length > 0) {
-      violations.push({ rule: "wire", file: WIRE, detail: "the wire contract carries a triple-slash reference — zero imports means zero references too" })
-    }
-  }
-  for (const [file, module] of modules) {
-    if (!file.startsWith("machine/") || MACHINE_APPENDERS.has(file)) continue
-    for (const edge of module.edges) {
-      if (edge.to === RECORD_PORT) {
-        violations.push({
-          rule: "appender",
-          file,
-          detail: `imports ${RECORD_PORT} — THE STEP IS THE ONE APPENDER (§16.1): machine composers and handlers read through a snapshot thunk; only ${[...MACHINE_APPENDERS].join("|")} hold the commit-capable port`,
-        })
-      }
-    }
-  }
-
-  violations.push(...doorViolations())
-
-  for (const cycle of valueCycles(modules)) {
-    violations.push({ rule: "cycle", file: cycle[0] as string, detail: `value-import cycle among ${cycle.join(" ⇄ ")} — break it or make an edge \`import type\`` })
-  }
-
-  return violations.sort((a, b) => (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : a.file < b.file ? -1 : a.file > b.file ? 1 : a.detail < b.detail ? -1 : 1))
 }
 
-const main = (): void => {
-  const violations = checkArchitecture()
-  for (const violation of violations) {
-    console.error(`${violation.rule.toUpperCase().padEnd(8)} ${violation.file} — ${violation.detail}`)
-  }
-  if (violations.length > 0) {
-    console.error(`arch-check: ${violations.length} violation${violations.length === 1 ? "" : "s"}`)
-    process.exitCode = 1
-    return
-  }
-  console.log("arch-check: clean — the walls hold, no value cycles, the doors stay sealed")
+if (violations.length > 0) {
+  console.error(`dependency walls broken (${violations.length}):\n${violations.join("\n")}`)
+  process.exit(1)
 }
-
-if (process.argv[1]?.endsWith("arch-check.ts")) main()
+console.log("dependency walls hold")
