@@ -149,3 +149,39 @@ test("scrub re-derives every stored address", () => {
   committed(record.commit({ expected: undefined, moves: [{ head: "h", before: undefined, after: value.address }], blocks: [value] }))
   assert.equal(record.scrub(), 2)
 })
+
+test("opening after an index snapshot replays only the commits after it", () => {
+  const store = new MemoryStore()
+  const record = Record.open(store)
+  const advance = (head: string, value: Parameters<typeof canonicalBytes>[0]): void => {
+    const block = json(value)
+    committed(record.commit({ expected: record.tip, moves: [{ head, before: record.head(head), after: block.address }], blocks: [block] }))
+  }
+  for (let n = 0; n < 100; n++) advance(`session/${n % 5}`, { n })
+  committed(record.snapshot())
+  for (let n = 100; n < 103; n++) advance("session/0", { n })
+
+  let reads = 0
+  const counting = { ...store, tip: () => store.tip(), read: (address: Address) => { reads++; return store.read(address) }, write: store.write.bind(store), addresses: () => store.addresses(), close: () => {} }
+  const reopened = Record.open(counting)
+  assert.ok(reads < 10, `open read ${reads} blocks for 3 commits after the snapshot`)
+  assert.equal(reopened.length, 104)
+  assert.deepEqual([...reopened.heads()].map(([name, value]) => [name, value.toString()]).sort(), [...record.heads()].map(([name, value]) => [name, value.toString()]).sort())
+
+  const early = record.commits()[10]!
+  assert.deepEqual(reopened.commits(early.commit.address).map(entry => entry.sequence).slice(0, 3), [11, 12, 13], "commits before the snapshot are read back on demand")
+  assert.equal(reopened.commits().length, 104)
+})
+
+test("the index head is the record's own", () => {
+  const record = Record.open(new MemoryStore())
+  const value = json({ n: 1 })
+  assert.throws(() => record.commit({ expected: undefined, moves: [{ head: "record:index", before: undefined, after: value.address }], blocks: [value] }), /record's own/)
+  committed(record.commit({ expected: undefined, moves: [{ head: "h", before: undefined, after: value.address }], blocks: [value] }))
+  const first = committed(record.snapshot())
+  const previous = first.commit.moves.find(move => move.head === "record:index")!.after!
+  committed(record.snapshot())
+  const snapshot = record.get(record.head("record:index")!)!
+  assert.ok(!snapshot.edges.some(edge => edge.equals(previous)), "a snapshot never reaches the previous one, so older snapshots stay collectable")
+  assert.ok(!new TextDecoder().decode(snapshot.data()).includes("record:index"), "a snapshot never holds the index head")
+})
