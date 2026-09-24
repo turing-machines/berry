@@ -15,12 +15,12 @@ reach it by name like any other tool.
 ---
 name: research
 description: Research a question on the web and return findings with sources.
-input:
+input_schema:
   type: object
   required: [question]
   properties:
     question: { type: string, description: The question to research }
-output:
+output_schema:
   type: object
   required: [answer, sources]
   properties:
@@ -36,12 +36,12 @@ Research the question. Prefer primary sources, and cite every claim.
 |---|---|---|---|
 | `name` | yes | The name callers use. Letters, digits, `_` and `-`, at most 64 characters, so it is a valid tool name. | — |
 | `description` | yes | When to use it. A calling model sees it as the tool's description, and a loading model sees it in the index. | — |
-| `input` | no | JSON Schema for the argument. It is checked at admission. | The argument is plain text, and may be absent. |
-| `output` | no | JSON Schema for the final answer. It is checked when the model stops. | The final answer is the model's text when it stops. |
-| `model` | no | What model the routine needs: `class`, `needs`, `effort`, `select` ([MODELS.md](../machine/components/MODELS.md)). It never names a provider, a wire id or a host. | The assembly's default generator. |
+| `input_schema` | no | JSON Schema for the argument. It is checked at admission. | The argument is plain text, and may be absent. |
+| `output_schema` | no | JSON Schema for the final answer. It is checked when the model stops. | The final answer is the model's text when it stops. |
+| `model` | no | What model the routine runs on: `class`, `needs`, `effort`, `select` ([MODELS.md](../machine/components/MODELS.md)). The class decides how the routine runs (see [Model classes](#model-classes)). It never names a provider, a wire id or a host. | A generator: the one labelled `default`, or else the assembly's only generator. |
 | `tools` | no | What the routine may use: other routines, tools from adapters, built-ins, code components. Entries are names. | Nothing. There is no implicit prelude. |
 
-`name`, `description`, `input` and `output` are the routine's tool definition, the same structure every tool has ([TOOLS.md](../machine/components/TOOLS.md)). `model`, `tools` and the text are its body.
+`name`, `description`, `input_schema` and `output_schema` are the routine's tool definition, the same structure every tool has ([TOOLS.md](../machine/components/TOOLS.md)). `model`, `tools` and the text are its body.
 
 The body after the frontmatter is the routine's text.
 
@@ -73,8 +73,8 @@ The body after the frontmatter is the routine's text.
    address, so a changed routine is a new routine. A built-in's name, such as
    `start`, cannot be taken by a component.
 6. **Authority is not declared here.** `tools` says what a routine may use. What a
-   running session may actually reach is its permissions, which control checks at
-   dispatch ([control](../machine/control/LAWS.md)).
+   running session may actually reach is its permissions, which the runner checks
+   at dispatch ([runner](../machine/runner/LAWS.md)).
 
 ## Uses
 
@@ -83,24 +83,24 @@ itself does not declare a mode. A routine listed in `tools` is offered to the mo
 as a tool, and its tool definition also shows its address.
 
 A tool call is one invocation, `invoke(target address, argument)`, whatever the
-target is. Only the executor differs:
+target is. Only what answers it differs:
 
 - **An adapter tool or a code component** performs the call and returns the result.
-- **A routine** makes control open a child session. The routine's owner runs it,
+- **A routine** makes the runner open a child session. The routine's owner runs it,
   and the child's final answer is the result.
 
 The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 
 | Use | How | What happens | What applies |
 |---|---|---|---|
-| **Tool call** | The model calls the routine like any other tool. | A child session opens, with the routine's text as its system prompt and the argument as its first user message. The child's final answer is the result of the call. | `input`, `output`, `model`, `tools` |
-| **Start** | The built-in `start`, with the name of a routine the caller lists and an argument. | The same child session opens. The result is an immediate receipt naming the session. The child's final answer arrives later as a message to the caller, naming that session. | `input`, `output`, `model`, `tools` |
+| **Tool call** | The model calls the routine like any other tool. | A child session opens, with the routine's text as its system prompt and the argument as its first user message. The child's final answer is the result of the call. | `input_schema`, `output_schema`, `model`, `tools` |
+| **Start** | The built-in `start`, with the name of a routine the caller lists and an argument. | The same child session opens. The result is an immediate receipt naming the session. The child's final answer arrives later as a message to the caller, naming that session. | `input_schema`, `output_schema`, `model`, `tools` |
 | **Load** | The built-in `load`, with any address. | `load` is the plain read of the history. The content at the address arrives as a tool result, whatever it is: a routine's text, a file, a page, an earlier result. Loading a routine is just loading its address. | — |
 
 - **Loaded routines bring their tools.** When the content brought in by `load` is a
   routine definition, compilation offers that routine's tools from then on,
   within the session's permissions ([compile](../machine/compile/LAWS.md), law 7).
-  Nothing else about the routine applies: no input, output or model.
+  Nothing else about the routine applies: no schemas and no model.
 - **Built-ins must be listed.** `start` and `load` are offered only when they appear
   in `tools`, like any other tool.
 - **Why start exists.** Native tool calling needs a result for every call before the
@@ -110,18 +110,18 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 
 ## The argument and the answer
 
-- **With `input`.** The argument is JSON. It is validated at admission and rendered
+- **With `input_schema`.** The argument is JSON. It is validated at admission and rendered
   once as the first user message.
-- **Without `input`.** A text argument becomes the first user message. With no
+- **Without `input_schema`.** A text argument becomes the first user message. With no
   argument, the session starts without one. When a model calls such a routine as a
   tool, compilation offers a single optional `text` parameter, because native tool
   calling needs an object.
-- **With `output`.** The final answer must match the schema. A mismatch is refused
+- **With `output_schema`.** The final answer must match the schema. A mismatch is refused
   back into the same session, carrying the field error and the schema, and the
   model corrects itself within its budget. If the target model supports native
   structured output and no tools are offered on that step, compilation uses it.
   Otherwise the schema travels in the instruction.
-- **Without `output`.** The final answer is text.
+- **Without `output_schema`.** The final answer is text.
 - **A root never returns.** A session that answers no call has no one to return
   to. Its final answer stays in the conversation, and the session waits for the
   next message.
@@ -131,23 +131,33 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 
 ## Model classes
 
-The class in `model` changes what the answer is, not only where the routine runs.
+The class in `model` decides what the routine runs on and how it runs. The
+routine's owner reads it from the frontmatter, and the assembly binds the
+routine only to a model of that class; a routine that needs a class the
+assembly does not bind is refused at installation, never met by another model.
 
-- **generator** (the default). Text, calls, or media.
+- **generator** (the default). The routine converses. Its model answers with
+  text, tool calls or media; each tool call is a call to that tool, and the
+  model is asked again once every result is in. Only a routine on a generator
+  lists `tools`.
+- **Every other class answers once.** A classifier, reranker, embedder,
+  transcriber, speaker or recognizer is called once with the compiled context,
+  and its answer, checked against `output_schema`, is the routine's return. A
+  model that answers once cannot be asked to correct itself, so an answer
+  outside the schema fails the session with the reason.
 - **classifier.**
   - The answer is a typed decision with probabilities: a choice among options, a
     score, or a probability.
-  - `output` declares the questions:
+  - `output_schema` declares the questions:
     - a choice is a string field with `enum`;
     - a probability is a number from 0 to 1;
     - a score is an integer range.
   - The body and the field descriptions carry the criteria.
-  - A classifier calls no tools, so its `tools` must be empty.
   - Its limits (options, levels, window) must fit the bound model's `classify`
     block.
-- **realtime.** The routine runs a duplex session: the model listens and speaks. Its
-  input arrives from the channel the assembly routes to it, and it may use its
-  `tools` during the conversation.
+- **realtime.** A realtime model holds a duplex session: it listens and speaks,
+  and its input arrives from the channel the assembly routes to it. No routine
+  runs on one yet, so such a routine is refused.
 
 ## Examples
 
@@ -167,13 +177,13 @@ A classifier:
 ---
 name: completion
 description: Judge whether a task's result completes its request.
-input:
+input_schema:
   type: object
   required: [request, result]
   properties:
     request: { type: string }
     result:  { type: string }
-output:
+output_schema:
   type: object
   properties:
     covered:    { type: number, minimum: 0, maximum: 1, description: The result addresses every part of the request. }
@@ -196,8 +206,9 @@ Write short paragraphs. Lead with the answer.
 
 ## What the format deliberately leaves out
 
-- **Replaced by fields:** `parameters` and `returns` are replaced by `input` and
-  `output`; `questions` is replaced by classifier fields in `output`.
+- **Replaced by fields:** `parameters` and `returns` are replaced by
+  `input_schema` and `output_schema`; `questions` is replaced by classifier
+  fields in `output_schema`.
 - **Replaced by tool calls, `start` and `load`:** `session`, `wait`, lifecycle hooks such as
   `on_stop` and `on_start`, `effects`, compile-time inclusion, and references
   embedded in the body.

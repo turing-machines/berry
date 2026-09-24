@@ -5,10 +5,11 @@ import { Address } from "../machine/history/address.ts"
 import { Block } from "../machine/history/block.ts"
 import { canonicalBytes, parseCanonical, type Json } from "../machine/history/canonical.ts"
 import { History } from "../machine/history/history.ts"
-import { Budget } from "../machine/control/budget.ts"
-import { Control } from "../machine/control/control.ts"
-import { Permissions } from "../machine/control/permissions.ts"
-import type { Clock, Executor } from "../machine/control/ports.ts"
+import { Budget } from "../machine/runner/budget.ts"
+import { Runner } from "../machine/runner/runner.ts"
+import { Permissions } from "../machine/runner/permissions.ts"
+import type { Clock, Handler, Owner } from "../machine/runner/ports.ts"
+import type { Outcome } from "../machine/runner/outcome.ts"
 import { Tool, readText, textBlock } from "../machine/components/tool.ts"
 import { Endpoint } from "../machine/components/endpoint.ts"
 import { Registry } from "../machine/components/registry.ts"
@@ -23,14 +24,15 @@ type Step = Readonly<{ text?: string; calls?: ReadonlyArray<Readonly<{ id: strin
 type Seen = Readonly<{ instructions: string; items: Item[]; tools: string[]; read: (address: Address) => Block | undefined }>
 
 /** A generator that answers from a script chosen by what it is shown, and keeps every context it saw. */
-const generator = (answer: (seen: Seen) => Step): { executor: Executor; seen: Seen[] } => {
+const generator = (answer: (seen: Seen) => Step): { handler: Handler; seen: Seen[] } => {
   const seen: Seen[] = []
-  const executor: Executor = {
-    delivery: "at-least-once",
-    effect: "read",
-    perform: async invocation => {
-      const read = invocation.read
-      const context = decodeContext(read(invocation.argument)!)
+  const handler: Handler = {
+    readOnly: true,
+    destructive: false,
+    idempotent: true,
+    handle: async call => {
+      const read = call.read
+      const context = decodeContext(read(call.argument)!)
       const view: Seen = {
         instructions: context.instructions === undefined ? "" : readText(read(context.instructions)!)!,
         items: materialize(read, context.items),
@@ -44,7 +46,7 @@ const generator = (answer: (seen: Seen) => Step): { executor: Executor; seen: Se
       return { status: "completed", value: item.address, blocks: [...args, item] }
     },
   }
-  return { executor, seen }
+  return { handler, seen }
 }
 
 const CHAT = "---\nname: chat\ndescription: Talk with the person.\ntools: [start, research]\n---\nTalk with the person. Start research for questions that need it.\n"
@@ -63,7 +65,7 @@ test("installation resolves every listed name to exactly one component, and refu
 })
 
 test("a chat starts research as a separate task, keeps talking, and hears the task's answer as a message", async () => {
-  const { executor, seen } = generator(view => {
+  const { handler, seen } = generator(view => {
     const last = view.items.at(-1)!
     if (view.instructions.startsWith("Research")) return { text: "Paris is the capital of France." }
     if (last.kind === "user" && last.source === undefined) return { calls: [{ id: "s1", name: "start", arguments: { routine: "research", argument: "What is the capital of France?" } }] }
@@ -72,16 +74,16 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
   })
   const registry = new Registry()
   const model = new Endpoint({ class: "generator", provider: "test", wire: "test/model" })
-  registry.addModel(model, executor)
+  registry.addModel(model, handler)
   const routines = [parseRoutine(CHAT, "chat.md"), parseRoutine(RESEARCH, "research.md")]
   const owners = install(registry, { routines, tools: [], model: () => model.address })
   const history = History.open(new MemoryStore())
   const errors: unknown[] = []
-  const control = Control.open({ history, components: registry, clock, onError: error => errors.push(error) })
+  const runner = Runner.open({ history, components: registry, clock, onError: error => errors.push(error) })
   const hello = textBlock("What is the capital of France?")
   const chat = routines[0]!.tool.address
-  const session = control.open({ owner: chat, argument: hello.address, permissions: new Permissions(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
-  await control.settled()
+  const session = runner.open({ owner: chat, argument: hello.address, permissions: new Permissions(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })
+  await runner.settled()
 
   assert.deepEqual(errors, [])
   const chats = seen.filter(view => view.instructions.startsWith("Talk"))
@@ -94,7 +96,78 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
   const ending = chats[2]!.items.at(-1)!
   assert.ok(ending.kind === "user" && ending.source === `session:${started}`, "the task's answer arrives from the task's own session")
   assert.equal(readText(chats[2]!.read(ending.content)!), "Paris is the capital of France.")
-  assert.ok(!control.session(session)!.closed, "the chat keeps talking")
-  assert.ok(control.session(Address.parse(started))!.closed, "the task ended when it answered")
+  assert.ok(!runner.session(session)!.closed, "the chat keeps talking")
+  assert.ok(runner.session(Address.parse(started))!.closed, "the task ended when it answered")
 })
 
+
+test("a routine runs on the model class its frontmatter names: a classifier answers once, and its decision is the return", async () => {
+  const COMPLETION = [
+    "---",
+    "name: completion",
+    "description: Judge whether a result reaches its goal.",
+    "input_schema: { type: object, required: [goal, result], properties: { goal: { type: string }, result: { type: string } } }",
+    "output_schema:",
+    "  type: object",
+    "  required: [reached]",
+    "  properties:",
+    "    reached: { type: number, minimum: 0, maximum: 1, description: The result reaches the goal. }",
+    "model: { class: classifier }",
+    "---",
+    "Judge the result only against the goal as written.",
+  ].join("\n")
+  const shown: Array<{ instructions: string; question: Json; schema: Json | undefined }> = []
+  let decision: Json = { reached: 0.92 }
+  const classifier: Handler = {
+    readOnly: true,
+    destructive: false,
+    idempotent: true,
+    handle: async call => {
+      const context = decodeContext(call.read(call.argument)!)
+      const [question] = materialize(call.read, context.items)
+      shown.push({ instructions: readText(call.read(context.instructions!)!)!, question: question!.kind === "user" ? parseCanonical(call.read(question!.content)!.data()) : null, schema: context.outputSchema })
+      const answer = json(decision)
+      return { status: "completed", value: answer.address, blocks: [answer] }
+    },
+  }
+  const model = new Endpoint({ class: "classifier", provider: "test", wire: "test/judge" })
+  const routine = parseRoutine(COMPLETION, "completion.md")
+
+  const ask = async (): Promise<Readonly<{ outcome: Outcome | undefined; history: History }>> => {
+    let outcome: Outcome | undefined
+    const argument = json({ goal: "Name the capital of France.", result: "Paris." })
+    const caller: Owner = {
+      ready: () => true,
+      step: input => {
+        if (input.last === undefined) return { blocks: [argument], outgoing: [{ call: routine.tool.address, argument: argument.address }] }
+        const arrived = input.inbox.find(arrival => arrival.kind === "result")
+        if (arrived?.kind === "result") outcome = arrived.outcome
+        return {}
+      },
+    }
+    const self = new Tool({ name: "caller", description: "Calls the judge." })
+    const registry = new Registry()
+    registry.addModel(model, classifier)
+    install(registry, { routines: [routine], tools: [], model: () => model.address })
+    registry.add(self, { owner: caller, wants: [] })
+    const history = History.open(new MemoryStore())
+    const runner = Runner.open({ history, components: registry, clock, onError: () => {} })
+    const seed = textBlock("")
+    runner.open({ owner: self.address, argument: seed.address, permissions: new Permissions([routine.tool.address, model.address]), budget: new Budget({}), blocks: [...registry.blocks(), seed] })
+    await runner.settled()
+    return { outcome, history }
+  }
+
+  const first = await ask()
+  assert.equal(first.outcome?.status, "completed")
+  assert.deepEqual(parseCanonical(first.history.get(first.outcome!.value!)!.data()), { reached: 0.92 }, "the classifier's decision is the routine's return")
+  assert.equal(shown.length, 1, "a classifier is asked once")
+  assert.equal(shown[0]!.instructions, "Judge the result only against the goal as written.")
+  assert.deepEqual(shown[0]!.question, { goal: "Name the capital of France.", result: "Paris." })
+  assert.deepEqual((shown[0]!.schema as { required: Json }).required, ["reached"], "the questions travel as the output_schema")
+
+  decision = { reached: 3 }
+  const second = await ask()
+  assert.equal(second.outcome?.status, "failed")
+  assert.match(String((parseCanonical(second.history.get(second.outcome!.value!)!.data()) as { runner: Json }).runner), /the classifier answered outside the routine's output_schema: \/reached: greater than 1/)
+})

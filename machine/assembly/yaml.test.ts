@@ -8,12 +8,12 @@ test("the routine frontmatter of the format reads as its JSON", () => {
   assert.deepEqual(parseYaml(lines(
     "name: research",
     "description: Research a question on the web and return findings with sources.",
-    "input:",
+    "input_schema:",
     "  type: object",
     "  required: [question]",
     "  properties:",
     "    question: { type: string, description: The question to research }",
-    "output:",
+    "output_schema:",
     "  type: object",
     "  required: [answer, sources]",
     "  properties:",
@@ -24,8 +24,8 @@ test("the routine frontmatter of the format reads as its JSON", () => {
   )), {
     name: "research",
     description: "Research a question on the web and return findings with sources.",
-    input: { type: "object", required: ["question"], properties: { question: { type: "string", description: "The question to research" } } },
-    output: { type: "object", required: ["answer", "sources"], properties: { answer: { type: "string" }, sources: { type: "array", items: { type: "string" } } } },
+    input_schema: { type: "object", required: ["question"], properties: { question: { type: "string", description: "The question to research" } } },
+    output_schema: { type: "object", required: ["answer", "sources"], properties: { answer: { type: "string" }, sources: { type: "array", items: { type: "string" } } } },
     model: { class: "generator", select: { tier: "main" }, effort: "high" },
     tools: ["web_search", "web_fetch", "summarize"],
   })

@@ -3,26 +3,26 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import type { Address } from "../../machine/history/address.ts"
 import { History } from "../../machine/history/history.ts"
-import { Control } from "../../machine/control/control.ts"
-import { decodeEvent } from "../../machine/control/events.ts"
-import { sessionHead } from "../../machine/control/sessions.ts"
+import { Runner } from "../../machine/runner/runner.ts"
+import { decodeEvent } from "../../machine/runner/events.ts"
+import { sessionHead } from "../../machine/runner/sessions.ts"
 import { textBlock } from "../../machine/components/tool.ts"
 import { decodeItem } from "../../machine/compile/context.ts"
 import { SystemClock } from "../../adapters/clock/system.ts"
 import { FileStore } from "../../adapters/stores/file.ts"
 import { compose } from "./compose.ts"
 
-/** Talks with an agent in a terminal. Its history lives in BERRY_DIR, so the conversation continues across runs. */
+/** Talks with an assembled machine in a terminal. Its history lives in BERRY_DIR, so the conversation continues across runs. */
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const agent = process.argv[2] ?? "assistant"
-const dir = process.env["BERRY_DIR"] ?? join(repo, ".berry", agent)
+const assembly = process.argv[2] ?? "assistant"
+const dir = process.env["BERRY_DIR"] ?? join(repo, ".berry", assembly)
 const describe = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
-const { registry, root } = compose({ repo, agent, env: process.env })
+const { registry, root } = compose({ repo, assembly, env: process.env })
 const store = FileStore.open(dir)
 const history = History.open(store, { onWatcherError: error => console.error(`[error] ${describe(error)}`) })
-const control = Control.open({ history, components: registry, clock: new SystemClock(), onError: error => console.error(`[error] ${describe(error)}`) })
-const session = control.open(root)
+const runner = Runner.open({ history, components: registry, clock: new SystemClock(), onError: error => console.error(`[error] ${describe(error)}`) })
+const session = runner.open(root)
 
 /** Prints every answer that lands on the root's line since the last one printed. */
 let shown: Address | undefined = history.head(sessionHead(session))
@@ -45,16 +45,16 @@ history.watch(() => {
   for (const answer of answers.reverse()) console.log(`\n${answer}\n`)
 })
 
-console.log(`${agent}: history in ${dir}. Type a message; an empty line or Ctrl-D ends.`)
+console.log(`${assembly}: history in ${dir}. Type a message; an empty line or Ctrl-D ends.`)
 const input = createInterface({ input: process.stdin })
 input.on("line", line => {
   if (line.trim() === "") return input.close()
   const content = textBlock(line)
-  control.deliver(session, content.address, "terminal", [content])
+  runner.deliver(session, content.address, "terminal", [content])
 })
 input.on("close", () => {
-  void control.settled().then(() => {
-    control.close()
+  void runner.settled().then(() => {
+    runner.close()
     store.close()
   })
 })

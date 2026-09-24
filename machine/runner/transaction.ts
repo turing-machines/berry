@@ -3,7 +3,7 @@ import type { Block } from "../history/block.ts"
 import { Conflict, type Committed, type History } from "../history/history.ts"
 import { sessionHead } from "./sessions.ts"
 
-/** Control's one write path. Births, turns, results and deliveries gather here and land as one atomic commit
+/** The runner's one write path. Births, steps, results and deliveries gather here and land as one atomic commit
  * over every session line they touch, or not at all. */
 export class Transaction {
   readonly #history: History
@@ -82,8 +82,8 @@ export class Transaction {
       return { head, before: this.#history.head(head), after }
     })
     const outcome = this.#history.commit({ expected: this.#history.tip, moves, blocks: [...this.#blocks.values()] })
-    // Control is the history's one writer: anything else moving it is a fault, not a retry.
-    if (outcome instanceof Conflict) throw new Error(`the history moved under control: ${outcome.reason}`)
+    // The runner is the history's one writer: anything else moving it is a fault, not a retry.
+    if (outcome instanceof Conflict) throw new Error(`the history moved under the runner: ${outcome.reason}`)
     for (const action of this.#acts.splice(0)) action()
     return outcome
   }

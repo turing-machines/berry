@@ -20,6 +20,6 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true
   },
-  "include": ["machine/**/*.ts", "adapters/**/*.ts", "routines/**/*.ts", "scripts/**/*.ts", "apps/**/*.ts"],
+  "include": ["machine/**/*.ts", "adapters/**/*.ts", "routines/**/*.ts", "scripts/**/*.ts", "clients/**/*.ts"],
   "exclude": ["berry", "node_modules"]
 }

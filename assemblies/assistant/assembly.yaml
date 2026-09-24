@@ -2,6 +2,7 @@
 name: assistant
 models:
   default:
+    class: generator
     provider: openrouter
     wire: deepseek/deepseek-v4-flash
 bundles: [conversation]

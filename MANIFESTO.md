@@ -15,10 +15,10 @@ one of them changes, deliberately and in the open.
    implementation.
 
 2. **Not a harness, not a product.** A harness is a loop around one model. A
-   product is one thing built for one audience. We build the machine that agents
-   are built on, the way a game engine stands under its games. The measure: a new
-   capability arrives as a component or a routine, never as a change to the
-   machine.
+   product is one thing built for one audience. We build the machine that
+   assemblies are built on, the way a game engine stands under its games. The
+   measure: a new capability arrives as a component or a routine, never as a
+   change to the machine.
 
 3. **A machine is an assembly.** A machine is assembled from components:
    - models of every class;
@@ -30,15 +30,15 @@ one of them changes, deliberately and in the open.
    replaced the way parts of an assembly are replaced. There will be countless
    assemblies, and routines must run on all of them.
 
-4. **Every agent is a machine.** An agent is one named, assembled machine: what a
-   person talks to. The language machine is what every agent is made of.
-   Sub-agents are not primitives. They are the tree of computations an agent
-   grows as routines call routines.
+4. **Every assembly is a machine.** An assembly is one named machine: what a
+   person talks to. The language machine is what every assembly is made of.
+   Sub-agents are child sessions: the tree of computations an assembly grows as
+   routines call routines. They are not primitives of the machine.
 
 ## The center
 
-5. **The machine has one heart: the control core.** Every architecture grows
-   around one root idea, as a city grows around its center. Ours is the control
+5. **The machine has one heart: the runner.** Every architecture grows around
+   one root idea, as a city grows around its center. Ours is the runner at the
    core. Every input, call, reply and effect passes through it, and it is the only
    place that decides what has become real.
 
@@ -54,10 +54,10 @@ one of them changes, deliberately and in the open.
 7. **The core holds guarantees, never intelligence.** It holds exactly six things:
    1. one history of truth;
    2. one way to call anything, with exactly one reply per request;
-   3. admission under its exclusive control: schemas, capabilities, secrets;
+   3. admission that belongs to it alone: schemas, permissions, secrets;
    4. budgets, deadlines and cancellation;
    5. supervision, and recovery from the history;
-   6. a deterministic envelope around irreversible effects.
+   6. a deterministic envelope around destructive calls.
 
    Everything that interprets meaning lives in models or in routines, never in the
    core. That includes routing, decomposition, judging completion, choosing what
@@ -78,10 +78,10 @@ one of them changes, deliberately and in the open.
    every model, provider and host. It belongs to the person or organization whose
    machine it is.
 
-10. **The turn is the only way anything changes.** A turn consumes a message and
-    commits a new state and outgoing messages atomically. Each of these is a turn:
-    - a model step;
-    - a code handler;
+10. **The step is the only way anything changes.** A step consumes a message and
+    commits a new state and outgoing messages atomically. Each of these is a step:
+    - a model's answer being taken in;
+    - a handler's result;
     - a channel event;
     - a controller reconciling;
     - an installation;
@@ -150,8 +150,10 @@ one of them changes, deliberately and in the open.
     a design error.
 
 22. **Words from the language era.** We name things by their role in this new kind
-    of machine: model, provider, tool, channel, routine, session, message, turn,
-    bundle. We do not borrow the vocabulary of older machines where it misleads.
+    of machine, taking each name from the LLM-era canon where it names the thing:
+    model, provider, tool, channel, routine, session, message, step, result,
+    runner, history, bundle. We do not borrow the vocabulary of older machines
+    where it misleads.
 
 ## Lineage
 

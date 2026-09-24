@@ -1,7 +1,7 @@
 import type { Address } from "../../machine/history/address.ts"
 import type { Block } from "../../machine/history/block.ts"
 import { canonicalOrUndefined, canonicalText, type Json } from "../../machine/history/canonical.ts"
-import { SESSION_SOURCE } from "../../machine/control/events.ts"
+import { SESSION_SOURCE } from "../../machine/runner/events.ts"
 import { readText, Tool } from "../../machine/components/tool.ts"
 import { materialize, type Context } from "../../machine/compile/context.ts"
 
@@ -9,7 +9,7 @@ import { materialize, type Context } from "../../machine/compile/context.ts"
  * `strict` asks the upstream to enforce a structured output's schema exactly. */
 export type Route = Readonly<{ wire: string; order?: readonly string[]; allowFallbacks?: boolean; strict?: boolean }>
 
-/** A tool without `input` is offered one optional text parameter, because a native tool takes an object. */
+/** A tool without an `input_schema` is offered one optional text parameter, because a native tool takes an object. */
 const TEXT_PARAMETERS: Json = { type: "object", properties: { text: { type: "string" } } }
 
 /** A block as a chat message carries it: canonical JSON as its text, UTF-8 text as itself, anything else as a
@@ -35,11 +35,11 @@ export const chatRequest = (read: (address: Address) => Block | undefined, conte
     return block
   }
   const tools = context.tools.map(address => Tool.decode(need(address)))
-  const structured = context.output !== undefined && tools.length === 0
+  const structured = context.outputSchema !== undefined && tools.length === 0
   const instructions = [
     ...(context.instructions === undefined ? [] : [render(need(context.instructions))]),
     // With tools offered, a structured output cannot be enforced natively, so its schema travels in the instruction.
-    ...(context.output !== undefined && !structured ? [`Your final answer must be JSON matching this schema: ${canonicalText(context.output)}`] : []),
+    ...(context.outputSchema !== undefined && !structured ? [`Your final answer must be JSON matching this schema: ${canonicalText(context.outputSchema)}`] : []),
   ].filter(part => part.length > 0)
   const messages: Json[] = instructions.length === 0 ? [] : [{ role: "system", content: instructions.join("\n\n") }]
   for (const item of materialize(read, context.items)) {
@@ -62,8 +62,8 @@ export const chatRequest = (read: (address: Address) => Block | undefined, conte
   return {
     model: route.wire,
     messages,
-    ...(tools.length === 0 ? {} : { tools: tools.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.input ?? TEXT_PARAMETERS } })) }),
-    ...(structured ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: route.strict ?? false, schema: context.output! } } } : {}),
+    ...(tools.length === 0 ? {} : { tools: tools.map(tool => ({ type: "function", function: { name: tool.name, description: tool.description, parameters: tool.inputSchema ?? TEXT_PARAMETERS } })) }),
+    ...(structured ? { response_format: { type: "json_schema", json_schema: { name: "answer", strict: route.strict ?? false, schema: context.outputSchema! } } } : {}),
     ...(context.effort === undefined ? {} : { reasoning: { effort: context.effort } }),
     provider: { ...(route.order === undefined ? {} : { order: [...route.order] }), allow_fallbacks: route.allowFallbacks ?? true, require_parameters: true },
   }

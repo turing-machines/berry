@@ -1,9 +1,9 @@
 import { Address } from "../history/address.ts"
 import { Block } from "../history/block.ts"
 import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "../history/canonical.ts"
-import { STATUSES, type Status } from "../control/outcome.ts"
+import { STATUSES, type Status } from "../runner/outcome.ts"
 
-/** Something that arrived: the argument, or a message with the source control stamped on it. */
+/** Something that arrived: the argument, or a message with the source the runner stamped on it. */
 export type UserItem = Readonly<{ kind: "user"; content: Address; source: string | undefined }>
 
 export type ToolCall = Readonly<{ id: string; name: string; arguments: Address }>
@@ -25,7 +25,7 @@ export type Context = Readonly<{
   instructions: Address | undefined
   tools: readonly Address[]
   items: Address | undefined
-  output: Json | undefined
+  outputSchema: Json | undefined
   effort: string | undefined
 }>
 
@@ -127,7 +127,7 @@ export const contextBlock = (context: Context): Block => new Block(canonicalByte
     instructions: text(context.instructions),
     tools: context.tools.map(String),
     items: text(context.items),
-    output: context.output ?? null,
+    output_schema: context.outputSchema ?? null,
     effort: context.effort ?? null,
   },
 }), [...optional(context.instructions), ...context.tools, ...optional(context.items)])
@@ -140,7 +140,7 @@ export const decodeContext = (block: Block): Context => {
     instructions: maybe(fields["instructions"]),
     tools: tools.map(tool => address(tool)),
     items: maybe(fields["items"]),
-    output: fields["output"] === null ? undefined : fields["output"],
+    outputSchema: fields["output_schema"] === null ? undefined : fields["output_schema"],
     effort: fields["effort"] === null ? undefined : string(fields["effort"], "an effort"),
   }
   if (!contextBlock(context).equals(block)) throw new Error(`block ${block.address} is not a context's canonical encoding`)

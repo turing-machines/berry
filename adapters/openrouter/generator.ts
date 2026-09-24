@@ -1,13 +1,13 @@
 import { Block } from "../../machine/history/block.ts"
 import { canonicalBytes, isJsonObject, type Json } from "../../machine/history/canonical.ts"
-import type { Amounts } from "../../machine/control/budget.ts"
-import type { Executor, Invocation, Performed } from "../../machine/control/ports.ts"
+import type { Amounts } from "../../machine/runner/budget.ts"
+import type { Handler, Call, CallOutput } from "../../machine/runner/ports.ts"
 import { textBlock } from "../../machine/components/tool.ts"
 import { decodeContext, itemBlock, type ToolCall } from "../../machine/compile/context.ts"
 import { chatRequest, type Route } from "./compile.ts"
 
 export type OpenRouterOptions = Readonly<{
-  /** The key, handed over by the assembly; it never enters the history or a context. */
+  /** The key, handed over when the assembly is composed; it never enters the history or a context. */
   key: string
   route: Route
   fetch?: typeof fetch
@@ -49,10 +49,11 @@ const usage = (reported: unknown): Amounts => {
 }
 
 /** A generator served through OpenRouter Chat Completions. Generating changes nothing in the world, so the
- * call is a read and may be performed again under the same key. */
-export class OpenRouterGenerator implements Executor {
-  readonly delivery = "at-least-once"
-  readonly effect = "read"
+ * handler is read-only and may be performed again under the same key. */
+export class OpenRouterGenerator implements Handler {
+  readonly readOnly = true
+  readonly destructive = false
+  readonly idempotent = true
   readonly #key: string
   readonly #route: Route
   readonly #fetch: typeof fetch
@@ -65,15 +66,15 @@ export class OpenRouterGenerator implements Executor {
     this.#endpoint = options.endpoint ?? "https://openrouter.ai/api/v1"
   }
 
-  async perform(invocation: Invocation): Promise<Performed> {
-    const argument = invocation.read(invocation.argument)
-    if (argument === undefined) throw new Error(`the context ${invocation.argument} stands nowhere`)
-    const body = chatRequest(invocation.read, decodeContext(argument), this.#route)
+  async handle(call: Call): Promise<CallOutput> {
+    const argument = call.read(call.argument)
+    if (argument === undefined) throw new Error(`the context ${call.argument} stands nowhere`)
+    const body = chatRequest(call.read, decodeContext(argument), this.#route)
     const response = await this.#fetch(`${this.#endpoint}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: invocation.signal,
+      signal: call.signal,
     })
     const text = await response.text()
     let parsed: Json | undefined

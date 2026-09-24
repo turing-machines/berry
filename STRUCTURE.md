@@ -1,30 +1,32 @@
 # Structure
 
 This document sets out the layout of the new machine. The folders follow the
-machine's own entities, named in the vocabulary of the language era. The rings
-around the center are described in [MANIFESTO.md](MANIFESTO.md).
+machine's own entities, named by the LLM-era canon wherever the canon names the
+thing (see [Names](#names)). The rings around the center are described in
+[MANIFESTO.md](MANIFESTO.md).
 
 ## Entities
 
 | Entity | Meaning |
 |---|---|
-| **agent** | A named assembly of a machine, the way a game is built on an engine. It is what a person talks to. Each running copy is an **instance** with its own history, which grows for years. One assembly can have millions of instances. Every agent is a machine. |
-| **machine** | What every agent is made of: control, history, components, routines. |
-| **control** | The heart: it decides what has become real. |
+| **assembly** | One concrete, named machine, the way a game is built on an engine: its components, routes, bundles and policies. It is what a person talks to. Each running copy is an **instance** with its own history, which grows for years. One assembly can have millions of instances. |
+| **machine** | What every assembly is made of: the runner, the history, components and routines. |
+| **runner** | The heart: it runs the loop and decides what has become real. |
 | **history** | The truth of what happened. |
-| **turn** | The only way anything changes. |
+| **step** | The only way a session changes. |
 | **message, call, result** | What arrives, what is requested, and the one result of each request. |
 | **session** | A line of computation. A sub-agent is a child session. |
+| **owner** | What decides the next step of a session: code, or a routine running on the model its frontmatter selects. A step returns a decision; handlers act on it after it is committed. |
 | **context** | What one model is shown in one step, produced by compilation. |
 | **component** | A building block. Its kinds are model, tool and channel. A model is identified by its endpoint ([machine/components/MODELS.md](machine/components/MODELS.md)); everything a model can call is a tool, with one tool definition ([machine/components/TOOLS.md](machine/components/TOOLS.md)). |
 | **model** | A component of one class: generator, classifier, reranker, embedder, transcriber, speaker, realtime or recognizer. A provider serves it through an endpoint. Described in [machine/components/MODELS.md](machine/components/MODELS.md). |
-| **tool** | A component that acts on the world. |
+| **tool** | Anything a model can call: code behind a handler, or a routine. |
+| **handler** | The code that answers a call, with its declared effects: read-only, destructive, idempotent. |
 | **channel** | The world's input and output: chat, voice, mail, camera, notifications. A person stands behind a channel. |
 | **adapter** | The binding of an interface to one counterpart outside the machine: a vendor, a protocol, or a host facility. The interface can be a component kind, a history store, a key store or a host port. |
-| **routine** | A piece of text with a name and a description. It is used in one of three ways. **Loaded**, it arrives as a tool result in the current context. **Called** or **started**, it becomes the system prompt of a new session, and only then do its `input` and model selection apply. Described in [routines/FORMAT.md](routines/FORMAT.md). |
+| **routine** | A piece of text with a name and a description. It is used in one of three ways. **Loaded**, it arrives as a tool result in the current context. **Called** or **started**, it becomes the system prompt of a new session, and only then do its `input_schema` and model selection apply. Described in [routines/FORMAT.md](routines/FORMAT.md). |
 | **eval** | A tool's evals, and acceptance when a model is swapped. |
 | **bundle** | An installable capability made of routines, tools and evals. |
-| **assembly** | The declaration of one concrete machine: components, routes, bundles and policies. |
 
 ## Layout
 
@@ -35,7 +37,7 @@ berry/                        repository root
 │
 ├── machine/                  what every component lives in; neutral, no vendors, no domain words
 │   ├── history/              the truth: a graph of blocks, a commit spine, named heads, segments and packs (see history/LAWS.md)
-│   ├── control/              the heart: turns, calls, results, permissions, budgets, recovery
+│   ├── runner/               the heart: steps, calls, results, permissions, budgets, recovery
 │   ├── compile/              history + owner state → vendor-neutral context
 │   ├── components/           the tool definition of everything a model can call (TOOLS.md), model classes and endpoints (MODELS.md), the registry
 │   ├── builtins/             neutral built-in tools: router over a classifier, gather, timer, state documents
@@ -50,13 +52,13 @@ berry/                        repository root
 │   ├── clock/                                                         the host's time
 │   └── secrets/                                                       key stores
 │
-├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the history), and the owner that runs a routine with a model
+├── routines/                 the routine format (routines/FORMAT.md), its uses (call, start, and load as the plain read of the history), and the owner that runs a routine on the model its frontmatter selects
 ├── evals/                    tool evals, model evals per class, acceptance of per-model variants
 ├── bundles/                  capabilities: conversation/ voice/ tasks/ memory/ reflection/ prospection/ mail/ recordings/ screens/
-├── agents/
-│   └── assistant/            the first machine: its assembly and bundles
+├── assemblies/
+│   └── assistant/            the first machine: its assembly.yaml
 │
-├── apps/                     where people meet a machine: glass/, desktop/, cli/
+├── clients/                  where people meet a machine: glass/, desktop/, cli/
 ├── scripts/                  repository tooling, such as the dependency walls check
 └── berry/                    the current version, kept as reference
 ```
@@ -72,19 +74,19 @@ written once, in its folder.
 
 Everything leans toward `machine/`, and nothing goes around it.
 
-- **`machine/`** is pure. It never imports `adapters/`. `machine/control` knows
+- **`machine/`** is pure. It never imports `adapters/`. `machine/runner` knows
   only the generic component interface, never a model, a vendor or a bundle.
 - **`adapters/`** implement interfaces from `machine/components` and ports from
-  `machine/history` and `machine/control`. They are the only code that may import
+  `machine/history` and `machine/runner`. They are the only code that may import
   vendor SDKs, the network, the file system or processes. Keys are injected here.
 - **`routines/`** builds on `machine/`.
 - **`evals/`** builds on `routines/` and `machine/components`.
 - **`bundles/`** is data and handlers on top of `routines/` and
   `machine/builtins`.
-- **`agents/`** is assemblies plus bundles. An assembly names adapters by
-  provider; it never imports them.
-- **`apps/`** compose a machine with the adapters they choose, and otherwise talk
-  to it only through its public door.
+- **`assemblies/`** is declarations. An assembly names providers; it never
+  imports adapters.
+- **`clients/`** compose a machine with the adapters they choose, and otherwise
+  talk to it only through its public door.
 - No domain word (chat, task, reflection) appears under `machine/` or
   `adapters/`.
 - The walls are enforced by a check in `scripts/`.
@@ -114,7 +116,7 @@ write plain functions. Decomposition and composition must be exactly sufficient.
   interface such as generator; a vendor's base client, extended by that vendor's
   adapters.
 - **Composition assembles behavior.** A machine is composed from components, and
-  an agent from an assembly.
+  a routine's owner from the routine, its model and its tools.
 - **Values are immutable.** Their constructors validate, so an invalid value cannot
   exist.
 - **Entities and aggregates own their invariants.** Behavior lives with the state
@@ -129,46 +131,45 @@ write plain functions. Decomposition and composition must be exactly sufficient.
 ## The center
 
 ```
-machine/control/
-├── LAWS.md          the laws of control
+machine/runner/
+├── LAWS.md          the laws of the runner
 │
 │   values: immutable, with validating constructors
-├── call-id.ts       CallId: call identity (turn, slot)
+├── call-id.ts       CallId: call identity (step, slot)
 ├── outcome.ts       Outcome: how a call ended, with a status of completed, failed, cancelled, timed_out or unknown
 ├── permissions.ts   Permissions: what a session may call and which destructive calls are approved; narrows, never widens (allows, approves, narrow)
 ├── budget.ts        Budget: limits per unit; a child is born with what its parent has left (refuses, remaining)
 ├── deadline.ts      Deadline: only narrows down the tree (narrow, expired)
-├── events.ts        Origin, Message, Turn, Result: the four history events, each canonical in a Block
+├── events.ts        Origin, Message, Step, Result: the four history events, each canonical in a Block
 │
 │   entities: derived from the history
 ├── session.ts       Session: one line derived from its head: inbox, open calls, spending, ending
 ├── sessions.ts      Sessions: index of every session, a disposable cache, never the truth
 │
 │   behavior
-├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (turns, results, deliveries), then its actions
+├── transaction.ts   Transaction: the only write path; one atomic change over several session lines (steps, results, deliveries), then its actions
 ├── admission.ts     admit: permissions, approvals, budgets over the lineage, deadline, the callee's tool definition → admitted, or a refusal as a result
 ├── dispatcher.ts    Dispatcher: acts after commit under the call's key, with cancellation; late answers still land
-├── scheduler.ts     due: derives what is due from the sessions: turns to offer, expired deadlines, the next wake
-├── control.ts       Control: composition root and public face: open, deliver, cancel, stop, settled, close
+├── scheduler.ts     due: derives what is due from the sessions: steps to offer, expired deadlines, the next wake
+├── runner.ts        Runner: composition root and public face: open, deliver, cancel, stop, settled, close
 │
 │   ports: interfaces at the ring boundary
-└── ports.ts         Owner, Executor, Components (resolves a call target), Clock
+└── ports.ts         Owner, Handler, Components (resolves a call target), Clock
 ```
 
 **Why nothing else is needed:**
 
 - **There is no recovery class.** The scheduler is level-triggered: it always
   derives due work from the history. Recovery is the normal loop starting from an
-  empty memory. For an open call with nothing in flight, the dispatcher follows
-  the executor's delivery mode:
-  - `at-least-once` is retried with the same key;
-  - `at-most-once` gets `unknown`.
+  empty memory. For an open call with nothing in flight:
+  - a read-only or idempotent handler is performed again with the same key;
+  - any other gets `unknown`.
 - **There are no separate deliver or settle classes.** Delivery and settlement are
   writes through the same `Transaction`.
-- **There is no history port and no secrets port.** Control uses the history ring
-  directly, and secrets reach adapters through the assembly.
+- **There is no history port and no secrets port.** The runner uses the history
+  ring directly, and secrets reach adapters when the assembly is composed.
 
-## A bundle and an agent
+## A bundle and an assembly
 
 ```
 bundles/<name>/
@@ -178,8 +179,8 @@ bundles/<name>/
 ├── kinds/          *.schema.json object kinds the bundle adds to a machine
 └── evals/          evals of the tools the bundle provides
 
-agents/<name>/
-└── assembly.yaml   components with labels and their adapters, routes, bundles, policies
+assemblies/<name>/
+└── assembly.yaml   models by label and their providers, bundles, the root routine, policies
 ```
 
 **Declarations are strict.** Every declaration is validated strictly:
@@ -194,13 +195,24 @@ including its permissions and policies, can be validated before it starts.
 
 **A foreign harness is one component.** Its adapter translates the harness's
 native output into history events, so its work is visible in the machine's history.
-Control's guarantees end at its edge (see the control laws).
+The runner's guarantees end at its edge (see the runner laws).
 
-## Open naming decisions
+## Names
 
-| Place | Options | Current choice |
-|---|---|---|
-| The truth | history / trajectory / session log | **history.** A trajectory belongs to one agent; the history belongs to the whole machine. |
-| The heart | control / harness | **control.** In common use a harness is the loop around a model, which the heart is not. |
-| Capabilities | bundles / plugins | **bundles.** The history's own export format is called an **export**, so the word bundle has one meaning. |
-| A concrete machine | agents / machines | **agents.** The agent is the machine. |
+Every name comes from the LLM-era canon, verified in its primary source. Only
+where the canon has no name do we choose the closest meaning or the classic
+computer-science term.
+
+| Ours | Why |
+|---|---|
+| **tool**, **tool definition** | MCP `Tool`: "A tool definition includes…"; Anthropic "tool definition"; OpenAI "a function is a specific kind of tool". |
+| **result** and its statuses | OpenAI `function_call_output` and response `status` (`completed`, `failed`, `cancelled`); MCP `CallToolResult` and task states; Temporal "Timed Out"; A2A's "unknown or indeterminate" state. |
+| **history** | Temporal "Event History", "an append-only log of Events"; Anthropic Managed Agents "event history"; Google ADK "History (events)". |
+| **runner** | Google ADK: the Runner "Manages the overall Event Loop… coordinates with Services to process and commit event actions"; OpenAI Agents SDK "You can run agents via the Runner class". The runtime is larger: it is the whole machine. |
+| **step** | Temporal "A Workflow Task advances a Workflow Execution by one step"; Anthropic Agent SDK "Step"; LangGraph "super-step". The canon's "turn" means three different sizes. |
+| **handler** | Anthropic Agent SDK "Handler: the async function that runs when Claude calls the tool"; OpenAI Agents API "Function tools need a handler". |
+| **readOnly**, **destructive**, **idempotent** | MCP tool annotations `readOnlyHint`, `destructiveHint`, `idempotentHint`; here they are declared by the machine's own side, so they are facts, not hints. |
+| **input_schema**, **output_schema** | Anthropic `input_schema`; Google ADK `input_schema` and `output_schema`; MCP `inputSchema` and `outputSchema`. |
+| **permissions** | Anthropic permission rules and modes; OpenAI and Gemini `allowed_tools`. |
+| usage units | OpenTelemetry GenAI `gen_ai.usage.*`: `input_tokens`, `output_tokens`, `cache_read.input_tokens`, `reasoning.output_tokens`. |
+| **assembly**, **routine**, **owner**, **bundle** | Kept by the user's decision on 2026-09-24. The canon would say app (ADK) for an assembly, agent (OpenAI, ADK, Anthropic) for a routine and for an owner, and plugin (Claude Code) for a bundle. The owner's nearest canon is Temporal's Workflow Definition: deterministic code that issues commands and is replayed from the event history. |

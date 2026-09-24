@@ -1,6 +1,6 @@
 # History
 
-The history is the truth of what happened. [Control](../control/LAWS.md) is its only
+The history is the truth of what happened. [The runner](../runner/LAWS.md) is its only
 writer. Everything else is derived from it and can be rebuilt: sessions, views,
 windows, indexes, portraits.
 
@@ -69,7 +69,7 @@ These are derived from `get` and edges, and are not primitives:
    construction.
 
 3. **A commit is atomic.** Every head move in a commit takes effect, or none does.
-   One turn is one commit, however many heads it touches.
+   One step is one commit, however many heads it touches.
 
 4. **One writer per instance at a time.** The writer holds a lease with fencing, so
    a stale writer can never commit after losing the lease.
@@ -103,7 +103,7 @@ These are derived from `get` and edges, and are not primitives:
    - **Roots:** the heads at the tip, pinned objects, and retained checkpoints.
    - **Collection:** a block unreachable from every root, and older than the
      retention window, is collected. A reachable block is never collected.
-   - **Policy:** the windows for each class of data belong to the agent's assembly,
+   - **Policy:** the windows for each class of data belong to the assembly,
      not to this law.
 
 10. **Forgetting is by key.**

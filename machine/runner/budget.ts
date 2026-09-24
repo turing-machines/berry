@@ -1,6 +1,6 @@
 import type { Json } from "../history/canonical.ts"
 
-/** Amounts per unit: calls, or any unit an executor reports with a result. */
+/** Amounts per unit: calls, or any unit a handler reports with a result. */
 export type Amounts = Readonly<{ [unit: string]: number }>
 
 export const amounts = (value: unknown, what: string): Amounts => {
@@ -37,7 +37,7 @@ export class Budget {
   }
 
   /** The first unit that refuses `cost` more after `spent`: a unit refuses once it is spent to its limit, or when
-   * the cost would pass the limit. A unit an executor reports afterwards can overshoot by one call's usage. */
+   * the cost would pass the limit. A unit a handler reports afterwards can overshoot by one call's usage. */
   refuses(spent: Amounts, cost: Amounts): string | undefined {
     for (const [unit, limit] of Object.entries(this.#limits).sort(([left], [right]) => left < right ? -1 : 1)) {
       const used = spent[unit] ?? 0

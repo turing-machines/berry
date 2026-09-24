@@ -1,17 +1,17 @@
 import { Address } from "../machine/history/address.ts"
 import { Block } from "../machine/history/block.ts"
 import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../machine/history/canonical.ts"
-import type { Owner, Outgoing, TurnInput, TurnOutput } from "../machine/control/ports.ts"
+import type { Owner, Outgoing, StepInput, StepOutput } from "../machine/runner/ports.ts"
 import { readText, textBlock, Tool } from "../machine/components/tool.ts"
 import { mismatches } from "../machine/components/schema.ts"
 import { contextBlock, decodeItem, itemBlock, itemsBlock, type AssistantItem } from "../machine/compile/context.ts"
 import type { Routine } from "./routine.ts"
 
-/** A tool call this owner made in its previous turn, by slot, with the model's id for it. A started call's
+/** A tool call this owner made in its previous step, by slot, with the model's id for it. A started call's
  * result is a receipt naming the new session. */
 type Pending = Readonly<{ slot: number; id: string; start: boolean }>
 
-/** What a turn cannot derive from its inbox: the conversation so far, which slot holds the model call, which
+/** What a step cannot derive from its inbox: the conversation so far, which slot holds the model call, which
  * slots hold tool calls, and messages that arrived while calls were open. */
 type State = Readonly<{ items: Address | undefined; model: number | undefined; pending: readonly Pending[]; deferred: readonly Address[] }>
 
@@ -50,7 +50,7 @@ const readState = (block: Block): State => {
 const startTool = (routines: readonly string[]): Tool => new Tool({
   name: "start",
   description: "Start one of your routines as a separate task and continue at once. Its final answer arrives later as a message.",
-  input: {
+  inputSchema: {
     type: "object",
     required: ["routine"],
     properties: {
@@ -61,16 +61,19 @@ const startTool = (routines: readonly string[]): Tool => new Tool({
   },
 })
 
-/** A tool without `input` is offered with one optional `text` parameter, which becomes its text argument. */
+/** A tool without an `input_schema` is offered with one optional `text` parameter, which becomes its text argument. */
 const textArgument = (block: Block): string => {
   const value = canonicalOrUndefined(block.data())
   if (value === undefined) return readText(block) ?? ""
   return isJsonObject(value) && typeof value["text"] === "string" ? value["text"] : ""
 }
 
-/** Runs a routine on a generator. Each model step is a call whose argument is a compiled context; each tool call
- * the model asks for is a call to that tool. The owner waits until every call it made has settled,
- * so results always follow the answer that asked for them, and messages that arrive meanwhile follow both. */
+/** Runs a routine on the model its frontmatter selects, calling that model with a compiled context.
+ * - On a generator the routine converses. Each tool call the model asks for is a call to that tool, and the owner
+ *   waits until every call it made has settled, so results always follow the answer that asked for them and
+ *   messages that arrive meanwhile follow both.
+ * - On any other class the model answers once, and its answer, checked against the routine's `output_schema`, is
+ *   the return. */
 export class RoutineOwner implements Owner {
   readonly #routine: Routine
   readonly #model: Address
@@ -100,11 +103,11 @@ export class RoutineOwner implements Owner {
     return [this.#model, ...[...this.#tools.values()].map(tool => tool.address)]
   }
 
-  ready(input: TurnInput): boolean {
+  ready(input: StepInput): boolean {
     return input.open.length === 0
   }
 
-  turn(input: TurnInput): TurnOutput {
+  step(input: StepInput): StepOutput {
     const read = (address: Address | undefined): Block => {
       const block = address === undefined ? undefined : input.read(address)
       if (block === undefined) throw new Error(`the routine needs absent block ${address}`)
@@ -129,9 +132,10 @@ export class RoutineOwner implements Owner {
         deferred.push(add(itemBlock({ kind: "user", content: arrival.content, source: arrival.source })))
         continue
       }
-      if (!Address.same(arrival.call.turn, input.last)) throw new Error(`result ${arrival.call} answers a call of an earlier turn`)
+      if (!Address.same(arrival.call.step, input.last)) throw new Error(`result ${arrival.call} answers a call of an earlier step`)
       if (arrival.call.slot === state.model) {
         if (arrival.outcome.status !== "completed") throw new Error(`the model call ended with status ${arrival.outcome.status}`)
+        if (!this.#routine.converses) return { state: input.state!, blocks, return: this.#answer(read(arrival.outcome.value)) }
         const item = decodeItem(read(arrival.outcome.value))
         if (item.kind !== "assistant") throw new Error(`the model answered with a ${item.kind} item`)
         answer = item
@@ -153,7 +157,7 @@ export class RoutineOwner implements Owner {
             continue
           }
           pending.push({ slot: outgoing.length, id: call.id, start: false })
-          outgoing.push({ call: tool.address, argument: tool.input === undefined ? add(textBlock(textArgument(read(call.arguments)))) : call.arguments })
+          outgoing.push({ call: tool.address, argument: tool.inputSchema === undefined ? add(textBlock(textArgument(read(call.arguments)))) : call.arguments })
         }
         continue
       }
@@ -189,7 +193,7 @@ export class RoutineOwner implements Owner {
       instructions: add(this.#instructions),
       tools: offered.map(tool => tool.address),
       items,
-      output: this.#routine.tool.output,
+      outputSchema: this.#routine.tool.outputSchema,
       effort: this.#routine.model.effort,
     })
     return { state: add(stateBlock({ items, model: 0, pending: [], deferred: [] })), blocks: [...blocks, context], outgoing: [{ call: this.#model, argument: context.address }] }
@@ -201,7 +205,7 @@ export class RoutineOwner implements Owner {
     const routine = isJsonObject(value) && typeof value["routine"] === "string" ? this.#tools.get(value["routine"]) : undefined
     if (routine === undefined || !this.#startable(routine)) return json({ error: "start names no routine this routine may start" })
     const text = isJsonObject(value) && typeof value["argument"] === "string" ? value["argument"] : ""
-    if (routine.input === undefined) return { call: routine.address, argument: textBlock(text) }
+    if (routine.inputSchema === undefined) return { call: routine.address, argument: textBlock(text) }
     try {
       return { call: routine.address, argument: json(JSON.parse(text) as Json) }
     } catch {
@@ -211,22 +215,33 @@ export class RoutineOwner implements Owner {
   }
 
   #startable(tool: Tool): boolean {
-    const input = this.#start?.input as { properties: { routine: { enum: readonly string[] } } } | undefined
-    return input?.properties.routine.enum.includes(tool.name) === true
+    const schema = this.#start?.inputSchema as { properties: { routine: { enum: readonly string[] } } } | undefined
+    return schema?.properties.routine.enum.includes(tool.name) === true
+  }
+
+  /** A single answer as the routine's return. A model that answers once cannot be asked to correct itself, so an
+   * answer outside the `output_schema` fails the session with the reason. */
+  #answer(block: Block): Address {
+    const schema = this.#routine.tool.outputSchema
+    if (schema === undefined) return block.address
+    const value = canonicalOrUndefined(block.data())
+    const errors = value === undefined ? ["the answer is not canonical JSON"] : mismatches(schema, value)
+    if (errors.length > 0) throw new Error(`the ${this.#routine.model.class} answered outside the routine's output_schema: ${errors.join("; ")}`)
+    return block.address
   }
 
   /** The final answer as the routine's return, or a refusal that carries the reason and the schema back into the
    * same session so the model can correct itself within its budget. */
   #final(answer: AssistantItem): Block | Readonly<{ refusal: Block }> {
-    const output = this.#routine.tool.output
+    const output = this.#routine.tool.outputSchema
     if (output === undefined) return textBlock(answer.text ?? "")
     let value: Json
     try {
       value = JSON.parse((answer.text ?? "").trim()) as Json
     } catch {
-      return { refusal: json({ refused: "the final answer is not JSON", output }) }
+      return { refusal: json({ refused: "the final answer is not JSON", output_schema: output }) }
     }
     const errors = mismatches(output, value)
-    return errors.length === 0 ? json(value) : { refusal: json({ refused: errors.join("; "), output }) }
+    return errors.length === 0 ? json(value) : { refusal: json({ refused: errors.join("; "), output_schema: output }) }
   }
 }

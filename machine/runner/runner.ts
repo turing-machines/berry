@@ -9,17 +9,17 @@ import { Dispatcher, type Landed } from "./dispatcher.ts"
 import { decodeEvent, eventBlock, note, SESSION_SOURCE, STOP_SOURCE, type Entry } from "./events.ts"
 import type { Permissions } from "./permissions.ts"
 import { Outcome } from "./outcome.ts"
-import type { Callee, Clock, Components, Executor, TurnInput, TurnOutput } from "./ports.ts"
+import type { Callee, Clock, Components, Handler, StepInput, StepOutput } from "./ports.ts"
 import { due } from "./scheduler.ts"
 import type { OpenCall, Session } from "./session.ts"
 import { Sessions } from "./sessions.ts"
 import { Transaction } from "./transaction.ts"
 
-export type ControlOptions = Readonly<{
+export type RunnerOptions = Readonly<{
   history: History
   components: Components
   clock: Clock
-  /** Hears the failures control survives: an owner that throws, an executor that fails, a malformed answer. */
+  /** Hears the failures the runner survives: an owner that throws, a handler that fails, a malformed answer. */
   onError?: (error: unknown) => void
 }>
 
@@ -29,7 +29,7 @@ export type Root = Readonly<{ owner: Address; argument: Address; permissions: Pe
 /** How a session ends, and so the result of the call that opened it. */
 type Ending = Readonly<{ status: "completed"; value: Address } | { status: "failed" | "cancelled" | "timed_out"; reason: string }>
 
-const RESERVED_SOURCES = ["control:", SESSION_SOURCE]
+const RESERVED_SOURCES = ["runner:", SESSION_SOURCE]
 const LANDABLE = new Set(["completed", "failed", "unknown"])
 
 const described = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -38,7 +38,7 @@ const ordered = (calls: Iterable<OpenCall>): CallId[] => [...calls].map(call => 
 /** The heart of the machine: it decides what has become real. It commits, delivers, gives every call exactly
  * one result, checks authority and limits, and derives all due work from the history. It knows no model, no vendor
  * and no domain word, and never reads content. */
-export class Control {
+export class Runner {
   readonly #history: History
   readonly #components: Components
   readonly #clock: Clock
@@ -50,22 +50,22 @@ export class Control {
   #timer: Readonly<{ at: number; cancel: () => void }> | undefined
   #closed = false
 
-  private constructor(options: ControlOptions) {
+  private constructor(options: RunnerOptions) {
     this.#history = options.history
     this.#components = options.components
     this.#clock = options.clock
     this.#onError = options.onError ?? (error => queueMicrotask(() => { throw error }))
     this.#sessions = new Sessions(options.history)
-    this.#dispatcher = new Dispatcher(address => options.history.get(address), (call, session, executor, landed) => this.#land(call, session, executor, landed))
+    this.#dispatcher = new Dispatcher(address => options.history.get(address), (call, session, handler, landed) => this.#land(call, session, handler, landed))
   }
 
   /** Derives every session from the history and resumes. An open call with nothing in flight is performed again
-   * under the same key when its executor delivers at least once, and gets an honest `unknown` otherwise. */
-  static open(options: ControlOptions): Control {
-    const control = new Control(options)
-    control.#recover()
-    control.#kick()
-    return control
+   * under the same key when its handler is read-only or idempotent, and gets an honest `unknown` otherwise. */
+  static open(options: RunnerOptions): Runner {
+    const runner = new Runner(options)
+    runner.#recover()
+    runner.#kick()
+    return runner
   }
 
   /** Idle is derived: no pass is due and no call is in flight. A host may park the machine until the next
@@ -104,7 +104,7 @@ export class Control {
     return origin.address
   }
 
-  /** Delivers something that arrived from outside. The source names the door it came through; control's own
+  /** Delivers something that arrived from outside. The source names the door it came through; the runner's own
    * sources are reserved, so content can never claim one. */
   deliver(session: Address, content: Address, source: string, blocks: readonly Block[] = []): Address {
     if (source.length === 0 || RESERVED_SOURCES.some(prefix => source.startsWith(prefix))) throw new Error(`source ${JSON.stringify(source)} is reserved or empty`)
@@ -155,8 +155,8 @@ export class Control {
       for (const call of session.open.values()) {
         const callee = this.#components.resolve(call.entry.call)
         if (callee === undefined) this.#result(tx, session, call.id, new Outcome("failed", this.#note(tx, "no component answers this target")))
-        else if (!("executor" in callee)) continue
-        else if (callee.executor.delivery === "at-least-once") again.push(() => this.#dispatcher.dispatch(session.id, call.id, call.entry, callee.executor))
+        else if (!("handler" in callee)) continue
+        else if (callee.handler.readOnly || callee.handler.idempotent) again.push(() => this.#dispatcher.dispatch(session.id, call.id, call.entry, callee.handler))
         else this.#result(tx, session, call.id, new Outcome("unknown", this.#note(tx, "the machine stopped while the call was open")))
       }
     }
@@ -169,13 +169,13 @@ export class Control {
     this.#scheduled = true
     this.#clock.after(0, () => {
       this.#scheduled = false
-      this.#step()
+      this.#pass()
     })
   }
 
-  /** One level-triggered pass: cut what expired, then offer each due session one turn. Every commit asks for
+  /** One level-triggered pass: cut what expired, then offer each due session one step. Every commit asks for
    * another pass, so the machine runs until nothing is due, one pass per wake. */
-  #step(): void {
+  #pass(): void {
     if (this.#closed) return
     try {
       const work = due(this.#sessions.all(), this.#clock.now())
@@ -189,7 +189,7 @@ export class Control {
       }
       for (const session of work.offered) {
         const current = this.#sessions.get(session.id)!
-        if (current.offered) this.#turn(current)
+        if (current.offered) this.#step(current)
       }
       this.#arm(due(this.#sessions.all(), this.#clock.now()).next)
     } catch (error) {
@@ -211,18 +211,18 @@ export class Control {
     this.#timer = { at: next, cancel }
   }
 
-  #turn(session: Session): void {
+  #step(session: Session): void {
     const callee = this.#components.resolve(session.origin.owner)
     // A session whose owner is not assembled waits; it resumes when an assembly supplies one.
     if (callee === undefined || !("owner" in callee)) return
-    const input: TurnInput = {
+    const input: StepInput = {
       session: session.id, parent: session.origin.parent, argument: session.origin.argument, state: session.state, last: session.last,
       inbox: session.inbox, open: ordered(session.open.values()), read: address => this.#history.get(address),
     }
-    let output: TurnOutput
+    let output: StepOutput
     try {
       if (!callee.owner.ready(input)) return
-      output = callee.owner.turn(input)
+      output = callee.owner.step(input)
     } catch (error) {
       this.#onError(error)
       return this.#fault(session, `the owner failed: ${described(error)}`)
@@ -247,8 +247,8 @@ export class Control {
       if (typeof verdict !== "string") pending++
       outgoing.push({ call: item.call, argument: item.argument, deadline: typeof verdict === "string" ? undefined : verdict.deadline, start: item.start === true })
     }
-    const turn = tx.append(session.id, previous => eventBlock({
-      kind: "turn", session: session.id, previous, state: output.state, outgoing, return: output.return, open: input.open,
+    const step = tx.append(session.id, previous => eventBlock({
+      kind: "step", session: session.id, previous, state: output.state, outgoing, return: output.return, open: input.open,
       spent: pending === 0 ? session.spent : addAmounts(session.spent, { calls: pending }),
     }))
 
@@ -261,12 +261,12 @@ export class Control {
         tx.append(recipient.id, previous => eventBlock({ kind: "message", session: recipient.id, previous, content: entry.content, source: `${SESSION_SOURCE}${session.id}` }))
         return
       }
-      const id = new CallId(turn.address, slot)
+      const id = new CallId(step.address, slot)
       const verdict = verdicts.get(slot)!
       if (typeof verdict === "string") return this.#result(tx, session, id, new Outcome("failed", this.#note(tx, verdict)), {}, true)
-      if ("executor" in verdict.callee) {
-        const executor = verdict.callee.executor
-        return tx.act(() => this.#dispatcher.dispatch(session.id, id, entry, executor))
+      if ("handler" in verdict.callee) {
+        const handler = verdict.callee.handler
+        return tx.act(() => this.#dispatcher.dispatch(session.id, id, entry, handler))
       }
       const origin = tx.born(eventBlock({
         kind: "origin", owner: entry.call, argument: entry.argument, permissions: session.origin.permissions.narrow(verdict.callee.wants),
@@ -278,15 +278,15 @@ export class Control {
     this.#commit(tx)
   }
 
-  /** Why a turn's output cannot be recorded: blocks out of order, or an address that stands nowhere. */
-  #malformed(tx: Transaction, output: TurnOutput): string | undefined {
+  /** Why a step's output cannot be recorded: blocks out of order, or an address that stands nowhere. */
+  #malformed(tx: Transaction, output: StepOutput): string | undefined {
     const outgoing = output.outgoing ?? []
-    if (output.return !== undefined && outgoing.some(item => "call" in item)) return "a returning turn makes no calls"
+    if (output.return !== undefined && outgoing.some(item => "call" in item)) return "a returning step makes no calls"
     const problem = tx.add(output.blocks ?? [])
     if (problem !== undefined) return problem
     const named = [output.state, output.return, ...outgoing.flatMap(item => "call" in item ? [item.call, item.argument] : [item.message, item.content])]
     const absent = named.find(address => address !== undefined && !tx.stands(address))
-    return absent === undefined ? undefined : `the turn names ${absent}, which stands nowhere`
+    return absent === undefined ? undefined : `the step names ${absent}, which stands nowhere`
   }
 
   /** A session whose owner failed or answered malformed ends with an error its caller hears. */
@@ -319,8 +319,8 @@ export class Control {
     }
   }
 
-  /** Settles an open call from control's side. An executor already performing an effect that is not a read
-   * may have done it, so its honest status is `unknown`. */
+  /** Settles an open call from the runner's side. A handler already at work that is not read-only may have
+   * changed something, so its honest status is `unknown`. */
   #cut(tx: Transaction, session: Session, call: OpenCall, status: "cancelled" | "timed_out", reason: string): void {
     if (tx.settled.has(call.id.toString())) return
     const child = this.#sessions.answering(call.id)
@@ -330,12 +330,12 @@ export class Control {
       return
     }
     const flying = this.#dispatcher.flying(call.id)
-    this.#result(tx, session, call.id, new Outcome(flying !== undefined && flying.effect !== "read" ? "unknown" : status, this.#note(tx, reason)))
+    this.#result(tx, session, call.id, new Outcome(flying !== undefined && !flying.readOnly ? "unknown" : status, this.#note(tx, reason)))
     if (flying !== undefined) tx.act(() => this.#dispatcher.abort(call.id))
   }
 
   /** Appends a result to the caller's line. The first result of a call wins; any later one is recorded late and
-   * never delivered. `fresh` marks a call made by the turn in this same change. */
+   * never delivered. `fresh` marks a call made by the step in this same change. */
   #result(tx: Transaction, session: Session, call: CallId, outcome: Outcome, usage: Amounts = {}, fresh = false): void {
     const key = call.toString()
     const late = tx.settled.has(key) || !(fresh || session.open.has(key))
@@ -343,7 +343,7 @@ export class Control {
     tx.append(session.id, previous => eventBlock({ kind: "result", session: session.id, previous, call, outcome, usage, late }))
   }
 
-  #land(call: CallId, sessionId: Address, executor: Executor, landed: Landed): void {
+  #land(call: CallId, sessionId: Address, handler: Handler, landed: Landed): void {
     if (this.#closed) return
     try {
       const session = this.#sessions.get(sessionId)!
@@ -352,22 +352,22 @@ export class Control {
       let usage: Amounts = {}
       const failed = (reason: string): Outcome => {
         tx = new Transaction(this.#history)
-        return new Outcome(executor.effect === "read" ? "failed" : "unknown", this.#note(tx, reason))
+        return new Outcome(handler.readOnly ? "failed" : "unknown", this.#note(tx, reason))
       }
       if ("thrown" in landed) {
         this.#onError(landed.thrown)
-        outcome = failed(`the executor failed: ${described(landed.thrown)}`)
+        outcome = failed(`the handler failed: ${described(landed.thrown)}`)
       } else {
         try {
-          if (!LANDABLE.has(landed.status)) throw new Error(`an executor cannot answer ${landed.status}`)
+          if (!LANDABLE.has(landed.status)) throw new Error(`a handler cannot answer ${landed.status}`)
           const problem = tx.add(landed.blocks ?? [])
           if (problem !== undefined) throw new Error(problem)
           if (landed.value !== undefined && !tx.stands(landed.value)) throw new Error(`the value ${landed.value} stands nowhere`)
           outcome = new Outcome(landed.status, landed.value)
-          usage = amounts(landed.usage ?? {}, "an executor's usage")
+          usage = amounts(landed.usage ?? {}, "a handler's usage")
         } catch (error) {
           this.#onError(error)
-          outcome = failed(`the executor answered malformed: ${described(error)}`)
+          outcome = failed(`the handler answered malformed: ${described(error)}`)
         }
       }
       this.#result(tx, session, call, outcome, usage)
@@ -377,13 +377,13 @@ export class Control {
     }
   }
 
-  /** The session that made a call, or none when the call's turn is not a turn of this history. */
+  /** The session that made a call, or none when the call's step is not a step of this history. */
   #caller(call: CallId): Session | undefined {
-    const block = this.#history.get(call.turn)
+    const block = this.#history.get(call.step)
     if (block === undefined) return undefined
     try {
-      const turn = decodeEvent(block)
-      return turn.kind === "turn" ? this.#sessions.get(turn.session) : undefined
+      const step = decodeEvent(block)
+      return step.kind === "step" ? this.#sessions.get(step.session) : undefined
     } catch {
       return undefined
     }

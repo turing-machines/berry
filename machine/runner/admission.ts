@@ -14,9 +14,9 @@ export type Candidate = Readonly<{
   start?: boolean
 }>
 
-/** Admission belongs to control alone. A call is admitted, or refused with a reason that becomes its result.
+/** Admission belongs to the runner alone. A call is admitted, or refused with a reason that becomes its result.
  * `lineage` is the calling session and every session above it; `spent` is what each has spent with its
- * descendants, and `pending` the calls this turn has already admitted. */
+ * descendants, and `pending` the calls this step has already admitted. */
 export const admit = (input: Readonly<{
   candidate: Candidate
   callee: Callee | undefined
@@ -32,7 +32,7 @@ export const admit = (input: Readonly<{
   if (callee === undefined) return "no component answers this target"
   if (!permissions.allows(candidate.call)) return "the session's permissions do not allow this target"
   if (candidate.start === true && !("owner" in callee)) return "only a call answered by a session can be started"
-  if ("executor" in callee && callee.executor.effect === "irreversible" && !permissions.approves(candidate.call)) return "an irreversible effect needs an approval the permissions do not hold"
+  if ("handler" in callee && !callee.handler.readOnly && callee.handler.destructive && !permissions.approves(candidate.call)) return "a destructive call needs an approval the permissions do not hold"
   for (const holder of input.lineage) {
     const unit = holder.origin.budget.refuses(input.spent(holder), { calls: input.pending + 1 })
     if (unit !== undefined) return holder === session ? `the session's budget of ${unit} is spent` : `the budget of ${unit} above this session is spent`

@@ -170,7 +170,7 @@ What was measured is kept in a separate history:
 
 ```yaml
 model:
-  class: classifier                  # default: generator; the class changes what the answer is
+  class: classifier                  # default: generator; the class decides what the answer is and how the routine runs
   needs: { max_options: 12 }         # required capabilities, as typed predicates
   effort: high                       # an abstract level; binding maps it to the nearest allowed level and records what was sent
   select: { tier: main }             # labels
@@ -182,9 +182,24 @@ model:
   `select: { family: jev }`. There is no separate pin field. When the assembly
   cannot satisfy the selector, the machine refuses honestly and never silently
   substitutes another model.
-- **A routine that says nothing** gets the assembly's default generator.
+- **A routine that says nothing** runs on a generator: the one labelled
+  `default`, or else the assembly's only generator.
 
 ## What the assembly binds
+
+Today an assembly declares each model under a label with its class, provider and
+wire id:
+
+```yaml
+models:
+  default: { class: generator, provider: openrouter, wire: deepseek/deepseek-v4-flash }
+```
+
+A routine binds only to a model of the class it names. It selects one by
+`select: { tier: <label> }`; without a selector it gets the model labelled
+`default` when that model is of its class, or else the only model of its class.
+Anything else is refused at installation. The fuller binding below is the
+target:
 
 1. Each role or label binds to an ordered list of endpoints: a primary, then
    fallbacks.

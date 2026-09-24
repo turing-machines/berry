@@ -2,7 +2,7 @@ import { isJsonObject, type Json } from "../machine/history/canonical.ts"
 import { parseYaml } from "../machine/assembly/yaml.ts"
 import { Routine, type ModelNeed } from "./routine.ts"
 
-const FIELDS = new Set(["name", "description", "input", "output", "model", "tools"])
+const FIELDS = new Set(["name", "description", "input_schema", "output_schema", "model", "tools"])
 const MODEL_FIELDS = new Set(["class", "needs", "effort", "select"])
 
 const unknown = (value: { readonly [key: string]: Json }, allowed: ReadonlySet<string>, where: string): void => {
@@ -35,7 +35,9 @@ export const parseRoutine = (source: string, file?: string): Routine => {
   const frontmatter = parseYaml(match[1]!)
   if (!isJsonObject(frontmatter)) throw new Error(`${where}: the frontmatter is not a mapping`)
   unknown(frontmatter, FIELDS, where)
-  const { name, description, input, output, tools } = frontmatter
+  const { name, description, tools } = frontmatter
+  const inputSchema = frontmatter["input_schema"]
+  const outputSchema = frontmatter["output_schema"]
   if (typeof name !== "string") throw new Error(`${where}: name is not text`)
   if (file !== undefined && file.split("/").at(-1) !== `${name}.md`) throw new Error(`${where} holds routine ${name}, so its file must be ${name}.md`)
   if (typeof description !== "string") throw new Error(`${where}: description is not text`)
@@ -44,8 +46,8 @@ export const parseRoutine = (source: string, file?: string): Routine => {
   return new Routine({
     name,
     description,
-    ...(input === undefined ? {} : { input }),
-    ...(output === undefined ? {} : { output }),
+    ...(inputSchema === undefined ? {} : { inputSchema }),
+    ...(outputSchema === undefined ? {} : { outputSchema }),
     text: match[2]!.trim(),
     ...(need === undefined ? {} : { model: need }),
     ...(tools === undefined ? {} : { tools: tools as string[] }),

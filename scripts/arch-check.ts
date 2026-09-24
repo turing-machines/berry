@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path"
 /** The executable dependency walls of the new machine. Every import points toward the center. */
 
 const ROOT = resolve(dirname(new URL(import.meta.url).pathname), "..")
-const CHECKED = ["machine", "adapters", "routines", "apps"]
+const CHECKED = ["machine", "adapters", "routines", "clients"]
 
 /** Node built-ins each ring of the machine may use; any ring not listed may use none. */
 const MACHINE_BUILTINS: Readonly<Record<string, readonly string[]>> = {

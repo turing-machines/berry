@@ -1,7 +1,7 @@
-import type { Clock } from "../../machine/control/ports.ts"
+import type { Clock } from "../../machine/runner/ports.ts"
 
 /** The host's own time. A wake with no delay still waits for the next turn of the event loop, so a pass of
- * control never starves input and output. */
+ * the runner never starves input and output. */
 export class SystemClock implements Clock {
   now(): number {
     return Date.now()

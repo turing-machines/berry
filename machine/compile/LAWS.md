@@ -1,7 +1,7 @@
 # Compile
 
 Compilation turns what the machine knows into what one model is shown. It sits in
-the ring around [control](../control/LAWS.md). Control never compiles: a compiled
+the ring around [the runner](../runner/LAWS.md). The runner never compiles: a compiled
 context is only the argument of a call.
 
 ## Three stages
@@ -33,7 +33,7 @@ A context is a block with five parts, each by address or plain value:
 
 Items are the conversation:
 
-- **`user`**: something that arrived, with the source control stamped on it.
+- **`user`**: something that arrived, with the source the runner stamped on it.
   The argument is the first one.
 - **`assistant`**: a generator's answer as its adapter decoded it. It holds the
   text, the tool calls with the model's own ids, why it stopped, and what served
@@ -48,8 +48,8 @@ prefix stays byte-stable.
 ## Laws
 
 1. **Deterministic.** The same history and the same target produce the same bytes.
-2. **Recorded before dispatch.** The turn records the compiled request before
-   control dispatches it. The request's address is the idempotency key. A retry
+2. **Recorded before dispatch.** The step records the compiled request before
+   the runner dispatches it. The request's address is the idempotency key. A retry
    after a crash receives the same answer instead of paying for a new generation.
 3. **Stable prefix.** Compilation keeps the committed part of the context
    byte-stable so the prompt cache can hit. The target stage adds the cache hints
@@ -70,7 +70,7 @@ prefix stays byte-stable.
 ## One model step
 
 1. The session's owner compiles the context (`machine/compile`).
-2. A turn records the call carrying that context, and control dispatches it.
+2. A step records the call carrying that context, and the runner dispatches it.
 3. The provider's adapter compiles the context into its target format and
    performs the call.
 4. The result returns to the history.

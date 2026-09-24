@@ -2,7 +2,8 @@ import type { Address } from "../history/address.ts"
 import { Block } from "../history/block.ts"
 import { canonicalBytes } from "../history/canonical.ts"
 
-const CLASSES = new Set(["generator", "classifier", "reranker", "embedder", "transcriber", "speaker", "realtime", "recognizer"])
+/** The model classes: each decides the shape of a model's answer (MODELS.md). */
+export const MODEL_CLASSES: readonly string[] = ["generator", "classifier", "reranker", "embedder", "transcriber", "speaker", "realtime", "recognizer"]
 
 export type EndpointFields = Readonly<{ class: string; provider: string; wire: string }>
 
@@ -16,7 +17,7 @@ export class Endpoint {
   readonly block: Block
 
   constructor(fields: EndpointFields) {
-    if (!CLASSES.has(fields.class)) throw new Error(`${JSON.stringify(fields.class)} is not a model class`)
+    if (!MODEL_CLASSES.includes(fields.class)) throw new Error(`${JSON.stringify(fields.class)} is not a model class`)
     for (const field of ["provider", "wire"] as const) if (typeof fields[field] !== "string" || fields[field].length === 0) throw new Error(`an endpoint has no ${field}`)
     this.class = fields.class
     this.provider = fields.provider

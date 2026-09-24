@@ -5,12 +5,12 @@ import type { Address } from "../history/address.ts"
 import { Block } from "../history/block.ts"
 import { canonicalBytes, parseCanonical, type Json } from "../history/canonical.ts"
 import { History } from "../history/history.ts"
-import { Budget } from "../control/budget.ts"
-import { Control } from "../control/control.ts"
-import { decodeEvent, type Event, type Result } from "../control/events.ts"
-import { Permissions } from "../control/permissions.ts"
-import type { Clock, Executor, TurnInput } from "../control/ports.ts"
-import { sessionHead } from "../control/sessions.ts"
+import { Budget } from "../runner/budget.ts"
+import { Runner } from "../runner/runner.ts"
+import { decodeEvent, type Event, type Result } from "../runner/events.ts"
+import { Permissions } from "../runner/permissions.ts"
+import type { Clock, Handler, StepInput } from "../runner/ports.ts"
+import { sessionHead } from "../runner/sessions.ts"
 import { Tool, readText, textBlock } from "./tool.ts"
 import { Registry } from "./registry.ts"
 import { mismatches, schemaProblem } from "./schema.ts"
@@ -59,20 +59,20 @@ test("a mismatch names the path of every wrong value", () => {
 })
 
 test("a tool definition's address is the tool's identity, and it is read strictly", () => {
-  const one = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
-  const two = Tool.fromJson({ input: FETCH_INPUT, description: "Fetch a page.", name: "web_fetch" })
+  const one = new Tool({ name: "web_fetch", description: "Fetch a page.", inputSchema: FETCH_INPUT })
+  const two = Tool.fromJson({ input_schema: FETCH_INPUT, description: "Fetch a page.", name: "web_fetch" })
   assert.ok(one.address.equals(two.address), "field order does not change identity")
   assert.ok(Tool.decode(one.block).address.equals(one.address))
   assert.ok(!new Tool({ name: "web_fetch", description: "Fetch a web page." }).address.equals(one.address), "any change is a new tool")
   assert.throws(() => Tool.fromJson({ name: "x", description: "y", effect: "read" }), /unknown field effect/)
   assert.throws(() => new Tool({ name: "has space", description: "y" }), /letters, digits/)
   assert.throws(() => new Tool({ name: "x", description: " " }), /no description/)
-  assert.throws(() => new Tool({ name: "x", description: "y", input: { type: "object", $defs: {} } }), /input #\/\$defs is not supported/)
+  assert.throws(() => new Tool({ name: "x", description: "y", inputSchema: { type: "object", $defs: {} } }), /input_schema #\/\$defs is not supported/)
   assert.throws(() => Tool.decode(json({ tool: { name: "x", description: "y" }, extra: 1 })), /not a tool definition/)
 })
 
-test("an argument is JSON that matches `input`, or text when there is none", () => {
-  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT })
+test("an argument is JSON that matches `input_schema`, or text when there is none", () => {
+  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", inputSchema: FETCH_INPUT })
   assert.equal(fetch.refuseArgument(json({ url: "https://example.com" })), undefined)
   assert.match(fetch.refuseArgument(json({ url: "ftp://x" }))!, /\/url: does not match/)
   assert.match(fetch.refuseArgument(textBlock("https://example.com"))!, /not canonical JSON/)
@@ -82,29 +82,29 @@ test("an argument is JSON that matches `input`, or text when there is none", () 
   assert.equal(readText(textBlock("строка")), "строка")
 })
 
-test("admission refuses an argument the tool definition rejects, and a result that breaks `output` is an error that keeps it", async () => {
-  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", input: FETCH_INPUT, output: { type: "object", required: ["text"] } })
+test("admission refuses an argument the tool definition rejects, and a result that breaks `output_schema` is an error that keeps it", async () => {
+  const fetch = new Tool({ name: "web_fetch", description: "Fetch a page.", inputSchema: FETCH_INPUT, outputSchema: { type: "object", required: ["text"] } })
   let performed = 0
   const wrong = json({ html: "<p>" })
-  const executor: Executor = { delivery: "at-least-once", effect: "read", perform: async () => { performed++; return { status: "completed", value: wrong.address, blocks: [wrong], usage: { request: 1 } } } }
+  const handler: Handler = { readOnly: true, destructive: false, idempotent: true, handle: async () => { performed++; return { status: "completed", value: wrong.address, blocks: [wrong], usage: { request: 1 } } } }
   const asker = new Tool({ name: "asker", description: "Ask for two pages." })
   const [bad, good] = [json({}), json({ url: "https://example.com" })]
   const registry = new Registry()
-  registry.add(fetch, { executor })
+  registry.add(fetch, { handler })
   registry.add(asker, {
     owner: {
       ready: () => true,
-      turn: (input: TurnInput) => input.last === undefined ? { blocks: [bad, good], outgoing: [bad, good].map(argument => ({ call: fetch.address, argument: argument.address })) } : {},
+      step: (input: StepInput) => input.last === undefined ? { blocks: [bad, good], outgoing: [bad, good].map(argument => ({ call: fetch.address, argument: argument.address })) } : {},
     },
     wants: [],
   })
   const history = History.open(new MemoryStore())
-  const control = Control.open({ history, components: registry, clock })
+  const runner = Runner.open({ history, components: registry, clock })
   const argument = textBlock("go")
   const binary = new Block(Uint8Array.of(0xff, 0xfe), [])
-  assert.throws(() => control.open({ owner: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
-  const session = control.open({ owner: asker.address, argument: argument.address, permissions: new Permissions([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
-  await control.settled()
+  assert.throws(() => runner.open({ owner: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
+  const session = runner.open({ owner: asker.address, argument: argument.address, permissions: new Permissions([fetch.address]), budget: new Budget({}), blocks: [...registry.blocks(), argument] })
+  await runner.settled()
 
   const events: Event[] = []
   for (let at: Address | undefined = history.head(sessionHead(session)); at !== undefined;) {
@@ -114,8 +114,8 @@ test("admission refuses an argument the tool definition rejects, and a result th
   }
   const results = new Map(events.filter((event): event is Result => event.kind === "result").map(result => [result.call.slot, result]))
   const read = (address: Address | undefined): Json => parseCanonical(history.get(address!)!.data())
-  assert.equal(performed, 1, "the refused argument never reaches the executor")
-  assert.match(String((read(results.get(0)!.outcome.value) as { control: Json }).control), /\/: lacks required property url/)
+  assert.equal(performed, 1, "the refused argument never reaches the handler")
+  assert.match(String((read(results.get(0)!.outcome.value) as { runner: Json }).runner), /\/: lacks required property url/)
   const refusedResult = results.get(1)!
   assert.equal(refusedResult.outcome.status, "failed")
   assert.deepEqual(read(refusedResult.outcome.value), { error: "the result does not match its schema: /: lacks required property text", result: wrong.address.toString() })

@@ -1,7 +1,7 @@
 import type { OpenCall, Session } from "./session.ts"
 
 export type Due = Readonly<{
-  /** Sessions whose owner is offered a turn. */
+  /** Sessions whose owner is offered a step. */
   offered: readonly Session[]
   /** Sessions past their own deadline, or holding calls past theirs. */
   expired: ReadonlyArray<Readonly<{ session: Session; self: boolean; calls: readonly OpenCall[] }>>

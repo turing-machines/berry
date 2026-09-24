@@ -4,10 +4,10 @@ import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, typ
 import { mismatches, schemaProblem } from "./schema.ts"
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/
-const FIELDS = new Set(["name", "description", "input", "output"])
+const FIELDS = new Set(["name", "description", "input_schema", "output_schema"])
 const decoder = new TextDecoder("utf-8", { fatal: true })
 
-export type ToolFields = Readonly<{ name: string; description: string; input?: Json; output?: Json }>
+export type ToolFields = Readonly<{ name: string; description: string; inputSchema?: Json; outputSchema?: Json }>
 
 /** An argument or answer without a schema is text: a block of UTF-8 bytes with no edges. */
 export const textBlock = (text: string): Block => new Block(new TextEncoder().encode(text), [])
@@ -26,24 +26,24 @@ export const readText = (block: Block): string | undefined => {
 export class Tool {
   readonly name: string
   readonly description: string
-  readonly input: Json | undefined
-  readonly output: Json | undefined
+  readonly inputSchema: Json | undefined
+  readonly outputSchema: Json | undefined
   readonly block: Block
 
   constructor(fields: ToolFields) {
     if (typeof fields.name !== "string" || !NAME.test(fields.name)) throw new Error(`tool name ${JSON.stringify(fields.name)} is not 1 to 64 letters, digits, _ or -`)
     if (typeof fields.description !== "string" || fields.description.trim().length === 0) throw new Error(`tool ${fields.name} has no description`)
-    for (const [field, schema] of [["input", fields.input], ["output", fields.output]] as const) {
+    for (const [field, schema] of [["input_schema", fields.inputSchema], ["output_schema", fields.outputSchema]] as const) {
       const problem = schema === undefined ? undefined : schemaProblem(schema)
       if (problem !== undefined) throw new Error(`tool ${fields.name}: ${field} ${problem}`)
     }
     this.name = fields.name
     this.description = fields.description
-    this.input = fields.input
-    this.output = fields.output
+    this.inputSchema = fields.inputSchema
+    this.outputSchema = fields.outputSchema
     const body: { [field: string]: Json } = { name: fields.name, description: fields.description }
-    if (fields.input !== undefined) body["input"] = fields.input
-    if (fields.output !== undefined) body["output"] = fields.output
+    if (fields.inputSchema !== undefined) body["input_schema"] = fields.inputSchema
+    if (fields.outputSchema !== undefined) body["output_schema"] = fields.outputSchema
     this.block = new Block(canonicalBytes({ tool: body }), [])
   }
 
@@ -55,8 +55,8 @@ export class Tool {
     return new Tool({
       name: value["name"] as string,
       description: value["description"] as string,
-      ...(value["input"] === undefined ? {} : { input: value["input"] }),
-      ...(value["output"] === undefined ? {} : { output: value["output"] }),
+      ...(value["input_schema"] === undefined ? {} : { inputSchema: value["input_schema"] }),
+      ...(value["output_schema"] === undefined ? {} : { outputSchema: value["output_schema"] }),
     })
   }
 
@@ -72,16 +72,16 @@ export class Tool {
     return this.block.address
   }
 
-  /** Why an argument breaks this tool's input. With `input` the argument is canonical JSON matching it;
-   * without, it is text. */
+  /** Why an argument breaks this tool's input. With an `input_schema` the argument is canonical JSON
+   * matching it; without one, it is text. */
   refuseArgument(argument: Block): string | undefined {
-    if (this.input === undefined) return readText(argument) === undefined ? "the argument is not text" : undefined
-    return refused("argument", this.input, argument)
+    if (this.inputSchema === undefined) return readText(argument) === undefined ? "the argument is not text" : undefined
+    return refused("argument", this.inputSchema, argument)
   }
 
-  /** Why a result breaks this tool's `output`. Without `output` any result stands. */
+  /** Why a result breaks this tool's `output_schema`. Without one, any result stands. */
   refuseResult(result: Block): string | undefined {
-    return this.output === undefined ? undefined : refused("result", this.output, result)
+    return this.outputSchema === undefined ? undefined : refused("result", this.outputSchema, result)
   }
 }
 

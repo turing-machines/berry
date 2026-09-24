@@ -1,5 +1,6 @@
 import { isJsonObject, type Json } from "../history/canonical.ts"
-import { amounts, type Amounts } from "../control/budget.ts"
+import { amounts, type Amounts } from "../runner/budget.ts"
+import { MODEL_CLASSES } from "../components/endpoint.ts"
 import { parseYaml } from "./yaml.ts"
 
 type Fields = { readonly [key: string]: Json }
@@ -27,9 +28,9 @@ const names = (value: Json | undefined, where: string): readonly string[] => {
   return list
 }
 
-/** A model the assembly binds under a label: the provider that serves it, the exact wire id, and the provider's
- * own settings, which its adapter checks as strictly. */
-export type ModelDeclaration = Readonly<{ provider: string; wire: string; settings: Fields }>
+/** A model the assembly binds under a label: its class, the provider that serves it, the exact wire id, and the
+ * provider's own settings, which its adapter checks as strictly. */
+export type ModelDeclaration = Readonly<{ class: string; provider: string; wire: string; settings: Fields }>
 
 /** The declaration of one concrete machine: its models by label, its bundles, the routine a root session runs,
  * and that session's budget. */
@@ -44,14 +45,14 @@ export type Assembly = Readonly<{
 export const parseAssembly = (text: string, where = "assembly.yaml"): Assembly => {
   const fields = mapping(parseYaml(text), where, ["name", "models", "bundles", "root", "budget"], ["name", "models", "bundles", "root"])
   const models = mapping(fields["models"], `${where}: models`, Object.keys(isJsonObject(fields["models"]) ? fields["models"] : {}))
-  if (!("default" in models)) throw new Error(`${where}: models has no default`)
   return {
     name: name(fields["name"], `${where}: name`),
     models: new Map(Object.entries(models).map(([label, value]) => {
-      const model = mapping(value, `${where}: model ${label}`, Object.keys(isJsonObject(value) ? value : {}), ["provider", "wire"])
-      const { provider, wire, ...settings } = model
+      const model = mapping(value, `${where}: model ${label}`, Object.keys(isJsonObject(value) ? value : {}), ["class", "provider", "wire"])
+      const { class: kind, provider, wire, ...settings } = model
+      if (typeof kind !== "string" || !MODEL_CLASSES.includes(kind)) throw new Error(`${where}: model ${label} class is not a model class`)
       if (typeof wire !== "string" || wire.length === 0) throw new Error(`${where}: model ${label} wire is not text`)
-      return [name(label, `${where}: model label ${label}`), { provider: name(provider, `${where}: model ${label} provider`), wire, settings }]
+      return [name(label, `${where}: model label ${label}`), { class: kind, provider: name(provider, `${where}: model ${label} provider`), wire, settings }]
     })),
     bundles: names(fields["bundles"], `${where}: bundles`),
     root: name(fields["root"], `${where}: root`),
