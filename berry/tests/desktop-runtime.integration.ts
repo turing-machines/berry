@@ -51,7 +51,7 @@ test("installed runtime performs a native file task, isolates provider credentia
       assert.doesNotMatch(written, /computer-work.{0,600}?load: sha256:/, "the chat is offered no work skill")
       output = ++chats === 1
         ? [{ type: "function_call", name: "task", call_id: "send_out", arguments: JSON.stringify({ title: "Local report", request: "Create the local report using the attached computer." }) }]
-        : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: chats === 2 ? "The report is underway." : "The report is ready." }] }]
+        : [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "The report is underway." }] }]
     } else if (++steps === 1) {
       const match = /computer-work.{0,600}?load: sha256:([a-f0-9]{12,64})/.exec(written)
       assert.ok(match, "the installed seed publishes the computer descriptor to the task")
@@ -86,14 +86,14 @@ test("installed runtime performs a native file task, isolates provider credentia
     assert.equal(origin, same, "concurrent startup owns one backend")
     const response = await fetch(`${origin}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: [{ kind: "text", text: "Create the local report using the attached computer." }] }), signal: AbortSignal.timeout(20000) })
     assert.equal(response.status, 202, await response.text())
-    // The chat becomes idle while its task runs. Wait for the task's verified
-    // return and the caller's reply, not just the root's activity indicator.
+    // The chat becomes idle while its task runs. Wait for the task's verified return, which reaches the person as it
+    // stands and wakes no chat generation, not just the root's activity indicator.
     for (let at = 0; ; at++) {
       const state = await (await fetch(`${origin}/state`)).json() as { busy: boolean; failure?: string }
       const sessions = await (await fetch(`${origin}/sessions`)).json() as { kind: string; status: string; busy: boolean; failed?: boolean }[]
       assert.equal(state.failure, undefined)
       assert.ok(sessions.every(session => !session.failed), `the installed task must succeed: ${JSON.stringify(sessions)}`)
-      if (!state.busy && chats === 3 && completions === 1 && sessions.some(session => session.kind === "task") && sessions.every(session => !session.busy && session.status === "terminal")) break
+      if (!state.busy && chats === 2 && completions === 1 && sessions.some(session => session.kind === "task") && sessions.every(session => !session.busy && session.status === "terminal")) break
       assert.ok(at < 200, `the accepted input settles within the runtime test bound: ${JSON.stringify({ calls, chats, steps, completions, state, sessions })}`)
       await new Promise(resolve => setTimeout(resolve, 50))
     }
@@ -103,7 +103,8 @@ test("installed runtime performs a native file task, isolates provider credentia
     await assert.rejects(fetch(`${origin}/state`))
     const restarted = await runtime.start(configuration)
     assert.equal((await (await fetch(`${restarted}/state`)).json() as { head: string }).head, head)
-    assert.equal(calls, 6, "three generations of the chat and three of the task; restart does not replay the user's request or call the provider")
+    assert.equal(calls, 5, "two generations of the chat and three of the task; restart does not replay the user's request or call the provider")
+    assert.equal(chats, 2, "the task's passed return reaches the person as it stands and wakes no chat generation")
     assert.equal(completions, 1, "the task returns only after its completion classifier approves")
     assert.equal(readFileSync(join(directory, "workspace", "report.txt"), "utf8"), "native task: no provider credential")
   } finally {

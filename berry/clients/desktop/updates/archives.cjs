@@ -4,8 +4,10 @@ class PackageArchive {
   #tool
   command
   constructor(tool, command) { this.#tool = tool; this.command = command }
+  // An installer's archive is hundreds of megabytes: on a slow disk its extraction outlived the helpers' two-minute
+  // bound and the update was refused (a Windows runner, 2026-09-23: 135 s). It keeps a bound of its own.
   async extract(file, directory, signal, selectors = [], type) {
-    await this.command.run(this.#tool, ["x", "-y", "-bd", "-bso0", "-bsp0", `-o${directory}`, ...(type ? [`-t${type}`] : []), file, ...selectors], { cwd: directory, signal })
+    await this.command.run(this.#tool, ["x", "-y", "-bd", "-bso0", "-bsp0", `-o${directory}`, ...(type ? [`-t${type}`] : []), file, ...selectors], { cwd: directory, signal, timeout: 600_000 })
   }
 }
 
