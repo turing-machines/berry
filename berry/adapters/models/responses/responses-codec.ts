@@ -193,16 +193,27 @@ export const responsesInput = (context: Context, identity?: ResponsesIdentity, f
     }
     const continued = replay(message, identity, context.addresses, dialect)
     const calls = continued?.map(item => jsonObject(item, "Responses continuation item")).filter(item => item["type"] === "function_call")
-    if (continued !== undefined) input.push(...addressedReplay(continued, message, identity!, context.addresses, format, dialect) as unknown as ResponseInputItem[])
-    else if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: media.input(contextContent(message, context.addresses, format)) } as ResponseInputItem)
+    // A host that numbers its calls afresh in every response repeats an ID the history already holds (DeepInfra and
+    // Sail Research on deepseek-v4-flash, 2026-09-24: 4 of 12 catalog probes died on the next request). The ID is the
+    // wire's alone: a repeated one is named anew, the call and its output alike, and a history without repeats is
+    // sent as it was, so the cached prefix stands.
+    const assigned: string[] = []
     for (const [slot, call] of (message.calls ?? []).entries()) {
       let id = calls === undefined ? `call_${nextCall}` : text(calls[slot]?.["call_id"], "call ID")
       nextCall += 1
-      if (calls === undefined) while (ids.has(id)) id = `call_${nextCall++}`
-      if (ids.has(id) || pending.has(call.id)) throw new Error("Responses history has a duplicate call ID")
+      while (ids.has(id)) id = `call_${nextCall++}`
+      if (pending.has(call.id)) throw new Error("Responses history has a duplicate call ID")
       ids.add(id)
+      assigned.push(id)
       pending.set(call.id, { id, metadata: invocationMetadata(call) })
-      if (continued === undefined) input.push({ type: "function_call", call_id: id, name: call.tool, arguments: jsonText(dialect.encode(call.tool, call.args)) })
+    }
+    if (continued !== undefined) {
+      let at = 0
+      const named = continued.map(value => { const item = jsonObject(value, "Responses continuation item"); return item["type"] === "function_call" && at < assigned.length ? { ...item, call_id: assigned[at++]! } : value })
+      input.push(...addressedReplay(named, message, identity!, context.addresses, format, dialect) as unknown as ResponseInputItem[])
+    } else {
+      if (message.content.length > 0) input.push({ type: "message", role: "assistant", content: media.input(contextContent(message, context.addresses, format)) } as ResponseInputItem)
+      for (const [slot, call] of (message.calls ?? []).entries()) input.push({ type: "function_call", call_id: assigned[slot]!, name: call.tool, arguments: jsonText(dialect.encode(call.tool, call.args)) })
     }
   }
   if (pending.size > 0) throw new Error("provider context has an incomplete tool-call batch")

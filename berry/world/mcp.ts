@@ -349,7 +349,9 @@ export class Mcp implements Tool {
 
   async #call(id: string, definition: ToolDefinition, memory: Memory, invocation: ToolInvocation, request: string, signal?: AbortSignal): Promise<Address> {
     const connection = this.#connections.get(id)
-    if (connection === undefined || connection.link.closed || connection.attachment.exited) throw new Error(`${definition.name}: its connection ${id} no longer stands; connect the server again`)
+    // The road names how this connection is made again: a browser's automation by opening the page (after a restart
+    // the model tried the internal relay URL by hand, 2026-09-21), any other server by connecting it.
+    if (connection === undefined || connection.link.closed || connection.attachment.exited) throw new Error(`${definition.name}: its connection ${id} no longer stands; ${connection?.name === "browser" || definition.name.startsWith("browser_") ? "open the page again with browser {action:\"open\", url}, which connects its automation" : "connect the server again with mcp"}`)
     const args = argumentObject(memory, invocation.argument, definition)
     signal?.throwIfAborted()
     const timeout = Math.max(1, Math.floor(Math.min(CALL_TIMEOUT_MS, invocation.remainingMs ?? Infinity)))

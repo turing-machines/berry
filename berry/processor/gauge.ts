@@ -26,6 +26,12 @@ export const spokenGauge = (sample: Json): string | undefined => {
   const local = object(sample["local"])
   if (typeof local?.["time"] === "string") lines.push(`**The person's local time.** ${local["time"]}${typeof local["zone"] === "string" ? ` (${local["zone"]})` : ""}`)
   if (typeof computation?.["asked"] === "string") lines.push(`**What the person said, in their own words.** ${computation["asked"]}`)
+  const left = object(computation?.["continues"])
+  if (typeof left?.["ended"] === "string") {
+    const ended = left["ended"] === "returned" ? "It ended with a result" : left["ended"] === "cancelled" ? "It was cancelled" : left["ended"] === "open" ? "It is still open" : `It ${left["ended"]}`
+    const made = Array.isArray(left["made"]) ? left["made"].filter((item): item is string => typeof item === "string") : []
+    lines.push(`**The task this one continues.** ${ended}${typeof left["said"] === "string" ? `; its words: ${left["said"]}` : ""}${made.length === 0 ? "" : `; it made: ${made.join("; ")}`}.`)
+  }
   const wall = object(run?.["wallClock"])
   const remaining = number(wall?.["remainingMilliseconds"])
   const reserve = number(wall?.["reserveMilliseconds"])

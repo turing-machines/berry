@@ -1,4 +1,4 @@
-import { Modalities, type ModalityDefinition, type MessagePart, type GenerationItem } from "../../../model.ts"
+import { Modalities, unreadMedia, type ModalityDefinition, type MessagePart, type GenerationItem } from "../../../model.ts"
 import { dataUrl } from "../../../utils/media.ts"
 import { decodeUtf8 } from "../../../utils/utf8.ts"
 import type { Json } from "../../../utils/json.ts"
@@ -24,8 +24,7 @@ export class ResponsesMedia {
       if (part.mediaType === "text/plain" || part.mediaType === "application/json") return [label, { type: "input_text", text: decodeUtf8(part.data) }]
       const content = this.data(part)
       if (content !== undefined) return [label, content]
-      const format = part.mediaType === "application/pdf" ? "PDF" : part.mediaType.split("/")[0]
-      return [{ type: "input_text", text: `${part.mediaType} (${part.data.length} bytes; this model endpoint does not accept native ${format} input in this format. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable parser or extractor.)` }]
+      return [{ type: "input_text", text: unreadMedia(part) }]
     })
   }
 

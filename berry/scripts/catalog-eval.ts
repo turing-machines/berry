@@ -10,7 +10,9 @@ import { classifierQuestions, type ClassifierAnswers } from "../model.ts"
 import { volatileMemory } from "../adapters/storage/volatile-storage.ts"
 import { Composition } from "../composition/runtime.ts"
 import { importBundle, type Bundle } from "../memory/bundle.ts"
-import { readEvent } from "../processor/record.ts"
+import { RETURN_VIA } from "../processor/invocation.ts"
+import { line } from "../processor/registers.ts"
+import { returnWords } from "../processor/session-view.ts"
 import type { InputContent } from "../processor/processor.ts"
 import { takeOption } from "../utils/cli.ts"
 import { Environment } from "../utils/env.ts"
@@ -314,11 +316,20 @@ export async function runTrial(options: Readonly<{ catalog: ModelCatalog; catalo
       steps = result.steps
       returned = composition.world.status === "terminal"
       bundle = composition.world.export()
-      if (returned) {
+      {
+        // The reply is what the person reads last: the chat's own words, or a result said to them as it stands after
+        // them, which wakes the chat for nothing (the delivery law since 619f0846); read before it, every task probe
+        // judged an empty reply although the task's words carried the nonce.
         const memory = volatileMemory()
-        const head = importBundle(memory, bundle)
-        const event = readEvent(memory, head)
-        if (event.kind === "return") { const value = evalValue(memory, event.value); final = typeof value === "string" ? value : JSON.stringify(value) }
+        const entries = line(memory, importBundle(memory, bundle))
+        for (let at = entries.length - 1; at >= 0; at--) {
+          const { address, event } = entries[at]!
+          if (event.kind === "input" && event.origin?.via === RETURN_VIA && event.wake === false) {
+            const words = returnWords(memory, event.contentAddress ?? address)
+            if (words !== undefined) { final = words; returned = true; break }
+          }
+          if (event.kind === "return" && returned) { const value = evalValue(memory, event.value); final = typeof value === "string" ? value : JSON.stringify(value); break }
+        }
       }
       if (composition.world.failure !== undefined) error = composition.world.failure
     } finally { await composition.shutdown() }

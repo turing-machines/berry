@@ -80,7 +80,7 @@ test("Docker resource pair reuses local adapters for files, stdin, exit, reattac
   const lifetime = new AbortController()
   const resources = await DockerResources.open(sandbox, id, "/opt/berry/adapters/computer/docker/docker-bridge.js", lifetime.signal)
   // The container surveys itself as its lines run, as the unprivileged user on a read-only root.
-  assert.match(resources.description, /^Bash with pipefail inside the Linux container\. Use \$NAME for environment variables and Bash syntax\. This computer, as surveyed when this machine was born: Lines run as nobody \(uid 65534\), not root and without sudo, and \/usr is read-only: apt-get and installs into the system are refused\. .*node v24\./)
+  assert.match(resources.description, /^Bash with pipefail inside the Linux container\. Use \$NAME for environment variables and Bash syntax\. This computer, as surveyed when this runtime started: Lines run as nobody \(uid 65534\), not root and without sudo, and \/usr is read-only: apt-get and installs into the system are refused\. .*node v24\./)
   const request = () => `${randomBytes(32).toString("hex")}:0`
   const launch = (command: string, signal = lifetime.signal) => resources.spawn({ request: request(), command }, signal)
   const output = async (process: ComputerProcess) => {

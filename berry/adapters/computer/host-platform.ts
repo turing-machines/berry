@@ -111,7 +111,7 @@ export const surveyWords = (output: string, stopped?: string): string => {
     return cut > 0 && Number.isFinite(kilobytes) ? [`${entry.slice(0, cut)} is ${sized(kilobytes)}`] : []
   })
   if (space.length > 0) words.push(`Disk: ${listed(space)}.`)
-  return `This computer, as surveyed when this machine was born: ${words.join(" ")}${stopped === undefined ? "" : ` The survey stopped early (${stopped}); what it did not reach was not surveyed.`}`
+  return `This computer, as surveyed when this runtime started: ${words.join(" ")}${stopped === undefined ? "" : ` The survey stopped early (${stopped}); what it did not reach was not surveyed.`}`
 }
 
 /** OS operations, never process ownership, journals, graph state or tool policy. */

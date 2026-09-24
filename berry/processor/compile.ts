@@ -560,11 +560,20 @@ export const compile = (memory: Memory, history: Line, state: Registers, tools: 
     const label = "Selected argument evidence (data):\n"
     const clipped = "\n[Preview clipped; load this address for more.]"
     const selected = argument.edges
+    let pictures = 0
     for (const edge of selected) {
-      const allowance = remaining - Buffer.byteLength(label + clipped)
-      if (allowance <= 0) break
       if (!addresses.has(edge.toString())) continue
       const block = memory.get(edge)!
+      // A picture the argument names is shown as the picture, as a receipt's is: a frame asked about one would
+      // otherwise spend its first generation loading it.
+      const picture = pictures < RESULT_PICTURES && block.data().length <= MEDIA_BYTES ? binaryMediaType(block.data()) : undefined
+      if (picture !== undefined && picture.startsWith("image/") && isModelMedia(picture)) {
+        pictures += 1
+        messages.push({ role: "user", source: "machine", address: reference(edge), content: [{ kind: "text", text: "Selected argument evidence (picture):" }, { kind: "data", address: edge.toString(), data: block.data(), mediaType: picture }] })
+        continue
+      }
+      const allowance = remaining - Buffer.byteLength(label + clipped)
+      if (allowance <= 0) continue
       let content = blockText(block, allowance)
       if (Buffer.byteLength(content) > allowance) content = Buffer.from(content).subarray(0, allowance).toString("utf8").replace(/\uFFFD+$/, "") + clipped
       content = label + content

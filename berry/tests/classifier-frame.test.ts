@@ -57,6 +57,11 @@ test("a classifier routine declares its questions and can run independently; the
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /say model: classifier/, "the class is declared, never inferred from the questions")
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: generation\n"), "triage.md"), /is of the classifier class/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  effort: low\n"), "triage.md"), /effort: a parameter of generation/)
+  // A routine names the modalities its row must read as a catalog row spells its own, and only a generation row reads media.
+  assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  modalities: {input: [text, image], output: [text]}\n"), "triage.md"), /modalities: a parameter of generation/)
+  const look = "---\nmodel:\n  class: generation\n  modalities: {input: [image, text], output: [text]}\nname: look\ndescription: Look.\n---\nLook.\n"
+  assert.deepEqual(parseSourceBlock(look, "look.md")[0]!.model, { class: "generation", role: "generation", modalities: { input: ["text", "image"], output: ["text"] } })
+  assert.throws(() => parseSourceBlock(look.replace("[image, text]", "[image, smell]"), "look.md"), /model\.modalities: invalid input modalities, as a catalog row spells them/)
   assert.throws(() => parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: bad role\n"), "triage.md"), /model\.role/)
   const bound = parseSourceBlock(triage.replace("  class: classifier\n", "  class: classifier\n  role: triage\n"), "triage.md")[0]!
   assert.deepEqual(bound.model, { class: "classifier", role: "triage" })

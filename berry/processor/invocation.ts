@@ -324,3 +324,5 @@ export const exactArguments = (value: Readonly<Record<string, Json>>, required: 
 }
 /** The delivered input is the receipt of an independent invocation's return. */
 export const RETURN_VIA = "runtime:return"
+/** A request the machine routed into a running session, `from` naming the line that asked. */
+export const ROUTE_VIA = "runtime:route"

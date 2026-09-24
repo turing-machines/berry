@@ -1,5 +1,5 @@
 import type { ContentBlockParam, MessageParam, Tool, ToolResultBlockParam } from "@anthropic-ai/sdk/resources/messages/messages"
-import { Modalities, type ModalityDefinition, type MessagePart, type GenerationItem, type Context, type ContextMessage, type Generation, type Usage, addressLabel, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../../../model.ts"
+import { Modalities, unreadMedia, type ModalityDefinition, type MessagePart, type GenerationItem, type Context, type ContextMessage, type Generation, type Usage, addressLabel, bareContent, contextContent, invocationMetadata, toolDescription, type AddressFormat } from "../../../model.ts"
 import { decodeJson, encodeJson, isJsonObject, jsonObject, jsonText, type Json } from "../../../utils/json.ts"
 import { encodeBase64 } from "../../../utils/base64.ts"
 import { decodeUtf8 } from "../../../utils/utf8.ts"
@@ -29,8 +29,7 @@ export class AnthropicMedia {
       const supported = this.modalities.accepts("input", part.mediaType)
       if (supported && IMAGE_TYPES.has(part.mediaType)) return [label, { type: "image", source: { type: "base64", media_type: part.mediaType as "image/png", data: encodeBase64(part.data) } }]
       if (supported && part.mediaType === "application/pdf") return [label, { type: "document", source: { type: "base64", media_type: "application/pdf", data: encodeBase64(part.data) } }]
-      const format = part.mediaType === "application/pdf" ? "PDF" : part.mediaType.split("/")[0]
-      return [{ type: "text", text: `${part.mediaType} (${part.data.length} bytes; this model endpoint does not accept native ${format} input in this format. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable parser or extractor.)` }]
+      return [{ type: "text", text: unreadMedia(part) }]
     })
   }
 

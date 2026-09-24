@@ -38,6 +38,7 @@ tools:
   - compact-fold
   - build
   - timer
+  - look
 on_stop:
   if:
     call: ./completion.md
@@ -74,11 +75,13 @@ only; a detail only the request adds (a city, a style, a length) is its guess.
 The conversation goes on without you; it hears your result when you return.
 
 When `continues` names an execution head, this task ended once before and the request
-went on: read that line with `history` on the reference first, take
-what it found and where it stopped, and continue from there. When `context`
+went on: the observation states how it ended, its words and what it made. Continue
+from there, and read that line with `history` only for what those leave out. When `context`
 names references, load what the work needs from them: the message that asked,
 a document it named, an earlier task. Do not guess addresses and do not infer
-absence from what is not in view.
+absence from what is not in view. A picture that stands as its address and a
+note that its contents are not shown is read with `look`, the question and its
+reference, on a model that sees it; no program on this computer reads it better.
 
 Messages that arrive on this line while you work refine the request: apply them
 in order, as one task, never as tasks of their own. A question about the work

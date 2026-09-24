@@ -89,6 +89,12 @@ export type MessagePart =
   | Readonly<{ kind: "text"; text: string }>
   | Readonly<{ kind: "data"; address: string; data: Uint8Array; mediaType: string; name?: string }>
 
+/** The honest notice for media a model does not read: its type, size and that its contents are not shown. What to do
+ * with it is the seed's to say, `look` for a picture and document-work for a document, never an adapter's: a notice
+ * that said to choose a parser sent a text-only row installing OCR for fourteen minutes (dev 2026-09-21). */
+export const unreadMedia = (part: Extract<MessagePart, { kind: "data" }>): string =>
+  `${part.mediaType} (${part.data.length} bytes; this model endpoint does not accept native ${part.mediaType === "application/pdf" ? "PDF" : part.mediaType.split("/")[0]} input in this format. The complete file is stored at the address above, but its contents are not shown.)`
+
 export type ContextMessage = (
   | Readonly<{ role: "user"; content: readonly MessagePart[] }>
   | Readonly<{ role: "user"; source: "machine"; observation?: true; rejection?: true; content: readonly MessagePart[] }>
@@ -327,28 +333,32 @@ export type ModelClass = (typeof MODEL_CLASSES)[number]
 export const ROLE_NAME = /^[A-Za-z0-9_-]{1,64}$/
 
 /** What a routine says of the model it runs on: its class, generation unless said otherwise; its role, the class
- * unless said otherwise; and what it asks of the class within the row's own ceilings: a reasoning effort or a
- * working window for generation, a voice for live. A routine names no provider and no wire: the catalog binds. */
-export type RoutineModel = Readonly<{ class: ModelClass; role: string; effort?: ReasoningEffort; window?: number; voice?: string }>
+ * unless said otherwise; and what it asks of the class: the modalities a generation row must read and write, spelled
+ * as a catalog row spells its own, and within the row's own ceilings a reasoning effort or a working window for
+ * generation, a voice for live. A routine names no provider and no wire: the catalog binds. */
+export type RoutineModel = Readonly<{ class: ModelClass; role: string; modalities?: ModalityDefinition; effort?: ReasoningEffort; window?: number; voice?: string }>
 
 export const routineModel = (value: unknown): RoutineModel => {
   if (!isJsonObject(value)) throw new Error("model: a mapping of class, role and the class's parameters")
-  const known = ["class", "role", "effort", "window", "voice"]
+  const known = ["class", "role", "modalities", "effort", "window", "voice"]
   const unknown = Object.keys(value).find(key => !known.includes(key))
   if (unknown !== undefined) throw new Error(`model.${unknown}: unknown field; known: ${known.join(", ")}`)
   const cls = value["class"] ?? "generation"
   if (!(MODEL_CLASSES as readonly unknown[]).includes(cls)) throw new Error(`model.class: expected ${MODEL_CLASSES.join(", ")}`)
   const role = value["role"] ?? cls
   if (typeof role !== "string" || !ROLE_NAME.test(role)) throw new Error("model.role: a name of letters, digits, _ and -, at most 64")
+  let modalities: ModalityDefinition | undefined
+  try { modalities = value["modalities"] === undefined ? undefined : ((held: Modalities) => Object.freeze({ input: held.input, output: held.output }))(new Modalities(value["modalities"])) }
+  catch (error) { throw new Error(`model.modalities: ${error instanceof Error ? error.message : String(error)}, as a catalog row spells them: {input: [...], output: [...]} of ${MODALITIES.join(", ")}`) }
   const effort = value["effort"]
   if (effort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(effort)) throw new Error(`model.effort: expected ${REASONING_EFFORTS.join(", ")}`)
   const window = value["window"]
   if (window !== undefined && (!Number.isSafeInteger(window) || (window as number) <= 0)) throw new Error("model.window: a positive count of the model's tokens")
   const voice = value["voice"]
   if (voice !== undefined && (typeof voice !== "string" || voice.trim() === "")) throw new Error("model.voice: a voice name")
-  if (cls !== "generation" && (effort !== undefined || window !== undefined)) throw new Error(`model.${effort !== undefined ? "effort" : "window"}: a parameter of generation, not of ${String(cls)}`)
+  if (cls !== "generation" && (modalities !== undefined || effort !== undefined || window !== undefined)) throw new Error(`model.${modalities !== undefined ? "modalities" : effort !== undefined ? "effort" : "window"}: a parameter of generation, not of ${String(cls)}`)
   if (cls !== "live" && voice !== undefined) throw new Error(`model.voice: a parameter of live, not of ${String(cls)}`)
-  return Object.freeze({ class: cls as ModelClass, role: role as string, ...(effort === undefined ? {} : { effort: effort as ReasoningEffort }), ...(window === undefined ? {} : { window: window as number }), ...(voice === undefined ? {} : { voice: voice as string }) })
+  return Object.freeze({ class: cls as ModelClass, role: role as string, ...(modalities === undefined ? {} : { modalities }), ...(effort === undefined ? {} : { effort: effort as ReasoningEffort }), ...(window === undefined ? {} : { window: window as number }), ...(voice === undefined ? {} : { voice: voice as string }) })
 }
 
 /** The System One wire, the classifier contract's standard as the road speaks it (TypeSafe's own endpoint, the router's

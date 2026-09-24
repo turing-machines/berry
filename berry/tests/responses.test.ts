@@ -186,7 +186,7 @@ test("a text-only model receives a media part's label, never its bytes", () => {
   assert.deepEqual(blind[0].content, [
     { type: "input_text", text: "what is this" },
     { type: "input_text", text: addressLabel("sha256:picture") },
-    { type: "input_text", text: "image/png (3 bytes; this model endpoint does not accept native image input in this format. The complete file is stored at the address above, but its contents are not shown. Use file tools to materialize its bytes and choose a suitable parser or extractor.)" },
+    { type: "input_text", text: "image/png (3 bytes; this model endpoint does not accept native image input in this format. The complete file is stored at the address above, but its contents are not shown.)" },
   ])
 })
 
@@ -208,6 +208,25 @@ test("Responses pairs addressed media results with their actual function call", 
     { type: "input_image", image_url: "data:image/png;base64,AQI=" },
   ] })
   assert.throws(() => responsesInput({ ...context, messages: [...context.messages, context.messages[1]!] }, identity), /no pending provider call/)
+})
+
+test("a host that numbers its calls afresh in every response has a repeated ID named anew at replay, the call and its output alike", () => {
+  // DeepInfra and Sail Research on deepseek-v4-flash (2026-09-24): every reply's first call was call_0, and the next
+  // request died with "Responses history has a duplicate call ID".
+  const turn = (call: string) => response({ status: "completed", output: [{ type: "function_call", id: `fc_${call}`, call_id: "call_0", name: "exec", arguments: "{}", status: "completed" }] }).continuation!
+  const context: Context = { request: "request", system: "instructions", tools: [], addresses: [], messages: [
+    { role: "assistant", content: [], calls: [{ id: "first:0", tool: "exec", args: {} }], continuation: { ...turn("a"), address: "one" } },
+    { role: "tool", call: "first:0", address: "sha256:one", content: [{ kind: "text", text: "one" }] },
+    { role: "assistant", content: [], calls: [{ id: "second:0", tool: "exec", args: {} }], continuation: { ...turn("b"), address: "two" } },
+    { role: "tool", call: "second:0", address: "sha256:two", content: [{ kind: "text", text: "two" }] },
+  ] }
+  const wire = responsesInput(context, identity) as unknown as readonly Readonly<Record<string, unknown>>[]
+  const calls = wire.filter(item => item["type"] === "function_call").map(item => item["call_id"])
+  const outputs = wire.filter(item => item["type"] === "function_call_output").map(item => item["call_id"])
+  assert.equal(calls[0], "call_0", "a history without repeats is sent as it was")
+  assert.notEqual(calls[1], "call_0")
+  assert.deepEqual(outputs, calls, "each output answers its own call")
+  assert.equal(wire.find(item => item["type"] === "function_call" && item["id"] === "fc_b")?.["call_id"], calls[1], "the replayed call keeps its item and takes the new ID")
 })
 
 test("Responses replay drops incompatible content and preserves native phase for unchanged content", async () => {

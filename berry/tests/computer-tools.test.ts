@@ -56,9 +56,9 @@ test("exec's description states the computer's facts, surveyed from the computer
     const path = surveyedComputer(root, root)
     const computer = new HostComputer({ root, isolated: false, environment: { PATH: path, HOME: root, BERRY_NODE: join(path, "node") } })
     const exec = new ComputerTools(computer, resultBytes).tools.find(tool => tool.definition.name === "exec")!.definition.description
-    const facts = exec.slice(exec.indexOf("This computer, as surveyed when this machine was born: "))
+    const facts = exec.slice(exec.indexOf("This computer, as surveyed when this runtime started: "))
     assert.ok(exec.includes(`The attached command environment: Bash with pipefail on POSIX. Use $NAME for environment variables and Bash syntax. ${facts}`), "the shell's words, then the facts, once, at the end")
-    assert.match(facts, /^This computer, as surveyed when this machine was born: Lines run as \S+ \(uid \d+\), (?:not root and without sudo(?:, and \/usr is read-only)?: apt-get and installs into the system are refused|root)\./)
+    assert.match(facts, /^This computer, as surveyed when this runtime started: Lines run as \S+ \(uid \d+\), (?:not root and without sudo(?:, and \/usr is read-only)?: apt-get and installs into the system are refused|root)\./)
     assert.ok(facts.includes("python3 3.11.2: pip refuses installs outside a virtual environment (externally managed, PEP 668), --user included; python3 -m venv DIR makes one, and DIR/bin/pip install NAME installs into it. Importable: PIL. Not importable: weasyprint."), facts)
     assert.ok(facts.includes("node v24.13.1; Playwright's module stands at /opt/berry/node_modules/playwright (require that path). Chromium: /opt/playwright/chromium-1237/chrome-linux/chrome."), facts)
     assert.ok(facts.includes("Fonts: 3 families; covering Cyrillic: DejaVu Sans, FreeSans."), facts)

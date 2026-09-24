@@ -186,7 +186,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const main = readContextDescriptor(memory, root)
   const tools = routinesOf(memory, main).map((address) => readContextDescriptor(memory, address))
   assert.equal(main.name, "chat", "the chat, the language program's entry point, in seed/chat.md")
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["task"], "reflect is a connected host tool; the reducer, the reflection classifier and other maintenance programs are private")
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ["look", "task"], "reflect is a connected host tool; the reducer, the reflection classifier and other maintenance programs are private; look reads a picture on a row that sees it")
   const task = tools.find(tool => tool.name === "task")!
   const language = routinesOf(memory, task).map((address) => readContextDescriptor(memory, address)).find(tool => tool.name === "language")
   assert.ok(language !== undefined)
@@ -212,7 +212,7 @@ test("source compilation emits ContextDescriptor closure and erases source synta
   const supplied = argument(memory)
   const origin = processor.origin(root, supplied)
   const context = processor.compile(origin)
-  assert.deepEqual(context.tools.map((tool) => tool.name), ["task", "load", "store", "history", "diff", "referrers", "call"])
+  assert.deepEqual(context.tools.map((tool) => tool.name), ["look", "task", "load", "store", "history", "diff", "referrers", "call"])
   assert.equal(messageText(context.messages[0]), "Execute this invocation using your instructions. The argument is empty: the work is stated in the messages that follow.", "an empty argument pins nothing and names no address")
   assert.ok(context.addresses.includes(supplied.toString()), "the argument Block stays visible")
   assert.doesNotMatch(context.system, /computer-work/, "chat holds no computer skill")

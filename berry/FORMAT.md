@@ -79,8 +79,12 @@ the class alone, the short way to write `model: {class: generation}`; a routine 
 names a `role` or a parameter writes the mapping, which names its `class` itself. Only
 a string is a class. The shorthand is source syntax: a compiled descriptor holds the
 mapping, whichever way it was written. `role` defaults to
-the class name and selects a host catalog binding. Generation admits `effort`
-and `window`; live admits `voice`. Classifiers declare questions. Their inference protocol has no native tool calls;
+the class name and selects a host catalog binding. Generation admits
+`modalities`, `effort` and `window`; live admits `voice`. `modalities` names what
+the row must read and write, spelled as a catalog row spells its own (`{input:
+[text, image], output: [text]}`): the role's row runs the routine when it covers
+them, else the first generation row in catalog order that does, and with none the
+routine is withheld. Classifiers declare questions. Their inference protocol has no native tool calls;
 their declared continuations can invoke routines and tools like any other continuation. `session: true` is independent of the model protocol.
 These are different inference protocols, not interchangeable
 spellings of chat generation.

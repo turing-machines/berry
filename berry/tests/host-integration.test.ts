@@ -71,6 +71,92 @@ test("a Cloud composition supplies registration data to its first generation and
   assert.ok(generations > before)
 })
 
+test("the chat's context states the machine's own email address: it is never a task's to learn", async t => {
+  // Phone 2026-09-23T08:35Z: asked for the machine's address, the chat said it would find out and launched a task.
+  const directory = mkdtempSync(join(tmpdir(), "berry-mail-address-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  let seen = ""
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname
+    if (path === "/api/services/mail/address") return Response.json({ address: "berry-abc123@mail.example.test" })
+    if (path === "/api/services/profile") return Response.json({ id: "owner", name: "Alex", email: "alex@example.test" })
+    // The inbox is a long poll: it holds until the machine lets go of it.
+    return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }))
+  })
+  t.mock.method(ModelFactory.prototype, "create", () => ({ generate: async (context: Parameters<Model["generate"]>[0]) => { seen = JSON.stringify(context); return ScriptedModel.say("Hello") } }))
+  const runtime = new Composition({
+    environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "text", LOG: "off" },
+    computer: { spawn: async () => { throw new Error("unused") } }, files: new FileSystem({ root: join(directory, "workspace"), create: true }),
+    services: { default: { mode: "cloud", gateway: "https://account.example/api/inference", token: "paired-installation" }, mail: { mode: "cloud", gateway: "https://account.example/api/services", token: "paired-installation" } },
+    catalog: ModelCatalog.fromText(JSON.stringify({ providers: { cloud: { protocol: "openrouter", base_url: "https://account.example/api/inference", auth_env: "BERRY_CLOUD_TOKEN" } }, models: { text: { provider: "cloud", wire: "fixture", max_output: 128 } } })),
+  })
+  t.after(() => runtime.shutdown())
+  await runtime.ready
+  for (let attempt = 0; attempt < 100 && !seen.includes("berry-abc123"); attempt++) {
+    await runtime.world.accept([{ kind: "text", text: "What is your email address?" }])
+    await runtime.world.resume()
+    if (!seen.includes("berry-abc123")) await delay(20)
+  }
+  assert.match(seen, /This machine's own email address: berry-abc123@mail\.example\.test/)
+})
+
+test("a routine that names the modalities it needs runs on a row that reads them: a picture a text-only row cannot see is read with look", async t => {
+  // Dev 2026-09-21: asked what a picture showed, a task on a text-only row installed OCR for fourteen minutes and never answered.
+  const directory = mkdtempSync(join(tmpdir(), "berry-look-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0])
+  const seen: { row: string; pictures: number }[] = []
+  const runtime = new Composition({
+    environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "blind", UNUSED_FIXTURE_KEY: "fixture", LOG: "off" },
+    catalog: ModelCatalog.fromText(`providers:
+  fixture: {protocol: openrouter, auth_env: UNUSED_FIXTURE_KEY}
+models:
+  blind: {provider: fixture, wire: blind, max_output: 128, modalities: {input: [text], output: [text]}}
+  eyes: {provider: fixture, wire: eyes, max_output: 128, modalities: {input: [text, image], output: [text]}}
+`),
+    models: { create: (row: string) => ({ generate: async context => {
+      const pictures = context.messages.flatMap(message => message.content).filter(part => part.kind === "data" && part.mediaType === "image/png")
+      seen.push({ row, pictures: pictures.length })
+      if (row === "blind" && seen.filter(held => held.row === "blind").length === 1) {
+        const picture = pictures[0]
+        assert.ok(picture?.kind === "data", "the person's picture stands in the chat's window")
+        return ScriptedModel.call("look", { question: "What is in the picture?", pictures: [`sha256:${picture.address}`] })
+      }
+      return ScriptedModel.say("A single red pixel")
+    } }) },
+    files: new FileSystem({ root: join(directory, "workspace"), create: true }), computer: { spawn: async () => { throw new Error("unused") } },
+  })
+  t.after(() => runtime.shutdown())
+  await runtime.ready
+  await runtime.world.accept([{ kind: "text", text: "What is in the picture?" }, { kind: "data", data: png, mediaType: "image/png", name: "picture.png" }])
+  await runtime.world.resume()
+  const looked = seen.find(held => held.row === "eyes")
+  assert.ok(looked !== undefined, `look ran on the row that reads images: ${JSON.stringify(seen)}`)
+  assert.equal(looked.pictures, 1, "the picture the argument names is in look's first window, not a load away")
+  assert.deepEqual(seen.map(held => held.row), ["blind", "eyes", "blind"], "the chat stays on the selected row; only look moves")
+})
+
+test("a routine whose modalities no catalog row covers is withheld, not offered", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "berry-look-none-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  let offered: readonly string[] = []
+  const runtime = new Composition({
+    environment: { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "blind", UNUSED_FIXTURE_KEY: "fixture", LOG: "off" },
+    catalog: ModelCatalog.fromText(`providers:
+  fixture: {protocol: openrouter, auth_env: UNUSED_FIXTURE_KEY}
+models:
+  blind: {provider: fixture, wire: blind, max_output: 128, modalities: {input: [text], output: [text]}}
+`),
+    models: { create: () => ({ generate: async context => { offered = context.tools.map(tool => tool.name); return ScriptedModel.say("Hello") } }) },
+    files: new FileSystem({ root: join(directory, "workspace"), create: true }), computer: { spawn: async () => { throw new Error("unused") } },
+  })
+  t.after(() => runtime.shutdown())
+  await runtime.ready
+  await runtime.world.accept([{ kind: "text", text: "Hello" }])
+  await runtime.world.resume()
+  assert.ok(offered.includes("task") && !offered.includes("look"), `offered: ${offered.join(", ")}`)
+})
+
 test("host restoration resumes unfinished work without any connected client or new person input", { timeout: 15_000 }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "berry-host-restore-"))
   const environment = { BERRY_DIR: join(directory, "state"), BERRY_WORKSPACE: join(directory, "workspace"), BERRY_MODEL: "fixture", BERRY_MODEL_CLASSIFIER: "check", UNUSED_FIXTURE_KEY: "fixture", LOG: "off" }

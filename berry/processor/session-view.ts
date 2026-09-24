@@ -152,6 +152,34 @@ export const sessionEnd = (memory: Pick<Memory, "get">, head: Address, read: Rea
   } catch { return undefined }
 }
 
+/** How much of a predecessor's words a continuation's observation carries: the gist, its line holds the rest. */
+const LEFT_GLIMPSE = 600
+
+/** What the session a continuation goes on with left: how it ended, its words and what it made, the facts its successor
+ * otherwise read its whole line for (dev 2026-09-20: a continued report task spent four generations, 129 s, on
+ * history, recall and a find for its predecessor's files; another loaded an empty return to learn it was empty). */
+export const sessionLeft = (memory: Pick<Memory, "get">, sessid: Address, read: Read = address => readEvent(memory, address)): Readonly<{ ended: string; said?: string; made?: readonly string[] }> | undefined => {
+  try {
+    const origin = read(sessid)
+    if (origin.kind !== "origin") return undefined
+    const value = argumentOf(memory, origin.argument)
+    if (!isJsonObject(value) || typeof value["continues"] !== "string") return undefined
+    const head = parseReference(value["continues"], "continued session")
+    const end = sessionEnd(memory, head, read)
+    let said: string | undefined
+    let cursor: Address | undefined = head
+    for (let steps = 0; cursor !== undefined && steps < 16; steps++) {
+      const event: Event = read(cursor)
+      if (event.kind === "origin" || event.kind === "frame") break
+      if (event.kind === "return") { said = returnWords(memory, event.value); break }
+      cursor = event.predecessor
+    }
+    const made = sessionMade(memory, head, read)
+    return { ended: end === undefined ? "open" : "returned" in end ? "returned" : "cancelled" in end ? "cancelled" : `failed: ${end.reason}`,
+      ...(said === undefined ? {} : { said: glimpse(said, LEFT_GLIMPSE) }), ...(made.length === 0 ? {} : { made }) }
+  } catch { return undefined }
+}
+
 /** How much of what a session holds and heard a view carries: a few things, each a line. */
 export const HOLDS_ITEMS = 5
 export const HOLDS_GLIMPSE = 110
@@ -159,7 +187,7 @@ const HEARD_ITEMS = 3
 const HOLDS_REACH = 256
 /** The arguments that name outright what a call was about: the search, the page, the file, the command, the ask of a
  * skill. New keys go last, so a call that had a subject keeps it. */
-const SUBJECT_KEYS = ["query", "url", "path", "file", "request", "title", "command", "site", "name", "task"] as const
+const SUBJECT_KEYS = ["query", "url", "path", "file", "request", "title", "command", "site", "name", "task", "question"] as const
 /** What leads a subject composed of a call's own values: its verb and its time. The record keeps an argument's keys
  * sorted, so without them `timer` would read "input ... 09:00 set". */
 const LEAD_KEYS = ["op", "action", "kind", "at"] as const

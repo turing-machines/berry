@@ -12,12 +12,12 @@ import type { ProcessorStatus } from "./processor/execution.ts"
 import { computationStart, contextInvocation, line, predecessor, type Registers } from "./processor/registers.ts"
 import { ExecutionTree } from "./processor/execution-tree.ts"
 import { adoptions, compact, maintenanceReturn, viewAt, windowFill, type Compactor, type Pressure, type WindowPolicy } from "./processor/compaction.ts"
-import { appendValue, encodeValue, RETURN_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
-import { reference } from "./processor/references.ts"
+import { appendValue, encodeValue, RETURN_VIA, ROUTE_VIA, type Tool, type ToolInvocation } from "./processor/invocation.ts"
+import { parseReference, reference } from "./processor/references.ts"
 import { appendContent, decodeContent, eventReader, inputOptions, invocationAt, isInvocation, readEvent, requestId, type EventReader, type InputOptions, type PersonClock } from "./processor/record.ts"
 import { REFERENCE_PREFIX } from "./utils/reference-text.ts"
 import { contextDescriptorAt, readContextDescriptor, toolLabelAt } from "./processor/context-descriptor.ts"
-import { callSubject, returnWords, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
+import { callSubject, returnWords, sessionAsked, sessionDoing, sessionEnd, sessionHeard, sessionHolds, sessionLeft, sessionMade, sessionRequest, sessionTitle, type Cancellation, type Failure } from "./processor/session-view.ts"
 import { contextBytes, mediaBytes } from "./processor/context-size.ts"
 import { binaryMediaType } from "./utils/media.ts"
 import { validateSchema } from "./utils/schema.ts"
@@ -677,7 +677,7 @@ export class Machine {
           if (next !== undefined) { head = next.head; sessid = next.sessid; route = this.#tree.locate(head, sessid); relaunched = true }
         }
         if (route !== undefined && route.state.status !== "terminal" && this.#executors.get(sessid.toString())?.controller.signal.aborted !== true) {
-          if (!relaunched) head = this.#tree.replace(route, this.#processor.input(route.state.registers.head, continued.content, { origin: { via: "runtime:route", from: reference(identity) } }))
+          if (!relaunched) head = this.#tree.replace(route, this.#processor.input(route.state.registers.head, continued.content, { origin: { via: ROUTE_VIA, from: reference(identity) } }))
           // The receipt says where the words went and what stands there, as the one view reads the session the
           // request goes on with: a bare `continued` left the line that asked nothing true to say of the task (phone
           // call 2026-09-19).
@@ -1455,6 +1455,7 @@ export class Machine {
             // turned seven words into a 1 353-byte specification, another chose the city for "show a weather widget",
             // and the task worked to the chat's reading (phone 2026-09-20..23, 25 launches of 44).
             const asked = state.registers.frame === undefined ? sessionAsked(this.#memory, state.registers.sessid, read) : undefined
+            const left = state.registers.frame === undefined ? sessionLeft(this.#memory, state.registers.sessid, read) : undefined
             const value = this.#memory.append(encodeJson({
               ...(background === undefined ? {} : { background: { source: reference(background), value: decodeJson(this.#memory.get(background)!.data()) } }),
               ...(utc === undefined ? {} : { utc }),
@@ -1469,6 +1470,7 @@ export class Machine {
               computation: {
                 request: state.compiled.context.request,
                 ...(asked === undefined ? {} : { asked }),
+                ...(left === undefined ? {} : { continues: left }),
                 modelSteps: { admitted: frameSteps + 1, ...(frameLimit === undefined ? {} : { limit: frameLimit, remaining: Math.max(0, frameLimit - frameSteps - 1) }) },
                 // The return cycle: the observation states that this is the frame's last admitted generation; the
                 // processor then compiles it without tools, so a frame at its step limit ends with words.
@@ -1654,7 +1656,10 @@ export class Machine {
       if (this.#settled.has(from)) { this.#undelivered.delete(key); continue }
       const origin = read(session.sessid), end = read(session.head)
       if (origin.kind !== "origin" || origin.parent === undefined || end.kind !== "return") continue
-      const to = this.#standing(head, this.#processor.registers(origin.parent).sessid)
+      // The ending goes to the line that asked last: a request routed into a running session is that line's, and the
+      // result it waits for (phone 2026-09-21T22:52Z: the chat routed three refinements into a task a call had started,
+      // and the result went to the call, which never said it, while the chat that promised it heard nothing).
+      const to = this.#standing(head, this.#latestAsker(session.head, read) ?? this.#processor.registers(origin.parent).sessid)
       const content = decodeContent(this.#memory.get(end.value)!)
       if (content.every(part => part.kind === "text" && part.text.trim() === "")) { this.#settled.add(from); this.#undelivered.delete(key); continue }
       const ending = sessionEnd(this.#memory, session.head, read) ?? {}
@@ -1678,6 +1683,18 @@ export class Machine {
   /** The line a session's ending, or a person's words to it once it ended, belong to: its initiating line while that
    * stands, else the nearest standing ancestor, and the root last. An ended call is no place for either: woken, it
    * speaks to no one, fails after a minute, and asks the phone for a call nobody placed (2026-09-21). */
+  /** The line whose request a session took last, routed into it while it ran; none when only its launcher asked. */
+  #latestAsker(head: Address, read: EventReader): Address | undefined {
+    const events = line(this.#memory, head, read, "computation")
+    for (let at = events.length - 1; at >= 0; at -= 1) {
+      const event = events[at]!.event
+      if (event.kind === "input" && event.origin?.via === ROUTE_VIA && event.origin.from !== undefined) {
+        try { return parseReference(event.origin.from, "routed request") } catch { return undefined }
+      }
+    }
+    return undefined
+  }
+
   #standing(head: Address, to: Address): Address {
     const state = this.#processor.execution(head), read = eventReader(this.#memory)
     for (;;) {

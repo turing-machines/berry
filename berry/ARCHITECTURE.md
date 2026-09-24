@@ -913,8 +913,10 @@ Classifier inputs use the same unambiguous short reference spellings as other
 model windows. Canonical arguments and their full addressed edges remain in Memory.
 Independent routine calls record the same invoke, origin and launch receipt
 whether the interface or a model initiated them. Their origin binds the request.
-An independent return is delivered to the initiating session's current head;
-if that session ended, its causal ancestry selects the nearest open session.
+An independent return is delivered to the line that asked last: the line of the
+newest request routed into the session while it ran (`runtime:route` names it), or
+else the initiating session; if that line ended, its causal ancestry selects the
+nearest open session.
 Routine and declared continuation returns preserve their own authorship. Only
 a lifecycle return with `source: machine` carries runtime cancellation/failure;
 fields named `cancelled` or `error` in an ordinary result are application data.
@@ -959,7 +961,8 @@ such as classification; the provider renders its contents once, including after
 a base move. This also avoids suggesting a graph-reading step to a pure reducer.
 Every child presents
 the argument's linked Blocks as data within 4 KiB or the result-byte budget,
-whichever is smaller, retaining their addresses for further reads.
+whichever is smaller, retaining their addresses for further reads; a picture
+among them is presented as the picture, up to four, as a receipt's are.
 `wait: true` suspends the caller until that
 invocation settles; new input releases the wait. Other calls remain asynchronous.
 All these properties are carried by immutable descriptors and replayed from the
@@ -1748,7 +1751,12 @@ Output modalities bound the requested and admitted native generation; an
 undeclared output modality fails explicitly. Tool-call operands and opaque
 reasoning are protocol structure, not additional modalities. Only the Model adapter
 selects native file input or an honest type/size/address notice that the contents
-are unavailable to this model. OpenRouter native PDF requests explicitly require
+are unavailable to this model; the notice states the fact and names no road, which
+is the seed's. A routine names the modalities its row must read in its `model`
+block, spelled as a catalog row spells its own: the role's row runs it when it
+covers them, else the first generation row in catalog order that does, and with
+none the routine is withheld. The seed's `look` reads pictures this way for a line
+whose row cannot see them. OpenRouter native PDF requests explicitly require
 its native parser, never an implicit paid OCR fallback. Unsupported documents
 are processed by model-selected Computer programs, described by the ordinary
 document-work descriptor; neither Processor nor load extracts document text.
@@ -2166,7 +2174,10 @@ native assistant content, with a separate closing part for XML, preserving its o
 phase and opaque items. Compatibility compares content after the standing
 source-label removal and unambiguous reference-spelling rules: those presentation
 changes do not invalidate reasoning or native call IDs. Actual content or argument
-changes still invalidate replay. Original native items remain byte-for-byte data.
+changes still invalidate replay. Original native items remain byte-for-byte data,
+save one wire identity: a native call ID the history already holds, from a host
+that numbers its calls afresh in every response, is replayed under a fresh ID in
+the call and its output alike, and a history without repeats is sent unchanged.
 The factory injects a vendor text dialect into the shared Responses transport
 and codec. MiniMax's dialect restores reply prefixes misfiled at the reasoning
 boundary, including opening Markdown fences, without exposing the reasoning.
@@ -2792,8 +2803,8 @@ results. A line larger than resultBytes is shown through the byte-window path,
 so a single line cannot bypass the data bound; metadata and explicit edges are
 additional to that data allowance. A connected result whose bytes carry an image signature
 reaches the window as an image part beside a stub naming its type and size;
-a catalog row marked `vision: false` receives that label alone, never the
-bytes, because the router refuses the request otherwise. A result whose bytes are exactly a text the invocation's own
+a catalog row whose input modalities exclude images receives that label alone,
+never the bytes, because the router refuses the request otherwise. A result whose bytes are exactly a text the invocation's own
 argument supplied is not shown twice: the receipt names the Block and its size,
 the text already stands as the model's words. A connected tool may declare how its own arguments window the
 value it returns: `read_file` declares a line window (`start_line`, `end_line`) whose
@@ -3087,7 +3098,11 @@ input snapshot. Its eventual return is delivered as described above.
 
 Invocation routing and relaunch arguments are composed policies. Machine applies
 a redirected input and its invocation receipt in one commit, or performs an ordinary
-launch. It does not interpret `request` or `continues` argument fields. The assistant
+launch. It routes by neither `request` nor `continues`; it reads `continues` only to
+state facts in the continuation's observation: what the person asked, and how the
+ended line ended, its words and what it made, so the new session does not read that
+line to learn them (dev 2026-09-20: four generations of history, recall and a find
+for a predecessor's files). The assistant
 composition uses those fields to select related work and to construct a new invocation
 of an ended routine; the original session remains terminal. Without this policy,
 arguments with these names have no special execution semantics.

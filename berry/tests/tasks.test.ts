@@ -168,6 +168,7 @@ test("a message to a running task refines it, and a message to a task that ended
   let f!: Awaited<ReturnType<typeof scenario>>
   let phase: "launch" | "refine" | "continue" | "done" = "launch"
   const taskArguments: string[] = []
+  let continuation = ""
   f = await scenario(turn => {
     if (turn.name === "chat") {
       const sessid = launched(turn.context)[0]
@@ -177,6 +178,7 @@ test("a message to a running task refines it, and a message to a task that ended
       return ScriptedModel.say("Sent")
     }
     taskArguments.push(turn.context.argument?.text ?? "")
+    if (/continues/.test(turn.context.argument?.text ?? "")) continuation = words(turn.context)
     if (!/continues/.test(turn.context.argument?.text ?? "") && !messaged(turn.context)) return parked
     return ScriptedModel.say(/continues/.test(turn.context.argument?.text ?? "") ? "Closing line added" : "Draft, shorter")
   })
@@ -201,6 +203,8 @@ test("a message to a running task refines it, and a message to a task that ended
   assert.ok(sessions.every(session => session.status === "terminal"))
   assert.match(taskArguments.at(-1) ?? "", /"continues":"sha256:/, "the continuation's argument names the session it continues")
   assert.match(taskArguments.at(-1) ?? "", /"request":"Draft the letter"/, "and carries the request on")
+  // Dev 2026-09-20: a continued task spent four generations on history, recall and a find for what its predecessor did.
+  assert.match(continuation, /\*\*The task this one continues\.\*\* It ended with a result; its words: Draft, shorter\./, "the continuation is told what the task it continues left, not sent to read its line")
   assert.match(text(f.delivered()[1]!), /^Closing line added$/)
   assert.notEqual(text(f.delivered()[1]!), text(f.delivered()[0]!), "each session's line has its own link")
   const receipt = f.turns.filter(turn => turn.name === "chat").at(-1)!
@@ -736,4 +740,32 @@ test("a task reads the person's own words beside the request the chat wrote for 
   await f.say("Make a Blade Runner site")
   await until(() => task !== undefined)
   assert.match(JSON.stringify(task!.messages), /What the person said, in their own words\.\*\* Make a Blade Runner site/, "the person's words stand beside the chat's reading of them")
+})
+
+test("an ending goes to the line that asked last: a refinement the chat routed into a task a call started brings the result to the chat", { timeout: 10_000 }, async t => {
+  // Phone 2026-09-21T22:52Z: the chat routed three refinements into a task a call had started, the result went to the
+  // call, which never said it, and the chat that had promised it heard nothing.
+  let f!: Awaited<ReturnType<typeof scenario>>
+  let refined = false
+  f = await scenario(turn => {
+    if (turn.name === "voice") {
+      if (launched(turn.context).length) return spoken("Underway")
+      return /weather/.test(words(turn.context)) ? f.launch("What is the weather in Lisbon") : parked
+    }
+    if (turn.name === "chat") {
+      const task = f.world.sessionsView().find(session => session.name === "task")
+      if (!refined && task !== undefined) { refined = true; return ScriptedModel.call("task", { request: "Only the morning, please", continues: ref(task.sessid) }) }
+      return ScriptedModel.say("Underway")
+    }
+    return /Only the morning/.test(words(turn.context)) ? ScriptedModel.say("Lisbon morning: 19 degrees") : parked
+  })
+  t.after(() => f.close())
+  const call = await f.startCall({ conversation: {} })
+  await f.world.acceptTo(call, [{ kind: "text", text: "What is the weather in Lisbon?" }])
+  await until(() => f.world.sessionsView().some(session => session.name === "task"))
+  await f.say("Only the morning, please")
+  await until(() => f.delivered().length === 1)
+  const [ending] = f.delivered()
+  assert.equal(ending!.to, ref(f.world.sessions({ ended: true })[0]!.sessid), "the result goes to the chat, whose request the task took last")
+  assert.ok(!f.turns.some(turn => turn.name === "voice" && heardResults(turn.context).length > 0), "the call is not handed a result it no longer asked for")
 })

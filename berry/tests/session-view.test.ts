@@ -93,6 +93,7 @@ const SUBJECTS: Readonly<Record<string, readonly (readonly [Json, string | undef
   interrupt: [[{ session: `sha256:${"12".repeat(32)}`, reason: "the person withdrew it" }, "the person withdrew it 121212121212"]],
   recall: [[{ query: "ferry bookings last week" }, "ferry bookings last week"]],
   task: [[{ request: "Book the morning ferry" }, "Book the morning ferry"]],
+  look: [[{ question: "What does the ferry timetable say?", pictures: [`sha256:${"ab".repeat(32)}`] }, "What does the ferry timetable say?"]],
   language: [[{ task: "Translate the notice into Portuguese" }, "Translate the notice into Portuguese"]], workflow: [[{ task: "Compare three ferry lines", acceptance: "A table of three rows" }, "Compare three ferry lines"]],
   acceptance: [[{ task: "Compare three ferry lines", evidence: ["a table"] }, "Compare three ferry lines"]], counterexample: [[{ task: "Compare three ferry lines", candidate: "a table" }, "Compare three ferry lines"]],
   diagnose: [[{ task: "Compare three ferry lines", failure: "no prices" }, "Compare three ferry lines"]], replan: [[{ task: "Compare three ferry lines", state: "two read" }, "Compare three ferry lines"]],

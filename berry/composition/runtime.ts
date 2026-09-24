@@ -64,7 +64,7 @@ import { parseReference, reference } from "../processor/references.ts"
 import { readEvent } from "../processor/record.ts"
 import { LOAD_NAME } from "../processor/tools.ts"
 import { decodeJson, isJsonObject, type Json } from "../utils/json.ts"
-import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass } from "../model.ts"
+import { REASONING_EFFORTS, classifierFrame, type ReasoningEffort, type Model, type Generation, type Classifier, type ModelClass, type ModalityDefinition } from "../model.ts"
 import { AlgorithmicCompaction, ClassifierCompaction, SummaryCompaction } from "../processor/compaction.ts"
 import { Attention } from "./attention.ts"
 import { Prospection } from "./prospection.ts"
@@ -156,6 +156,12 @@ const doorHost = (bind: string): string =>
   bind === "0.0.0.0" ? "127.0.0.1" : bind === "::" ? "[::1]" : bind.includes(":") && !bind.startsWith("[") ? `[${bind}]` : bind
 
 /** The composition root for one durable language machine. */
+/** Whether a catalog row reads and writes every modality a routine names. */
+const covers = (catalog: ModelCatalog, row: string, needs: ModalityDefinition): boolean => {
+  const own = catalog.entry(row).modalities
+  return needs.input.every(modality => own.input.includes(modality)) && needs.output.every(modality => own.output.includes(modality))
+}
+
 class Runtime {
   readonly environment: Environment
   readonly logger: Logger
@@ -166,6 +172,8 @@ class Runtime {
   readonly timers: Timers
   /** The machine's subscription to its own inbox, where its host gave it an address. */
   readonly #mailInbox: MailInbox | undefined
+  /** The machine's own mail address, once its host has named it: a fact the chat and the call read in their context. */
+  #mailAddress: string | undefined
   readonly #accountProfile: AccountProfileSync | undefined
   readonly recordings: Recordings
   /** Each captured recording's sound, lane by lane, beside the graph in the machine's directory. */
@@ -498,6 +506,11 @@ class Runtime {
       if (program === undefined) continue
       const cls = routineClass(program)
       const role = program.model?.role ?? cls
+      const needs = program.model?.modalities
+      if (needs !== undefined && !catalog.names(cls).some(row => covers(catalog, row, needs))) {
+        this.#withheld.set(block.address.toString(), `${program.name} needs a ${cls} row that reads ${needs.input.join(", ")} and writes ${needs.output.join(", ")}, and the catalog has none`)
+        continue
+      }
       if (cls === "live" && role === "speech") {
         if (services.speech === undefined) this.#withheld.set(block.address.toString(), "speech capture is unavailable")
         continue
@@ -648,7 +661,12 @@ class Runtime {
       live: () => this.#computerTools.ledger(),
       background: target => {
         const program = readContextDescriptor(memory, target)
-        return program.name === "chat" || program.name === "voice" ? understanding.portrait() : undefined
+        if (program.name !== "chat" && program.name !== "voice") return undefined
+        const portrait = understanding.portrait()
+        // The machine's own address is a fact of the machine the conversation states, never a task's to learn: asked
+        // for it, the chat said it would find out and launched a task to read it (phone 2026-09-23T08:35Z).
+        return this.#mailAddress === undefined ? portrait
+          : appendValue(memory, `${String(decodeJson(memory.get(portrait)!.data()))}\n\nThis machine's own email address: ${this.#mailAddress}`)
       },
     })
     const started = restored ? machine.start().then(() => machine.updateContext(bundle))
@@ -741,6 +759,7 @@ class Runtime {
       stood("recall")
       this.timers.start()
       this.#mailInbox?.start()
+      if (services.mail !== undefined) void services.mail.address(AbortSignal.timeout(10_000)).then(address => { this.#mailAddress = address }, () => this.logger.channel("mail").warn("mail.address.unavailable", {}))
       if (restored) void this.world.resumeSessions().catch(error => this.logger.fault("machine.recovery", error))
       this.#prospection.start()
       this.#reflection.start()
@@ -801,23 +820,28 @@ class Runtime {
     return { row }
   }
 
-  /** The row a program's frames run on: the default generation model, a role's row, or the call's live model. */
+  /** The row a program's frames run on: the default generation model or a role's row, when it covers the modalities
+   * the program names; else the first row of its class in catalog order that does. Asked what a picture showed, a
+   * text-only row installed OCR for fourteen minutes and never answered (dev 2026-09-21, 36 generations). */
   #rowOf(program: ContextDescriptor): string {
-    const role = program.model?.role ?? routineClass(program)
-    if (routineClass(program) === "generation" && role === "generation") return this.#modelName
-    const binding = this.#bindings.get(role)
+    const cls = routineClass(program), role = program.model?.role ?? cls
+    const binding = cls === "generation" && role === "generation" ? { row: this.#modelName } : this.#bindings.get(role)
     if (binding === undefined || "absent" in binding) throw new Error(`${program.name} is withheld on this machine: ${binding === undefined ? "its role was never bound" : binding.absent}`)
-    return binding.row
+    const needs = program.model?.modalities
+    if (needs === undefined || covers(this.#catalog, binding.row, needs)) return binding.row
+    const row = this.#catalog.names(cls).find(name => covers(this.#catalog, name, needs))
+    if (row === undefined) throw new Error(`${program.name} is withheld on this machine: no ${cls} row reads ${needs.input.join(", ")} and writes ${needs.output.join(", ")}`)
+    return row
   }
 
-  /** The generation model of a program: the default one, or the role's row opened once with the program's effort. */
+  /** The generation model of a program: the default one, or its row opened once with the program's effort. */
   #generator(program: ContextDescriptor): Model {
-    if (program.model === undefined || (program.model.role === "generation" && program.model.effort === undefined)) return this.#model
-    const row = this.#rowOf(program)
-    const key = `${row}\u0000${program.model.effort ?? ""}`
+    const row = this.#rowOf(program), effort = program.model?.effort
+    if (row === this.#modelName && effort === undefined) return this.#model
+    const key = `${row}\u0000${effort ?? ""}`
     let model = this.#generators.get(key)
     if (model === undefined) {
-      model = this.#factory.create(row, { ...this.#overrides, ...(program.model.effort === undefined ? {} : { reasoningEffort: program.model.effort }) })
+      model = this.#factory.create(row, { ...this.#overrides, ...(effort === undefined ? {} : { reasoningEffort: effort }) })
       this.#generators.set(key, model)
     }
     return model
