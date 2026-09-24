@@ -1,0 +1,111 @@
+import OpenAI from 'openai'
+import { immutable, encode, type Json } from '../../machine/history/value.ts'
+import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
+import type { ToolResult } from '../../machine/control/tool.ts'
+import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import type { ModelDescriptor } from '../../machine/models/catalog.ts'
+import { inputText, toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+
+type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
+
+export class OpenRouterGeneration implements Generation {
+  readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
+    input: { type: 'object' }, output: { type: 'object' } }
+  readonly #descriptor: ModelDescriptor
+  readonly #client: OpenAI
+
+  constructor(descriptor: ModelDescriptor, key: string, send: typeof fetch) {
+    if (!key) throw new Error('OpenRouter API key is required')
+    if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
+      || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'text') {
+      throw new Error('This OpenRouter adapter implements finite text generation only')
+    }
+    this.#descriptor = immutable(descriptor)
+    this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
+      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
+  }
+
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json {
+    validateValue(settings, this.#descriptor.settings)
+    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported OpenRouter setting')
+    const max = settings.max_output_tokens
+    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
+    if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
+    if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    const messages: Json[] = [{ role: 'system', content: input.instructions }, { role: 'user', content: inputText(input.input) }]
+    for (const turn of input.turns) {
+      const continuation = turn.response.continuation as Record<string, Json>
+      if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
+      messages.push(continuation)
+      for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id,
+        content: result.outcome.status === 'completed'
+          ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
+          : encode(result.outcome) })
+    }
+    const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: false,
+      provider: { require_parameters: true, allow_fallbacks: false },
+      ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
+      ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
+      ...(input.output === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
+        name: 'routine_output', strict: true, schema: outputSchema(input.output),
+      } } }),
+      ...(input.tools.length === 0 ? {} : { tools: input.tools.map(tool => {
+        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
+        return { type: 'function', function: { name: tool.name, description: tool.description, parameters: toolSchema(tool) } }
+      }) }) }
+    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }) })
+  }
+
+  async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
+    const request = immutable(args) as Prepared
+    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
+      return { isError: true, content: 'Invalid prepared model request' }
+    }
+    let body: Record<string, Json>
+    try {
+      // OpenRouter extensions remain in the prepared body and opaque response.
+      // The SDK serializes them without filtering by its OpenAI-specific types.
+      body = await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
+        { signal: call.signal }) as unknown as Record<string, Json>
+    } catch (error) {
+      if (error instanceof OpenAI.APIError && error.status !== undefined) {
+        return { isError: true, content: `OpenRouter request failed with HTTP ${error.status}` }
+      }
+      throw error
+    }
+    if (body?.error) return { isError: true, content: 'OpenRouter returned a generation error' }
+    if (!body || !Array.isArray(body.choices) || body.choices.length !== 1) throw new Error('Malformed model response')
+    const choice = body.choices[0] as Record<string, Json>
+    const message = choice?.message as Record<string, Json>
+    if (!message || message.role !== 'assistant' || typeof choice.finish_reason !== 'string') throw new Error('Malformed model response')
+    let text = message.content === null || message.content === undefined ? '' : message.content
+    if (typeof text !== 'string') throw new Error('Unsupported model content')
+    const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
+      : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
+    const calls: { id: string; name: string; args?: Json }[] = []
+    if (status === 'tool_calls') {
+      if (!Array.isArray(message.tool_calls)) throw new Error('Malformed tool calls')
+      for (const value of message.tool_calls) {
+        const native = value as Record<string, Json>
+        const fn = native?.function as Record<string, Json>
+        if (!native || native.type !== 'function' || typeof native.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') {
+          throw new Error('Malformed tool call')
+        }
+        const tool = request.tools.find(tool => tool.name === fn.name)
+        if (!tool) return { isError: true, content: 'Model requested a tool that was not offered' }
+        let args: Json | undefined
+        try { args = toolArgs(tool, JSON.parse(fn.arguments) as Json) }
+        catch { return { isError: true, content: 'Model tool arguments do not match the offered schema' } }
+        calls.push({ id: native.id, name: fn.name, ...(args === undefined ? {} : { args }) })
+      }
+    } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
+      throw new Error('Inconsistent generation completion')
+    }
+    if (status === 'completed' && request.output) {
+      try { text = outputText(text, request.output) }
+      catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
+    }
+    return { isError: false, content: { status, text, calls, continuation: message, usage: body.usage ?? null,
+      metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null } } }
+  }
+}

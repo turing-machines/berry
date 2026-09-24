@@ -9,11 +9,12 @@ This document gives the responsibilities in the
 The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
-Implemented: `machine/{machine.ts,control/,history/}`, `adapters/{stores/,clock/}`,
-`bundles/text/`, `composition/compose.ts`, `apps/cli/main.ts`, `scripts/`, and
-`tests/`. There are no model/provider connections, native routine parser, media
-ports, server, or external harness adapter in this first code slice. The working
-commands are in the root [README](../README.md).
+Implemented: `machine/{machine.ts,control/,history/,models/}`, storage and clock
+adapters, Anthropic and OpenRouter generation adapters, `routines/`,
+`assemblies/models.yaml`, `bundles/text/`, `composition/`, `apps/cli/main.ts`,
+`scripts/`, and `tests/`. Model execution currently supports finite text routines.
+Classification, media ports, server, and external harness adapters remain planned.
+The working commands are in the root [README](../README.md).
 
 ## Design rule
 
@@ -264,10 +265,12 @@ internal actions or resource control the integration cannot enforce.
 
 ```text
 assemblies/
-└── assistant.yaml       available components, ports, and initial agent
+├── models.yaml          implemented model connections, settings, prices, preference
+└── assistant.yaml       planned full assembly: components, ports, initial agent
 
 composition/
-└── compose.ts           concrete construction and dependency wiring
+├── compose.ts           concrete construction and dependency wiring
+└── models.ts            validate YAML declarations and connect provider adapters
 
 apps/
 └── cli/
@@ -285,6 +288,18 @@ a Jev adapter; history does not choose a filesystem; a routine does not resolve
 a provider client through ambient global services. Keep secret values outside
 routine definitions and assembly source files; inject them at the connection
 boundary.
+
+The first implemented declaration is [models.yaml](../assemblies/models.yaml).
+The CLI reads it (or `--catalog <path>`), and composition validates every entry
+before enabling connections with supplied credentials. Model identity, settings,
+prices, and preference are data, not TypeScript constants. YAML parsing stays
+outside the machine. Full assembly loading and reconciliation remain planned.
+
+Provider SDKs stay inside their adapters. Anthropic uses `@anthropic-ai/sdk`;
+OpenRouter's compatible API uses `openai`, following the user's explicit choice.
+Retries are disabled and cancellation is supplied by Control. The architecture
+check permits each SDK only in its respective adapter. The SDK owns HTTP;
+Berry's adapter owns request compilation and normalized results.
 
 ## Dependency walls
 

@@ -1,0 +1,104 @@
+import Anthropic from '@anthropic-ai/sdk'
+import { immutable, encode, type Json } from '../../machine/history/value.ts'
+import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
+import type { ToolResult } from '../../machine/control/tool.ts'
+import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import type { ModelDescriptor } from '../../machine/models/catalog.ts'
+import { inputText, toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+
+type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
+
+export class AnthropicGeneration implements Generation {
+  readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
+    input: { type: 'object' }, output: { type: 'object' } }
+  readonly #descriptor: ModelDescriptor
+  readonly #client: Anthropic
+
+  constructor(descriptor: ModelDescriptor, key: string, send: typeof fetch) {
+    if (!key) throw new Error('Anthropic API key is required')
+    if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
+      || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'text') {
+      throw new Error('This Anthropic adapter implements finite text generation only')
+    }
+    this.#descriptor = immutable(descriptor)
+    this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: 'https://api.anthropic.com',
+      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
+  }
+
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json {
+    validateValue(settings, this.#descriptor.settings)
+    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported Anthropic setting')
+    const max = settings.max_output_tokens
+    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) {
+      throw new Error('Invalid output token allowance')
+    }
+    if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 1)) {
+      throw new Error('Invalid temperature')
+    }
+    if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    const messages: Json[] = [{ role: 'user', content: inputText(input.input) }]
+    for (const turn of input.turns) {
+      if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
+      messages.push({ role: 'assistant', content: turn.response.continuation })
+      messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
+        is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'
+          ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
+          : encode(result.outcome) })) })
+    }
+    const output_config: Record<string, Json> = {}
+    if (settings.effort !== undefined) output_config.effort = settings.effort
+    if (input.output) output_config.format = { type: 'json_schema', schema: outputSchema(input.output) }
+    const body = { model: this.#descriptor.id, system: input.instructions, messages, max_tokens: max,
+      ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
+      ...(Object.keys(output_config).length ? { output_config } : {}),
+      tools: input.tools.map(tool => {
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) throw new Error('Tool name is not supported by Anthropic')
+        return { name: tool.name, description: tool.description, input_schema: toolSchema(tool) }
+      }) }
+    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }) })
+  }
+
+  async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
+    const request = immutable(args) as Prepared
+    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
+      return { isError: true, content: 'Invalid prepared model request' }
+    }
+    let body: Record<string, Json>
+    try {
+      body = await this.#client.messages.create(request.body as unknown as Anthropic.MessageCreateParamsNonStreaming,
+        { signal: call.signal }) as unknown as Record<string, Json>
+    } catch (error) {
+      if (error instanceof Anthropic.APIError && error.status !== undefined) {
+        return { isError: true, content: `Anthropic request failed with HTTP ${error.status}` }
+      }
+      throw error
+    }
+    if (!body || !Array.isArray(body.content) || typeof body.stop_reason !== 'string') throw new Error('Malformed model response')
+    let text = ''
+    const calls: { id: string; name: string; args?: Json }[] = []
+    for (const value of body.content) {
+      const block = value as Record<string, Json>
+      if (!block || typeof block.type !== 'string') throw new Error('Malformed model content')
+      if (block.type === 'text' && typeof block.text === 'string') text += block.text
+      else if (block.type === 'tool_use') {
+        if (typeof block.id !== 'string' || typeof block.name !== 'string') throw new Error('Malformed tool call')
+        const tool = request.tools.find(tool => tool.name === block.name)
+        if (!tool) return { isError: true, content: 'Model requested a tool that was not offered' }
+        let args: Json | undefined
+        try { args = toolArgs(tool, block.input) } catch { return { isError: true, content: 'Model tool arguments do not match the offered schema' } }
+        calls.push({ id: block.id, name: block.name, ...(args === undefined ? {} : { args }) })
+      } else if (block.type !== 'thinking' && block.type !== 'redacted_thinking') throw new Error('Unsupported model content')
+    }
+    const status: GenerationResult['status'] = body.stop_reason === 'end_turn' ? 'completed'
+      : body.stop_reason === 'tool_use' ? 'tool_calls' : body.stop_reason === 'refusal' ? 'refused' : 'incomplete'
+    // Truncated tool arguments never authorize an action.
+    if (status === 'completed' && calls.length) throw new Error('Inconsistent generation completion')
+    if (status !== 'tool_calls') calls.length = 0
+    if (status === 'completed' && request.output) {
+      try { text = outputText(text, request.output) }
+      catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
+    }
+    return { isError: false, content: { status, text, calls, continuation: body.content, usage: body.usage ?? null,
+      metadata: { id: body.id ?? null, model: body.model ?? null, provider: 'anthropic' } } }
+  }
+}

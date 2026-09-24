@@ -8,6 +8,8 @@ export type Schema = Readonly<{
   required?: readonly string[]
   additionalProperties?: boolean
   items?: Schema
+  minimum?: number
+  maximum?: number
 }>
 
 export type ToolDefinition = Readonly<{
@@ -35,10 +37,13 @@ export function validateSchema(schema: Schema): void {
     throw new Error('Unsupported schema type')
   }
   const allowed = ['type', 'description', 'enum', ...(schema.type === 'object'
-    ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items'] : [])]
+    ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
+      : ['number', 'integer'].includes(schema.type) ? ['minimum', 'maximum'] : [])]
   if (Object.keys(schema).some(key => !allowed.includes(key))) throw new Error('Unsupported schema keyword')
   if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error('Invalid schema description')
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error('Invalid schema enum')
+  if ([schema.minimum, schema.maximum].some(bound => bound !== undefined && (typeof bound !== 'number' || !Number.isFinite(bound)))
+    || (schema.minimum !== undefined && schema.maximum !== undefined && schema.minimum > schema.maximum)) throw new Error('Invalid numeric bounds')
   if (schema.type === 'array') {
     if (!schema.items) throw new Error('Array schema requires items')
     validateSchema(schema.items)
@@ -65,6 +70,8 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     : schema.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
     : typeof value === schema.type
   if (!valid) throw new Error(`${path}: expected ${schema.type}`)
+  if (typeof value === 'number' && (schema.minimum !== undefined && value < schema.minimum
+    || schema.maximum !== undefined && value > schema.maximum)) throw new Error(`${path}: outside numeric bounds`)
   if (schema.type === 'array') (value as readonly unknown[]).forEach((item, i) => validateValue(item, schema.items!, `${path}[${i}]`))
   if (schema.type === 'object') {
     const object = value as Record<string, unknown>

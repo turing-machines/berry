@@ -1,0 +1,35 @@
+import { readFileSync } from 'node:fs'
+import { setTimeout } from 'node:timers/promises'
+import { FileStore } from '../../adapters/stores/file.ts'
+import { SystemClock } from '../../adapters/clock/system.ts'
+import { History } from '../../machine/history/history.ts'
+import { Control } from '../../machine/control/control.ts'
+import { WordCount } from '../../bundles/text/word-count.ts'
+import { models } from '../../composition/models.ts'
+import { Routine } from '../../routines/routine.ts'
+import { parseRoutine } from '../../routines/parse.ts'
+
+const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
+const [mode, path, endpoint, executionId] = process.argv.slice(2)
+if (!path || !endpoint) throw new Error('Missing witness arguments')
+const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init))
+const count = { id: 'word-count', version: '1', tool: new WordCount() }
+const routine = new Routine(parseRoutine(readFileSync('bundles/text/report.md', 'utf8')), catalog, [count])
+const history = new History(new FileStore(path), () => 'http-witness')
+const control = new Control(history, [...catalog.bindings, count, routine.binding], new SystemClock(), 2)
+try {
+  const id = mode === 'start' ? control.start(routine.binding.id, 'one two three', routine.permissions,
+    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 }) : executionId!
+  if (mode === 'start') {
+    control.pump()
+    const end = Date.now() + 5_000
+    while (!control.view(id).calls[0]?.outcome) {
+      if (Date.now() > end) throw new Error('HTTP witness timed out')
+      await setTimeout(5)
+    }
+    console.log(JSON.stringify({ id, revision: history.revision }))
+  } else {
+    const result = await control.run(id)
+    console.log(JSON.stringify({ result, calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id })) }))
+  }
+} finally { control.close() }

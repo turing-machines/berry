@@ -1,7 +1,8 @@
 # Language Machine: Model Catalog and Selection
 
-Status: implementation reference; design direction with proposed schema examples.
-Research date: 2026-09-25. Runtime support is not implemented by this document.
+Status: the first configured text-generation catalog is implemented; broader
+operations and schema examples remain design direction unless specified below.
+Research date: 2026-09-25.
 
 This document extends the [implementation reference](IMPLEMENTATION_REFERENCE.md)
 and [structure](STRUCTURE.md). It records the model-catalog research, the
@@ -323,8 +324,75 @@ calls with equal inputs, and a catalog refresh during execution. Verify adapter
 encoding separately from selection. Task quality and live provider billing
 require their own evaluations; metadata and mock tests cannot establish them.
 
-Before implementation, finalize the descriptor serialization and identities,
-the exact `select` and provider-option syntax, default-setting precedence, the
-schema subset, supported price conditions, and Jev's first production transport.
-Public documents and catalog snapshots were inspected for this reference;
-authenticated account availability and live inference were not verified.
+## 9. Initial implemented catalog
+
+[ModelCatalog](../machine/models/catalog.ts) holds an immutable configured set of
+generation connections. Each descriptor records its connection ID and deployment
+version, provider and model ID, operation, modalities, interaction, tool and
+structured-output support, context and output limits, settings schema, defaults,
+pricing, source, and observation date. A model call's binding version includes
+the descriptor. The deployment version must change when its account or adapter
+behavior changes. Descriptors do not contain credentials.
+
+The configured catalog lives in [assemblies/models.yaml](../assemblies/models.yaml),
+not TypeScript. Its root fields are `models` (descriptor list) and `preference`
+(ordered connection IDs). [Composition](../composition/models.ts) loads YAML 1.2,
+validates every declaration, and constructs adapters only for providers with
+injected keys. Unknown fields/providers, duplicate connections or YAML keys,
+aliases, unsupported tags, invalid settings/defaults, and invalid preference IDs
+fail loading. Prices must be quoted decimal strings; null means unknown. The
+CLI accepts `--catalog <path>`; the repository file is its default. This is
+configured availability, not automatic discovery or proof of account access.
+
+Frontmatter supports either provider plus model ID, or `select` requirements.
+The implemented requirement fields are operation, input and output modalities,
+supported parameters, and minimum context length, as illustrated above. Only
+generation is executable in this slice. Requirements and supplied settings must
+hold together; unsupported explicit choices fail. Multiple matches require a
+declared connection preference. Descriptor defaults are overridden by explicit
+routine settings, with omissions distinct from zero, false, or null.
+
+Settings use the existing limited schema validator. The catalog additionally
+checks the output allowance against the descriptor; the adapter checks its own
+supported values and combinations. Arbitrary provider-option passthrough is not
+implemented. Context length is an eligibility filter; this first adapter relies
+on the provider to reject an oversized encoded request and does not silently
+truncate it. Local token counting and context-window editing remain future work.
+
+Pricing is a list of decimal-string rates with quantity, unit, and currency;
+null means unknown. The descriptor's source and observation date cover the rates.
+The supplied [connection declarations](../assemblies/models.yaml) record the
+reviewed base input/output rates for direct Anthropic Haiku and OpenRouter
+Haiku/Sonnet connections.
+It enables no caching, batch, or regional pricing options. These are dated list
+rates, not account-specific charges or a monetary reservation. Conditional rates,
+cost calculation, monetary limits, discovery refresh, and Jev remain future work.
+
+The [generation boundary](../machine/models/generation.ts) adds pure request
+preparation to the common Tool interface. Its prepared value enters the ordinary
+call path before network IO. The adapter owns provider formatting and opaque
+continuation; generic routine execution consumes normalized completion and tool
+requests. No provider SDK or request field enters Control.
+
+The [Anthropic adapter](../adapters/anthropic/generation.ts) uses the official
+`@anthropic-ai/sdk` for Messages. The [OpenRouter adapter](../adapters/openrouter/generation.ts)
+uses the official `openai` SDK with `https://openrouter.ai/api/v1` as its base URL;
+it does not use the OpenRouter SDK. OpenRouter documents the compatible
+[OpenAI SDK route](https://openrouter.ai/docs/quickstart). SDK request and response
+extensions are preserved; OpenAI documents that extra values are sent "as-is"
+in its [SDK README](https://github.com/openai/openai-node#undocumented-request-params).
+SDK imports are limited to these adapters.
+
+Both adapters support finite text, client tools, structured output, and reported
+usage. They disable SDK retries, receive cancellation, and reject redirects.
+HTTP errors produce bounded diagnostics without copying provider error bodies;
+transport loss remains uncertain under the common Tool contract. OpenRouter
+requires parameter support and disables provider fallback; naming the gateway
+does not pin an upstream provider. The recorded result includes reported serving
+metadata and opaque continuation. Native media construction is not implemented;
+an SDK transport test separately checks preservation of image content parts.
+
+[Tool definitions](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+name `name`, `description`, and `input_schema`;
+[structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
+name `output_config.format`. These are adapter fields, not new frontmatter fields.

@@ -1,0 +1,32 @@
+import { parseDocument } from 'yaml'
+import { immutable, type Json } from '../machine/history/value.ts'
+import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
+import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
+
+export type RoutineDefinition = Readonly<{
+  definition: ToolDefinition
+  model: ModelSelection
+  tools: readonly string[]
+  instructions: string
+}>
+
+export function parseRoutine(source: string): RoutineDefinition {
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
+  if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
+  const document = parseDocument(match[1]!, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
+  if (document.errors.length || document.warnings.length) throw new Error('Invalid routine YAML')
+  const raw = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
+  if (!raw || Array.isArray(raw) || typeof raw !== 'object'
+    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools'].includes(k))) {
+    throw new Error('Unsupported routine field')
+  }
+  const { model, tools = [], ...definition } = raw
+  validateDefinition(definition as ToolDefinition)
+  validateSelection(model as ModelSelection)
+  if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
+    throw new Error('Routine tools must be distinct configured binding IDs')
+  }
+  const instructions = match[2]!
+  if (!instructions.trim()) throw new Error('Routine instructions are empty')
+  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions })
+}

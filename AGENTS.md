@@ -100,6 +100,24 @@ this rule on 2026-09-24.
 
 ## Architecture practice
 
+User decision (2026-09-25): do not reinvent existing mechanisms. Provider
+adapters must use vendor-maintained libraries when available rather than hand-written
+HTTP clients or reimplementations of their protocols. Keep those SDKs inside
+adapters and preserve the machine's explicit cancellation, attempt accounting,
+and recovery rules; configure SDK retries deliberately. A missing vendor library
+or a demonstrated contract mismatch must be established before choosing a custom
+implementation. This rule applies to new integrations and refactoring alike.
+
+User clarification (2026-09-25): use the official OpenAI SDK for OpenRouter's
+OpenAI-compatible API, not the OpenRouter SDK. Preserve multimodal content and
+provider extensions at this boundary. The user reported dropped image inputs
+with the OpenRouter library; that report is the reason for this choice, not a
+verified claim about every release of that library.
+
+User decision (2026-09-25): store the configured model catalog in YAML files.
+Code loads and validates those declarations; do not embed the model catalog in
+TypeScript. Credentials remain outside catalog files and tracked source.
+
 Apply the user's OOP and procedural direction as follows:
 
 1. Objects own meaningful state, invariants, behavior, and lifecycle. Make each
@@ -179,9 +197,11 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `MANIFESTO.md` | Design convictions for the language machine. |
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `machine/` | Implemented Machine facade, Control, execution contracts, and History. |
-| `adapters/` | SQLite/memory storage and system-clock implementations. |
-| `bundles/text/` | First code program and its word-count Tool. |
+| `machine/` | Machine facade, Control, execution contracts, History, and model catalog/operation contracts. |
+| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK and OpenRouter via OpenAI SDK. |
+| `routines/` | YAML frontmatter parsing and durable native text-routine execution. |
+| `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
+| `bundles/text/` | Code and native-routine examples with their word-count Tool. |
 | `composition/` | Explicit construction of the initial machine and its bindings. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |

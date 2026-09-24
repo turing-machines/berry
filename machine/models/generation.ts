@@ -1,0 +1,46 @@
+import type { Json } from '../history/value.ts'
+import type { Outcome } from '../control/call.ts'
+import type { Tool } from '../control/tool.ts'
+import type { Schema, ToolDefinition } from '../control/tool-definition.ts'
+
+export type GenerationResult = Readonly<{
+  status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
+  text: string
+  calls: readonly Readonly<{ id: string; name: string; args?: Json }>[]
+  continuation: Json
+  usage: Json
+  metadata: Json
+}>
+
+export type GenerationInput = Readonly<{
+  instructions: string
+  input?: Json
+  tools: readonly ToolDefinition[]
+  output?: Schema
+  turns: readonly Readonly<{
+    response: GenerationResult
+    results: readonly Readonly<{ id: string; outcome: Outcome }>[]
+  }>[]
+}>
+
+// Preparation is pure. Its credential-free result is recorded before execute.
+// Continuation data belongs to the selected adapter, never to Control.
+export interface Generation extends Tool {
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json
+}
+
+export function readGeneration(value: Json): GenerationResult {
+  const result = value as GenerationResult
+  if (!result || !['completed', 'tool_calls', 'incomplete', 'refused'].includes(result.status)
+    || typeof result.text !== 'string' || !Array.isArray(result.calls)
+    || result.continuation === undefined || result.usage === undefined || result.metadata === undefined) throw new Error('Invalid generation result')
+  const ids = new Set<string>()
+  for (const call of result.calls) {
+    if (!call || typeof call.id !== 'string' || !call.id || ids.has(call.id) || typeof call.name !== 'string' || !call.name) {
+      throw new Error('Invalid model tool call')
+    }
+    ids.add(call.id)
+  }
+  if ((result.status === 'tool_calls') !== (result.calls.length > 0)) throw new Error('Inconsistent generation completion')
+  return result
+}

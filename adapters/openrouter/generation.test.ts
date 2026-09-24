@@ -1,0 +1,75 @@
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { models } from '../../composition/models.ts'
+import { readGeneration, type GenerationInput } from '../../machine/models/generation.ts'
+import type { Json } from '../../machine/history/value.ts'
+
+const selection = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5', effort: 'low', max_output_tokens: 2048 }
+const needs = { tools: true, structured_output: false }
+const call = { id: 'local-call', signal: new AbortController().signal }
+const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
+const input: GenerationInput = { instructions: 'Use the tool.', input: 'some text', tools: [{ name: 'echo', description: 'Echo text' }], turns: [] }
+
+test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared routing and settings', async () => {
+  const message = { role: 'assistant', content: null,
+    reasoning_details: [{ type: 'reasoning.encrypted', data: 'opaque-data', id: 'reasoning-id', format: 'anthropic-claude-v1' }],
+    tool_calls: [{ id: 'remote-call', type: 'function', function: { name: 'echo', arguments: '{"input":"some text"}' } }] }
+  const send: typeof fetch = async (url, init) => {
+    assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-key')
+    assert.equal(init?.signal?.aborted, false)
+    const body = JSON.parse(String(init?.body))
+    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+    assert.deepEqual(body.reasoning, { effort: 'low' })
+    assert.equal(body.max_tokens, 2048)
+    assert.equal(body.model, 'anthropic/claude-sonnet-5')
+    assert.equal(body.stream, false)
+    return Response.json({ id: 'response-id', model: 'served-model', provider: 'served-provider',
+      choices: [{ finish_reason: 'tool_calls', message }], usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.00002 } })
+  }
+  const catalog = models(declaration, { openrouter: 'fixture-key' }, send)
+  const selected = catalog.resolve(selection, needs)
+  const prepared = selected.generation.prepare(input, selected.settings)
+  assert.equal(JSON.stringify(prepared).includes('fixture-key'), false)
+  const result = readGeneration((await selected.generation.execute(prepared, call)).content)
+  assert.deepEqual(result.calls, [{ id: 'remote-call', name: 'echo', args: 'some text' }])
+  assert.deepEqual(result.metadata, { id: 'response-id', model: 'served-model', provider: 'served-provider' })
+  assert.deepEqual(result.continuation, message)
+  const next = selected.generation.prepare({ ...input, turns: [{ response: result, results: [{ id: 'remote-call', outcome: { status: 'completed', content: 'done' } }] }] }, selected.settings)
+  const body = (next as { body: { messages: Json[] } }).body
+  assert.deepEqual(body.messages[2], message)
+  assert.deepEqual(body.messages[3], { role: 'tool', tool_call_id: 'remote-call', content: 'done' })
+  assert.throws(() => catalog.resolve({ ...selection, effort: 'invented' }, needs))
+  assert.throws(() => catalog.resolve({ ...selection, temperature: 0.2 }, needs))
+})
+
+test('OpenRouter handles structured completion, refusal, incomplete output and malformed arguments without dispatch', async () => {
+  const cases = [
+    { finish_reason: 'stop', message: { role: 'assistant', content: '{"result":7}' }, expected: 'completed' },
+    { finish_reason: 'length', message: { role: 'assistant', content: '{"result":' }, expected: 'incomplete' },
+    { finish_reason: 'content_filter', message: { role: 'assistant', content: null }, expected: 'refused' },
+  ]
+  for (const { expected, ...choice } of cases) {
+    const selected = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ choices: [choice] })).resolve(selection, needs)
+    const request = selected.generation.prepare({ ...input, output: { type: 'integer' } }, selected.settings)
+    const result = readGeneration((await selected.generation.execute(request, call)).content)
+    assert.equal(result.status, expected)
+    if (expected === 'completed') assert.equal(result.text, '7')
+  }
+  const selected = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ choices: [{ finish_reason: 'tool_calls',
+    message: { role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'broken', function: { name: 'echo', arguments: '{broken' } }] } }] }))
+    .resolve(selection, needs)
+  assert.equal((await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)).isError, true)
+  const errors = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ error: { message: 'fixture-key' } })).resolve(selection, needs)
+  assert.deepEqual(await errors.generation.execute(errors.generation.prepare(input, errors.settings), call),
+    { isError: true, content: 'OpenRouter returned a generation error' })
+})
+
+test('composition chooses only configured connections and preserves an explicit provider', () => {
+  const send: typeof fetch = async () => { throw new Error('Selection must not perform IO') }
+  const both = models(declaration, { anthropic: 'direct-key', openrouter: 'gateway-key' }, send)
+  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-haiku')
+  assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
+  assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
+})

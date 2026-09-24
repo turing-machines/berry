@@ -1,7 +1,7 @@
 # Language Machine: Tool Definitions, Calls, and Results
 
-Status: finite Tools and code-driven execution are implemented. Section 8 is the
-concrete initial contract; native routines and model integrations remain planned.
+Status: finite Tools, code-driven execution, and the first text routine path are
+implemented. Sections 8 and 9 describe their concrete contracts and limits.
 Date: 2026-09-25.
 
 This document develops the [implementation reference](IMPLEMENTATION_REFERENCE.md)
@@ -121,8 +121,8 @@ need an explicit reversible encoding at that boundary.
 The implemented defaults are optional text input and a required text result.
 They apply independently: specifying only output does not change the input
 default. Absent input, an empty string, and null are distinct; null is accepted
-only under an explicit matching schema. The frontmatter parser is still future
-work; these rules already govern code-bound ToolDefinitions.
+only under an explicit matching schema. These rules govern both parsed routines
+and code-bound ToolDefinitions.
 
 Successful results must satisfy the declared output schema. Failures and
 cancellation have their own machine outcome and are not fabricated values that
@@ -352,7 +352,7 @@ The first implementation must demonstrate:
    existing child execution.
 
 The first finite implementation and its witnesses now exist; their concrete
-scope is below. Native frontmatter and live model behavior remain future work.
+scope is below. Native routine support is described in section 9.
 
 ## 8. Implemented finite execution contract
 
@@ -367,10 +367,12 @@ the following JSON records are Berry's own internal format.
 
 The schema subset supports explicit `type` (string, number, integer, boolean,
 null, array, object), `description`, `enum`, object `properties`, `required`,
-boolean `additionalProperties`, and array `items`. Arrays require an item schema;
+boolean `additionalProperties`, array `items`, and numeric `minimum`/`maximum`.
+Arrays require an item schema;
 integers must fit JavaScript's safe-integer range. Unknown keywords fail binding
 admission, rather than pretending to enforce a schema. References, unions,
-patterns, numeric limits, and full JSON Schema compatibility are not implemented.
+patterns, and full JSON Schema compatibility are not implemented. Numeric bounds
+follow the inclusive [JSON Schema definitions](https://json-schema.org/understanding-json-schema/reference/numeric).
 
 A [Binding](../machine/control/step.ts) has `id`, `version`, and either an ordinary
 Tool or a definition plus synchronous `step` procedure. This second form supplies
@@ -458,3 +460,64 @@ cover defaults and the supported subset. The [CLI test](../tests/cli.test.ts)
 runs a code program and a real word-count Tool across separate processes.
 No live model, Jev transport, external harness, or streaming behavior is claimed
 by these tests.
+
+## 9. Initial native text routines
+
+The [parser](../routines/parse.ts) accepts YAML 1.2 frontmatter between `---`
+lines and an instruction body. Name, description, and model selection are
+required; input and output retain their independent defaults. Optional `tools`
+lists configured callable binding IDs. Unknown fields, duplicate keys, aliases,
+unsupported tags, and duplicate tool IDs are rejected. The body is retained as
+written. The `yaml` dependency implements this authoring format; the machine's
+recording format and Control do not depend on YAML.
+
+The [routine](../routines/routine.ts) derives one ToolDefinition and one step
+binding. Its version pins the source, resolved model descriptor and settings,
+offered tool targets, and routine implementation version. Changing these while
+an execution is suspended fails its old binding check rather than silently
+rebinding it. Assembly supplies the catalog and callable implementations.
+
+A pure step prepares a credential-free model request and issues it through
+Control. Recorded continuation retains the source, selected descriptor, settings,
+prior model responses, opaque adapter continuation, and associated tool outcomes.
+Only committed results advance the routine. The first implementation has one
+pending call per routine: model-requested tools run in their emitted order, then
+their results return to the model. This is the native routine's current policy,
+not a restriction on Control or other programs. Calling another routine uses the
+existing attached-child mechanism. No classifier or completion judge is implicit.
+
+The routine's `permissions` lists its direct model and offered tools. An assembly
+composing children must explicitly grant the dependencies those children need;
+calling a child does not manufacture grants for its model or tools.
+
+Natural completion returns text by default. With explicit output, the response
+must decode to JSON and satisfy that schema. Refusal, truncation, malformed
+output, unoffered tools, or duplicate model call IDs cannot become successful
+completion. Model-call failures retain their recorded outcome. Tool failures
+are reported to the model as failures; a new proposed call still passes normal
+admission and consumes the remaining allowance.
+
+Provider spelling is confined to the adapter. Anthropic names `tool_use`,
+`tool_result`, and `stop_reason`; its `end_turn` means natural completion.
+[Message reference](https://platform.claude.com/docs/en/api/messages/create),
+[stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons).
+The adapter preserves native content and signatures between calls, wraps scalar
+tool arguments in an object at the wire boundary, and reverses that wrapping
+before invocation. Explicit output is similarly wrapped and locally validated.
+Absent and empty logical inputs remain distinct; the adapter records a start
+message describing either case when a nonempty initial message is required.
+
+Input is finite text or JSON in this slice. Every generation receives the full
+recorded conversation of this routine. Window editing, parent-context inheritance,
+mid-execution instruction changes, media, streaming, and Jev remain future work.
+Native routine code does not read parent history or obtain authority from text.
+
+OpenRouter uses the official OpenAI SDK against its compatible Chat Completions
+endpoint. The adapter maps `tool_calls`, `tool_call_id`, and `finish_reason`, and
+retains the assistant message including opaque `reasoning_details` for the next
+request. Gateway routing requires parameter support and disables automatic
+provider fallback. Both SDKs disable automatic retries, retain cancellation, and
+bound error diagnostics without recording raw provider errors or credentials.
+[OpenRouter tool calling](https://openrouter.ai/docs/guides/features/tool-calling),
+[reasoning tokens](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
+[provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).

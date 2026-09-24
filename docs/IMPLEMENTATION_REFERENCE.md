@@ -364,9 +364,11 @@ provider evaluations. Neither substitutes for the other.
 ## 7. Implementation order and decision gates
 
 The first recording and finite-control contracts have been implemented and
-tested. The current executable path is a code program calling a word-count Tool
-through Machine and the CLI. It establishes the foundation for stages 1 and 2;
-it does not implement the language/model path described in section 6. Exact
+tested. The CLI runs a code program or a native YAML routine calling a word-count
+Tool. Native routines resolve the YAML catalog, invoke Anthropic or OpenRouter
+through SDK adapters, and retain model requests and continuations in history.
+This implements the first generation slice of stage 3. Jev, context-window
+editing, and live task-quality acceptance remain outstanding. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 
@@ -408,6 +410,13 @@ resolution, and this implementation order across the design documents. Local
 links and illustrative data formats are checked separately from runtime behavior.
 Legacy evidence and public API research retain their stated dates and scope.
 The first implementation has local tests for history integrity, process-crash
-recovery, call lifecycle, attached children, resource limits, and the CLI.
+recovery, call lifecycle, attached children, resource limits, and the CLI. Native
+routine tests cover schema/default behavior, model selection, pinned bindings,
+historical inspection, provider continuations, and restart across actual SDK,
+local HTTP, SQLite, and separate processes. A transport test detects dropped
+image parts; it is not a media-quality evaluation. The test was independently
+checked against an isolated mutation that removed image parts and made it fail.
 Throughput on representative workloads, power-loss recovery, live model quality,
-provider billing, native routines, and external harnesses remain unverified.
+provider billing, and external harnesses remain unverified. The attempted live
+Anthropic request was rejected for insufficient credit. No OpenRouter key was
+available for live inference.

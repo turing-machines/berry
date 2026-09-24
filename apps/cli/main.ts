@@ -1,11 +1,32 @@
 import { compose } from '../../composition/compose.ts'
+import { models } from '../../composition/models.ts'
+import { readFileSync } from 'node:fs'
 
-const [command, path, ...args] = process.argv.slice(2)
+const raw = process.argv.slice(2)
 try {
-  if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: npm start -- run <file> <text> | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id>')
+  function option(name: string): string | undefined {
+    const index = raw.indexOf(name)
+    if (index < 0) return undefined
+    const value = raw[index + 1]
+    if (!value || value.startsWith('--')) throw new Error(`Missing value for ${name}`)
+    raw.splice(index, 2)
+    if (raw.includes(name)) throw new Error(`Duplicate option: ${name}`)
+    return value
   }
-  const machine = compose(path)
+  const routinePath = option('--routine')
+  const catalogPath = option('--catalog')
+  if (catalogPath && !routinePath) throw new Error('--catalog requires --routine')
+  const [command, path, ...args] = raw
+  if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
+    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--routine <path>] [--catalog <yaml-path>]')
+  }
+  const catalog = routinePath ? models(readFileSync(catalogPath ?? new URL('../../assemblies/models.yaml', import.meta.url), 'utf8'), {
+    ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
+    ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
+  }, fetch) : undefined
+  const source = routinePath ? readFileSync(routinePath, 'utf8') : undefined
+  const native = source !== undefined && catalog ? { source, catalog } : undefined
+  const { machine, entry } = compose(path, native)
   const abort = new AbortController()
   const interrupt = () => abort.abort()
   process.once('SIGINT', interrupt)
@@ -17,8 +38,8 @@ try {
       machine.cancel(args[0])
       console.log(JSON.stringify(machine.inspect(args[0]), null, 2))
     } else {
-      const id = command === 'run' ? machine.start('text-report', args.join(' '), ['word-count'], {
-        calls: 8, steps: 16, concurrency: 4, deadline: Date.now() + 30_000,
+      const id = command === 'run' ? machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, {
+        calls: 8, steps: 16, concurrency: 4, deadline: Date.now() + 60_000,
       }) : args[0]
       if (!id) throw new Error('Missing execution ID')
       const outcome = await machine.run(id, abort.signal)

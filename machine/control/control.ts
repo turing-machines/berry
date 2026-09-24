@@ -50,7 +50,27 @@ export class Control {
   get machineId(): string { return this.#history.machineId }
   get revision(): number { return this.#history.revision }
   get executions(): readonly ExecutionView[] { return [...this.#executions.values()].map(execution => execution.view) }
-  view(id: string): ExecutionView { return this.#execution(id).view }
+  view(id: string, revision?: number): ExecutionView {
+    if (revision === undefined) return this.#execution(id).view
+    if (!Number.isSafeInteger(revision) || revision < 1 || revision > this.revision) throw new Error('Invalid history revision')
+    let execution: Execution | undefined
+    const available = new Set<string>()
+    const read = (ref: string): Json => {
+      if (!available.has(ref)) throw new Error('Historical event references a later value')
+      return this.#history.value(ref)
+    }
+    for (const commit of this.#history.commits.slice(0, revision)) {
+      for (const ref of Object.keys(commit.values)) available.add(ref)
+      for (const value of commit.events) {
+        const event = readEvent(value, read)
+        if (event.executionId !== id) continue
+        if (event.type === 'execution.started') execution = new Execution(event)
+        else execution?.apply(event, read)
+      }
+    }
+    if (!execution) throw new Error('Execution did not exist at this revision')
+    return execution.view
+  }
   value(ref: string): Json { return this.#history.value(ref) }
 
   start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {

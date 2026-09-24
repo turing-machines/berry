@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'adapters', 'bundles', 'composition', 'apps']
+const roots = ['machine', 'adapters', 'routines', 'bundles', 'composition', 'apps']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
@@ -17,14 +17,18 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to === 'node:crypto'
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/control/')
   if (from.startsWith('machine/')) return to.startsWith('machine/')
+  if (from.startsWith('routines/')) return to === 'yaml' || to.startsWith('routines/')
+    || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
+    || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
+    || from.startsWith('adapters/openrouter/') && to === 'openai'
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('bundles/')) return to.startsWith('bundles/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
     'machine/control/call.ts', 'machine/history/value.ts',
   ].includes(to)
   if (from.startsWith('apps/')) return to.startsWith('apps/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
-  return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && area !== 'apps'))
+  return from.startsWith('composition/') && (to === 'yaml' || to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && area !== 'apps'))
 }
 
 const api = new API({ cwd: root })
@@ -49,11 +53,11 @@ try {
         if (text.startsWith('.')) dependencies.push(target)
       }
       if (ts.isIdentifier(node) && ['require', 'eval'].includes(node.text)) throw new Error(`${file}: dynamic loading is not permitted`)
-      if (file.startsWith('machine/') && ts.isIdentifier(node)
+      if ((file.startsWith('machine/') || file.startsWith('routines/')) && ts.isIdentifier(node)
         && ['process', 'Date', 'fetch', 'setTimeout', 'setInterval', 'globalThis'].includes(node.text)) {
         throw new Error(`${file}: host capability must be injected: ${node.text}`)
       }
-      if (file.startsWith('machine/') && ts.isPropertyAccessExpression(node)
+      if ((file.startsWith('machine/') || file.startsWith('routines/')) && ts.isPropertyAccessExpression(node)
         && ts.isIdentifier(node.expression) && node.expression.text === 'Math' && node.name.text === 'random') {
         throw new Error(`${file}: randomness must be injected`)
       }

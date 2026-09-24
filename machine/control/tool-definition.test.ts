@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { validateDefinition, validateInput, validateOutput, type ToolDefinition } from './tool-definition.ts'
+import { validateDefinition, validateInput, validateOutput, validateValue, validateSchema, type Schema, type ToolDefinition } from './tool-definition.ts'
 
 test('schema defaults are independent and unsupported keywords fail at binding admission', () => {
   const definition: ToolDefinition = { name: 'number-output', description: 'Optional text to number', output: { type: 'integer' } }
@@ -13,6 +13,15 @@ test('schema defaults are independent and unsupported keywords fail at binding a
   for (const schema of [{ type: 'string', pattern: '.' }, { type: 'array' }, { type: 'object', required: null }, null]) {
     assert.throws(() => validateDefinition({ name: 'bad', description: 'Invalid schema', input: schema } as ToolDefinition))
   }
+})
+
+test('numeric bounds reject unsupported types, inverted limits and out-of-range settings', () => {
+  const schema: Schema = { type: 'number', minimum: 0, maximum: 1 }
+  validateSchema(schema)
+  for (const value of [0, 0.5, 1]) validateValue(value, schema)
+  for (const value of [-1, 1.01]) assert.throws(() => validateValue(value, schema))
+  for (const bad of [{ type: 'number', minimum: 2, maximum: 1 }, { type: 'string', minimum: 0 },
+    { type: 'number', maximum: Infinity }]) assert.throws(() => validateSchema(bad as Schema))
 })
 
 test('structured arguments validate required fields, nested items, enums and extra properties', () => {
