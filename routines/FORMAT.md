@@ -48,7 +48,7 @@ The body after the frontmatter is the routine's text.
 ## Rules
 
 1. **One routine per file.** Read from a file, the file name must be `<name>.md`,
-   and a mismatch is refused. In the record there is no file, and the name lives
+   and a mismatch is refused. In the history there is no file, and the name lives
    in the text itself.
 2. **The frontmatter is data.** Nothing in it executes. There are no expressions,
    hooks or templates. It is read by the machine's own strict YAML reader, which
@@ -95,7 +95,7 @@ The calling model cannot tell a sub-agent from an HTTP request. Both are tools.
 |---|---|---|---|
 | **Tool call** | The model calls the routine like any other tool. | A child session opens, with the routine's text as its system prompt and the argument as its first user message. The child's final answer is the result of the call. | `input`, `output`, `model`, `tools` |
 | **Start** | The built-in `start`, with the name of a routine the caller lists and an argument. | The same child session opens. The result is an immediate receipt naming the session. The child's final answer arrives later as a message to the caller, naming that session. | `input`, `output`, `model`, `tools` |
-| **Load** | The built-in `load`, with any address. | `load` is the plain read of the record. The content at the address arrives as a tool result, whatever it is: a routine's text, a file, a page, an earlier result. Loading a routine is just loading its address. | — |
+| **Load** | The built-in `load`, with any address. | `load` is the plain read of the history. The content at the address arrives as a tool result, whatever it is: a routine's text, a file, a page, an earlier result. Loading a routine is just loading its address. | — |
 
 - **Loaded routines bring their tools.** When the content brought in by `load` is a
   routine definition, compilation offers that routine's tools from then on,

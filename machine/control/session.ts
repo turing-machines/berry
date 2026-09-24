@@ -1,5 +1,5 @@
-import type { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
+import type { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
 import { addAmounts, type Amounts } from "./budget.ts"
 import { CallId } from "./call-id.ts"
 import { decodeEvent, isCallEntry, STOP_SOURCE, type CallEntry, type Event, type Origin, type Turn } from "./events.ts"

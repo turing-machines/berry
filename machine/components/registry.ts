@@ -1,6 +1,6 @@
-import type { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes } from "../record/canonical.ts"
+import type { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes } from "../history/canonical.ts"
 import type { Callee, Components, Executor, Owner } from "../control/ports.ts"
 import type { Endpoint } from "./endpoint.ts"
 import type { Tool } from "./tool.ts"
@@ -49,7 +49,7 @@ export class Registry implements Components {
     return this.#callees.get(target.toString())
   }
 
-  /** Every identifying block: calls and permissions name them, so they stand in the record first. */
+  /** Every identifying block: calls and permissions name them, so they stand in the history first. */
   blocks(): readonly Block[] {
     return [...this.#blocks]
   }

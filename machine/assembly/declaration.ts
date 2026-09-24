@@ -1,4 +1,4 @@
-import { isJsonObject, type Json } from "../record/canonical.ts"
+import { isJsonObject, type Json } from "../history/canonical.ts"
 import { amounts, type Amounts } from "../control/budget.ts"
 import { parseYaml } from "./yaml.ts"
 

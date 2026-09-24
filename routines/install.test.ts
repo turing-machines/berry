@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MemoryStore } from "../adapters/stores/memory.ts"
-import { Address } from "../machine/record/address.ts"
-import { Block } from "../machine/record/block.ts"
-import { canonicalBytes, parseCanonical, type Json } from "../machine/record/canonical.ts"
-import { Record } from "../machine/record/record.ts"
+import { Address } from "../machine/history/address.ts"
+import { Block } from "../machine/history/block.ts"
+import { canonicalBytes, parseCanonical, type Json } from "../machine/history/canonical.ts"
+import { History } from "../machine/history/history.ts"
 import { Budget } from "../machine/control/budget.ts"
 import { Control } from "../machine/control/control.ts"
 import { Permissions } from "../machine/control/permissions.ts"
@@ -75,9 +75,9 @@ test("a chat starts research as a separate task, keeps talking, and hears the ta
   registry.addModel(model, executor)
   const routines = [parseRoutine(CHAT, "chat.md"), parseRoutine(RESEARCH, "research.md")]
   const owners = install(registry, { routines, tools: [], model: () => model.address })
-  const record = Record.open(new MemoryStore())
+  const history = History.open(new MemoryStore())
   const errors: unknown[] = []
-  const control = Control.open({ record, components: registry, clock, onError: error => errors.push(error) })
+  const control = Control.open({ history, components: registry, clock, onError: error => errors.push(error) })
   const hello = textBlock("What is the capital of France?")
   const chat = routines[0]!.tool.address
   const session = control.open({ owner: chat, argument: hello.address, permissions: new Permissions(owners.get("chat")!.wants), budget: new Budget({}), blocks: [...registry.blocks(), hello] })

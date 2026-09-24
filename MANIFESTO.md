@@ -52,11 +52,11 @@ one of them changes, deliberately and in the open.
    live at the center and must hold however capable the edges become.
 
 7. **The core holds guarantees, never intelligence.** It holds exactly six things:
-   1. one record of truth;
+   1. one history of truth;
    2. one way to call anything, with exactly one reply per request;
    3. admission under its exclusive control: schemas, capabilities, secrets;
    4. budgets, deadlines and cancellation;
-   5. supervision, and recovery from the record;
+   5. supervision, and recovery from the history;
    6. a deterministic envelope around irreversible effects.
 
    Everything that interprets meaning lives in models or in routines, never in the
@@ -72,9 +72,9 @@ one of them changes, deliberately and in the open.
 
 ## Truth and change
 
-9. **The record is the truth.** The machine's state is an append-only,
-   content-addressed record. Everything else is derived from it and can be
-   rebuilt: sessions, views, windows, indexes, portraits. The record outlives
+9. **The history is the truth.** The machine's state is an append-only,
+   content-addressed history. Everything else is derived from it and can be
+   rebuilt: sessions, views, windows, indexes, portraits. The history outlives
    every model, provider and host. It belongs to the person or organization whose
    machine it is.
 

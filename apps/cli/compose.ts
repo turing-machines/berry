@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import type { Address } from "../../machine/record/address.ts"
+import type { Address } from "../../machine/history/address.ts"
 import { Budget } from "../../machine/control/budget.ts"
 import type { Root } from "../../machine/control/control.ts"
 import { Permissions } from "../../machine/control/permissions.ts"

@@ -1,4 +1,4 @@
-import type { Address } from "../record/address.ts"
+import type { Address } from "../history/address.ts"
 
 /** The statuses a call can end in, as the canon names them: OpenAI, MCP tasks and OpenTelemetry say `completed`,
  * `failed` and `cancelled`; Temporal says "Timed Out"; A2A names an "unknown or indeterminate" state. */

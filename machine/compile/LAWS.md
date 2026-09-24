@@ -9,7 +9,7 @@ context is only the argument of a call.
 | Stage | From → to | When | Where |
 |---|---|---|---|
 | **1. For a model** | A routine's source becomes a variant for one model: an instruction and a tool set adapted to it. | When the assembly changes a model (rare). | The assembly controller. A variant is accepted only after its evals pass. |
-| **2. Context** | The record plus the owner's state become a vendor-neutral context: instructions, messages, tool definitions, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
+| **2. Context** | The history plus the owner's state become a vendor-neutral context: instructions, messages, tool definitions, the window with folded items, and "shown in part" notes. | Every step. | This ring, `machine/compile`. |
 | **3. Target format** | The context becomes the provider's wire format, with cache hints: Anthropic Messages, OpenAI Responses, Gemini, Chat Completions, classifier decisions, realtime session configuration. | Every step. | The provider's adapter, `adapters/<provider>/compile`. The target format is that provider's dialect. |
 
 **What each stage is for:**
@@ -47,7 +47,7 @@ prefix stays byte-stable.
 
 ## Laws
 
-1. **Deterministic.** The same record and the same target produce the same bytes.
+1. **Deterministic.** The same history and the same target produce the same bytes.
 2. **Recorded before dispatch.** The turn records the compiled request before
    control dispatches it. The request's address is the idempotency key. A retry
    after a crash receives the same answer instead of paying for a new generation.
@@ -73,6 +73,6 @@ prefix stays byte-stable.
 2. A turn records the call carrying that context, and control dispatches it.
 3. The provider's adapter compiles the context into its target format and
    performs the call.
-4. The result returns to the record.
+4. The result returns to the history.
 
 None of the four parts knows more than it needs about the others.

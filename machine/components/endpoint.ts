@@ -1,13 +1,13 @@
-import type { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes } from "../record/canonical.ts"
+import type { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes } from "../history/canonical.ts"
 
 const CLASSES = new Set(["generator", "classifier", "reranker", "embedder", "transcriber", "speaker", "realtime", "recognizer"])
 
 export type EndpointFields = Readonly<{ class: string; provider: string; wire: string }>
 
 /** A model as an assembly binds it: its class, the provider that serves it and the exact wire id, never an alias
- * (MODELS.md "Endpoint", after OpenRouter's endpoints). Its address is the model's identity in the record. A model
+ * (MODELS.md "Endpoint", after OpenRouter's endpoints). Its address is the model's identity in the history. A model
  * is called by the routine that runs on it; it is never offered to a model as a tool. */
 export class Endpoint {
   readonly class: string

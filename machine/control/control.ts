@@ -1,6 +1,6 @@
-import type { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
-import type { Record } from "../record/record.ts"
+import type { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
+import type { History } from "../history/history.ts"
 import { admit } from "./admission.ts"
 import { addAmounts, amounts, type Amounts, type Budget } from "./budget.ts"
 import { CallId } from "./call-id.ts"
@@ -16,7 +16,7 @@ import { Sessions } from "./sessions.ts"
 import { Transaction } from "./transaction.ts"
 
 export type ControlOptions = Readonly<{
-  record: Record
+  history: History
   components: Components
   clock: Clock
   /** Hears the failures control survives: an owner that throws, an executor that fails, a malformed answer. */
@@ -36,10 +36,10 @@ const described = (error: unknown): string => error instanceof Error ? error.mes
 const ordered = (calls: Iterable<OpenCall>): CallId[] => [...calls].map(call => call.id).sort((left, right) => left.toString() < right.toString() ? -1 : 1)
 
 /** The heart of the machine: it decides what has become real. It commits, delivers, gives every call exactly
- * one result, checks authority and limits, and derives all due work from the record. It knows no model, no vendor
+ * one result, checks authority and limits, and derives all due work from the history. It knows no model, no vendor
  * and no domain word, and never reads content. */
 export class Control {
-  readonly #record: Record
+  readonly #history: History
   readonly #components: Components
   readonly #clock: Clock
   readonly #onError: (error: unknown) => void
@@ -51,15 +51,15 @@ export class Control {
   #closed = false
 
   private constructor(options: ControlOptions) {
-    this.#record = options.record
+    this.#history = options.history
     this.#components = options.components
     this.#clock = options.clock
     this.#onError = options.onError ?? (error => queueMicrotask(() => { throw error }))
-    this.#sessions = new Sessions(options.record)
-    this.#dispatcher = new Dispatcher(address => options.record.get(address), (call, session, executor, landed) => this.#land(call, session, executor, landed))
+    this.#sessions = new Sessions(options.history)
+    this.#dispatcher = new Dispatcher(address => options.history.get(address), (call, session, executor, landed) => this.#land(call, session, executor, landed))
   }
 
-  /** Derives every session from the record and resumes. An open call with nothing in flight is performed again
+  /** Derives every session from the history and resumes. An open call with nothing in flight is performed again
    * under the same key when its executor delivers at least once, and gets an honest `unknown` otherwise. */
   static open(options: ControlOptions): Control {
     const control = new Control(options)
@@ -93,7 +93,7 @@ export class Control {
   open(root: Root): Address {
     const callee = this.#components.resolve(root.owner)
     if (callee === undefined || !("owner" in callee)) throw new Error(`no owner answers ${root.owner}`)
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     this.#stage(tx, root.blocks ?? [], [root.owner, root.argument, ...root.permissions.allowed()])
     const refused = callee.admit?.(tx.get(root.argument)!)
     if (refused !== undefined) throw new Error(`the owner refuses the argument: ${refused}`)
@@ -110,7 +110,7 @@ export class Control {
     if (source.length === 0 || RESERVED_SOURCES.some(prefix => source.startsWith(prefix))) throw new Error(`source ${JSON.stringify(source)} is reserved or empty`)
     const target = this.#sessions.get(session)
     if (target === undefined || target.closed) throw new Error(`session ${session} is not open`)
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     this.#stage(tx, blocks, [content])
     const event = tx.append(session, previous => eventBlock({ kind: "message", session, previous, content, source }))
     this.#commit(tx)
@@ -123,7 +123,7 @@ export class Control {
     const session = this.#caller(call)
     const open = session?.open.get(call.toString())
     if (session === undefined || open === undefined) return false
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     this.#cut(tx, session, open, "cancelled", "cancelled")
     this.#commit(tx)
     return true
@@ -133,13 +133,13 @@ export class Control {
   stop(id: Address): boolean {
     const session = this.#sessions.get(id)
     if (session === undefined || session.closed) return false
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     this.#end(tx, session, { status: "cancelled", reason: "stopped" })
     this.#commit(tx)
     return true
   }
 
-  /** Stops acting: in-flight calls are aborted and stay open in the record, so the next open recovers them. */
+  /** Stops acting: in-flight calls are aborted and stay open in the history, so the next open recovers them. */
   close(): void {
     this.#closed = true
     this.#timer?.cancel()
@@ -149,7 +149,7 @@ export class Control {
   }
 
   #recover(): void {
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     const again: Array<() => void> = []
     for (const session of this.#sessions.all()) {
       for (const call of session.open.values()) {
@@ -182,7 +182,7 @@ export class Control {
       for (const { session, self, calls } of work.expired) {
         const current = this.#sessions.get(session.id)!
         if (current.closed) continue
-        const tx = new Transaction(this.#record)
+        const tx = new Transaction(this.#history)
         if (self) this.#end(tx, current, { status: "timed_out", reason: "the session's deadline passed" })
         else for (const call of calls) if (current.open.has(call.id.toString())) this.#cut(tx, current, call, "timed_out", "the call's deadline passed")
         this.#commit(tx)
@@ -198,7 +198,7 @@ export class Control {
     if (this.idle) for (const resolve of this.#waiters.splice(0)) resolve()
   }
 
-  /** In-memory alarms are never the truth: the timer only asks for a pass, which reads deadlines from the record. */
+  /** In-memory alarms are never the truth: the timer only asks for a pass, which reads deadlines from the history. */
   #arm(next: number | undefined): void {
     if (this.#timer?.at === next) return
     this.#timer?.cancel()
@@ -217,7 +217,7 @@ export class Control {
     if (callee === undefined || !("owner" in callee)) return
     const input: TurnInput = {
       session: session.id, parent: session.origin.parent, argument: session.origin.argument, state: session.state, last: session.last,
-      inbox: session.inbox, open: ordered(session.open.values()), read: address => this.#record.get(address),
+      inbox: session.inbox, open: ordered(session.open.values()), read: address => this.#history.get(address),
     }
     let output: TurnOutput
     try {
@@ -227,7 +227,7 @@ export class Control {
       this.#onError(error)
       return this.#fault(session, `the owner failed: ${described(error)}`)
     }
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     const malformed = this.#malformed(tx, output)
     if (malformed !== undefined) return this.#fault(session, malformed)
 
@@ -291,7 +291,7 @@ export class Control {
 
   /** A session whose owner failed or answered malformed ends with an error its caller hears. */
   #fault(session: Session, reason: string): void {
-    const tx = new Transaction(this.#record)
+    const tx = new Transaction(this.#history)
     this.#end(tx, session, { status: "failed", reason })
     this.#commit(tx)
   }
@@ -347,11 +347,11 @@ export class Control {
     if (this.#closed) return
     try {
       const session = this.#sessions.get(sessionId)!
-      let tx = new Transaction(this.#record)
+      let tx = new Transaction(this.#history)
       let outcome: Outcome
       let usage: Amounts = {}
       const failed = (reason: string): Outcome => {
-        tx = new Transaction(this.#record)
+        tx = new Transaction(this.#history)
         return new Outcome(executor.effect === "read" ? "failed" : "unknown", this.#note(tx, reason))
       }
       if ("thrown" in landed) {
@@ -377,9 +377,9 @@ export class Control {
     }
   }
 
-  /** The session that made a call, or none when the call's turn is not a turn of this record. */
+  /** The session that made a call, or none when the call's turn is not a turn of this history. */
   #caller(call: CallId): Session | undefined {
-    const block = this.#record.get(call.turn)
+    const block = this.#history.get(call.turn)
     if (block === undefined) return undefined
     try {
       const turn = decodeEvent(block)

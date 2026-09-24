@@ -1,4 +1,4 @@
-import type { Json } from "../machine/record/canonical.ts"
+import type { Json } from "../machine/history/canonical.ts"
 import { Tool, type ToolFields } from "../machine/components/tool.ts"
 
 /** What a routine says about its model. It never names a provider, a wire id or a host. */

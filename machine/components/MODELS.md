@@ -27,7 +27,7 @@ The structure borrows from:
 
 ## Three objects
 
-A descriptor is three objects kept in the record:
+A descriptor is three objects kept in the history:
 
 1. **Model** — what the model is, whoever serves it.
 2. **Endpoint** — where and how it is served.
@@ -138,7 +138,7 @@ window is that host's window, not an aggregate across hosts.
 
 What a vendor declares is a claim. It is used only to build a request.
 
-What was measured is kept in a separate record:
+What was measured is kept in a separate history:
 
 - **Keyed by** the endpoint's address, the probe-suite version and the date.
 - **Contents:**
@@ -151,7 +151,7 @@ What was measured is kept in a separate record:
 
 ## Laws
 
-1. **A descriptor is an object in the record, and its address is its identity.**
+1. **A descriptor is an object in the history, and its address is its identity.**
    Any change produces a new address, and a new address must be verified again.
    Nothing is edited in place.
 2. **Aliases never reach the wire.** A `-latest` name or a floating id is resolved

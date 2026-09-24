@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MemoryStore } from "../stores/memory.ts"
-import { Address } from "../../machine/record/address.ts"
-import { Block } from "../../machine/record/block.ts"
-import { canonicalBytes, parseCanonical, type Json } from "../../machine/record/canonical.ts"
-import { Record } from "../../machine/record/record.ts"
+import { Address } from "../../machine/history/address.ts"
+import { Block } from "../../machine/history/block.ts"
+import { canonicalBytes, parseCanonical, type Json } from "../../machine/history/canonical.ts"
+import { History } from "../../machine/history/history.ts"
 import { Budget } from "../../machine/control/budget.ts"
 import { Control } from "../../machine/control/control.ts"
 import { Permissions } from "../../machine/control/permissions.ts"
@@ -71,10 +71,10 @@ const assemble = (replies: Reply[], fields: Partial<RoutineFields> = {}, fetchPa
   const owner = new RoutineOwner(routine, generator.address, routine.tools.length === 0 ? [] : [FETCH])
   registry.add(routine.tool, { owner, wants: owner.wants })
   const store = new MemoryStore()
-  const record = Record.open(store)
+  const history = History.open(store)
   const errors: unknown[] = []
-  const control = Control.open({ record, components: registry, clock, onError: error => errors.push(error) })
-  return { registry, record, store, control, requests, raw, routine, owner, errors }
+  const control = Control.open({ history, components: registry, clock, onError: error => errors.push(error) })
+  return { registry, history, store, control, requests, raw, routine, owner, errors }
 }
 
 /** A code owner that calls one target once and keeps how the call ended. */
@@ -155,9 +155,9 @@ test("a called routine asks the model, runs the tool it chose, and returns the a
   ])
   const outcome = root.outcome()
   assert.equal(outcome?.status, "completed")
-  assert.equal(readText(machine.record.get(outcome!.value!)!), "The page says: page text.")
+  assert.equal(readText(machine.history.get(outcome!.value!)!), "The page says: page text.")
   for (const address of machine.store.addresses()) {
-    assert.ok(!new TextDecoder().decode(machine.store.read(address)).includes(KEY), "the key never enters the record")
+    assert.ok(!new TextDecoder().decode(machine.store.read(address)).includes(KEY), "the key never enters the history")
   }
 })
 
@@ -174,7 +174,7 @@ test("a final answer that breaks the routine's output is refused back into the s
   assert.deepEqual(JSON.parse(refusal.content), { output, refused: "the final answer is not JSON" })
   const mismatch = (machine.requests[2]!["messages"] as Array<{ role: string; content: string }>).at(-1)!
   assert.deepEqual(JSON.parse(mismatch.content), { output, refused: "/answer: expected string, found integer" }, "JSON of the wrong shape is refused with the field that is wrong")
-  assert.deepEqual(parseCanonical(machine.record.get(root.outcome()!.value!)!.data()), { answer: "42" })
+  assert.deepEqual(parseCanonical(machine.history.get(root.outcome()!.value!)!.data()), { answer: "42" })
 })
 
 test("a root session keeps its answer and waits; the next message continues the same conversation", async () => {
@@ -202,7 +202,7 @@ test("a router error is the model call's result, and the routine's caller hears 
   await machine.control.settled()
   const outcome = root.outcome()
   assert.equal(outcome?.status, "failed")
-  assert.deepEqual(parseCanonical(machine.record.get(outcome!.value!)!.data()), { control: "the owner failed: the model call ended with status failed" })
+  assert.deepEqual(parseCanonical(machine.history.get(outcome!.value!)!.data()), { control: "the owner failed: the model call ended with status failed" })
 })
 
 test("the model is asked again only once every tool call it made has settled", async () => {

@@ -3,7 +3,7 @@
 Control is the heart of the machine: the center of the city that everything else
 grows around. It does one thing. It decides what has become real. It commits,
 delivers, gives every call exactly one result, checks authority and limits, and
-recovers from the record.
+recovers from the history.
 
 Control knows no model. A model call is a call to a component like any other.
 Everything that interprets meaning stays outside control:
@@ -28,7 +28,7 @@ If control has to grow as models improve, the boundary is in the wrong place.
 
 | Concept | Meaning |
 |---|---|
-| **Session** | A line in the record. It has a head, a parent, an owner that takes its turns, permissions, a budget, an inbox and open calls. A sub-agent is a child session. |
+| **Session** | A line in the history. It has a head, a parent, an owner that takes its turns, permissions, a budget, an inbox and open calls. A sub-agent is a child session. |
 | **Message** | Anything that arrives: channel input, a stop, a child session's ending. Control stamps the source; the sources `control:…` and `session:…` are its own, so content can never claim one. |
 | **Turn** | The atomic commit: consumed messages become a new state plus outgoing calls and messages. |
 | **Call** | An outgoing request made by a turn: a target component and an argument. Its identity is (turn, slot). |
@@ -36,9 +36,9 @@ If control has to grow as models improve, the boundary is in the wrong place.
 | **Permissions** | What a session may call: its allowed tools and models, and the destructive ones already approved. Permissions pass only by narrowing. |
 | **Budget** | Money, time, steps and concurrency over the session tree. A child never exceeds its parent. |
 
-## Record events
+## History events
 
-The record holds four kinds of event:
+The history holds four kinds of event:
 
 ```
 origin  (owner, argument, permissions, budget, deadline?, parent-call?)    a session is born
@@ -97,7 +97,7 @@ ordinary calls ([format](../../routines/FORMAT.md)):
   later delivered to the caller's session as a message from the child's source.
   A model sees `start` as a built-in tool; the routine's owner turns it into
   this mark.
-- **Loaded.** `load` is the plain read of the record: a call whose result is the
+- **Loaded.** `load` is the plain read of the history: a call whose result is the
   content at an address, whatever it is. Loading a routine is loading its address,
   so its text arrives in the current context.
 
@@ -120,12 +120,12 @@ ordinary calls ([format](../../routines/FORMAT.md)):
 7. **Irreversible effects are dispatched only under an approval that covers
    them.** An approval is held in the session's permissions, so it only narrows
    and content can never give one.
-8. **Recovery is not a mode.** Control always derives due work from the record, so
+8. **Recovery is not a mode.** Control always derives due work from the history, so
    recovery is the normal loop starting from an empty memory. In-memory alarms are
    never the truth. For an open call with nothing in flight:
    - an `at-least-once` executor is retried with the same key;
    - an `at-most-once` executor gets an honest `unknown`.
-9. **Secrets never enter the record, a model's context or a sandbox.** The
+9. **Secrets never enter the history, a model's context or a sandbox.** The
    assembly hands them to the adapters that need them; control never holds them.
 10. **Control knows no model, vendor, routine name or domain word, and never reads
     content.**
@@ -150,9 +150,9 @@ ordinary calls ([format](../../routines/FORMAT.md)):
     the call it answers is cut. Its open calls are cut, and its caller hears the
     ending: as the result of an awaited call, or as a message for a started one.
 
-## Requirements on the record
+## Requirements on the history
 
-- **One turn touches several heads atomically.** The record therefore provides
+- **One turn touches several heads atomically.** The history therefore provides
   named heads, a transaction over several of them at once, and a watch on
   changes.
 - **The idempotency key is the call's identity.** An executor's retry after a

@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import type { Address } from "../../machine/record/address.ts"
-import { Record } from "../../machine/record/record.ts"
+import type { Address } from "../../machine/history/address.ts"
+import { History } from "../../machine/history/history.ts"
 import { Control } from "../../machine/control/control.ts"
 import { decodeEvent } from "../../machine/control/events.ts"
 import { sessionHead } from "../../machine/control/sessions.ts"
@@ -12,7 +12,7 @@ import { SystemClock } from "../../adapters/clock/system.ts"
 import { FileStore } from "../../adapters/stores/file.ts"
 import { compose } from "./compose.ts"
 
-/** Talks with an agent in a terminal. Its record lives in BERRY_DIR, so the conversation continues across runs. */
+/** Talks with an agent in a terminal. Its history lives in BERRY_DIR, so the conversation continues across runs. */
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 const agent = process.argv[2] ?? "assistant"
 const dir = process.env["BERRY_DIR"] ?? join(repo, ".berry", agent)
@@ -20,20 +20,20 @@ const describe = (error: unknown): string => error instanceof Error ? error.mess
 
 const { registry, root } = compose({ repo, agent, env: process.env })
 const store = FileStore.open(dir)
-const record = Record.open(store, { onWatcherError: error => console.error(`[error] ${describe(error)}`) })
-const control = Control.open({ record, components: registry, clock: new SystemClock(), onError: error => console.error(`[error] ${describe(error)}`) })
+const history = History.open(store, { onWatcherError: error => console.error(`[error] ${describe(error)}`) })
+const control = Control.open({ history, components: registry, clock: new SystemClock(), onError: error => console.error(`[error] ${describe(error)}`) })
 const session = control.open(root)
 
 /** Prints every answer that lands on the root's line since the last one printed. */
-let shown: Address | undefined = record.head(sessionHead(session))
-record.watch(() => {
-  const head = record.head(sessionHead(session))
+let shown: Address | undefined = history.head(sessionHead(session))
+history.watch(() => {
+  const head = history.head(sessionHead(session))
   const answers: string[] = []
   for (let at = head; at !== undefined && !(shown !== undefined && at.equals(shown));) {
-    const event = decodeEvent(record.get(at)!)
+    const event = decodeEvent(history.get(at)!)
     if (event.kind === "result" && event.outcome.status === "completed" && event.outcome.value !== undefined) {
       try {
-        const item = decodeItem(record.get(event.outcome.value)!)
+        const item = decodeItem(history.get(event.outcome.value)!)
         if (item.kind === "assistant" && item.text !== undefined) answers.push(item.text)
       } catch {
         // A result that is not a model's answer, such as a tool's result, is not shown.
@@ -45,7 +45,7 @@ record.watch(() => {
   for (const answer of answers.reverse()) console.log(`\n${answer}\n`)
 })
 
-console.log(`${agent}: record in ${dir}. Type a message; an empty line or Ctrl-D ends.`)
+console.log(`${agent}: history in ${dir}. Type a message; an empty line or Ctrl-D ends.`)
 const input = createInterface({ input: process.stdin })
 input.on("line", line => {
   if (line.trim() === "") return input.close()

@@ -1,4 +1,4 @@
-import { canonicalText, isJsonObject, type Json } from "../record/canonical.ts"
+import { canonicalText, isJsonObject, type Json } from "../history/canonical.ts"
 
 /** The part of JSON Schema a tool definition may use. A keyword outside it is refused when the schema is declared,
  * never ignored: a schema that silently checks less than it says is worse than none. */

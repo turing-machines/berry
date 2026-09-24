@@ -1,4 +1,4 @@
-import type { Address } from "../machine/record/address.ts"
+import type { Address } from "../machine/history/address.ts"
 import type { Tool } from "../machine/components/tool.ts"
 import type { Registry } from "../machine/components/registry.ts"
 import { RoutineOwner } from "./owner.ts"

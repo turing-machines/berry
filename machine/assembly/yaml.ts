@@ -1,4 +1,4 @@
-import type { Json } from "../record/canonical.ts"
+import type { Json } from "../history/canonical.ts"
 
 type Line = Readonly<{ number: number; indent: number; text: string }>
 

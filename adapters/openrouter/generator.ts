@@ -1,5 +1,5 @@
-import { Block } from "../../machine/record/block.ts"
-import { canonicalBytes, isJsonObject, type Json } from "../../machine/record/canonical.ts"
+import { Block } from "../../machine/history/block.ts"
+import { canonicalBytes, isJsonObject, type Json } from "../../machine/history/canonical.ts"
 import type { Amounts } from "../../machine/control/budget.ts"
 import type { Executor, Invocation, Performed } from "../../machine/control/ports.ts"
 import { textBlock } from "../../machine/components/tool.ts"
@@ -7,7 +7,7 @@ import { decodeContext, itemBlock, type ToolCall } from "../../machine/compile/c
 import { chatRequest, type Route } from "./compile.ts"
 
 export type OpenRouterOptions = Readonly<{
-  /** The key, handed over by the assembly; it never enters the record or a context. */
+  /** The key, handed over by the assembly; it never enters the history or a context. */
   key: string
   route: Route
   fetch?: typeof fetch

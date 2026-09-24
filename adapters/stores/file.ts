@@ -1,9 +1,9 @@
 import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
-import { Address, ADDRESS_BYTES } from "../../machine/record/address.ts"
-import { Block } from "../../machine/record/block.ts"
-import { canonicalBytes, canonicalOrUndefined, canonicalText, isJsonObject, parseCanonicalText, type Json } from "../../machine/record/canonical.ts"
-import type { RecordStore } from "../../machine/record/store.ts"
+import { Address, ADDRESS_BYTES } from "../../machine/history/address.ts"
+import { Block } from "../../machine/history/block.ts"
+import { canonicalBytes, canonicalOrUndefined, canonicalText, isJsonObject, parseCanonicalText, type Json } from "../../machine/history/canonical.ts"
+import type { HistoryStore } from "../../machine/history/store.ts"
 
 type Location = Readonly<{ file: string; offset: number; length: number; form: "line" | "pack" }>
 type Tail = { name: string; fd: number; size: number }
@@ -73,7 +73,7 @@ const currentGeneration = (root: string): number => {
   const path = join(root, WRITER)
   if (!existsSync(path)) return 0
   const value = parseCanonicalText(readFileSync(path, "utf8"))
-  if (!isJsonObject(value) || typeof value["generation"] !== "number" || !Number.isSafeInteger(value["generation"])) throw new Error("the record's writer file is malformed")
+  if (!isJsonObject(value) || typeof value["generation"] !== "number" || !Number.isSafeInteger(value["generation"])) throw new Error("the history's writer file is malformed")
   return value["generation"]
 }
 
@@ -94,12 +94,12 @@ const syncDirectory = (dir: string): void => {
   try { fsyncSync(fd) } finally { closeSync(fd) }
 }
 
-/** The record on files and hashing alone. Canonical JSON blocks (events, commits) are readable lines in
+/** The history on files and hashing alone. Canonical JSON blocks (events, commits) are readable lines in
  * append-only segments, in commit order; every other block sits in an append-only pack under its address.
  * On open, a torn tail after the last complete commit is cut back; damage before a later commit is a fault.
  * One writer at a time: opening as a writer takes the next writer generation, which fences out the previous
  * writer at its next write. A reader takes no generation and never writes or cuts. */
-export class FileStore implements RecordStore {
+export class FileStore implements HistoryStore {
   readonly #root: string
   readonly #limits: FileStoreLimits
   readonly #generation: number | undefined
@@ -117,7 +117,7 @@ export class FileStore implements RecordStore {
   static open(root: string, options: FileStoreOptions = {}): FileStore {
     const writer = (options.mode ?? "writer") === "writer"
     if (writer) for (const dir of [root, join(root, SEGMENTS), join(root, PACKS)]) mkdirSync(dir, { recursive: true })
-    else if (!existsSync(join(root, SEGMENTS))) throw new Error(`no record at ${root}`)
+    else if (!existsSync(join(root, SEGMENTS))) throw new Error(`no history at ${root}`)
     const store = new FileStore(root, options.limits ?? DEFAULT_LIMITS, writer ? claimGeneration(root) : undefined)
     store.#loadPacks()
     store.#loadSegments()
@@ -242,7 +242,7 @@ export class FileStore implements RecordStore {
         const valid = address !== undefined && Block.decode(bytes.subarray(offset + PACK_HEADER, offset + PACK_HEADER + length)).address.equals(address)
         if (!valid) {
           // Only the last pack can hold an entry cut by a crash; nothing committed can name it yet.
-          if (index !== names.length - 1) throw new Error(`record pack ${name} is damaged at byte ${offset}`)
+          if (index !== names.length - 1) throw new Error(`history pack ${name} is damaged at byte ${offset}`)
           this.#cut(dir, name, offset)
           break
         }
@@ -270,7 +270,7 @@ export class FileStore implements RecordStore {
         if (entry.commit) {
           // An intact commit naming an absent block is damage behind it, never a torn tail.
           const absent = entry.block.edges.find(edge => !this.#locations.has(edge.toString()) && !pending.has(edge.toString()))
-          if (absent !== undefined) throw new Error(`record segment ${name}: commit ${entry.block.address} names absent block ${absent}`)
+          if (absent !== undefined) throw new Error(`history segment ${name}: commit ${entry.block.address} names absent block ${absent}`)
         }
         pending.set(entry.block.address.toString(), { file: name, offset, length: end - offset, form: "line" })
         offset = end + 1
@@ -281,10 +281,10 @@ export class FileStore implements RecordStore {
           this.#tip = entry.block.address
         }
       }
-      if (damage !== undefined && (!last || commitAfter(bytes, damage))) throw new Error(`record segment ${name} is damaged at byte ${damage}`)
+      if (damage !== undefined && (!last || commitAfter(bytes, damage))) throw new Error(`history segment ${name} is damaged at byte ${damage}`)
       if (damage !== undefined || pending.size > 0) {
         // Only the last segment can end in a cut or uncommitted batch; it is discarded back to the last commit.
-        if (!last) throw new Error(`record segment ${name} ends without a commit`)
+        if (!last) throw new Error(`history segment ${name} ends without a commit`)
         this.#cut(dir, name, committedEnd)
       }
       if (last && this.#generation !== undefined) this.#segment = { name, fd: openSync(join(dir, name), "a"), size: committedEnd }

@@ -1,4 +1,4 @@
-import { Address } from "../record/address.ts"
+import { Address } from "../history/address.ts"
 
 /** The identity of a call: the turn that made it and its slot among that turn's outgoing entries.
  * Its text is the idempotency key an executor receives, the same on every retry. */

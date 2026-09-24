@@ -1,9 +1,9 @@
-import type { Json } from "../../machine/record/canonical.ts"
+import type { Json } from "../../machine/history/canonical.ts"
 import { OpenRouterGenerator } from "./generator.ts"
 
 const SETTINGS = new Set(["order", "fallbacks", "strict"])
 
-/** The variable that holds the key. Its value reaches only this adapter, never the record or a context. */
+/** The variable that holds the key. Its value reaches only this adapter, never the history or a context. */
 const KEY_VARIABLE = "OPENROUTER_API_KEY"
 
 /** Builds a generator for a wire id from an assembly's settings for it, checked as strictly as any declaration. */

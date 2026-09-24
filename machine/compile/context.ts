@@ -1,6 +1,6 @@
-import { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "../record/canonical.ts"
+import { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "../history/canonical.ts"
 import { STATUSES, type Status } from "../control/outcome.ts"
 
 /** Something that arrived: the argument, or a message with the source control stamped on it. */

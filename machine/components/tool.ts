@@ -1,6 +1,6 @@
-import type { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../record/canonical.ts"
+import type { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes, canonicalOrUndefined, isJsonObject, parseCanonical, type Json } from "../history/canonical.ts"
 import { mismatches, schemaProblem } from "./schema.ts"
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/
@@ -21,7 +21,7 @@ export const readText = (block: Block): string | undefined => {
 }
 
 /** A tool definition: what a model sees of anything it can call, whether code, a routine or a built-in (MCP
- * `Tool`, Anthropic "tool definition"). It is an object in the record and its address is the tool's identity, so
+ * `Tool`, Anthropic "tool definition"). It is an object in the history and its address is the tool's identity, so
  * two bodies behind one address are candidates for replacing each other. */
 export class Tool {
   readonly name: string

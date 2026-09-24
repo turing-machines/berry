@@ -2,7 +2,7 @@ import { Address } from "./address.ts"
 import { Block } from "./block.ts"
 import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "./canonical.ts"
 
-/** A head is a named pointer; its name is opaque to the record. */
+/** A head is a named pointer; its name is opaque to the history. */
 const HEAD_NAME = /^[\x21-\x7e]{1,256}$/
 
 /** One head moved by a commit. `before` absent means the head is new; `after` absent means it is removed. */

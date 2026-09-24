@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MemoryStore } from "../../adapters/stores/memory.ts"
-import { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes, parseCanonical, type Json } from "../record/canonical.ts"
-import { Record } from "../record/record.ts"
+import { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes, parseCanonical, type Json } from "../history/canonical.ts"
+import { History } from "../history/history.ts"
 import { Budget } from "./budget.ts"
 import { CallId } from "./call-id.ts"
 import { Control } from "./control.ts"
@@ -16,7 +16,7 @@ import type { Arrival, Callee, Clock, Executor, Invocation, Owner, Performed, Tu
 import { sessionHead } from "./sessions.ts"
 
 const json = (value: Json, edges: Address[] = []): Block => new Block(canonicalBytes(value), edges)
-const content = (record: Record, address: Address | undefined): Json => parseCanonical(record.get(address!)!.data())
+const content = (history: History, address: Address | undefined): Json => parseCanonical(history.get(address!)!.data())
 
 /** Time that moves only when a test moves it; a wake with no delay runs on the next turn of the event loop. */
 class ManualClock implements Clock {
@@ -62,35 +62,35 @@ const executor = (perform: (invocation: Invocation) => Promise<Performed>, shape
 
 const never = (): Promise<Performed> => new Promise(() => {})
 
-type Machine = Readonly<{ store: MemoryStore; record: Record; control: Control; clock: ManualClock; errors: unknown[] }>
+type Machine = Readonly<{ store: MemoryStore; history: History; control: Control; clock: ManualClock; errors: unknown[] }>
 
 const machine = (callees: ReadonlyArray<readonly [Block, Callee]>, reuse?: Readonly<{ store: MemoryStore; clock: ManualClock }>): Machine => {
   const store = reuse?.store ?? new MemoryStore()
   const clock = reuse?.clock ?? new ManualClock()
-  const record = Record.open(store)
+  const history = History.open(store)
   const table = new Map(callees.map(([block, callee]) => [block.address.toString(), callee]))
   const errors: unknown[] = []
-  const control = Control.open({ record, components: { resolve: target => table.get(target.toString()) }, clock, onError: error => errors.push(error) })
-  return { store, record, control, clock, errors }
+  const control = Control.open({ history, components: { resolve: target => table.get(target.toString()) }, clock, onError: error => errors.push(error) })
+  return { store, history, control, clock, errors }
 }
 
 /** A session's line, oldest event first. */
-const line = (record: Record, session: Address): Event[] => {
+const line = (history: History, session: Address): Event[] => {
   const events: Event[] = []
-  for (let at: Address | undefined = record.head(sessionHead(session)); at !== undefined;) {
-    const event = decodeEvent(record.get(at)!)
+  for (let at: Address | undefined = history.head(sessionHead(session)); at !== undefined;) {
+    const event = decodeEvent(history.get(at)!)
     events.push(event)
     at = event.kind === "origin" ? undefined : event.previous
   }
   return events.reverse()
 }
-const lineResults = (record: Record, session: Address): Result[] => line(record, session).filter((event): event is Result => event.kind === "result")
+const lineResults = (history: History, session: Address): Result[] => line(history, session).filter((event): event is Result => event.kind === "result")
 
 /** The sessions other than `root`, by their heads. */
-const children = (record: Record, root: Address): Address[] =>
-  [...record.heads().keys()].filter(name => name.startsWith("session/")).map(name => Address.parse(name.slice("session/".length))).filter(id => !id.equals(root))
+const children = (history: History, root: Address): Address[] =>
+  [...history.heads().keys()].filter(name => name.startsWith("session/")).map(name => Address.parse(name.slice("session/".length))).filter(id => !id.equals(root))
 
-const noted = (record: Record, outcome: Result | undefined): Json => (content(record, outcome?.outcome.value) as { control: Json }).control
+const noted = (history: History, outcome: Result | undefined): Json => (content(history, outcome?.outcome.value) as { control: Json }).control
 
 test("values: call ids, permissions, budgets and deadlines keep their laws", () => {
   const turn = json({ turn: "x" }).address
@@ -147,13 +147,13 @@ test("a turn calls an executor, the result lands on the caller's line, and a ret
     const [result] = results(input)
     return result === undefined ? { outgoing: [{ call: tool.address, argument: input.argument }] } : { return: result.outcome.value! }
   })
-  const { record, control } = machine([[self, { owner: asker, wants: [] }], [tool, { executor: lookup }]])
+  const { history, control } = machine([[self, { owner: asker, wants: [] }], [tool, { executor: lookup }]])
   const question = json({ question: "?" })
   const session = control.open({ owner: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}), blocks: [self, question, tool] })
   assert.ok(control.open({ owner: self.address, argument: question.address, permissions: new Permissions([tool.address]), budget: new Budget({}) }).equals(session), "opening is idempotent")
   await control.settled()
 
-  assert.deepEqual(line(record, session).map(event => event.kind), ["origin", "turn", "result", "turn"])
+  assert.deepEqual(line(history, session).map(event => event.kind), ["origin", "turn", "result", "turn"])
   const [first, second] = seen
   assert.equal(keys.length, 1)
   assert.equal(keys[0], new CallId(second!.last!, 0).toString(), "the executor's key is the call's identity")
@@ -174,7 +174,7 @@ test("every call has exactly one result: a cut call's late answer is recorded an
     inboxes.push([...input.inbox])
     return input.last === undefined ? { outgoing: [{ call: reader.address, argument: input.argument }, { call: writer.address, argument: input.argument }] } : {}
   })
-  const { record, control } = machine([[self, { owner: impatient, wants: [] }], [reader, { executor: slow("read") }], [writer, { executor: slow("reversible") }]])
+  const { history, control } = machine([[self, { owner: impatient, wants: [] }], [reader, { executor: slow("read") }], [writer, { executor: slow("reversible") }]])
   const argument = json({ go: true })
   const session = control.open({ owner: self.address, argument: argument.address, permissions: new Permissions([reader.address, writer.address]), budget: new Budget({}), blocks: [self, argument, reader, writer] })
   await until(() => pending.length === 2)
@@ -188,7 +188,7 @@ test("every call has exactly one result: a cut call's late answer is recorded an
   read.resolve({ status: "completed", value: late.address, blocks: [late] })
   await control.settled()
 
-  const recorded = lineResults(record, session)
+  const recorded = lineResults(history, session)
   assert.deepEqual(recorded.map(result => [result.outcome.status, result.late]), [["cancelled", false], ["unknown", false], ["completed", true]], "a write already under way may have happened, so its honest outcome is unknown")
   const delivered = inboxes.flat().filter(arrival => arrival.kind === "result")
   assert.equal(delivered.length, 2, "the late answer never reaches the owner")
@@ -203,17 +203,17 @@ test("admission refuses what the permissions do not allow, an unapproved irrever
   const greedy = owner(input => input.last === undefined
     ? { outgoing: [hidden, send, sendApproved, open, open].map(target => ({ call: target.address, argument: input.argument })) }
     : {})
-  const { record, control } = machine([[self, { owner: greedy, wants: [] }], [open, { executor: count }], [hidden, { executor: count }], [send, { executor: irreversible }], [sendApproved, { executor: irreversible }]])
+  const { history, control } = machine([[self, { owner: greedy, wants: [] }], [open, { executor: count }], [hidden, { executor: count }], [send, { executor: irreversible }], [sendApproved, { executor: irreversible }]])
   const argument = json({ n: 1 })
   const session = control.open({ owner: self.address, argument: argument.address, permissions: new Permissions([open.address, send.address, sendApproved.address], [sendApproved.address]), budget: new Budget({ calls: 2 }), blocks: [self, argument, open, hidden, send, sendApproved] })
   await control.settled()
 
-  const bySlot = new Map(lineResults(record, session).map(outcome => [outcome.call.slot, outcome]))
-  assert.match(String(noted(record, bySlot.get(0))), /permissions do not allow/)
-  assert.match(String(noted(record, bySlot.get(1))), /irreversible effect needs an approval/)
+  const bySlot = new Map(lineResults(history, session).map(outcome => [outcome.call.slot, outcome]))
+  assert.match(String(noted(history, bySlot.get(0))), /permissions do not allow/)
+  assert.match(String(noted(history, bySlot.get(1))), /irreversible effect needs an approval/)
   assert.equal(bySlot.get(2)!.outcome.status, "completed", "an approved irreversible call is dispatched")
   assert.equal(bySlot.get(3)!.outcome.status, "completed")
-  assert.match(String(noted(record, bySlot.get(4))), /budget of calls is spent/)
+  assert.match(String(noted(history, bySlot.get(4))), /budget of calls is spent/)
   assert.equal(performed, 2)
 })
 
@@ -235,13 +235,13 @@ test("a called session's return is its caller's result, and its permissions and 
     if (input.last === undefined) return { outgoing: [{ call: tool.address, argument: input.argument }, { call: tool.address, argument: input.argument }] }
     return answered.length > 0 ? { return: done.address } : {}
   }, input => input.last === undefined || input.open.length === 0)
-  const { record, control } = machine([[parentSelf, { owner: parent, wants: [] }], [childSelf, { owner: child, wants: [tool.address, other.address] }], [tool, { executor: work }], [other, { executor: work }]])
+  const { history, control } = machine([[parentSelf, { owner: parent, wants: [] }], [childSelf, { owner: child, wants: [tool.address, other.address] }], [tool, { executor: work }], [other, { executor: work }]])
   const argument = json({ task: 1 })
   const root = control.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, tool.address]), budget: new Budget({ calls: 2 }), blocks: [parentSelf, childSelf, argument, tool, other] })
   await control.settled()
 
-  const [call] = lineResults(record, root)
-  const childId = children(record, root)[0]!
+  const [call] = lineResults(history, root)
+  const childId = children(history, root)[0]!
   const origin = control.session(childId)!.origin
   assert.ok(origin.parent!.equals(call!.call), "the child session answers the parent's call")
   assert.deepEqual(origin.permissions.allowed().map(String), [tool.address.toString()], "the child receives only the part of its parent's permissions it wants and the parent holds")
@@ -267,12 +267,12 @@ test("a started session answers at once with its origin; stopping it ends it and
     return {}
   })
   const worker = owner(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
-  const { record, control } = machine([[parentSelf, { owner: starter, wants: [] }], [childSelf, { owner: worker, wants: [slowTool.address] }], [slowTool, { executor: slow }]])
+  const { history, control } = machine([[parentSelf, { owner: starter, wants: [] }], [childSelf, { owner: worker, wants: [slowTool.address] }], [slowTool, { executor: slow }]])
   const argument = json({ job: 1 })
   const root = control.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
   await until(() => signal !== undefined && receipt !== undefined)
 
-  const child = children(record, root)[0]!
+  const child = children(history, root)[0]!
   assert.ok(receipt!.value!.equals(child), "a started call's result is the child's origin")
   assert.ok(control.stop(child))
   assert.ok(!control.stop(child), "a closed session cannot be stopped again")
@@ -282,7 +282,7 @@ test("a started session answers at once with its origin; stopping it ends it and
   assert.equal(heard.length, 1)
   const message = heard[0]!
   assert.ok(message.kind === "message" && message.source === `session:${child}`, "the ending reaches the caller from the child's own source")
-  assert.equal(message.kind === "message" && (content(record, message.content) as { control: Json }).control, "stopped")
+  assert.equal(message.kind === "message" && (content(history, message.content) as { control: Json }).control, "stopped")
   assert.ok(!control.session(root)!.closed, "a started child's ending never ends its caller")
 })
 
@@ -299,12 +299,12 @@ test("a deadline cuts a call and ends the session that answers it", async () => 
     return {}
   })
   const waiter = owner(input => input.last === undefined ? { outgoing: [{ call: slowTool.address, argument: input.argument }] } : {})
-  const { record, control, clock } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: waiter, wants: [slowTool.address] }], [slowTool, { executor: slow }]])
+  const { history, control, clock } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: waiter, wants: [slowTool.address] }], [slowTool, { executor: slow }]])
   const argument = json({ wait: true })
   const root = control.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address, slowTool.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument, slowTool] })
   await until(() => signal !== undefined)
-  assert.equal(control.wakeAt, 1000, "the next deadline is derived from the record")
-  const child = children(record, root)[0]!
+  assert.equal(control.wakeAt, 1000, "the next deadline is derived from the history")
+  const child = children(history, root)[0]!
   assert.equal(control.session(child)!.origin.deadline?.at, 1000, "the child's deadline is its call's")
 
   clock.advance(1000)
@@ -324,12 +324,12 @@ test("an owner that fails ends its session with an error its caller hears, and c
     return {}
   })
   const broken = owner(() => { throw new Error("boom") })
-  const { record, control, errors } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: broken, wants: [] }]])
+  const { history, control, errors } = machine([[parentSelf, { owner: caller, wants: [] }], [childSelf, { owner: broken, wants: [] }]])
   const argument = json({ n: 1 })
   control.open({ owner: parentSelf.address, argument: argument.address, permissions: new Permissions([childSelf.address]), budget: new Budget({}), blocks: [parentSelf, childSelf, argument] })
   await control.settled()
   assert.equal(outcome?.status, "failed")
-  assert.match(String((content(record, outcome!.value) as { control: Json }).control), /the owner failed: boom/)
+  assert.match(String((content(history, outcome!.value) as { control: Json }).control), /the owner failed: boom/)
   assert.match(String(errors[0]), /boom/)
 })
 

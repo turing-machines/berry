@@ -9,7 +9,7 @@ const edgeSet = (edges: Iterable<Address>): readonly Address[] => {
   return Object.freeze([...unique.values()].sort(Address.compare))
 }
 
-/** One immutable value of the record: uninterpreted bytes and a set of edges.
+/** One immutable value of the history: uninterpreted bytes and a set of edges.
  * Its one encoding is a u32be edge count, the edges sorted by their bytes, then the data. */
 export class Block {
   readonly edges: readonly Address[]

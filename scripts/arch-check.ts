@@ -8,7 +8,7 @@ const CHECKED = ["machine", "adapters", "routines", "apps"]
 
 /** Node built-ins each ring of the machine may use; any ring not listed may use none. */
 const MACHINE_BUILTINS: Readonly<Record<string, readonly string[]>> = {
-  "machine/record": ["node:crypto"],
+  "machine/history": ["node:crypto"],
 }
 
 const IMPORT = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\sfrom\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g

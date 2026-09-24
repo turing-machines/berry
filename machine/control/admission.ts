@@ -1,5 +1,5 @@
-import type { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
+import type { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
 import type { Amounts } from "./budget.ts"
 import { Deadline } from "./deadline.ts"
 import type { Callee } from "./ports.ts"

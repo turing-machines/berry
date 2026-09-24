@@ -1,9 +1,9 @@
-import { Address } from "../../machine/record/address.ts"
-import type { Block } from "../../machine/record/block.ts"
-import type { RecordStore } from "../../machine/record/store.ts"
+import { Address } from "../../machine/history/address.ts"
+import type { Block } from "../../machine/history/block.ts"
+import type { HistoryStore } from "../../machine/history/store.ts"
 
-/** A record store held in process memory, for tests and disposable machines. */
-export class MemoryStore implements RecordStore {
+/** A history store held in process memory, for tests and disposable machines. */
+export class MemoryStore implements HistoryStore {
   readonly #blocks = new Map<string, Uint8Array>()
   #tip: Address | undefined
 

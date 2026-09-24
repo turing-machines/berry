@@ -1,5 +1,5 @@
-import type { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
+import type { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
 import type { Amounts } from "./budget.ts"
 import type { CallId } from "./call-id.ts"
 import type { Deadline } from "./deadline.ts"
@@ -33,7 +33,7 @@ export type Outgoing =
 
 export type TurnOutput = Readonly<{
   state?: Address
-  /** New blocks, each after the blocks its edges name. Every address the output names stands here or in the record. */
+  /** New blocks, each after the blocks its edges name. Every address the output names stands here or in the history. */
   blocks?: readonly Block[]
   outgoing?: readonly Outgoing[]
   /** The session's final answer. It ends the session, so a returning turn makes no calls. */

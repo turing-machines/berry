@@ -1,12 +1,12 @@
-import { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
-import { Conflict, type Committed, type Record } from "../record/record.ts"
+import { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
+import { Conflict, type Committed, type History } from "../history/history.ts"
 import { sessionHead } from "./sessions.ts"
 
 /** Control's one write path. Births, turns, results and deliveries gather here and land as one atomic commit
  * over every session line they touch, or not at all. */
 export class Transaction {
-  readonly #record: Record
+  readonly #history: History
   readonly #blocks = new Map<string, Block>()
   readonly #heads = new Map<string, Address>()
   /** Calls this change settles and sessions it closes, so one change never settles or closes anything twice. */
@@ -14,17 +14,17 @@ export class Transaction {
   readonly closed = new Set<string>()
   readonly #acts: Array<() => void> = []
 
-  constructor(record: Record) {
-    this.#record = record
+  constructor(history: History) {
+    this.#history = history
   }
 
   stands(address: Address): boolean {
-    return this.#blocks.has(address.toString()) || this.#record.has(address)
+    return this.#blocks.has(address.toString()) || this.#history.has(address)
   }
 
-  /** A block staged by this change or already in the record. */
+  /** A block staged by this change or already in the history. */
   get(address: Address): Block | undefined {
-    return this.#blocks.get(address.toString()) ?? this.#record.get(address)
+    return this.#blocks.get(address.toString()) ?? this.#history.get(address)
   }
 
   /** Stages blocks in order; returns why they cannot stand, and stages nothing then. */
@@ -41,7 +41,7 @@ export class Transaction {
 
   /** The head of a session's line as this change leaves it so far. */
   head(session: Address): Address | undefined {
-    return this.#heads.get(session.toString()) ?? this.#record.head(sessionHead(session))
+    return this.#heads.get(session.toString()) ?? this.#history.head(sessionHead(session))
   }
 
   /** A session is born: its origin is the first event of its line, and its address is the session's id. */
@@ -79,11 +79,11 @@ export class Transaction {
     }
     const moves = [...this.#heads].map(([key, after]) => {
       const head = sessionHead(Address.parse(key))
-      return { head, before: this.#record.head(head), after }
+      return { head, before: this.#history.head(head), after }
     })
-    const outcome = this.#record.commit({ expected: this.#record.tip, moves, blocks: [...this.#blocks.values()] })
-    // Control is the record's one writer: anything else moving it is a fault, not a retry.
-    if (outcome instanceof Conflict) throw new Error(`the record moved under control: ${outcome.reason}`)
+    const outcome = this.#history.commit({ expected: this.#history.tip, moves, blocks: [...this.#blocks.values()] })
+    // Control is the history's one writer: anything else moving it is a fault, not a retry.
+    if (outcome instanceof Conflict) throw new Error(`the history moved under control: ${outcome.reason}`)
     for (const action of this.#acts.splice(0)) action()
     return outcome
   }

@@ -60,7 +60,7 @@ by the routine that runs on it. Its argument is a compiled context.
 1. **One tool definition for everything a model can call.** The model sees the
    definition and nothing else.
 2. **A tool definition has its own address.**
-   - It is an object in the record, and a body names the tool it implements.
+   - It is an object in the history, and a body names the tool it implements.
    - Two bodies behind one address are candidates for replacing each other.
      Comparing addresses tells whether they are.
    - A replacement is accepted only when the tool's evals pass on the new body.

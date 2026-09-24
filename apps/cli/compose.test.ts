@@ -3,8 +3,8 @@ import { test } from "node:test"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { MemoryStore } from "../../adapters/stores/memory.ts"
-import type { Json } from "../../machine/record/canonical.ts"
-import { Record } from "../../machine/record/record.ts"
+import type { Json } from "../../machine/history/canonical.ts"
+import { History } from "../../machine/history/history.ts"
 import { Control } from "../../machine/control/control.ts"
 import type { Clock } from "../../machine/control/ports.ts"
 import { textBlock } from "../../machine/components/tool.ts"
@@ -36,9 +36,9 @@ test("the assistant assembles from its declarations and talks, handing a longer 
     return { content: `Research says: ${JSON.parse(last.content!).ended}` }
   })
   const { registry, root } = compose({ repo, agent: "assistant", env: { OPENROUTER_API_KEY: "test-key" }, fetch })
-  const record = Record.open(new MemoryStore())
+  const history = History.open(new MemoryStore())
   const errors: unknown[] = []
-  const control = Control.open({ record, components: registry, clock, onError: error => errors.push(error) })
+  const control = Control.open({ history, components: registry, clock, onError: error => errors.push(error) })
   const session = control.open(root)
   assert.ok(control.open(root).equals(session), "the same assembly opens the same conversation")
   const question = textBlock("What is six times seven? Take your time.")

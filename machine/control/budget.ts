@@ -1,4 +1,4 @@
-import type { Json } from "../record/canonical.ts"
+import type { Json } from "../history/canonical.ts"
 
 /** Amounts per unit: calls, or any unit an executor reports with a result. */
 export type Amounts = Readonly<{ [unit: string]: number }>

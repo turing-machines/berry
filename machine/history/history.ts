@@ -2,7 +2,7 @@ import { Address } from "./address.ts"
 import { Block } from "./block.ts"
 import { canonicalBytes, isJsonObject, parseCanonical, type Json } from "./canonical.ts"
 import { Commit, type Move } from "./commit.ts"
-import type { RecordStore } from "./store.ts"
+import type { HistoryStore } from "./store.ts"
 
 /** A commit placed on the spine: its position is a derived index, never the truth. */
 export type Committed = Readonly<{ commit: Commit; sequence: number }>
@@ -25,8 +25,8 @@ export type CommitInput = Readonly<{
   blocks: readonly Block[]
 }>
 
-/** Heads the record keeps for itself; callers never move them. */
-const RESERVED = "record:"
+/** Heads the history keeps for itself; callers never move them. */
+const RESERVED = "history:"
 /** The head that points at the latest index snapshot. */
 const INDEX_HEAD = `${RESERVED}index`
 
@@ -56,8 +56,8 @@ const readSnapshot = (block: Block): Snapshot => {
 
 /** The truth of what happened: a graph of immutable blocks with a spine of commits. Heads, positions and the
  * spine order are indexes derived on open, from the latest index snapshot and the commits after it. */
-export class Record {
-  readonly #store: RecordStore
+export class History {
+  readonly #store: HistoryStore
   readonly #heads = new Map<string, Address>()
   /** The commits loaded so far, in order: the tail after the latest snapshot, extended backward on demand. */
   #loaded: Committed[] = []
@@ -65,27 +65,27 @@ export class Record {
   readonly #watchers = new Set<(committed: Committed) => void>()
   readonly #onWatcherError: (error: unknown) => void
 
-  private constructor(store: RecordStore, onWatcherError: (error: unknown) => void) {
+  private constructor(store: HistoryStore, onWatcherError: (error: unknown) => void) {
     this.#store = store
     this.#onWatcherError = onWatcherError
   }
 
   /** Loads the latest index snapshot and replays the commits after it; with no snapshot, replays from the first.
    * A watcher that throws is removed and its error handed to `onWatcherError`; by default it surfaces on its own. */
-  static open(store: RecordStore, options: Readonly<{ onWatcherError?: (error: unknown) => void }> = {}): Record {
-    const record = new Record(store, options.onWatcherError ?? (error => queueMicrotask(() => { throw error })))
+  static open(store: HistoryStore, options: Readonly<{ onWatcherError?: (error: unknown) => void }> = {}): History {
+    const history = new History(store, options.onWatcherError ?? (error => queueMicrotask(() => { throw error })))
     const tail: Commit[] = []
     let snapshot: Snapshot | undefined
     for (let at = store.tip(); at !== undefined;) {
-      const commit = record.#commitAt(at)
+      const commit = history.#commitAt(at)
       tail.push(commit)
       const indexed = commit.moves.find(move => move.head === INDEX_HEAD && move.after !== undefined)
       if (indexed !== undefined) {
-        snapshot = readSnapshot(record.#blockAt(indexed.after!))
+        snapshot = readSnapshot(history.#blockAt(indexed.after!))
         if (!Address.same(snapshot.covers, commit.parent)) throw new Error(`index snapshot ${indexed.after} does not cover the commit before ${commit.address}`)
         // The snapshot leaves out the index head; the commit that placed it says what it replaced.
-        for (const [name, value] of snapshot.heads) record.#heads.set(name, value)
-        if (indexed.before !== undefined) record.#heads.set(INDEX_HEAD, indexed.before)
+        for (const [name, value] of snapshot.heads) history.#heads.set(name, value)
+        if (indexed.before !== undefined) history.#heads.set(INDEX_HEAD, indexed.before)
         break
       }
       at = commit.parent
@@ -93,11 +93,11 @@ export class Record {
     let sequence = snapshot === undefined ? 0 : snapshot.sequence + 1
     for (const commit of tail.reverse()) {
       for (const move of commit.moves) {
-        if (!Address.same(record.#heads.get(move.head), move.before)) throw new Error(`commit ${commit.address} moves head ${move.head} from a value it did not hold`)
+        if (!Address.same(history.#heads.get(move.head), move.before)) throw new Error(`commit ${commit.address} moves head ${move.head} from a value it did not hold`)
       }
-      record.#place(commit, sequence++)
+      history.#place(commit, sequence++)
     }
-    return record
+    return history
   }
 
   get tip(): Address | undefined {
@@ -130,7 +130,7 @@ export class Record {
   /** One transaction: the new blocks, then one commit moving every head at once, or nothing. */
   commit(input: CommitInput): Committed | Conflict {
     const reserved = input.moves.find(move => move.head.startsWith(RESERVED))
-    if (reserved !== undefined) throw new Error(`head ${reserved.head} is the record's own`)
+    if (reserved !== undefined) throw new Error(`head ${reserved.head} is the history's own`)
     return this.#commit(input)
   }
 
@@ -151,7 +151,7 @@ export class Record {
     const key = after.toString()
     if (!this.#positions.has(key)) this.#loadBack(commit => commit.address.equals(after))
     const position = this.#positions.get(key)
-    if (position === undefined) throw new Error(`${after} is not a commit on this record's spine`)
+    if (position === undefined) throw new Error(`${after} is not a commit on this history's spine`)
     return Object.freeze(this.#loaded.filter(entry => entry.sequence > position))
   }
 
@@ -229,7 +229,7 @@ export class Record {
 
   #blockAt(address: Address): Block {
     const block = this.get(address)
-    if (block === undefined) throw new Error(`the record's spine reaches absent block ${address}`)
+    if (block === undefined) throw new Error(`the history's spine reaches absent block ${address}`)
     return block
   }
 

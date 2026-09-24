@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MemoryStore } from "../../adapters/stores/memory.ts"
-import type { Address } from "../record/address.ts"
-import { Block } from "../record/block.ts"
-import { canonicalBytes, parseCanonical, type Json } from "../record/canonical.ts"
-import { Record } from "../record/record.ts"
+import type { Address } from "../history/address.ts"
+import { Block } from "../history/block.ts"
+import { canonicalBytes, parseCanonical, type Json } from "../history/canonical.ts"
+import { History } from "../history/history.ts"
 import { Budget } from "../control/budget.ts"
 import { Control } from "../control/control.ts"
 import { decodeEvent, type Event, type Result } from "../control/events.ts"
@@ -98,8 +98,8 @@ test("admission refuses an argument the tool definition rejects, and a result th
     },
     wants: [],
   })
-  const record = Record.open(new MemoryStore())
-  const control = Control.open({ record, components: registry, clock })
+  const history = History.open(new MemoryStore())
+  const control = Control.open({ history, components: registry, clock })
   const argument = textBlock("go")
   const binary = new Block(Uint8Array.of(0xff, 0xfe), [])
   assert.throws(() => control.open({ owner: asker.address, argument: binary.address, permissions: new Permissions([]), budget: new Budget({}), blocks: [...registry.blocks(), binary] }), /refuses the argument: the argument is not text/)
@@ -107,18 +107,18 @@ test("admission refuses an argument the tool definition rejects, and a result th
   await control.settled()
 
   const events: Event[] = []
-  for (let at: Address | undefined = record.head(sessionHead(session)); at !== undefined;) {
-    const event = decodeEvent(record.get(at)!)
+  for (let at: Address | undefined = history.head(sessionHead(session)); at !== undefined;) {
+    const event = decodeEvent(history.get(at)!)
     events.push(event)
     at = event.kind === "origin" ? undefined : event.previous
   }
   const results = new Map(events.filter((event): event is Result => event.kind === "result").map(result => [result.call.slot, result]))
-  const read = (address: Address | undefined): Json => parseCanonical(record.get(address!)!.data())
+  const read = (address: Address | undefined): Json => parseCanonical(history.get(address!)!.data())
   assert.equal(performed, 1, "the refused argument never reaches the executor")
   assert.match(String((read(results.get(0)!.outcome.value) as { control: Json }).control), /\/: lacks required property url/)
   const refusedResult = results.get(1)!
   assert.equal(refusedResult.outcome.status, "failed")
   assert.deepEqual(read(refusedResult.outcome.value), { error: "the result does not match its schema: /: lacks required property text", result: wrong.address.toString() })
-  assert.ok(record.has(wrong.address), "the refused result is kept, not lost")
+  assert.ok(history.has(wrong.address), "the refused result is kept, not lost")
   assert.deepEqual(refusedResult.usage, { request: 1 }, "usage still counts when the result is refused")
 })

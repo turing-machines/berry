@@ -1,5 +1,5 @@
-import { Address } from "../record/address.ts"
-import type { Json } from "../record/canonical.ts"
+import { Address } from "../history/address.ts"
+import type { Json } from "../history/canonical.ts"
 
 const addresses = (value: unknown, what: string): Address[] => {
   if (!Array.isArray(value) || value.some(item => typeof item !== "string")) throw new Error(`permissions' ${what} are not addresses`)

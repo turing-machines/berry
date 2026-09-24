@@ -1,9 +1,9 @@
 import type { Address } from "./address.ts"
 import type { Block } from "./block.ts"
 
-/** The physical port of the record. Adapters implement it; the record never chooses or constructs one. */
-export interface RecordStore {
-  /** The latest durable commit, or undefined for an empty record. */
+/** The physical port of the history. Adapters implement it; the history never chooses or constructs one. */
+export interface HistoryStore {
+  /** The latest durable commit, or undefined for an empty history. */
   tip(): Address | undefined
   /** The canonical bytes of a stored block, or undefined when it is not stored. */
   read(address: Address): Uint8Array | undefined

@@ -1,8 +1,12 @@
-# Record
+# History
 
-The record is the truth of what happened. [Control](../control/LAWS.md) is its only
+The history is the truth of what happened. [Control](../control/LAWS.md) is its only
 writer. Everything else is derived from it and can be rebuilt: sessions, views,
 windows, indexes, portraits.
+
+The canon names it so: Temporal's "Event History" is "an append-only log of
+Events", Anthropic Managed Agents keep an "event history", and Google ADK
+calls a session's events its "History".
 
 ## Model: a graph of immutable blocks
 
@@ -74,7 +78,7 @@ These are derived from `get` and edges, and are not primitives:
    - The blocks a commit references are durable before the commit.
    - The commit is durable before anyone is told it happened.
 
-6. **The record is self-sufficient.** It needs nothing but files and hashing:
+6. **The history is self-sufficient.** It needs nothing but files and hashing:
    - append-only **segments**, each holding canonical JSON blocks (events and
      commits) as one block per line, in commit order, every line checkable by its
      own hash;
@@ -83,8 +87,8 @@ These are derived from `get` and edges, and are not primitives:
    Sealed segments may be compressed. On open, a torn last line is cut back to the
    last complete block. No block is ever stored as a file of its own.
 
-7. **Every index is derived and can be rebuilt from the record.**
-   - An index snapshot is itself an object in the record, and it names the commit
+7. **Every index is derived and can be rebuilt from the history.**
+   - An index snapshot is itself an object in the history, and it names the commit
      it covers.
    - Recovery loads the latest snapshot and replays the commits after it. It never
      folds history from the beginning.
@@ -107,11 +111,11 @@ These are derived from `get` and edges, and are not primitives:
       address is the hash of the ciphertext. Which content counts as personal is
       assembly policy. The machine's declarations, routines and descriptors stay in
       plaintext.
-    - **Forgetting a subject:** destroy its key, append a tombstone to the record,
+    - **Forgetting a subject:** destroy its key, append a tombstone to the history,
       and add the affected addresses to the shun set, so sync and import cannot
       bring them back.
     - **What survives:** every edge and every commit stays verifiable.
-    - **Where keys live:** keys never enter the record.
+    - **Where keys live:** keys never enter the history.
 
 11. **Sync is a cursor plus a union.** A replica takes the commits after its cursor
     and fetches the blocks it lacks by address. Every block is verified on

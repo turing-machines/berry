@@ -1,6 +1,6 @@
-import { Address } from "../record/address.ts"
-import type { Block } from "../record/block.ts"
-import type { Record } from "../record/record.ts"
+import { Address } from "../history/address.ts"
+import type { Block } from "../history/block.ts"
+import type { History } from "../history/history.ts"
 import { addAmounts, type Amounts } from "./budget.ts"
 import type { CallId } from "./call-id.ts"
 import { Session } from "./session.ts"
@@ -9,22 +9,22 @@ const PREFIX = "session/"
 
 export const sessionHead = (id: Address): string => `${PREFIX}${id}`
 
-/** Every session of the record, derived from the session heads: a disposable index, never the truth. */
+/** Every session of the history, derived from the session heads: a disposable index, never the truth. */
 export class Sessions {
-  readonly #record: Record
+  readonly #history: History
   readonly #all = new Map<string, Session>()
   readonly #children = new Map<string, Set<string>>()
   /** Each open child session by the id of the call it answers. */
   readonly #answering = new Map<string, Address>()
 
-  constructor(record: Record) {
-    this.#record = record
-    for (const [name] of record.heads()) if (name.startsWith(PREFIX)) this.refresh(Address.parse(name.slice(PREFIX.length)))
+  constructor(history: History) {
+    this.#history = history
+    for (const [name] of history.heads()) if (name.startsWith(PREFIX)) this.refresh(Address.parse(name.slice(PREFIX.length)))
   }
 
   read = (address: Address): Block => {
-    const block = this.#record.get(address)
-    if (block === undefined) throw new Error(`the record lacks block ${address}`)
+    const block = this.#history.get(address)
+    if (block === undefined) throw new Error(`the history lacks block ${address}`)
     return block
   }
 
@@ -44,7 +44,7 @@ export class Sessions {
 
   /** Derives a session again from its head after a commit touched it. */
   refresh(id: Address): Session {
-    const head = this.#record.head(sessionHead(id))
+    const head = this.#history.head(sessionHead(id))
     if (head === undefined) throw new Error(`session ${id} has no head`)
     const session = Session.derive(this.read, id, head)
     const key = id.toString()

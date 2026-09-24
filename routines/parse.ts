@@ -1,4 +1,4 @@
-import { isJsonObject, type Json } from "../machine/record/canonical.ts"
+import { isJsonObject, type Json } from "../machine/history/canonical.ts"
 import { parseYaml } from "../machine/assembly/yaml.ts"
 import { Routine, type ModelNeed } from "./routine.ts"
 
