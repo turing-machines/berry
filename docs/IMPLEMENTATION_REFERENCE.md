@@ -373,7 +373,9 @@ attached child and continue from its recorded answers after reopening storage.
 The CLI also loads a directory of native routines with a named entry. Composition
 resolves mutual references, pins a complete snapshot, and narrows child grants;
 its flow remains in the routines or code programs. Control contains no
-model-specific flow. Explicit context-window selection and supplied summaries
+model-specific flow. [YAML assemblies](ASSEMBLY.md) now select installed code,
+catalog connections, native sources, startup, grants and execution limits. The
+host supplies state storage and credentials. Explicit context-window selection and supplied summaries
 are implemented through program-composed policies outside Control; see
 [Context](CONTEXT.md). Automatic summarization and representative
 task-quality acceptance remain outstanding in stage 3. Exact
@@ -387,6 +389,10 @@ A controlled HTTP executor and separate
 machine processes verify clarification, cancellation and recovery uncertainty.
 Computer, stdio and a production harness adapter are not needed for this common
 mechanism and remain separate implementation work.
+
+The user postponed external harness work on 2026-09-25. Assembly loading and
+startup are the current intervening step; the harness stage remains an eventual
+foundation check.
 
 Close subsequent stages' decisions in their owning documents before implementing
 their behavior; illustrative trees and sketches do not replace those contracts.

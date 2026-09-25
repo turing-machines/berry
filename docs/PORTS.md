@@ -53,7 +53,9 @@ port: {
 }
 ```
 
-The source contract is [port.ts](../machine/ports/port.ts). Byte accounting uses
+The source contract is [port.ts](../machine/ports/port.ts). [Assembly loading](ASSEMBLY.md)
+preserves each selected component's declaration without a separate routing or
+port-alias format. Byte accounting uses
 UTF-8 canonical JSON of the whole record with its actual content, including ID,
 sequence, direction and kind. Reading allows pages of one to 128 records.
 

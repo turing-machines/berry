@@ -1,0 +1,8 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku]
+components: [word-count]
+routines: [../bundles/text/report.md]
+entry: language-report
+permissions: [word-count, openrouter-haiku]
+limits: {calls: 8, steps: 16, concurrency: 4, timeout: 60000}

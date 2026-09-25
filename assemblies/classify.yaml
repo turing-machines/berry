@@ -1,0 +1,7 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-jev]
+routines: [../bundles/text/classify.md]
+entry: classify-text
+permissions: [openrouter-jev]
+limits: {calls: 2, steps: 4, concurrency: 1, timeout: 60000}

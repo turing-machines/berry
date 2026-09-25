@@ -1,0 +1,210 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import { stringify } from 'yaml'
+import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
+import { components } from '../composition/components.ts'
+import { compose } from '../composition/compose.ts'
+import type { Binding } from '../machine/control/step.ts'
+import { History } from '../machine/history/history.ts'
+import { Control } from '../machine/control/control.ts'
+import { Machine } from '../machine/machine.ts'
+import { FileStore } from '../adapters/stores/file.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+
+const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network request') }
+const base = { components: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
+  limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
+function fixture(t: TestContext) {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-assembly-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
+  const write = (data: unknown) => writeFileSync(path, stringify(data))
+  const load = (installed = components()) => loadAssembly(path, installed, {}, noNetwork)
+  return { directory, path, state, write, load }
+}
+function records(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true })
+  try { return db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => row.record) }
+  finally { db.close() }
+}
+
+test('two declarations use the same machine with different entries, permissions and resource limits', async t => {
+  const f = fixture(t)
+  f.write(base)
+  const first = f.load()
+  const machine = compose(f.state, first.bindings, first.limits.concurrency)
+  checkAssembly(machine, first)
+  const id = machine.start(first.entry.target, 'One two three', first.entry.permissions,
+    { calls: first.limits.calls, steps: first.limits.steps, concurrency: first.limits.concurrency, deadline: Date.now() + first.limits.timeout })
+  assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Words: 3' })
+  const identity = machine.id
+  machine.close()
+
+  const echo: Binding = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Return the supplied input' },
+    step: ({ input }) => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: input ?? 'No input' } }) }
+  f.write({ components: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
+  const second = f.load([...components(), echo])
+  const reopened = compose(f.state, second.bindings, second.limits.concurrency)
+  t.after(() => reopened.close())
+  checkAssembly(reopened, second)
+  assert.equal(reopened.id, identity)
+  assert.deepEqual(reopened.inspect(id).outcome, { status: 'completed', content: 'Words: 3' })
+  const next = reopened.start(second.entry.target, 'Separate application', second.entry.permissions,
+    { calls: second.limits.calls, steps: second.limits.steps, concurrency: second.limits.concurrency, deadline: Date.now() + second.limits.timeout })
+  assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Separate application' })
+  assert.equal(reopened.inspect(next).limits.calls, 0)
+  assert.equal(reopened.inspect(next).limits.steps, 1)
+  assert.notEqual(next, id)
+})
+
+test('invalid assembly declarations fail in the CLI before creating a history file', async t => {
+  const f = fixture(t)
+  const cases = [
+    { ...base, components: ['not-installed'] },
+    { ...base, components: ['word-count', 'word-count'] },
+    { ...base, entry: 'word-count' },
+    { ...base, entry: 'missing' },
+    { ...base, permissions: ['unavailable'] },
+    { ...base, permissions: ['word-count', 'word-count'] },
+    { ...base, limits: { ...base.limits, timeout: 0 } },
+    { ...base, limits: { ...base.limits, concurrency: 1.5 } },
+    { ...base, limits: { ...base.limits, calls: -1 } },
+    { ...base, limits: { ...base.limits, extra: 1 } },
+    { ...base, import: './arbitrary-code.ts' },
+    { ...base, ports: { injected: true } },
+    { ...base, models: { catalog: 'unused', connections: [] } },
+  ]
+  for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, () => {
+    f.write(data)
+    const child = spawnSync(process.execPath, ['apps/cli/main.ts', 'run', f.state, 'Input', '--assembly', f.path],
+      { encoding: 'utf8', timeout: 5000 })
+    assert.equal(child.status, 1, child.stderr)
+    assert.equal(existsSync(f.state), false)
+  })
+  writeFileSync(f.path, stringify(base) + 'entry: text-report\n')
+  assert.throws(() => f.load(), /Invalid assembly YAML/)
+  writeFileSync(f.path, stringify(base).replace('permissions:\n  - word-count', 'permissions: &grant [word-count]') + 'routines: *grant\n')
+  assert.throws(() => f.load(), /alias/i)
+})
+
+test('assembly paths are relative to their file; selected connections retain ports and do not expand with credentials', t => {
+  const f = fixture(t)
+  writeFileSync(join(f.directory, 'models.yaml'), readFileSync('assemblies/models.yaml', 'utf8'))
+  writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
+  const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, components: ['word-count'],
+    routines: ['report.md'], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
+  f.write(data)
+  const assembly = loadAssembly(f.path, components(), { openrouter: 'fixture', anthropic: 'unselected' }, noNetwork)
+  assert.deepEqual(assembly.bindings.map(binding => binding.id), ['word-count', 'openrouter-haiku-stream', 'language-report'])
+  const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
+  assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
+  assert.deepEqual(assembly.entry.permissions, ['openrouter-haiku-stream', 'word-count'])
+  assert.throws(() => f.load(), /no credentials/)
+  f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
+    permissions: [...data.permissions, 'text-report', 'language-report'] })
+  const mixed = loadAssembly(f.path, components(), { openrouter: 'fixture' }, noNetwork)
+  assert.equal(mixed.entry.target, 'text-report')
+  assert.ok(mixed.entry.permissions.includes('text-report'))
+  assert.ok(mixed.bindings.some(binding => binding.id === 'language-report'))
+  f.write({ ...data, models: { catalog: 'models.yaml', connections: ['missing'] } })
+  assert.throws(() => f.load(), /Unknown or duplicate selected/)
+  f.write({ ...data, permissions: ['openrouter-haiku-stream'] })
+  assert.throws(() => loadAssembly(f.path, components(), { openrouter: 'fixture' }, noNetwork), /not granted/)
+  f.write({ ...data, entry: 'missing' })
+  assert.throws(() => loadAssembly(f.path, components(), { openrouter: 'fixture' }, noNetwork), /entry/)
+  f.write({ ...data, routines: ['report.md', resolve('bundles/text/report.md')] })
+  assert.throws(() => loadAssembly(f.path, components(), { openrouter: 'fixture' }, noNetwork), /Duplicate routine/)
+  f.write({ ...data, models: { catalog: 'models.yaml', connections: ['openrouter-jev'] }, permissions: ['word-count', 'openrouter-jev'] })
+  assert.throws(() => loadAssembly(f.path, components(), { openrouter: 'fixture' }, noNetwork), /No configured model/)
+  assert.equal(existsSync(f.state), false)
+})
+
+test('changed active targets and revoked grants refuse continuation without rewriting history', async t => {
+  const f = fixture(t)
+  f.write(base)
+  const assembly = f.load()
+  const machine = compose(f.state, assembly.bindings, assembly.limits.concurrency)
+  const id = machine.start(assembly.entry.target, 'Preserved argument', assembly.entry.permissions,
+    { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
+  const original = machine.inspect(id)
+  machine.close()
+  const before = records(f.state)
+  const changed = f.load(components().map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
+  const incompatible = compose(f.state, changed.bindings, changed.limits.concurrency)
+  assert.throws(() => checkAssembly(incompatible, changed), /Active binding.*changed/)
+  incompatible.close()
+  assert.deepEqual(records(f.state), before)
+
+  f.write({ ...base, permissions: [] })
+  const revoked = f.load()
+  const denied = compose(f.state, revoked.bindings, revoked.limits.concurrency)
+  assert.throws(() => checkAssembly(denied, revoked), /permission is no longer granted/)
+  denied.close()
+  assert.deepEqual(records(f.state), before)
+
+  f.write({ ...base, limits: { calls: 1, steps: 1, concurrency: 1, timeout: 1 } })
+  const restored = f.load()
+  const continued = compose(f.state, restored.bindings, restored.limits.concurrency)
+  t.after(() => continued.close())
+  checkAssembly(continued, restored)
+  assert.deepEqual(continued.inspect(id), original)
+  assert.deepEqual(await continued.run(id), { status: 'completed', content: 'Words: 2' })
+  assert.deepEqual(continued.inspect(id).limits, original.limits)
+})
+
+test('preflight compares outstanding Tool targets and their ports before recovery or dispatch', t => {
+  const f = fixture(t)
+  f.write(base)
+  let invoked = 0
+  const installed = components().map(binding => binding.id !== 'word-count' ? binding : {
+    ...binding, port: { input: false, output: true, limits: { messages: 8, bytes: 10000, pending: 1 } },
+    tool: { definition: 'tool' in binding ? binding.tool.definition : binding.definition, execute: async (_args: unknown, call: { signal: AbortSignal }) => {
+      invoked++
+      await new Promise<void>((_, reject) => call.signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true }))
+      return { isError: false, content: 1 }
+    } },
+  })
+  const assembly = f.load(installed)
+  const control = new Control(new History(new FileStore(f.state), () => 'assembly-test'), assembly.bindings, new SystemClock(), 2)
+  const id = control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
+    { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
+  control.pump()
+  assert.equal(invoked, 1)
+  assert.equal(control.view(id).calls[0]!.outcome, null)
+  control.close()
+  const before = records(f.state)
+  const changed = f.load(installed.map(binding => binding.id === 'word-count' ? { ...binding, port: {
+    input: false, output: true, limits: { messages: 9, bytes: 10000, pending: 1 },
+  } } : binding))
+  const reopened = compose(f.state, changed.bindings, 2)
+  assert.throws(() => checkAssembly(reopened, changed), /Active binding.*word-count/)
+  reopened.close()
+  assert.equal(invoked, 1)
+  assert.deepEqual(records(f.state), before)
+})
+
+test('selected code ports remain usable through the public machine API', async t => {
+  const f = fixture(t)
+  const binding: Binding = { id: 'ask', version: '1', definition: { name: 'ask', description: 'Wait for input' },
+    port: { input: true, output: true, limits: { messages: 8, bytes: 10000, pending: 2 } },
+    step: ({ messages }) => messages.length
+      ? { state: 'done', consume: [], calls: [], consumeMessages: messages.map(message => message.id), result: { status: 'completed', content: messages[0]!.content } }
+      : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
+  f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
+  const assembly = f.load([binding])
+  const control = new Control(new History(new FileStore(f.state), () => 'port-test'), assembly.bindings, new SystemClock(), 2)
+  const machine = new Machine(control)
+  t.after(() => machine.close())
+  checkAssembly(machine, assembly)
+  const id = machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+    { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
+  control.pump()
+  assert.equal(machine.read(id).records[0]!.content, 'Which format?')
+  machine.send(id, { id: 'answer', content: 'Plain text' })
+  assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Plain text' })
+})

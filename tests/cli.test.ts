@@ -88,7 +88,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
       else { try { resolve(JSON.parse(output)) } catch (error) { reject(error) } }
     })
   })
-  const options = ['--routines', 'bundles/support', '--entry', 'support']
+  const options = ['--assembly', 'assemblies/support.yaml']
   const first = await run('run', path, 'My payment failed.', ...options)
   assert.deepEqual(first.outcome, { status: 'completed', content: 'Topic: billing' })
   const inspected = await run('inspect', path)

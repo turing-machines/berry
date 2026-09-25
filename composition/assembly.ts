@@ -1,0 +1,96 @@
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { parseDocument } from 'yaml'
+import { address, immutable } from '../machine/history/value.ts'
+import { targetOf, type Binding } from '../machine/control/step.ts'
+import type { Target } from '../machine/control/call.ts'
+import { validateDefinition } from '../machine/control/tool-definition.ts'
+import { validateLimits, type Limits } from '../machine/control/limits.ts'
+import { validatePort } from '../machine/ports/port.ts'
+import type { Machine } from '../machine/machine.ts'
+import { ModelCatalog } from '../machine/models/catalog.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { loadRoutines } from './load.ts'
+import { models } from './models.ts'
+
+type Declaration = Readonly<{
+  models?: Readonly<{ catalog: string; connections: readonly string[] }>
+  components?: readonly string[]
+  routines?: readonly string[]
+  entry: string
+  permissions: readonly string[]
+  limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
+}>
+
+export type Assembly = Readonly<{
+  bindings: readonly Binding[]
+  entry: Readonly<{ target: string; permissions: readonly string[] }>
+  permissions: readonly string[]
+  limits: Declaration['limits']
+}>
+
+export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
+  const document = parseDocument(readFileSync(path, 'utf8'), { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
+  if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
+  const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
+  const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
+    && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
+  if (!data || typeof data !== 'object' || Array.isArray(data)
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'permissions', 'limits'].includes(key))
+    || typeof data.entry !== 'string' || !data.entry.trim() || !strings(data.permissions)
+    || data.components !== undefined && !strings(data.components)
+    || data.routines !== undefined && !strings(data.routines)
+    || !data.limits || Object.keys(data.limits).sort().join() !== 'calls,concurrency,steps,timeout') throw new Error('Invalid assembly declaration')
+  const { timeout, ...limits } = data.limits
+  validateLimits({ ...limits, deadline: timeout }, 0)
+  if (data.models !== undefined && (!data.models || Object.keys(data.models).sort().join() !== 'catalog,connections'
+    || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
+    || !strings(data.models.connections) || !data.models.connections.length)) throw new Error('Invalid assembly model selection')
+
+  const supplied = new Map(installed.map(binding => [binding.id, binding]))
+  if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
+  const code = (data.components ?? []).map(id => {
+    const binding = supplied.get(id)
+    if (!binding) throw new Error(`Component is not installed: ${id}`)
+    return binding
+  })
+  const relative = (file: string) => resolve(dirname(path), file)
+  const catalog = data.models ? models(readFileSync(relative(data.models.catalog), 'utf8'), keys, send, data.models.connections) : new ModelCatalog([])
+  const definitions = (data.routines ?? []).flatMap(file => loadRoutines(relative(file))).map(parseRoutine)
+  // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
+  const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
+  const routines = definitions.length ? composeRoutines(definitions, catalog, code.filter(binding => 'tool' in binding),
+    data.permissions.filter(id => !steps.has(id))) : []
+  const bindings = [...code, ...catalog.bindings, ...routines.map(routine => routine.binding)]
+  const targets = new Map<string, Target>()
+  for (const binding of bindings) {
+    if (!binding.id || !binding.version || targets.has(binding.id)) throw new Error('Invalid or duplicate assembly binding')
+    const target = immutable(targetOf(binding))
+    validateDefinition(target.definition)
+    if (target.port) validatePort(target.port)
+    targets.set(binding.id, target)
+  }
+  if (data.permissions.some(id => !targets.has(id))) throw new Error('Assembly permission names an unavailable binding')
+  if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
+  return Object.freeze({ bindings: Object.freeze(bindings),
+    entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions }),
+    permissions: data.permissions, limits: data.limits })
+}
+
+// Check before the first reconciliation pass. Refusal must leave history intact.
+export function checkAssembly(machine: Machine, assembly: Assembly): void {
+  const targets = new Map(assembly.bindings.map(binding => [binding.id, address(targetOf(binding))]))
+  const granted = new Set(assembly.permissions)
+  const check = (target: Target) => {
+    if (targets.get(target.id) !== address(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
+  }
+  for (const execution of machine.executions) {
+    if (execution.outcome) continue
+    check(execution.target)
+    for (const id of execution.permissions) {
+      if (!targets.has(id) || !granted.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
+    }
+    for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
+  }
+}

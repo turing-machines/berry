@@ -1,0 +1,7 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku, openrouter-jev]
+routines: [../bundles/support]
+entry: support
+permissions: [classify, answer, openrouter-haiku, openrouter-jev]
+limits: {calls: 8, steps: 16, concurrency: 4, timeout: 60000}

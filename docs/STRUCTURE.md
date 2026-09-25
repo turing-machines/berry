@@ -11,7 +11,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
-`assemblies/models.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
+`assemblies/*.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus OpenRouter generation with streamed text output.
 Media ports, server, and external harness adapters remain planned.
@@ -303,12 +303,19 @@ internal actions or resource control the integration cannot enforce.
 
 ```text
 assemblies/
-├── models.yaml          implemented model connections, settings, prices, preference
-└── assistant.yaml       planned full assembly: components, ports, initial agent
+├── models.yaml          model connections, settings, prices, preference
+├── text.yaml            code report, explicit components and permissions
+├── report.yaml          native word-count routine and finite generation
+├── stream.yaml          same routine with a streaming model connection
+├── classify.yaml        native classification routine
+└── support.yaml         native agent composition with generation and Jev
 
 composition/
-├── compose.ts           concrete construction and dependency wiring
-└── models.ts            validate YAML declarations and connect provider adapters
+├── assembly.ts          load resources, resolve entry and check active bindings
+├── components.ts        installed host code available for assembly selection
+├── compose.ts           storage, clock and Control construction
+├── load.ts              shallow native source loading
+└── models.ts            validate model declarations and connect selected adapters
 
 apps/
 └── cli/
@@ -327,11 +334,14 @@ a provider client through ambient global services. Keep secret values outside
 routine definitions and assembly source files; inject them at the connection
 boundary.
 
-The first implemented declaration is [models.yaml](../assemblies/models.yaml).
-The CLI reads it (or `--catalog <path>`), and composition validates every entry
-before enabling connections with supplied credentials. Model identity, settings,
-prices, and preference are data, not TypeScript constants. YAML parsing stays
-outside the machine. Full assembly loading and reconciliation remain planned.
+The [assembly contract](ASSEMBLY.md) now implements resource selection and
+startup. The CLI uses `--assembly <path>`; the declaration selects connections
+from a catalog such as [models.yaml](../assemblies/models.yaml), installed code,
+native sources, permissions and limits. Selected models require credentials.
+Model identity, settings, prices and preference remain catalog data. Binding
+ports are preserved without a second wiring format. YAML parsing and active
+binding preflight stay outside the machine. Live reconfiguration and persistent
+full assembly revisions remain planned.
 
 Provider SDKs stay inside their adapters. Anthropic uses `@anthropic-ai/sdk`;
 OpenRouter Chat Completions uses `openai`, following the user's explicit choice.

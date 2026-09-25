@@ -613,8 +613,8 @@ Runtime call order belongs to routine instructions or an explicit code program.
 The host loads a Markdown file or the immediate `.md` files of one directory.
 It does not recursively scan, follow directory-entry symlinks, or import code
 from the directory. Code Tools are supplied explicitly by host composition.
-The CLI uses `--routines <file-or-directory>` and `--entry <routine-name>`;
-entry may be omitted only for a single definition. This replaces `--routine`.
+The CLI selects a [machine assembly](ASSEMBLY.md) with `--assembly <yaml-path>`;
+the assembly always declares its startup entry explicitly.
 File names and loading order do not determine callable identity or behavior.
 
 Composition resolves all definitions before constructing their executable
@@ -628,8 +628,8 @@ Each routine needs its selected model, its declared tools, and the dependencies
 of every reachable child routine. Compute this finite closure with visited IDs,
 including self and mutual references. The host must grant the whole closure;
 its presence in a definition never manufactures permission. The trusted CLI
-host permits its configured bindings and installed routines. A composing host
-can supply a smaller explicit permission set and fail installation accordingly.
+uses the assembly's explicit permission ceiling. Installed components and loaded
+routines outside that ceiling do not automatically become callable.
 
 A routine call delegates exactly the child's computed closure. Sibling-only
 tools and the parent's model do not pass to a child unless that child needs

@@ -340,11 +340,13 @@ behavior changes. Descriptors do not contain credentials.
 The configured catalog lives in [assemblies/models.yaml](../assemblies/models.yaml),
 not TypeScript. Its root fields are `models` (descriptor list) and `preference`
 (ordered connection IDs). [Composition](../composition/models.ts) loads YAML 1.2,
-validates every declaration, and constructs adapters only for providers with
-injected keys. Unknown fields/providers, duplicate connections or YAML keys,
+validates every declaration, and constructs selected adapters with injected
+keys. Unselected connections are not installed by the assembly. Unknown fields,
+unsupported selected providers, duplicate connections or YAML keys,
 aliases, unsupported tags, invalid settings/defaults, and invalid preference IDs
-fail loading. Prices must be quoted decimal strings; null means unknown. The
-CLI accepts `--catalog <path>`; the repository file is its default. This is
+fail loading. Prices must be quoted decimal strings; null means unknown.
+The CLI assembly names its catalog path and selected connection IDs, as defined
+in [Assembly](ASSEMBLY.md). This is
 configured availability, not automatic discovery or proof of account access.
 
 Frontmatter supports either provider plus model ID, or `select` requirements.

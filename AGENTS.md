@@ -130,6 +130,12 @@ User decision (2026-09-25): store the configured model catalog in YAML files.
 Code loads and validates those declarations; do not embed the model catalog in
 TypeScript. Credentials remain outside catalog files and tracked source.
 
+User decision (2026-09-25): postpone external harness integration and implement
+declarative machine assembly next. [Assembly](docs/ASSEMBLY.md) governs component
+selection, startup, grants, limits and active-binding compatibility. Assembly is
+machine configuration; agent flow stays in routines and code. CLI startup selects
+one assembly, while credentials and the physical state file come from the host.
+
 Credential discovery: check the root `.env` as well as the process environment
 before reporting a provider key unavailable. Never print its contents or key
 values. `npm start` loads an optional root `.env` using Node's built-in support;
@@ -217,11 +223,11 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, finite/streaming OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
-| `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
+| `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
-| `composition/` | Source loading and explicit construction of the machine and its bindings. |
+| `composition/` | Assembly/source loading, installed host components, explicit machine construction and active-binding preflight. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |

@@ -4,7 +4,7 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter, and bounded text/JSON ports with live subscriptions. OpenRouter text
+OpenRouter, YAML machine assemblies, and bounded text/JSON ports with live subscriptions. OpenRouter text
 generation can stream through those ports. Production harnesses, media streams,
 and the server are subsequent stages.
 
@@ -20,6 +20,8 @@ npm start -- inspect /tmp/berry-machine.sqlite
 ```
 
 The supplied code program calls a real word-count Tool and returns its report.
+Its resources, permissions, entry and limits come from
+[assemblies/text.yaml](assemblies/text.yaml), the default assembly.
 `run` creates a new root execution. `inspect` prints the recorded machine identity
 and execution state. To resume an existing execution or cancel its attached tree:
 
@@ -35,24 +37,28 @@ source. `/tmp` is only a disposable example, not a durable storage recommendatio
 
 ## Run a language routine
 
-Set `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the process environment or the
+Set `OPENROUTER_API_KEY` in the process environment or the
 root `.env`. `npm start` loads that optional file without overriding existing
 environment variables. Then run:
 
 ```sh
-npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --routines bundles/text/report.md
+npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --assembly assemblies/report.yaml
 npm start -- inspect /tmp/berry-language.sqlite
-npm start -- resume /tmp/berry-language.sqlite <execution-id> --routines bundles/text/report.md
+npm start -- resume /tmp/berry-language.sqlite <execution-id> --assembly assemblies/report.yaml
 ```
 
 The supplied routine chooses a configured text model, requests the word-count
 Tool, and uses its result. [assemblies/models.yaml](assemblies/models.yaml) declares
 the configured connections, supported settings, dated prices, and selection
-preference. Only providers with supplied credentials are enabled. Pass
-`--catalog <yaml-path>` to load another declaration. Explicit provider/model
+preference. An assembly selects exact connection IDs from that catalog; every
+selected connection requires credentials. Additional environment keys do not
+expand the selection. To use Anthropic, select its connection in your assembly
+and supply `ANTHROPIC_API_KEY`. Pass `--assembly <yaml-path>` to use another
+assembly; catalog and routine paths resolve relative to that file. Explicit provider/model
 selection in the routine takes precedence over capability-based selection.
-Model requests are billable; the CLI bounds calls, steps, time,
-and output tokens, not monetary spend. No automatic provider retries occur.
+Model requests are billable. Assembly limits bound calls, steps, concurrency and
+time; model settings bound output tokens. Monetary spend is not capped. No
+automatic provider retries occur.
 Use the same routine and connection declaration to resume unfinished work;
 changing them cannot silently rebind a recorded execution.
 
@@ -60,14 +66,14 @@ The classification example uses Jev's native `noul`, `choice`, and `score`
 questions and returns structured answers directly:
 
 ```sh
-npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --routines bundles/text/classify.md
+npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --assembly assemblies/classify.yaml
 ```
 
-To start a composition, load its directory and select the entry by routine name:
+The support assembly loads a routine directory and selects its entry by name:
 
 ```sh
-npm start -- run /tmp/berry-support.sqlite "My payment failed today" --routines bundles/support --entry support
-npm start -- resume /tmp/berry-support.sqlite <execution-id> --routines bundles/support --entry support
+npm start -- run /tmp/berry-support.sqlite "My payment failed today" --assembly assemblies/support.yaml
+npm start -- resume /tmp/berry-support.sqlite <execution-id> --assembly assemblies/support.yaml
 ```
 
 The loader reads immediate Markdown files only. Each file defines a routine;
@@ -81,7 +87,22 @@ Self and mutual calls are supported under the same shared budgets. A complete
 composition snapshot pins sources, resolved models, settings, and dependencies.
 Use the same files and connection declaration to resume; editing any loaded
 routine changes the composition version. File paths and enumeration order do not.
-The startup entry is required for a directory containing several routines.
+The assembly always declares its startup entry explicitly.
+
+The [assembly contract](docs/ASSEMBLY.md) separates installation, permissions and
+startup. Code components are supplied by the host; YAML selects them without
+importing code. Ports remain part of each selected component's contract. The
+streaming report assembly selects the same routine with a streaming connection:
+
+```sh
+npm start -- run /tmp/berry-stream.sqlite "One two three four" --assembly assemblies/stream.yaml
+```
+
+The CLI still prints the final result. Streamed fragments remain accessible
+through the model call's common port. Active binding or permission mismatches
+refuse execution before reconciliation and leave history unchanged. `inspect`
+and `cancel` use only the state file, with no assembly or provider credentials.
+New runs use current assembly limits; resumed runs retain their recorded limits.
 
 ## What is implemented
 
@@ -122,6 +143,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
+- [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
@@ -247,5 +269,12 @@ selection remains unchanged. See [streaming generation](docs/MODEL_CATALOG.md#st
 text, a complete tool loop, and cancellation after initial output (four provider
 requests, no retries). Artifacts: `/tmp/berry-models-live-aIiEag/`. These checks do
 not establish that upstream billing stops when the client cancels.
-The full `npm run check` now passes 122 tests, including 16 streaming-provider
+The streaming extension passed 122 tests, including 16 streaming-provider
 witnesses. Independent SQLite reads confirmed single outcomes and retained text.
+
+Assembly loading adds strict configuration and active-binding witnesses. Three
+actual CLI assemblies (code report, streamed report and Jev classification)
+passed, including reopening without new calls or history changes. See
+[Assembly verification](docs/ASSEMBLY.md#verified-implementation) for scope and
+artifacts.
+The full `npm run check` passes 141 tests and checks 40 source files.

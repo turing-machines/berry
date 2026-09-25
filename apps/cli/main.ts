@@ -1,7 +1,7 @@
 import { compose } from '../../composition/compose.ts'
-import { models } from '../../composition/models.ts'
-import { loadRoutines } from '../../composition/load.ts'
-import { readFileSync } from 'node:fs'
+import { loadAssembly, checkAssembly } from '../../composition/assembly.ts'
+import { components } from '../../composition/components.ts'
+import { fileURLToPath } from 'node:url'
 
 const raw = process.argv.slice(2)
 try {
@@ -14,36 +14,36 @@ try {
     if (raw.includes(name)) throw new Error(`Duplicate option: ${name}`)
     return value
   }
-  const routinePath = option('--routines')
-  const entryName = option('--entry')
-  const catalogPath = option('--catalog')
-  if ((catalogPath || entryName) && !routinePath) throw new Error('--catalog and --entry require --routines')
+  const assemblyPath = option('--assembly')
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
   if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--routines <file-or-directory>] [--entry <name>] [--catalog <yaml-path>]')
+    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--assembly <yaml-path>]')
   }
-  const catalog = routinePath ? models(readFileSync(catalogPath ?? new URL('../../assemblies/models.yaml', import.meta.url), 'utf8'), {
+  if (command !== 'run' && args.length !== (command === 'inspect' ? 0 : 1)) throw new Error('Unexpected or missing command argument')
+  if (assemblyPath && ['inspect', 'cancel'].includes(command!)) throw new Error('Inspection and cancellation use history without an assembly')
+  const assembly = ['run', 'resume'].includes(command!) ? loadAssembly(assemblyPath
+    ?? fileURLToPath(new URL('../../assemblies/text.yaml', import.meta.url)), components(), {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
   }, fetch) : undefined
-  const sources = routinePath ? loadRoutines(routinePath) : undefined
-  const native = sources !== undefined && catalog ? { sources, catalog, ...(entryName === undefined ? {} : { entry: entryName }) } : undefined
-  const { machine, entry } = compose(path, native)
+  const machine = compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1)
   const abort = new AbortController()
   const interrupt = () => abort.abort()
   process.once('SIGINT', interrupt)
   process.once('SIGTERM', interrupt)
   try {
+    if (assembly) checkAssembly(machine, assembly)
     if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions }, null, 2))
     else if (command === 'cancel') {
       if (!args[0]) throw new Error('Missing execution ID')
       machine.cancel(args[0])
       console.log(JSON.stringify(machine.inspect(args[0]), null, 2))
     } else {
-      const id = command === 'run' ? machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, {
-        calls: 8, steps: 16, concurrency: 4, deadline: Date.now() + 60_000,
-      }) : args[0]
+      const { entry, limits } = assembly!
+      const { timeout, ...allowance } = limits
+      const id = command === 'run' ? machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions,
+        { ...allowance, deadline: Date.now() + timeout }) : args[0]
       if (!id) throw new Error('Missing execution ID')
       const outcome = await machine.run(id, abort.signal)
       console.log(JSON.stringify({ machineId: machine.id, executionId: id, outcome }, null, 2))
