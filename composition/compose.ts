@@ -9,19 +9,27 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import { parseRoutine } from '../routines/parse.ts'
-import { Routine } from '../routines/routine.ts'
+import { composeRoutines } from '../routines/compose.ts'
 
-export function compose(path: string, native?: Readonly<{ source: string; catalog: ModelCatalog }>) {
+export function compose(path: string, native?: Readonly<{
+  sources: readonly string[]; entry?: string; catalog: ModelCatalog; permissions?: readonly string[]
+}>) {
   const bindings: Binding[] = [
     { id: 'word-count', version: '1', tool: new WordCount() },
-    { id: 'text-report', version: '1', definition, step: report },
   ]
   let entry = { target: 'text-report', permissions: ['word-count'] as readonly string[] }
   if (native) {
-    const routine = new Routine(parseRoutine(native.source), native.catalog, bindings)
-    bindings.push(...native.catalog.bindings, routine.binding)
+    const definitions = native.sources.map(parseRoutine)
+    const entryId = native.entry ?? (definitions.length === 1 ? definitions[0]!.definition.name : undefined)
+    if (!entryId || !definitions.some(source => source.definition.name === entryId)) throw new Error('Choose an entry from the loaded routine names')
+    // The trusted host installs one code Tool; directory contents cannot import code.
+    const permissions = native.permissions ?? [...bindings, ...native.catalog.bindings].map(binding => binding.id)
+      .concat(definitions.map(source => source.definition.name))
+    const routines = composeRoutines(definitions, native.catalog, bindings, permissions)
+    const routine = routines.find(routine => routine.binding.id === entryId)!
+    bindings.push(...native.catalog.bindings, ...routines.map(routine => routine.binding))
     entry = { target: routine.binding.id, permissions: routine.permissions }
-  }
+  } else bindings.push({ id: 'text-report', version: '1', definition, step: report })
   const history = new History(new FileStore(path), randomUUID)
   try {
     return { machine: new Machine(new Control(history, bindings, new SystemClock(), 4)), entry }

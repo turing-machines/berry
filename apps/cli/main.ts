@@ -1,5 +1,6 @@
 import { compose } from '../../composition/compose.ts'
 import { models } from '../../composition/models.ts'
+import { loadRoutines } from '../../composition/load.ts'
 import { readFileSync } from 'node:fs'
 
 const raw = process.argv.slice(2)
@@ -13,19 +14,21 @@ try {
     if (raw.includes(name)) throw new Error(`Duplicate option: ${name}`)
     return value
   }
-  const routinePath = option('--routine')
+  const routinePath = option('--routines')
+  const entryName = option('--entry')
   const catalogPath = option('--catalog')
-  if (catalogPath && !routinePath) throw new Error('--catalog requires --routine')
+  if ((catalogPath || entryName) && !routinePath) throw new Error('--catalog and --entry require --routines')
+  if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
   if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--routine <path>] [--catalog <yaml-path>]')
+    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--routines <file-or-directory>] [--entry <name>] [--catalog <yaml-path>]')
   }
   const catalog = routinePath ? models(readFileSync(catalogPath ?? new URL('../../assemblies/models.yaml', import.meta.url), 'utf8'), {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
   }, fetch) : undefined
-  const source = routinePath ? readFileSync(routinePath, 'utf8') : undefined
-  const native = source !== undefined && catalog ? { source, catalog } : undefined
+  const sources = routinePath ? loadRoutines(routinePath) : undefined
+  const native = sources !== undefined && catalog ? { sources, catalog, ...(entryName === undefined ? {} : { entry: entryName }) } : undefined
   const { machine, entry } = compose(path, native)
   const abort = new AbortController()
   const interrupt = () => abort.abort()

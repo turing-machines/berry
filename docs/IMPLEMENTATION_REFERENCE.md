@@ -370,7 +370,10 @@ through SDK adapters, and retain model requests and continuations in history.
 Jev classification now uses the native System One API through the official
 TypeSafe SDK on OpenRouter. Generation can call a classification routine as an
 attached child and continue from its recorded answers after reopening storage.
-Control contains no model-specific flow. Context-window editing and representative
+The CLI also loads a directory of native routines with a named entry. Composition
+resolves mutual references, pins a complete snapshot, and narrows child grants;
+its flow remains in the routines or code programs. Control contains no
+model-specific flow. Context-window editing and representative
 task-quality acceptance remain outstanding in stage 3. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
@@ -428,3 +431,14 @@ the expected billing topic. The repeatable `npm run test:live` command extends
 these checks to all configured connections and records failures and unavailable
 accounts explicitly. Throughput, representative task quality, power-loss recovery,
 billing reconciliation, and external harnesses remain unverified.
+
+Native composition adds witnesses for directory loading, duplicate or missing
+dependencies, transitive host grants, narrowed child permissions, deterministic
+snapshot versions, mutual calls, bounded self-recursion, and changed children
+during recovery. An isolated mutation that delegated the parent's full grant
+made the child-permission witness fail. The real CLI is also exercised through
+both vendor SDKs and local HTTP, with inspection and resume in separate processes.
+The latest live run passed 15 of 17 OpenRouter cases; two Haiku instruction-following
+failures are recorded in the [README](../README.md#design-and-verification).
+They do not establish a recording or permission failure, and are not reported as
+passing task-quality evaluations.

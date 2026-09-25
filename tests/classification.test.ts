@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
 import { parseRoutine } from '../routines/parse.ts'
-import { Routine } from '../routines/routine.ts'
+import { composeRoutines } from '../routines/compose.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
 import type { Json } from '../machine/history/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -123,7 +123,7 @@ test('classification errors do not retry, reveal error bodies, or turn incomplet
 test('classification routine returns structured answers after restart without repeating the model call', async () => {
   let requests = 0
   const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(classification) })
-  const routine = new Routine(definition, catalog, [])
+  const routine = composeRoutines([definition], catalog, [], ['openrouter-jev'])[0]!
   const bindings = [...catalog.bindings, routine.binding]
   const first = setup(bindings)
   const id = first.control.start(routine.binding.id, undefined, routine.permissions, limits)
@@ -139,7 +139,7 @@ test('classification routine returns structured answers after restart without re
   assert.equal(requests, 1)
   restored.control.close()
 
-  const edited = new Routine(parseRoutine(source.replace('What is the main topic', 'What is the secondary topic')), catalog, [])
+  const edited = composeRoutines([parseRoutine(source.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev'])[0]!
   const changed = setup([...catalog.bindings, edited.binding], new MemoryStore([...first.store.read()]), first.clock)
   assert.equal((await changed.control.run(id)).status, 'failed')
   assert.equal(requests, 1)

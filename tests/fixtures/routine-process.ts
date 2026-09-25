@@ -6,7 +6,7 @@ import { History } from '../../machine/history/history.ts'
 import { Control } from '../../machine/control/control.ts'
 import { WordCount } from '../../bundles/text/word-count.ts'
 import { models } from '../../composition/models.ts'
-import { Routine } from '../../routines/routine.ts'
+import { composeRoutines } from '../../routines/compose.ts'
 import { parseRoutine } from '../../routines/parse.ts'
 
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
@@ -14,7 +14,8 @@ const [mode, path, endpoint, executionId] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
 const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init))
 const count = { id: 'word-count', version: '1', tool: new WordCount() }
-const routine = new Routine(parseRoutine(readFileSync('bundles/text/report.md', 'utf8')), catalog, [count])
+const routine = composeRoutines([parseRoutine(readFileSync('bundles/text/report.md', 'utf8'))], catalog, [count],
+  ['openrouter-haiku', 'word-count'])[0]!
 const history = new History(new FileStore(path), () => 'http-witness')
 const control = new Control(history, [...catalog.bindings, count, routine.binding], new SystemClock(), 2)
 try {

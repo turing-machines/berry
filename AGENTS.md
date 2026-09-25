@@ -204,10 +204,11 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, and model catalog/operation contracts. |
 | `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
-| `routines/` | YAML frontmatter parsing and durable native generation/classification routine execution. |
+| `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
-| `composition/` | Explicit construction of the initial machine and its bindings. |
+| `bundles/support/` | A native agent composition of entry, classification, and response routines. |
+| `composition/` | Source loading and explicit construction of the machine and its bindings. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |

@@ -175,8 +175,8 @@ models is application behavior, not an implicit serialization step.
 
 ```text
 routines/
-├── definition.ts        representation of a routine definition
 ├── parse.ts             frontmatter and body parsing
+├── compose.ts           dependency resolution, snapshots, and delegated permissions
 └── routine.ts           native routine execution support
 
 bundles/
@@ -200,7 +200,12 @@ It can name a model/provider or require capabilities; the assembly supplies
 available connections, credentials, and selection policy. Routine `input` and
 `output` remain separate argument/result contracts. Descriptor responsibilities
 and proposed syntax are in [Model Catalog and Selection](MODEL_CATALOG.md).
-The exact serialization is still open.
+The implemented frontmatter and composition contracts are specified in
+[Tools](TOOLS.md#11-native-composition-contract). The first loader accepts a file
+or one directory's immediate Markdown files, with an entry selected by name.
+The support example in `bundles/support/` composes generation, classification,
+and response routines; `composition/load.ts` reads their source, while
+`routines/compose.ts` resolves names and models without filesystem access.
 
 Application names, Jev questions, thresholds, and call sequences remain in the
 application programs or their accompanying code. The control unit must not
@@ -213,8 +218,11 @@ The control unit must support both without application-specific branches.
 An agent is the complete configured behavior assembled from these routines and
 tools, or supplied by an external harness. It need not correspond to one file,
 one model call, or one execution. Keep the agent's behavioral composition
-distinct from the machine's resource configuration. The exact agent packaging
-format and external harness protocol are still open.
+distinct from the machine's resource configuration. Distribution manifests,
+dynamic installation, and the external harness protocol remain open. The
+initial native directory format loads instructions only; host code explicitly
+supplies ordinary Tools. Code-driven compositions can use the existing step
+contract rather than an executable configuration language.
 
 ## Adapters
 

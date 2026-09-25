@@ -1,9 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { classification } from './fixtures/classification.ts'
 
 test('CLI runs a real tool and a new process inspects and resumes the same machine', t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-cli-'))
@@ -24,4 +26,76 @@ test('CLI runs a real tool and a new process inspects and resumes the same machi
   assert.equal(second.machineId, first.machineId)
   assert.notEqual(second.executionId, first.executionId)
   assert.equal(run('inspect', path).executions.length, 2)
+})
+
+test('CLI loads a directory composition, calls both child routines and reopens without more provider requests', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-cli-composition-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const requests: string[] = []
+  const failures: unknown[] = []
+  const server = createServer(async (request, response) => {
+    try {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const body = JSON.parse(Buffer.concat(chunks).toString())
+      assert.equal(request.headers.authorization, 'Bearer fixture-key')
+      requests.push(request.url!)
+      response.setHeader('content-type', 'application/json')
+      if (request.url === '/api/v1/systemone') {
+        assert.equal(requests.length, 2)
+        assert.equal(body.state.input, 'My payment failed.')
+        response.end(JSON.stringify({ ...classification, answers: { topic: classification.answers.topic } }))
+        return
+      }
+      assert.equal(request.url, '/api/v1/chat/completions')
+      let call: { id: string; name: string; arguments: string } | undefined
+      if (requests.length === 1) {
+        assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['classify', 'answer'])
+        call = { id: 'classify-call', name: 'classify', arguments: '{"input":"My payment failed."}' }
+      } else if (requests.length === 3) {
+        assert.deepEqual(JSON.parse(body.messages.at(-1).content), { topic: classification.answers.topic })
+        call = { id: 'answer-call', name: 'answer', arguments: '{"message":"My payment failed.","topic":"billing"}' }
+      } else if (requests.length === 4) {
+        assert.equal(body.tools, undefined)
+        assert.deepEqual(JSON.parse(body.messages[1].content), { message: 'My payment failed.', topic: 'billing' })
+      } else {
+        assert.equal(requests.length, 5)
+        assert.equal(body.messages.at(-1).tool_call_id, 'answer-call')
+      }
+      response.end(JSON.stringify({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: call
+        ? { role: 'assistant', content: null, tool_calls: [{ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } }] }
+        : { role: 'assistant', content: 'Topic: billing' } }] }))
+    } catch (error) { failures.push(error); response.writeHead(500).end() }
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const path = join(directory, 'machine.sqlite')
+  type Result = { machineId: string; executionId: string; outcome: { status: string; content: string };
+    executions: { target: { id: string }; permissions: string[] }[] }
+  const run = (...args: string[]) => new Promise<Result>((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', './tests/fixtures/provider-fetch.ts', 'apps/cli/main.ts', ...args],
+      { env: { ...process.env, OPENROUTER_API_KEY: 'fixture-key', ANTHROPIC_API_KEY: '', BERRY_TEST_ENDPOINT: endpoint },
+        stdio: ['ignore', 'pipe', 'pipe'] })
+    let output = '', errors = ''
+    child.stdout.on('data', chunk => { output += chunk })
+    child.stderr.on('data', chunk => { errors += chunk })
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('CLI composition timed out')) }, 10_000)
+    child.once('error', error => { clearTimeout(timer); reject(error) })
+    child.once('exit', code => {
+      clearTimeout(timer)
+      if (code !== 0) reject(new Error(errors))
+      else { try { resolve(JSON.parse(output)) } catch (error) { reject(error) } }
+    })
+  })
+  const options = ['--routines', 'bundles/support', '--entry', 'support']
+  const first = await run('run', path, 'My payment failed.', ...options)
+  assert.deepEqual(first.outcome, { status: 'completed', content: 'Topic: billing' })
+  const inspected = await run('inspect', path)
+  assert.equal(inspected.executions.length, 3)
+  assert.deepEqual(inspected.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
+  assert.deepEqual(inspected.executions.find(e => e.target.id === 'answer')!.permissions, ['openrouter-haiku'])
+  assert.deepEqual(await run('resume', path, first.executionId, ...options), first)
+  assert.equal(requests.length, 5)
+  assert.deepEqual(failures, [])
 })

@@ -5,14 +5,14 @@ import { SystemClock } from '../../adapters/clock/system.ts'
 import { History } from '../../machine/history/history.ts'
 import { Control } from '../../machine/control/control.ts'
 import { models } from '../../composition/models.ts'
-import { Routine } from '../../routines/routine.ts'
+import { composeRoutines } from '../../routines/compose.ts'
 import { parseRoutine } from '../../routines/parse.ts'
 
 const [mode, path, endpoint, executionId] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture-key' },
   (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init))
-const child = new Routine(parseRoutine(readFileSync('bundles/text/classify.md', 'utf8')), catalog, [])
+const childSource = parseRoutine(readFileSync('bundles/text/classify.md', 'utf8'))
 const source = `---
 name: triage
 description: Classify a support request and explain its topic.
@@ -23,11 +23,13 @@ tools: [classify-text]
 ---
 Call classify-text for the supplied input, then report its topic.
 `
-const parent = new Routine(parseRoutine(source), catalog, [child.binding])
+const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [], ['openrouter-haiku', 'openrouter-jev', 'classify-text'])
+const child = routines.find(r => r.binding.id === 'classify-text')!
+const parent = routines.find(r => r.binding.id === 'triage')!
 const history = new History(new FileStore(path), () => 'classification-http-witness')
 const control = new Control(history, [...catalog.bindings, child.binding, parent.binding], new SystemClock(), 2)
 try {
-  const permissions = [...new Set([...parent.permissions, ...child.permissions])]
+  const permissions = parent.permissions
   const id = mode === 'start' ? control.start(parent.binding.id, 'My payment failed today.', permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 }) : executionId!
   if (mode === 'start') {

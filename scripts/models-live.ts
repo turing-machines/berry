@@ -9,14 +9,15 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { WordCount } from '../bundles/text/word-count.ts'
 import { models } from '../composition/models.ts'
+import { loadRoutines } from '../composition/load.ts'
 import { Control } from '../machine/control/control.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/history/value.ts'
 import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import { parseRoutine } from '../routines/parse.ts'
-import { Routine } from '../routines/routine.ts'
+import { parseRoutine, type RoutineDefinition } from '../routines/parse.ts'
+import { composeRoutines } from '../routines/compose.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.
 const source = readFileSync('assemblies/models.yaml', 'utf8')
@@ -31,7 +32,7 @@ const results: Result[] = []
 let requests: RequestRecord[] = []
 let attempts = 0
 const send: typeof fetch = async (url, init) => {
-  if (++attempts > 4) throw new Error('Live case exceeded four provider requests')
+  if (++attempts > 6) throw new Error('Live case exceeded six provider requests')
   const response = await fetch(url, init)
   const entry: RequestRecord = { path: new URL(String(url)).pathname, status: response.status }
   if (!response.ok) {
@@ -52,28 +53,35 @@ const selected = descriptors.filter(d => !filter.length || filter.includes(d.con
 const available = new Set(catalog.bindings.map(b => b.id))
 const blocked = new Set<string>()
 const childSource = readFileSync('bundles/text/classify.md', 'utf8')
-const child = available.has('openrouter-jev') ? new Routine(parseRoutine(childSource), catalog, []) : undefined
+const child = available.has('openrouter-jev') ? parseRoutine(childSource) : undefined
 const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
 const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }
 
-function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}): Routine {
+function assemble(definitions: readonly RoutineDefinition[], name: string) {
+  const routines = composeRoutines(definitions, catalog, [wordCount],
+    [...available, wordCount.id, ...definitions.map(source => source.definition.name)])
+  return { routines, entry: routines.find(routine => routine.binding.id === name)! }
+}
+
+function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}) {
   const frontmatter = { name: 'live-check', description: 'Verify one real model interaction.',
     model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
       ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
-  return new Routine(parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`), catalog,
-    [wordCount, ...(child ? [child.binding] : [])])
+  const source = parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`)
+  return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name)
 }
 
-function open(path: string, entry: Routine): Control {
+function open(path: string, composition: ReturnType<typeof assemble>): Control {
   return new Control(new History(new FileStore(path), randomUUID),
-    [...catalog.bindings, wordCount, ...(child && child.binding.id !== entry.binding.id ? [child.binding] : []), entry.binding], new SystemClock(), 2)
+    [...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)], new SystemClock(), 2)
 }
 
-async function execute(entry: Routine, input: Json | undefined, restart = false) {
+async function execute(composition: ReturnType<typeof assemble>, input: Json | undefined, restart = false) {
   const path = join(directory, `${results.length}.sqlite`)
-  let control = open(path, entry)
-  const id = control.start(entry.binding.id, input, [...new Set([...entry.permissions, ...(child?.permissions ?? [])])],
-    { calls: 4, steps: 12, concurrency: 2, deadline: Date.now() + 45_000 })
+  let control = open(path, composition)
+  const { entry } = composition
+  const id = control.start(entry.binding.id, input, entry.permissions,
+    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 45_000 })
   try {
     if (restart) {
       const end = Date.now() + 40_000
@@ -86,7 +94,7 @@ async function execute(entry: Routine, input: Json | undefined, restart = false)
       assert.equal(nested.calls[0]!.outcome!.status, 'completed')
       assert.equal(nested.outcome, null, 'Restart must precede child result consumption')
       control.close()
-      control = open(path, entry)
+      control = open(path, composition)
     }
     const outcome = await control.run(id)
     const executions = control.executions
@@ -128,8 +136,8 @@ console.log(`Live model artifacts: ${directory}`)
 for (const descriptor of selected) {
   if (descriptor.operation === 'classification') {
     await check(descriptor, 'noul-choice-score', async () => {
-      const entry = new Routine(parseRoutine(childSource.replace('typesafe/jev-1.13', descriptor.id)), catalog, [])
-      const result = await execute(entry, text)
+      const source = parseRoutine(childSource.replace('typesafe/jev-1.13', descriptor.id))
+      const result = await execute(assemble([source], source.definition.name), text)
       assert.equal(result.outcome.status, 'completed', 'Classification must complete')
       const answers = result.outcome.content as Record<string, Record<string, Json>>
       assert.equal(answers.topic!.choice, 'billing', 'Explicit payment failure must classify as billing')
@@ -192,8 +200,23 @@ for (const descriptor of selected) {
       { tools: ['classify-text'] }), text, true)
     assert.deepEqual(result.outcome, { status: 'completed', content: 'Topic: billing' }, 'Composition must return the recorded classification')
     assert.equal(result.executions.length, 2, 'A routine call must create exactly one child')
+    assert.deepEqual(result.executions.find(e => e.parentCallId)!.permissions, ['openrouter-jev'], 'Classifier must not inherit generator permissions')
     assert.equal(requests.length, 3, 'Reopening must not repeat committed inference')
     assert.equal(requests.filter(r => r.path.endsWith('/systemone')).length, 1, 'Jev must run once across reopening')
+    return { outcome: result.outcome, usage: result.usage, path: result.path }
+  })
+  await check(descriptor, 'directory-composition', async () => {
+    const sources = loadRoutines('bundles/support').map(parseRoutine).map(source => source.questions ? source : {
+      ...source, model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
+        ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
+    })
+    const result = await execute(assemble(sources, 'support'), text)
+    assert.equal(result.outcome.status, 'completed', 'Directory composition must complete')
+    assert.ok(String(result.outcome.content).startsWith('Topic: billing'), 'Answer must use the classifier topic')
+    assert.equal(result.executions.length, 3, 'Directory composition must call both routines')
+    assert.deepEqual(result.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
+    assert.deepEqual(result.executions.find(e => e.target.id === 'answer')!.permissions, [descriptor.connection])
+    assert.equal(requests.length, 5, 'Support composition must use exactly five provider requests')
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
 }

@@ -472,23 +472,25 @@ written. The `yaml` dependency implements this authoring format; the machine's
 recording format and Control do not depend on YAML.
 
 The [routine](../routines/routine.ts) derives one ToolDefinition and one step
-binding. Its version pins the source, resolved model descriptor and settings,
-offered tool targets, and routine implementation version. Changing these while
-an execution is suspended fails its old binding check rather than silently
-rebinding it. Assembly supplies the catalog and callable implementations.
+binding. Its version pins the complete composition snapshot described in section
+11, including sources, resolved models and settings, permissions, external tool
+targets, and routine implementation version. Changing these while an execution
+is suspended fails its old binding check rather than silently rebinding it.
+Assembly supplies the catalog and callable implementations.
 
 A pure step prepares a credential-free model request and issues it through
-Control. Recorded continuation retains the source, selected descriptor, settings,
-prior model responses, opaque adapter continuation, and associated tool outcomes.
+Control. Recorded continuation retains the composition snapshot, prior model
+responses, opaque adapter continuation, and associated tool outcomes.
 Only committed results advance the routine. The first implementation has one
 pending call per routine: model-requested tools run in their emitted order, then
 their results return to the model. This is the native routine's current policy,
 not a restriction on Control or other programs. Calling another routine uses the
 existing attached-child mechanism. No classifier or completion judge is implicit.
 
-The routine's `permissions` lists its direct model and offered tools. An assembly
-composing children must explicitly grant the dependencies those children need;
-calling a child does not manufacture grants for its model or tools.
+The routine's `permissions` includes its model, offered tools, and reachable
+children's dependencies. Composition validates them against host grants and
+delegates only the child's required set, as specified in section 11. Calling a
+child does not manufacture grants for its model or tools.
 
 Natural completion returns text by default. With explicit output, the response
 must decode to JSON and satisfy that schema. Refusal, truncation, malformed
@@ -573,3 +575,62 @@ uses both actual SDKs, local HTTP, SQLite, a child classification routine, and a
 restart before its recorded response is consumed. A live CLI request also
 returned validated answers for all three question types on 2026-09-25.
 Task-level calibration and quality still require a representative evaluation set.
+
+## 11. Native composition contract
+
+A composition supplies a finite set of routine definitions and selects one entry
+by its `name`. Each `tools` list names dependencies, not an execution sequence or
+an authority grant. MCP names this callable boundary `name`, `description`,
+`inputSchema`, and `outputSchema`; Berry retains its selected `input` and `output`
+spellings. [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+Runtime call order belongs to routine instructions or an explicit code program.
+
+The host loads a Markdown file or the immediate `.md` files of one directory.
+It does not recursively scan, follow directory-entry symlinks, or import code
+from the directory. Code Tools are supplied explicitly by host composition.
+The CLI uses `--routines <file-or-directory>` and `--entry <routine-name>`;
+entry may be omitted only for a single definition. This replaces `--routine`.
+File names and loading order do not determine callable identity or behavior.
+
+Composition resolves all definitions before constructing their executable
+bindings. Routine and external binding IDs must be unique; missing dependencies,
+ambiguous offered tool names, unavailable models, and insufficient host grants
+fail before opening the machine's history or sending a model request. Models
+retain their own settings and schemas. Argument values are checked when each
+call is made; arbitrary caller inputs are not assumed to match a child's schema.
+
+Each routine needs its selected model, its declared tools, and the dependencies
+of every reachable child routine. Compute this finite closure with visited IDs,
+including self and mutual references. The host must grant the whole closure;
+its presence in a definition never manufactures permission. The trusted CLI
+host permits its configured bindings and installed routines. A composing host
+can supply a smaller explicit permission set and fail installation accordingly.
+
+A routine call delegates exactly the child's computed closure. Sibling-only
+tools and the parent's model do not pass to a child unless that child needs
+them. Ordinary Tools receive no execution authority. The initial native composer
+accepts ordinary external Tools and native routines; code programs can call the
+resulting bindings through Control, but additional code-step dependencies are
+not inferred by this loader. Child input is the supplied argument, with no
+implicit parent context. Shared limits and cancellation remain Control's rules.
+
+The composition snapshot contains all loaded definitions, their resolved model
+descriptors and settings, their computed permissions, the referenced external
+Tool targets, and the routine implementation version. Sort definitions and
+external targets by ID so file enumeration order is immaterial. A digest of this
+finite snapshot versions every routine binding; references inside the snapshot
+use names rather than recursively embedded child-version hashes. This supports
+self and mutual calls without a circular hash definition.
+
+The snapshot is retained in recorded routine state. Resuming requires the same
+snapshot and external binding versions; changed source, settings, or dependencies
+cannot silently rebind an unfinished execution. Initially, changing any loaded
+routine invalidates the composition's bindings, including unrelated routines.
+This conservative rule avoids partial upgrades. Relocating identical files does
+not change the snapshot. Existing histories remain intact; there is no fallback
+reader for the superseded routine continuation format.
+
+A recursive dependency is legal, not a promise of termination. Execution still
+consumes the shared finite call/step budgets and deadline. The native routine
+currently waits for its child and executes emitted calls sequentially; the
+dependency graph alone does not add parallel or detached execution.

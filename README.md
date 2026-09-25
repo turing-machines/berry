@@ -38,9 +38,9 @@ root `.env`. `npm start` loads that optional file without overriding existing
 environment variables. Then run:
 
 ```sh
-npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --routine bundles/text/report.md
+npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --routines bundles/text/report.md
 npm start -- inspect /tmp/berry-language.sqlite
-npm start -- resume /tmp/berry-language.sqlite <execution-id> --routine bundles/text/report.md
+npm start -- resume /tmp/berry-language.sqlite <execution-id> --routines bundles/text/report.md
 ```
 
 The supplied routine chooses a configured text model, requests the word-count
@@ -58,12 +58,28 @@ The classification example uses Jev's native `noul`, `choice`, and `score`
 questions and returns structured answers directly:
 
 ```sh
-npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --routine bundles/text/classify.md
+npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --routines bundles/text/classify.md
 ```
 
-Generation and classification can be composed as ordinary routine calls. The
-CLI currently loads one entry source; multi-routine assemblies are composed in
-code, as exercised by the composition witnesses.
+To start a composition, load its directory and select the entry by routine name:
+
+```sh
+npm start -- run /tmp/berry-support.sqlite "My payment failed today" --routines bundles/support --entry support
+npm start -- resume /tmp/berry-support.sqlite <execution-id> --routines bundles/support --entry support
+```
+
+The loader reads immediate Markdown files only. Each file defines a routine;
+`tools` names the routines or host Tools it may call. The supplied support agent
+is instructed to call a classifier, then a response routine with an explicit structured argument.
+Each child receives only the permissions its dependencies require. Missing names,
+ambiguous tools, and denied dependencies fail before runtime storage is opened.
+Code Tools are installed by the host; files in the directory cannot import code.
+
+Self and mutual calls are supported under the same shared budgets. A complete
+composition snapshot pins sources, resolved models, settings, and dependencies.
+Use the same files and connection declaration to resume; editing any loaded
+routine changes the composition version. File paths and enumeration order do not.
+The startup entry is required for a directory containing several routines.
 
 ## What is implemented
 
@@ -110,30 +126,34 @@ media input is not yet available.
 
 `npm run test:live` separately runs paid, real-provider checks using configured
 keys, including the optional root `.env`. Cases run sequentially with at most
-four provider requests, 512 output tokens per generation, and a 45-second
+six provider requests, 512 output tokens per generation, and a 45-second
 execution deadline. It checks text, absent input, tools, structured objects and
 scalars, image transport, all three Jev question types, and model composition
-across storage reopening. Pass connection IDs to limit a rerun, for example
+across storage reopening, plus the directory-based support composition. Pass connection IDs to limit a rerun, for example
 `npm run test:live -- openrouter-haiku`. Missing keys and account blocks are
 reported explicitly; any failure or skip exits nonzero. Histories and a JSON
 report are saved outside the repository in a printed temporary directory.
 These are integration checks on small known cases; task-quality calibration,
 hardware power loss, and billing reconciliation require separate evidence.
 
-Verified on 2026-09-25:
+Verified on 2026-09-25. The latest paid run selected the three OpenRouter
+connections; failures were retained rather than retried until passing:
 
 | Connection | Real-provider result |
 |---|---|
-| OpenRouter Haiku | All seven generation, tool, schema, image-transport, and composition cases passed. |
-| OpenRouter Sonnet | All seven cases passed. |
-| OpenRouter Jev | All three question types passed in the standalone case and both generation compositions. |
-| Direct Anthropic Haiku | First request rejected for insufficient credit (HTTP 400); the other five cases were skipped. |
+| OpenRouter Haiku | Six of eight cases passed. It greeted instead of returning `READY` in one case, and rewrote the child response instead of preserving its `Topic: billing` prefix in the directory case. |
+| OpenRouter Sonnet | All eight cases passed, including the directory composition. |
+| OpenRouter Jev | The standalone case passed all three question types; classification also succeeded inside both generation compositions. |
+| Direct Anthropic Haiku | An earlier run was rejected for insufficient credit (HTTP 400). It was not retried in the latest run. |
 
-The verified total is 15 passing live cases, one account-blocked case, and five
-skipped cases.
-The deterministic suite passes all 53 tests. Reopening in the live composition
+The latest result is 15 passing live cases and two failed model-behavior checks.
+The deterministic suite passes all 59 tests. Reopening in the live composition
 cases issued exactly three provider requests: generation, classification,
 generation. The separate local-HTTP witness additionally crosses process exit.
+Both directory compositions made the intended five provider requests and
+delegated the expected permissions. A successful call lifecycle does not ensure
+that a model follows a text instruction. Mandatory sequencing or verbatim result
+forwarding requires explicit code behavior rather than a prompt alone.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.
