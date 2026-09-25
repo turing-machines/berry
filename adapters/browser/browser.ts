@@ -16,7 +16,7 @@ const names = ['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 
   'browser_press_key', 'browser_select_option', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot']
 
 type Configuration = Readonly<{ workspace: string; profile: string; headless: boolean;
-  environment: Readonly<Record<string, string>>; executablePath?: string }>
+  environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string }>
 
 // Preserve validation, dropping only annotations that Berry does not store.
 function schema(value: Record<string, unknown>): Schema {
@@ -53,7 +53,7 @@ export class Browser {
       const tool = this.tools.find(tool => tool.definition.name === name)!
       const result = await this.#execute(tool.definition, args, { id: 'browser-user', signal }, false)
       if (result.isError) throw new Error('Browser rejected the operation; refresh before trying again')
-    }, (action, signal) => this.#operate(signal, action, false))
+    }, (action, signal) => this.#operate(signal, action, false), !!configuration.cdpEndpoint)
   }
 
   static async create(configuration: Configuration): Promise<Browser> {
@@ -79,6 +79,9 @@ export class Browser {
         return definition
       })
       browser = new Browser({ ...configuration, workspace, profile }, client, server, definitions)
+      // Attach to retained desktop guests before publishing resource state.
+      // Connecting an empty host does not create a page or open the dock.
+      if (configuration.cdpEndpoint) await browser.#open()
       return browser
     } catch (error) { await client.close(); await server.close(); throw error }
   }
@@ -90,7 +93,9 @@ export class Browser {
       const configuration = this.#configuration
       mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
       mkdirSync(join(configuration.workspace, 'browser'), { recursive: true })
-      const pending = chromium.launchPersistentContext(configuration.profile, {
+      const pending = configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
+        noDefaults: true, timeout: 20000,
+      }).then(browser => browser.contexts()[0]!) : chromium.launchPersistentContext(configuration.profile, {
         channel: 'chromium', chromiumSandbox: true, headless: configuration.headless,
         viewport: { width: 1280, height: 800 }, timeout: 20000,
         env: { ...configuration.environment },
@@ -108,7 +113,15 @@ export class Browser {
   async #stop(): Promise<void> {
     const pending = this.#context
     if (!pending) return
-    try { await (await pending).close() }
+    try {
+      const context = await pending
+      // A CDP connection does not own Electron. Close only its guest pages,
+      // then disconnect; the desktop host and application remain alive.
+      if (this.#configuration.cdpEndpoint) {
+        try { await Promise.all(context.pages().map(page => page.close())) }
+        finally { await context.browser()?.close() }
+      } else await context.close()
+    }
     finally { if (this.#context === pending) this.#context = undefined }
   }
 

@@ -14,7 +14,8 @@ export interface Environment {
 }
 
 declare global {
-  interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection> } }
+  interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+    browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
 }
 
 const MAXIMUM = 3 * 1024 * 1024

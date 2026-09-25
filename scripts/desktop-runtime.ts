@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
-if (platform === 'win32' && arch !== 'x64') throw new Error('The Chromium desktop package currently supports Windows x64')
 const version = '24.21.0'
 const name = `node-v${version}-${platform === 'win32' ? 'win' : platform}-${arch}`
 const archive = name + (platform === 'win32' ? '.zip' : '.tar.gz')
@@ -42,14 +41,5 @@ for (const path of ['machine', 'server', 'adapters', 'routines', 'bundles', 'com
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
 run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], host)
-const browserPlatform = platform === 'win32' ? 'win64'
-  : platform === 'darwin' ? `mac15${arch === 'arm64' ? '-arm64' : ''}` : `ubuntu24.04-${arch}`
-const browsers = join(downloads, `browsers-${platform}-${arch}`)
-const browserInstall = spawnSync(process.execPath, [join(host, 'node_modules/playwright-core/cli.js'), 'install', 'chromium', '--no-shell'], {
-  cwd: host, stdio: 'inherit', timeout: 900000,
-  env: { ...process.env, PLAYWRIGHT_BROWSERS_PATH: browsers, PLAYWRIGHT_HOST_PLATFORM_OVERRIDE: browserPlatform },
-})
-if (browserInstall.status !== 0) throw new Error('Desktop Chromium installation failed')
-cpSync(browsers, join(stage, 'browsers'), { recursive: true, filter: path => !path.includes(`${process.platform === 'win32' ? '\\' : '/'}.links`) })
 writeFileSync(join(stage, 'target.json'), JSON.stringify({ platform, arch, node: version, sha256: expected }) + '\n')
 console.log(`Prepared native ${platform}/${arch} backend with verified Node ${version}`)

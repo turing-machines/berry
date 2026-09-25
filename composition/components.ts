@@ -11,7 +11,7 @@ import { dirname, basename, resolve, relative, sep } from 'node:path'
 
 // Installed host code. An assembly selects these IDs; it cannot import code.
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
-  browser?: Readonly<{ headless: boolean; executablePath?: string }> }>) {
+  browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>) {
   const bindings: Binding[] = [
     { id: 'word-count', version: '1', tool: new WordCount() },
     { id: 'text-report', version: '1', definition, step: report },
@@ -33,6 +33,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
     try {
       browser = await Browser.create({ workspace: workspace.root, profile: `${physical(resolve(options.state))}.browser`,
         environment: options.environment, headless: options.browser?.headless ?? true,
+        ...(options.browser?.cdpEndpoint ? { cdpEndpoint: options.browser.cdpEndpoint } : {}),
         ...(options.browser?.executablePath ? { executablePath: options.browser.executablePath } : {}) })
       bindings.push(...browser.tools.map(tool => ({ id: tool.definition.name, version: browser!.version, tool })))
     } catch (error) { await exec.close(); await workspace.close(); throw error }

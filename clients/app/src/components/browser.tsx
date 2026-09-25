@@ -5,7 +5,7 @@ import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { BrowserSurface, type Frame } from '../platform/browser-surface'
 
-type State = { active: string | null; busy: boolean; model: boolean; tabs: { id: string; title: string; url: string }[] }
+type State = { embedded?: boolean; active: string | null; busy: boolean; model: boolean; tabs: { id: string; title: string; url: string }[] }
 
 export function BrowserPane({ api, close }: { api: Api; close(): void }) {
   const { color } = useTheme()
@@ -58,12 +58,12 @@ export function BrowserPane({ api, close }: { api: Api; close(): void }) {
   const viewport = { width: Math.max(320, Math.min(1920, size.width)), height: Math.max(240, Math.min(1440, size.height)) }
   const resized = useRef('')
   useEffect(() => {
-    if (!connected || !state.active || state.busy || !size.width) return
+    if (state.embedded || !connected || !state.active || state.busy || !size.width) return
     const key = `${state.active}:${viewport.width}:${viewport.height}:${retry}`
     if (resized.current === key) return
     const timer = setTimeout(() => { resized.current = key; send({ action: 'resize', pageId: state.active!, ...viewport }) }, 150)
     return () => clearTimeout(timer)
-  }, [connected, state.active, state.busy, viewport.width, viewport.height, retry])
+  }, [connected, state.embedded, state.active, state.busy, viewport.width, viewport.height, retry])
   const navigate = () => {
     const text = address.trim()
     if (!text) return
@@ -101,6 +101,7 @@ export function BrowserPane({ api, close }: { api: Api; close(): void }) {
       {!connected && <Button label="Reconnect browser" onPress={() => setRetry(value => value + 1)} />}</View>}
     <View style={{ flex: 1, minHeight: 0 }}>
       <BrowserSurface frame={frame?.pageId === state.active ? frame : undefined}
+        embedded={!!state.embedded} visible={connected && foreground && !!active}
         disabled={disabled || frame?.width !== viewport.width || frame?.height !== viewport.height}
         send={send} resize={(width, height) => setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })} />
       {!active && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 28, backgroundColor: color.surface }}>

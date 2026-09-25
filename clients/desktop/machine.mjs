@@ -88,7 +88,6 @@ export class DesktopMachine {
       execPath: join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node'), execArgv: [],
       cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: { ...environment, PATH: nodeDirectory + delimiter + (environment.PATH ?? ''),
-        PLAYWRIGHT_BROWSERS_PATH: join(options.runtime, 'browsers'),
         ...(options.environment.BERRY_SERVER_PORT === undefined ? {} : { BERRY_SERVER_PORT: options.environment.BERRY_SERVER_PORT }) },
     })
     this.#child = child
@@ -121,7 +120,7 @@ export class DesktopMachine {
         child.on('message', receive)
         child.once('error', failed)
         child.once('exit', failed)
-        child.send({ type: 'boot', credentials }, error => { if (error) finish(error) })
+        child.send({ type: 'boot', credentials, browserEndpoint: options.browserEndpoint }, error => { if (error) finish(error) })
       })
     } catch (error) { await this.stop(); throw error }
   }

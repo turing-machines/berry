@@ -14,7 +14,8 @@ adapters, Anthropic and OpenRouter generation, OpenRouter classification, worksp
 files, finite native commands and Playwright MCP browser tools, `routines/`,
 `assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
 `server/{http.ts,resource.ts}`, `scripts/`, and `tests/`. The browser adapter supplies
-a shared browser resource and screencast view in the client's right-hand dock.
+a shared browser resource in the client's right-hand dock. Desktop embeds native
+Electron guest views; the remote server supplies a screencast surface.
 Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
 streamed text forwarded through routine ports. The local HTTP server exposes

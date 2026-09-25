@@ -4,32 +4,35 @@ import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { serveAssets } from './assets.mjs'
 import { DesktopMachine } from './machine.mjs'
 import { Resident } from './resident.mjs'
+import { BrowserHost } from './browser.mjs'
 
 app.setPath('userData', app.commandLine.getSwitchValue('user-data-dir') || join(app.getPath('appData'), 'Berry Language Machine'))
 app.setAppLogsPath(join(app.getPath('userData'), 'logs'))
 app.commandLine.appendSwitch('log-file', join(app.getPath('logs'), 'chromium.log'))
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  let window, assets, resident, machine
+  let window, assets, resident, machine, browser
   app.on('window-all-closed', () => { if (!resident) app.quit() })
   app.whenReady().then(async () => {
     assets = await serveAssets(join(app.getAppPath(), 'renderer'))
     const directory = app.getPath('userData')
     const credentials = join(directory, 'credentials.bin')
     await mkdir(directory, { recursive: true, mode: 0o700 })
+    const icon = nativeImage.createFromPath(join(app.getAppPath(), 'icon.png'))
+    window = new BrowserWindow({ width: 1140, height: 860, minWidth: 390, minHeight: 540, title: 'Berry', icon,
+      backgroundColor: '#f2f4f7', autoHideMenuBar: true,
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs') } })
+    browser = new BrowserHost(window, join(directory, 'browser'))
+    const browserEndpoint = await browser.listen()
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', 'BERRY_SERVER_PORT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
     machine = new DesktopMachine({ directory: join(directory, 'machine'), origin: assets.url,
-      runtime: join(process.resourcesPath, 'runtime'), environment, changed: () => resident?.refresh(),
+      runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => resident?.refresh(),
       credentials: async () => {
         if (process.env.OPENROUTER_API_KEY) return { openrouter: process.env.OPENROUTER_API_KEY }
         try { return { openrouter: safeStorage.decryptString(await readFile(credentials)) } }
         catch (error) { if (error.code === 'ENOENT') return null; throw error }
       },
     })
-    const icon = nativeImage.createFromPath(join(app.getAppPath(), 'icon.png'))
-    window = new BrowserWindow({ width: 1140, height: 860, minWidth: 390, minHeight: 540, title: 'Berry', icon,
-      backgroundColor: '#f2f4f7', autoHideMenuBar: true,
-      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: join(app.getAppPath(), 'preload.cjs') } })
     window.setMenu(null)
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== assets.url) event.preventDefault() })
@@ -39,6 +42,7 @@ else {
         || new URL(event.senderFrame.url).origin !== assets.url) throw new Error('Untrusted desktop request')
     }
     ipcMain.handle('machine:connect', event => { trusted(event); return machine.ensure() })
+    ipcMain.handle('browser:present', (event, bounds) => { trusted(event); browser.present(bounds) })
     ipcMain.handle('machine:configure', async (event, key) => {
       trusted(event)
       if (typeof key !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(key)) throw new Error('Enter a valid OpenRouter API key')
@@ -52,8 +56,8 @@ else {
     })
     resident = new Resident({ app, window, Tray, Menu, machine, icon: icon.resize({ width: 24, height: 24 }),
       ensure: () => machine.ensure(), failed: error => dialog.showErrorBox('Berry machine', error.message),
-      stop: async () => { await machine.stop(); await assets.close() },
+      stop: async () => { await machine.stop(); await browser.close(); await assets.close() },
     })
     await window.loadURL(assets.url)
-  }).catch(async error => { dialog.showErrorBox('Berry could not start', error.message); await machine?.stop(); await assets?.close(); app.quit() })
+  }).catch(async error => { dialog.showErrorBox('Berry could not start', error.message); await machine?.stop(); await browser?.close(); await assets?.close(); app.quit() })
 }

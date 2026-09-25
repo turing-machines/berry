@@ -12,6 +12,7 @@ export class BrowserView {
   readonly name = 'browser'
   readonly #invoke: Invoke
   readonly #act: Act
+  readonly #embedded: boolean
   readonly #listeners = new Set<(value: Json) => void>()
   #tabs: Tab[] = []
   #active: Tab | undefined
@@ -25,7 +26,7 @@ export class BrowserView {
   #castRevision = -1
   #selectNewPage = false
 
-  constructor(invoke: Invoke, act: Act) { this.#invoke = invoke; this.#act = act }
+  constructor(invoke: Invoke, act: Act, embedded = false) { this.#invoke = invoke; this.#act = act; this.#embedded = embedded }
 
   attach(context: BrowserContext): void {
     const add = (page: Page) => {
@@ -38,12 +39,19 @@ export class BrowserView {
         const index = this.#tabs.indexOf(tab)
         this.#tabs = this.#tabs.filter(value => value !== tab)
         if (this.#active === tab) this.#active = this.#tabs[Math.min(index, this.#tabs.length - 1)]
+        if (this.#embedded) void this.#active?.page.bringToFront().catch(() => {})
         this.#publish(); this.#reconcile()
       })
       this.#publish(); this.#reconcile()
     }
     for (const page of context.pages()) add(page)
     context.on('page', add)
+    if (this.#embedded) {
+      // A replacement driver attaches to already loaded guests: no new load
+      // event will populate their titles. MCP initially selects the first page.
+      void this.#active?.page.bringToFront().catch(() => {})
+      void this.refresh()
+    }
   }
 
   busy(value: boolean, model = false): void {
@@ -65,6 +73,7 @@ export class BrowserView {
       if (args.action === 'select' && typeof args.index === 'number') this.#active = this.#tabs[args.index]
     }
     await this.refresh()
+    if (this.#embedded) await this.#active?.page.bringToFront()
     this.#reconcile()
   }
 
@@ -74,7 +83,7 @@ export class BrowserView {
   }
 
   #state(): Json {
-    return { type: 'state', busy: this.#busy, model: this.#model, active: this.#active?.id ?? null,
+    return { type: 'state', embedded: this.#embedded, busy: this.#busy, model: this.#model, active: this.#active?.id ?? null,
       tabs: this.#tabs.map(tab => ({ id: tab.id, title: tab.title, url: tab.page.url() })) }
   }
   async read(signal: AbortSignal): Promise<Json> { signal.throwIfAborted(); return this.#state() }
@@ -85,6 +94,7 @@ export class BrowserView {
   }
 
   #reconcile(): void {
+    if (this.#embedded) return
     if (this.#reconciling) return
     const desired = () => this.#listeners.size && !this.#closed ? this.#active?.page : undefined
     this.#reconciling = (async () => {
@@ -150,6 +160,9 @@ export class BrowserView {
     }
     if (typeof action !== 'string' || !Object.hasOwn(fields, action)
       || Object.keys(value).some(key => key !== 'action' && !fields[action]!.includes(key))) throw new Error('Invalid browser action')
+    if (this.#embedded && ['resize', 'click', 'wheel', 'key', 'text'].includes(action)) {
+      throw new Error('Embedded browser input belongs to its native view')
+    }
     // Hiding the observer does not cancel an accepted human action. Its own
     // deadline still bounds it, and closing the browser stops it.
     const commandSignal = AbortSignal.timeout(30000)

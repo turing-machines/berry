@@ -1,15 +1,53 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type Frame = Readonly<{ pageId: string; data: string; width: number; height: number }>
 export type BrowserSurfaceProps = {
   frame: Frame | undefined
+  embedded: boolean
+  visible: boolean
   disabled: boolean
   send(command: Record<string, string | number>): void
   resize(width: number, height: number): void
 }
 
 // Page pixels never execute in the client renderer or inherit its credentials.
-export function BrowserSurface({ frame, disabled, send, resize }: BrowserSurfaceProps) {
+export function BrowserSurface(props: BrowserSurfaceProps) {
+  return props.embedded ? <EmbeddedBrowser visible={props.visible} /> : <RemoteBrowser {...props} />
+}
+
+function EmbeddedBrowser({ visible }: { visible: boolean }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const browser = window.berry?.browser
+    if (!browser) { setError('This browser belongs to the desktop window.'); return }
+    let disposed = false
+    const update = () => {
+      const rect = root.current!.getBoundingClientRect()
+      // The host converts CSS coordinates using the app renderer's zoom.
+      void browser.present(visible && document.visibilityState === 'visible'
+        ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null)
+        .catch(error => { if (!disposed) setError(error instanceof Error ? error.message : 'Browser view failed') })
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(root.current!)
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    document.addEventListener('visibilitychange', update)
+    update()
+    return () => {
+      disposed = true; observer.disconnect()
+      window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true)
+      document.removeEventListener('visibilitychange', update)
+      void browser.present(null).catch(() => {})
+    }
+  }, [visible])
+  return <div ref={root} data-testid="embedded-browser" style={{ flex: 1, minHeight: 0, background: '#fff' }}>
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
+function RemoteBrowser({ frame, disabled, send, resize }: BrowserSurfaceProps) {
   const root = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), image = useRef<HTMLImageElement>(null)
   const current = useRef({ frame, disabled, send, resize })
   current.current = { frame, disabled, send, resize }

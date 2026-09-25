@@ -17,21 +17,21 @@ const stop = () => { stopping = true; void host?.close() }
 process.on('disconnect', stop)
 process.on('message', message => { if ((message as { type?: string })?.type === 'stop') stop() })
 try {
-  const credentials = await new Promise<Record<string, string>>((resolve, reject) => {
+  const boot = await new Promise<{ credentials: Record<string, string>; browserEndpoint: string }>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Desktop initialization timed out')), 15000)
     process.once('message', message => {
       clearTimeout(timeout)
-      const boot = message as { type?: string; credentials?: Record<string, string> }
-      if (boot.type !== 'boot' || !boot.credentials) reject(new Error('Desktop initialization was not supplied'))
-      else resolve(boot.credentials)
+      const boot = message as { type?: string; credentials?: Record<string, string>; browserEndpoint?: string }
+      if (boot.type !== 'boot' || !boot.credentials || !boot.browserEndpoint) reject(new Error('Desktop initialization was not supplied'))
+      else resolve({ credentials: boot.credentials, browserEndpoint: boot.browserEndpoint })
     })
   })
   if (stopping) throw new Error('Desktop startup was cancelled')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   mkdirSync(workspace, { recursive: true })
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-  installed = await components({ workspace, state, environment, browser: { headless: true } })
-  const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, credentials, fetch)
+  installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
+  const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, boot.credentials, fetch)
   const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
   const token = randomBytes(32).toString('hex')
   try {

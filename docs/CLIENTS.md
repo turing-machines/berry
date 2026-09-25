@@ -43,7 +43,8 @@ clients/
     ├── main.mjs            Electron composition and narrow IPC admission
     ├── machine.mjs         native backend startup, reuse and bounded shutdown
     ├── resident.mjs        window visibility and tray lifetime
-    ├── preload.cjs         local connection and credential setup only
+    ├── browser.mjs         native guest views and restricted Playwright connection
+    ├── preload.cjs         local connection, credential setup and dock geometry
     └── assets.mjs          packaged UI listener and content policy
 
 composition/desktop-host.ts  same assembly/machine with desktop IPC lifecycle
@@ -94,13 +95,14 @@ failure is visible and prevents dispatch under a newly generated input identity.
 ## Native machine and tray
 
 Desktop ships the machine source, production dependencies and native Node 24.
-It also packages the matching Chromium distribution for the [browser](BROWSER.md).
-Browser pages appear in a right-hand dock, using a persistent profile beside
-machine state. The shared UI receives Playwright screencast frames and sends
-bounded input to those same pages. Chromium runs headless. Closing or hiding the
-dock does not close the browser; quitting Berry closes its owned browser and
-backend. Page scripts never execute in the Electron renderer and have no access
-to the application's preload or credential IPC. See [Browser](BROWSER.md).
+Its [browser](BROWSER.md) uses Electron's Chromium in native `WebContentsView`
+guests inside the right-hand dock. Direct input and rendering belong to those
+pages, with a separate persistent session outside the installation. Playwright
+MCP operates the same guests through a restricted debugger endpoint. Closing or
+hiding the dock retains the pages; quitting closes the guests and owned backend.
+Guest scripts have no Node integration, app preload or credential IPC. The
+shared renderer owns the toolbar and supplies view geometry; desktop does not
+use the remote server's frame stream. See [Browser](BROWSER.md).
 The archive is checked against Node's published SHA-256 manifest. Build staging
 is generated content, never user state. [Workspace](WORKSPACE.md) specifies the
 Windows and POSIX command-cleanup guarantees.
@@ -213,9 +215,6 @@ that exposed the read-only bug passed a separate keyboard check; its draft was
 restored and no message was sent. Installed app archive and host source hashes
 matched the staged package.
 
-The browser dock delivery passed 229 tests, the existing chat UI acceptance, and
-real browser UI acceptance including keyboard input and narrow layout. Installed
-Windows acceptance verified shared human/model pages with real inference,
-tab switching, hiding and shutdown. All 12,482 distribution files matched the full
-build by SHA-256. [Browser](BROWSER.md#delivery-and-acceptance) records the current
-evidence and view limitations.
+The server browser and shared UI checks cover streamed presentation. They do not
+establish the native desktop guest behavior. [Browser](BROWSER.md#delivery-and-acceptance)
+records the separate installed Windows acceptance for the embedded dock.

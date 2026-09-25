@@ -67,10 +67,10 @@ disposable example. Stop the server before opening its state with the CLI.
 ## Graphical client and desktop
 
 The assistant also has [browser tools](docs/BROWSER.md) backed by official
-Playwright MCP. Desktop opens a shared native Chromium window and preserves
+Playwright MCP. Desktop embeds live Chromium pages in its right-hand dock and preserves
 its site profile outside the installation directory. `npm run test:browser`
 runs a bounded paid model task against a local page, including a screenshot and
-form interaction. Chromium is bundled by the desktop build.
+form interaction. Desktop uses Electron's Chromium; the server installs its own.
 
 ```sh
 npm --prefix clients/app ci

@@ -11,13 +11,43 @@
     "build:mac": "electron-builder --mac --dir",
     "build:linux": "electron-builder --linux --dir"
   },
-  "devDependencies": { "electron": "44.4.5", "electron-builder": "26.15.3" },
+  "devDependencies": {
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3"
+  },
   "build": {
     "appId": "ai.strawberry.berry.client",
     "productName": "Berry",
-    "directories": { "output": "release" },
-    "files": ["*.mjs", "preload.cjs", "package.json", { "from": "../app/assets/icon.png", "to": "icon.png" }, { "from": "../app/dist", "to": "renderer" }],
-    "extraResources": [{ "from": "runtime", "to": "runtime", "filter": ["**/*"] }],
-    "win": { "signAndEditExecutable": false }
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "*.mjs",
+      "preload.cjs",
+      "package.json",
+      {
+        "from": "../app/assets/icon.png",
+        "to": "icon.png"
+      },
+      {
+        "from": "../app/dist",
+        "to": "renderer"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "runtime",
+        "to": "runtime",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "signAndEditExecutable": false
+    }
+  },
+  "dependencies": {
+    "ws": "8.21.3"
   }
 }

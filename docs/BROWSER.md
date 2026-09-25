@@ -21,12 +21,13 @@ Tool definitions come from the installed server, not a second handwritten catalo
 Only supported schema annotations are removed; unknown validation keywords fail
 installation instead of silently weakening the contract.
 
-`adapters/browser/` owns one persistent Playwright context, its protocol connection
-and selected tools. Chromium starts on the first browser action. Desktop and the
-server host use headless Chromium with an interactive browser dock in the shared
-client. Both use the same adapter, with Chromium's process sandbox enabled.
-Browser profile data stays beside machine state, outside the workspace and
-distribution. Chromium owns cookies and storage; they are not copied into History.
+`adapters/browser/` owns a Playwright context connection and selected tools.
+The server host launches persistent Chromium on the first browser action.
+Desktop connects to guest pages owned by Electron. Both use the same MCP tools.
+Browser profile data stays outside the workspace and distribution. Chromium owns
+cookies and storage; they are not copied into History. Desktop uses a dedicated
+Electron session at `<userData>/browser`; the previous headless profile is retained
+on disk but is not imported into this session.
 
 ## Shared browser dock
 
@@ -35,6 +36,44 @@ provides an address, back, forward, reload and tabs. Browser tool activity opens
 the dock; the Browser button opens or hides it manually. Narrow windows show the
 pane over the chat. Hiding it, switching to settings or disconnecting the client
 stops observation without closing the pages. Quit closes the owned browser.
+
+### Desktop: embedded pages
+
+The desktop dock embeds a real browser. Electron calls this a `WebContentsView`,
+"A View that displays a WebContents". Native rendering, focus, selection,
+clipboard, scrolling and keyboard input belong to the guest. There is no frame
+stream or synthetic pointer/keyboard transport on this path.
+[WebContentsView](https://www.electronjs.org/docs/latest/api/web-contents-view).
+
+`clients/desktop/browser.mjs` owns the guest views and their persistent session.
+The shared renderer supplies dock bounds through a narrow, sender-checked preload
+method. Unmounting or hiding the dock hides its views without destroying pages.
+Tab selection uses the same MCP operation for humans and models.
+
+The backend uses Playwright `connectOverCDP` with `noDefaults: true` so that the
+desktop owns viewport geometry. Electron's `webContents.debugger` is documented
+as "An alternate transport for Chrome's remote debugging protocol". A bounded
+loopback WebSocket endpoint translates browser-level target lifecycle into guest
+creation/closure and forwards page commands through that API. It exposes only
+these guests, never the privileged application renderer or Electron process.
+The endpoint has an ephemeral secret path, rejects browser origins and accepts
+one driver. Its address travels to the backend over private parent IPC.
+The connection is established at backend startup without creating a page. If
+only the backend restarts, it reattaches to the retained guests; CDP references
+are rebuilt and actions are not replayed. The desktop uses the maintained `ws`
+library for WebSocket framing and bounds, rather than implementing that protocol.
+[Debugger](https://www.electronjs.org/docs/latest/api/debugger),
+[connectOverCDP](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp).
+
+Guests have sandboxing and context isolation enabled, no Node integration and no
+preload. They use a separate session from the application. Popups navigate the
+current guest; no independent browser window is spawned. The first implementation
+denies permission requests and external protocols. Native context menus support
+editing and copying. Model calls and toolbar operations remain serialized;
+direct human input can intervene in a model task and is not replayed or journaled.
+The shell does not claim an exclusive interaction lock over the live browser.
+
+### Remote server: streamed view
 
 Playwright calls the frame API `Screencast`; it "delivers JPEG-encoded frames to
 the callback". The adapter uses `page.screencast.start`, `stop`, `page.mouse` and
@@ -67,7 +106,8 @@ The first view supports clicking, wheel scrolling, text insertion including
 paste, and keyboard navigation/shortcuts. It does not implement drag gestures,
 hover, browser-to-client clipboard copying, audio playback or OS browser dialogs.
 Native mobile has a basic touch/text surface; mobile runtime acceptance remains
-deferred. Web and desktop use the same dock and browser resource API.
+deferred. The toolbar is shared, while desktop uses the embedded surface above.
+An embedded resource does not emit frames or accept synthetic coordinate input.
 
 ## Execution and lifetime
 
@@ -85,17 +125,18 @@ deferred. Web and desktop use the same dock and browser resource API.
   tools registered by a page, file upload and installation are not exposed.
 - MCP file roots and generated artifacts point to the configured workspace.
   These are accidental-access guardrails, not a sandbox for hostile pages.
-- Application shutdown closes the owned context. Restart never replays browser
-  actions. Persisted site sessions survive; live page state and references do not.
+- Full application shutdown closes the owned context. Restart never replays
+  browser actions. Persisted site sessions survive; live pages do not. A backend
+  restart while the desktop stays open instead reconnects to its live guests.
 
 Agent instructions require current page evidence and treat page text as external
 data. The model chooses browser calls; no browser flow is installed in Control.
 
 ## Delivery and acceptance
 
-Desktop packaging includes the matching Chromium distribution installed by the
-official Playwright installer. Browser binaries, profile and machine history are
-separate. Development installs Chromium with `npm run browser:install`.
+Desktop uses Electron's Chromium and does not package a second browser binary.
+The server host installs Chromium with `npm run browser:install`. Browser profile
+and machine history remain separate from either distribution.
 
 Acceptance must exercise the real browser against a local page: navigation,
 snapshots, form interaction, screenshot content, cancellation, profile persistence
@@ -103,7 +144,7 @@ and reopening after manual close. A separate model-driven check must demonstrate
 tool use and visual observation. Windows acceptance runs the installed native
 backend and browser. Other OS packages remain unverified until tested there.
 
-Development verification: `npm run check` passed 229 tests. The real Chromium
+Development verification: `npm run check` passed 229 tests. The server Chromium
 witness in `tests/browser.test.ts` covers snapshots, form submission, image bytes,
 tabs, cancellation of a hanging navigation, busy admission, persistent cookies,
 close/reopen and rejected file navigation. The view witness verifies human text
@@ -115,19 +156,28 @@ absence of automatic action replay or history writes.
 
 `npm run test:browser:ui` passed against real Chromium: keyboard text including
 Unicode, one form submission, streamed pixels, tabs, hide/reopen and narrow layout.
-Artifacts: `/tmp/berry-browser-ui-DjtnXp/`. Existing chat UI acceptance also passed
+Artifacts: `/tmp/berry-browser-ui-Wwomnu/`. Existing chat UI acceptance also passed
 at `/tmp/berry-client-ui-vKypt9/`.
 
-Installed Windows acceptance passed with the real default model and packaged
-native backend. The model identified the tallest bar from a screenshot and saved
-`Cedar: blue` exactly once. One click failed; the model took a fresh snapshot and
-continued. A person then typed `Human edit` through the dock; the model read that
-exact value through `browser_snapshot`. Tab switching, hiding the dock, hiding
-chat and shutdown were verified. Chromium ran from the packaged distribution
-without a separate visible browser window. Report and captures:
-`%LOCALAPPDATA%\Temp\berry-browser-desktop-JuO7cB\`.
+Installed Windows acceptance passed with `clients/app/scripts/browser-live.mjs`
+against the complete desktop distribution. The real model identified the blue
+bar from a screenshot, saved `Cedar: blue` exactly once, then read `Human edit`
+inserted through native guest input. The test verified an actual WebContentsView,
+absence of the image surface, guest isolation, shared tabs, narrow-window bounds,
+hide/show and shutdown. After forcibly stopping the backend, restarting it
+reattached to the same webContents ID and retained the input value; new tab
+operations also worked. The test first exposed missing context metadata and
+missing restored tab titles, and passed after those corrections.
 
-All 12,482 installed distribution files matched the full Windows build by SHA-256;
-no extra distribution files were found. The final delivery used the same
-`deployDesktop` implementation under native Windows Node. These bounded scenarios
-do not establish coverage of arbitrary websites or the deferred input features.
+Report and native window capture:
+`%LOCALAPPDATA%\Temp\berry-browser-desktop-waAfnk\`.
+The native window capture includes the guest; a renderer-only screenshot cannot
+establish that a native child view is visible. These bounded scenarios do not
+establish compatibility with arbitrary websites. macOS and Linux runtime checks
+remain unverified.
+
+All 12,170 installed Windows distribution files matched the full build by
+SHA-256, with no extra distribution files. The ordinary user profile passed
+dock opening and editable-composer checks; its draft was restored and no message
+was sent. Delivery used the repository's full `deployDesktop` implementation
+under native Windows Node.

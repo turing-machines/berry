@@ -1,0 +1,200 @@
+import { WebContentsView, session, Menu } from 'electron'
+import { createServer } from 'node:http'
+import { randomBytes } from 'node:crypto'
+import { WebSocketServer } from 'ws'
+
+// Only these unprivileged guest targets are exposed to Playwright. Never enable
+// Electron's process-wide debugging endpoint: it also exposes the app renderer.
+export class BrowserHost {
+  #window
+  #session
+  #http = createServer((_request, response) => { response.writeHead(404); response.end() })
+  #sockets = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 })
+  #wire
+  #tabs = new Map()
+  #active
+  #bounds
+  #attach = false
+  #closed = false
+  #path = '/' + randomBytes(32).toString('hex')
+
+  constructor(window, profile) {
+    this.#window = window
+    this.#session = session.fromPath(profile)
+    this.#session.setPermissionRequestHandler((_page, _permission, callback) => callback(false))
+    this.#session.setPermissionCheckHandler(() => false)
+    this.#session.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: !/^(https?|wss?|data|blob|about):/.test(details.url) })
+    })
+    this.#http.on('upgrade', (request, socket, head) => {
+      if (request.url !== this.#path || request.headers.origin || this.#wire || this.#closed) { socket.destroy(); return }
+      this.#sockets.handleUpgrade(request, socket, head, wire => this.#connect(wire))
+    })
+    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => { if (mainFrame) this.present(null) })
+  }
+
+  async listen() {
+    await new Promise((resolve, reject) => { this.#http.once('error', reject); this.#http.listen(0, '127.0.0.1', resolve) })
+    return `ws://127.0.0.1:${this.#http.address().port}${this.#path}`
+  }
+
+  present(bounds) {
+    if (bounds !== null && (!bounds || Object.keys(bounds).sort().join(',') !== 'height,width,x,y'
+      || Object.values(bounds).some(value => !Number.isFinite(value) || value < 0 || value > 16384))) {
+      throw new Error('Invalid browser view bounds')
+    }
+    if (bounds) {
+      const [width, height] = this.#window.getContentSize()
+      const zoom = this.#window.webContents.getZoomFactor()
+      const x = Math.min(width, Math.round(bounds.x * zoom)), y = Math.min(height, Math.round(bounds.y * zoom))
+      this.#bounds = { x, y, width: Math.max(0, Math.min(width - x, Math.round(bounds.width * zoom))),
+        height: Math.max(0, Math.min(height - y, Math.round(bounds.height * zoom))) }
+    } else this.#bounds = undefined
+    this.#layout()
+  }
+
+  #layout() {
+    for (const tab of this.#tabs.values()) {
+      const visible = tab === this.#active && !!this.#bounds?.width && !!this.#bounds?.height
+      if (visible) tab.view.setBounds(this.#bounds)
+      tab.view.setVisible(visible)
+    }
+  }
+
+  async #create() {
+    if (this.#closed || this.#tabs.size >= 24) throw new Error('Browser tab limit reached')
+    const view = new WebContentsView({ webPreferences: { session: this.#session,
+      nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
+    const page = view.webContents
+    view.setBounds({ x: 0, y: 0, width: 1280, height: 800 })
+    view.setVisible(false)
+    this.#window.contentView.addChildView(view)
+    const allowed = url => url === 'about:blank' || /^https?:/.test(url)
+    page.on('will-navigate', (event, url) => { if (!allowed(url)) event.preventDefault() })
+    page.setWindowOpenHandler(({ url }) => {
+      if (allowed(url)) void page.loadURL(url).catch(() => {})
+      return { action: 'deny' }
+    })
+    page.on('context-menu', (_event, params) => {
+      const template = params.isEditable ? [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] : [{ role: 'copy', enabled: !!params.selectionText }]
+      Menu.buildFromTemplate(template).popup({ window: this.#window })
+    })
+    await page.loadURL('about:blank')
+    page.debugger.attach('1.3')
+    const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
+    const tab = { view, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set() }
+    this.#tabs.set(tab.id, tab)
+    this.#active ??= tab
+    page.debugger.on('message', (_event, method, params, sessionId) => {
+      if (method === 'Target.attachedToTarget') tab.children.add(params.sessionId)
+      if (method === 'Target.detachedFromTarget') tab.children.delete(params.sessionId)
+      this.#send({ method, params, sessionId: sessionId || tab.session })
+    })
+    page.once('destroyed', () => {
+      this.#tabs.delete(tab.id)
+      if (this.#active === tab) this.#active = this.#tabs.values().next().value
+      this.#window.contentView.removeChildView(view)
+      this.#send({ method: 'Target.detachedFromTarget', params: { sessionId: tab.session, targetId: tab.id } })
+      this.#layout()
+    })
+    if (this.#attach) this.#attached(tab)
+    this.#layout()
+    return tab
+  }
+
+  #info(tab) {
+    return { targetId: tab.id, type: 'page', title: tab.view.webContents.getTitle(),
+      url: tab.view.webContents.getURL(), browserContextId: 'guest', attached: true, canAccessOpener: false }
+  }
+  #attached(tab) {
+    this.#send({ method: 'Target.attachedToTarget', params: { sessionId: tab.session, targetInfo: this.#info(tab), waitingForDebugger: false } })
+  }
+  #send(value) {
+    if (!this.#wire || this.#wire.readyState !== 1) return
+    if (this.#wire.bufferedAmount > 16 * 1024 * 1024) this.#wire.terminate()
+    else this.#wire.send(JSON.stringify(value))
+  }
+
+  #connect(wire) {
+    this.#wire = wire
+    // A replacement driver needs fresh Runtime/Network enable events for pages
+    // retained after a backend disconnect. The guests themselves remain alive.
+    try {
+      for (const tab of this.#tabs.values()) {
+        const debuggerPort = tab.view.webContents.debugger
+        if (debuggerPort.isAttached()) debuggerPort.detach()
+        debuggerPort.attach('1.3')
+        tab.children.clear()
+      }
+    } catch { this.#wire = undefined; wire.terminate(); return }
+    let pending = 0
+    wire.on('error', () => wire.terminate())
+    wire.on('close', () => { if (this.#wire === wire) { this.#wire = undefined; this.#attach = false } })
+    wire.on('message', bytes => {
+      let command
+      try { command = JSON.parse(bytes.toString()) } catch { wire.close(1003); return }
+      if (!command || !Number.isSafeInteger(command.id) || typeof command.method !== 'string') { wire.close(1003); return }
+      const reply = value => { if (this.#wire === wire) this.#send({ id: command.id, ...(command.sessionId ? { sessionId: command.sessionId } : {}), ...value }) }
+      if (pending >= 64) { reply({ error: { code: -32000, message: 'Browser command limit reached' } }); return }
+      pending++
+      let timer
+      void Promise.race([this.#command(command), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Browser command timed out')), 30000)
+      })]).then(result => reply({ result }), error => reply({ error: { code: -32000, message: error.message } }))
+        .finally(() => { pending--; clearTimeout(timer) })
+    })
+  }
+
+  async #command({ method, params = {}, sessionId }) {
+    if (sessionId) {
+      const tab = [...this.#tabs.values()].find(tab => tab.session === sessionId || tab.children.has(sessionId))
+      if (!tab) throw new Error('Browser session is no longer available')
+      const page = tab.view.webContents
+      if (method === 'Page.bringToFront') { this.#active = tab; this.#layout(); return {} }
+      if (method === 'Page.close') { page.close({ waitForBeforeUnload: false }); return {} }
+      if (method.startsWith('Browser.') || method.startsWith('Target.') && !['Target.setAutoAttach', 'Target.detachFromTarget', 'Target.getTargetInfo'].includes(method)) {
+        throw new Error('Command is outside the guest browser')
+      }
+      return page.debugger.sendCommand(method, params, sessionId === tab.session ? undefined : sessionId)
+    }
+    if (method === 'Browser.getVersion') {
+      return { protocolVersion: '1.3', product: `Chrome/${process.versions.chrome}`, revision: '',
+        userAgent: this.#session.getUserAgent(), jsVersion: process.versions.v8 }
+    }
+    if (method === 'Target.setAutoAttach') {
+      this.#attach = !!params.autoAttach
+      if (this.#attach) for (const tab of this.#tabs.values()) this.#attached(tab)
+      return {}
+    }
+    if (method === 'Target.getTargetInfo') {
+      if (params.targetId) {
+        const tab = this.#tabs.get(params.targetId)
+        if (!tab) throw new Error('Unknown browser target')
+        return { targetInfo: this.#info(tab) }
+      }
+      return { targetInfo: { targetId: 'browser', type: 'browser', title: '', url: '', attached: true } }
+    }
+    if (method === 'Target.getTargets') return { targetInfos: [...this.#tabs.values()].map(tab => this.#info(tab)) }
+    if (method === 'Target.createTarget') {
+      if (params.url !== 'about:blank' || params.browserContextId) throw new Error('Create an empty guest tab in the default context')
+      return { targetId: (await this.#create()).id }
+    }
+    if (method === 'Target.closeTarget') {
+      const tab = this.#tabs.get(params.targetId)
+      if (!tab) throw new Error('Unknown browser target')
+      tab.view.webContents.close({ waitForBeforeUnload: false })
+      return { success: true }
+    }
+    throw new Error(`Unsupported guest browser command: ${method}`)
+  }
+
+  async close() {
+    this.#closed = true
+    for (const tab of [...this.#tabs.values()]) tab.view.webContents.close({ waitForBeforeUnload: false })
+    this.#wire?.terminate()
+    this.#sockets.close()
+    await new Promise(resolve => this.#http.close(resolve))
+    await this.#session.cookies.flushStore()
+  }
+}

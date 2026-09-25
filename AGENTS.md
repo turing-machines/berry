@@ -285,6 +285,11 @@ proposed directory structure as an implemented one.
 Runtime state belongs outside tracked source. Never commit or hand-edit user
 history, credentials, or provider keys. Preserve the legacy runtime state too.
 
+Desktop browser decision (2026-09-25): the browser dock embeds live browser
+pages with native interaction, as the legacy desktop did. Do not substitute a
+screenshot or screencast surface on desktop. People and browser tools operate
+the same pages. Keep Electron details outside the machine.
+
 ## Invariants
 
 1. Follow the manifesto's guarantees for history, invocation, authority,
