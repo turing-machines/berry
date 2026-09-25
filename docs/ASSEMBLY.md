@@ -1,13 +1,21 @@
 # Machine assembly and startup
 
-Status: YAML assembly loading, CLI and local server composition implemented.
-Date: 2026-09-25.
+Status: YAML-to-bundle build, common bundle loading, CLI and server composition implemented.
+Updated: 2026-09-26.
 
 An assembly selects the resources of a machine and its startup entry. Agent
 behavior stays in native routines and code. The host supplies installed code
 bindings, credentials, transport, clock and physical storage. YAML is data and
 cannot import code, construct arbitrary classes or grant a capability the host
 does not supply.
+
+Startup uses the common [bundle contract](BUNDLES.md#implemented-memory-and-bundle-contract).
+`buildAssembly` reads source into a closed graph; `loadBundle` admits those bytes
+and binds receiver resources. `loadAssembly` composes these two operations, so
+source startup and artifact startup cannot drift into separate implementations.
+The built assembly root owns `entry`. Dynamic installation and activation remain
+subsequent layers; longer-lived resource ownership is direction in
+[Resources](RESOURCES.md).
 
 ## Vocabulary
 
@@ -83,8 +91,11 @@ does not introduce port aliases or a routing language.
 
 ## Construction, startup and reopening
 
-1. Load and validate the assembly, catalog and routine sources.
-2. Resolve installed components and native dependencies into existing bindings.
+1. Build the assembly, selected catalog and routine sources into a bundle, or
+   supply already built bytes. Building requires neither credentials nor inference.
+2. Import and validate the root closure. Resolve installed components, credentials,
+   models and native dependencies into existing bindings. The loader does not
+   read the original source files.
 3. Open the host-supplied state file and construct the ordinary Machine.
 4. Before running, check active recorded executions and outstanding calls against
    the supplied bindings and permission ceiling. Reject incompatibility without
@@ -95,7 +106,16 @@ does not introduce port aliases or a routing language.
    continues a named recorded execution without creating another root or resetting
    its deadline, consumed budget or permissions. The server calls `startAssembly`
    after preflight for declarations with `startup: true`; inspection and ordinary
-   history opening never boot a program.
+   history opening never starts an agent.
+
+The CLI exposes `build <assembly.yaml> <bundle>` and `run <history> --bundle
+<bundle>`, with optional text before the options. `--assembly` and `--bundle`
+are mutually exclusive. The server accepts `npm start -- <history> --bundle
+<bundle>`; its workspace defaults to the host working directory. Bundle files
+do not contain keys, physical source paths, user history, or host implementations.
+Native instructions and selected model declarations are included. Missing host
+components and credentials fail before history is opened. Build validates syntax
+and definitions; installation compatibility and grants are validated at load time.
 
 Completed executions remain inspectable without their original implementations
 or provider credentials. Inspection and cancellation need only the state file.

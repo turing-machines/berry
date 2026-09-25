@@ -8,6 +8,7 @@ export interface Environment {
   storage: Storage
   connection(): Promise<Connection | null>
   saveConnection(connection: Connection | null): Promise<void>
+  onResume(listener: () => void): () => void
   pick(): Promise<readonly Part[]>
   download(part: Exclude<Part, { text: string }>): Promise<void>
   local?: Readonly<{ configure(key: string): Promise<Connection> }>
@@ -15,6 +16,7 @@ export interface Environment {
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+    onResume(listener: () => void): () => void
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
 }
 
@@ -23,6 +25,19 @@ export const environment: Environment = {
   ...(window.berry ? { local: { configure: (key: string) => window.berry!.configure(key) } } : {}),
   request: (url, init) => fetch(url, init),
   identity: () => crypto.randomUUID(),
+  onResume: listener => {
+    const visible = () => { if (document.visibilityState === 'visible') listener() }
+    window.addEventListener('online', listener)
+    window.addEventListener('focus', visible)
+    document.addEventListener('visibilitychange', visible)
+    const remove = window.berry?.onResume(listener)
+    return () => {
+      window.removeEventListener('online', listener)
+      window.removeEventListener('focus', visible)
+      document.removeEventListener('visibilitychange', visible)
+      remove?.()
+    }
+  },
   storage: {
     read: async key => localStorage.getItem(`berry:${key}`),
     write: async (key, value) => { localStorage.setItem(`berry:${key}`, value) },

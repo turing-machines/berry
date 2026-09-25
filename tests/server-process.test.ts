@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,7 @@ import { once } from 'node:events'
 import { DatabaseSync } from 'node:sqlite'
 import { token } from './fixtures/server-bindings.ts'
 import { components } from '../composition/components.ts'
-import { loadAssembly } from '../composition/assembly.ts'
+import { buildAssembly, loadAssembly } from '../composition/assembly.ts'
 import { compose } from '../composition/compose.ts'
 
 async function launch(t: TestContext, args: string[], environment: NodeJS.ProcessEnv = {}) {
@@ -122,11 +122,14 @@ test('HTTP process death after an external effect restores unknown and never rep
   assert.equal(events.filter(event => event.type === 'call.completed').length, 1)
 })
 
-test('the composition entrypoint serves the declared code assembly without needing model credentials', async t => {
+test('the composition entrypoint serves a built bundle after source removal without model credentials', async t => {
   const w = workspace(t)
   const assembly = join(w.directory, 'assembly.yaml')
   writeFileSync(assembly, 'components: [text-report, word-count]\nentry: text-report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
-  const host = await launch(t, [resolve('composition/serve.ts'), w.state, assembly], {
+  const bundle = join(w.directory, 'startup.bundle')
+  writeFileSync(bundle, buildAssembly(assembly))
+  unlinkSync(assembly)
+  const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
   })
   const started = await host.request('/executions', { requestId: 'code', input: 'one two three' })

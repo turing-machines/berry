@@ -6,6 +6,9 @@ This is not the architecture. It is the set of convictions that every part of th
 architecture must answer to. When a design choice and this manifesto disagree,
 one of them changes, deliberately and in the open.
 
+The [product frame](PRODUCT_FRAME.md) defines the intended user experience and
+the agent terminology used to describe it.
+
 ## What we are building
 
 1. **A new kind of machine.** Language models made a new kind of computation
@@ -39,12 +42,19 @@ one of them changes, deliberately and in the open.
 
 4. **Machine configuration and agent composition are distinct.** A machine
    assembly configures available components, resources, and ports. An agent is
-   complete behavior running on that machine: a composition of routines and
-   tools, or an implementation using an external harness. A routine is a native
-   reusable computation. An execution holds running state and may issue many
+   complete behavior running on that machine: a composition of routines, code,
+   tools, data access, and optional interfaces, or an implementation using an
+   external harness. A routine is a native reusable computation. An execution
+   holds running state and may issue many
    calls. A routine call starts a child execution; an ordinary tool call need
    not. External internals are represented only to the extent their integration
    exposes them.
+
+   An installed agent, a concrete execution, a conversation, and a host resource
+   have different lifetimes. Availability over months does not imply continuous
+   inference or an endlessly renewed execution. The foundation is computation,
+   data, IO, events, and owned resources through adapters to existing host
+   mechanisms. [Resources](docs/RESOURCES.md) owns these requirements.
 
 ## The center
 
@@ -53,7 +63,7 @@ one of them changes, deliberately and in the open.
    what the machine accepted and what evidence came back. It cannot assert
    unseen facts about an external system.
 
-6. **Programs propose; Control admits and records.** A program may obtain its
+6. **Compositions propose; Control admits and records.** A composition may obtain its
    next decision from a model, code, or a person. Control checks the proposed
    transition against authority and resource rules without interpreting its
    purpose. Unknown external outcomes and costs remain unknown.
@@ -87,6 +97,11 @@ one of them changes, deliberately and in the open.
    record and can be rebuilt. The history outlives every model, provider and
    host. It belongs to the person or organization whose machine it is.
 
+   Bundles serialize selected graph closures. The same mechanism can carry
+   compositions, data, or history at a selected boundary; the root's contract
+   determines interpretation. History export still requires explicit scope and
+   restoration rules, as described in [Bundles](docs/BUNDLES.md).
+
    Executions and calls have explicit identities; equal values do not merge
    intended actions. Causality, access permissions and export scope have separate
    meanings. The first storage adapter uses one file, as specified in
@@ -110,7 +125,7 @@ one of them changes, deliberately and in the open.
 
 ## Components and routines
 
-12. **One callable boundary.** Programs invoke models, tools, routines, and
+12. **One callable boundary.** Compositions invoke models, tools, routines, and
     exposed agents through a common definition and call lifecycle. Their typed
     operation contracts preserve different inputs and results. Internal storage
     and clock ports remain explicit dependencies; using them must not recurse
@@ -121,15 +136,26 @@ one of them changes, deliberately and in the open.
     a model, from code or from a person. A person answering a question is a
     component behind a channel, not a special case.
 
+    Deterministic behavior and graphics can participate in an agent without
+    requiring model calls for their ordinary operations. Component-internal
+    rendering and computation use the appropriate execution mechanism; evidence
+    used in recorded agent decisions crosses the declared recording boundary.
+
 14. **Two languages, no third.** Routines are written in natural language for
     models, and exact logic is written in real code. We do not invent a language
     inside configuration. Configuration is data, and nothing in it executes.
 
 15. **Capabilities are installed, not built into the machine.** They ship as
-    bundles of routines, code, tool definitions and evals: memory, reflection, mail,
-    documents, a whole assistant. Compositions using existing execution
-    contracts require no core changes. A new interaction lifecycle needs its
-    own justified contract. The personal assistant is the first application.
+    bundles of routines, code, tool definitions, interface assets and evals:
+    memory, reflection, mail, documents, a whole assistant. Compositions using
+    existing execution contracts require no core changes. A new interaction lifecycle needs its
+    own justified contract. The personal assistant is the first working agent.
+
+    Build the startup bundle before loading its declared main entry. Its
+    behavior stays outside Control. The development agent uses the same build
+    mechanism to create, test, install, and run further agents inside Berry.
+    A bundle is separate from user history and data. [Bundles](docs/BUNDLES.md)
+    owns the requirements and current implementation gap.
 
 16. **Assemblies are declared and reconciled.** A machine is described by a
     declaration of its components, wiring, installed packages and rules.

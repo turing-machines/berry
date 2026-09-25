@@ -19,6 +19,7 @@ function Client() {
   const [providerKey, setProviderKey] = useState('')
   const [starting, setStarting] = useState(false)
   const current = useRef<Conversation | undefined>(undefined)
+  useEffect(() => environment.onResume(() => current.current?.refresh()), [])
   const connect = async (settings: Connection) => {
     try {
       setError('')

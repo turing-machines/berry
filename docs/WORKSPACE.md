@@ -8,6 +8,13 @@ Tools that use it. Files, processes and their cleanup belong to adapters; Contro
 continues to admit, record, cancel and recover ordinary calls. This stage adds
 no shell interpreter, background-job protocol or external harness.
 
+The subsequent [resource direction](RESOURCES.md) covers agents that create and
+host a site, retain tracker data, or monitor observations. These require explicit
+ownership beyond a finite command when the resource outlives that call. The
+current `exec` contract below remains bounded and does not acquire detached
+hosting behavior merely because an agent generated the command. Resource
+lifecycle and [bundle installation](BUNDLES.md) need their own contracts first.
+
 ## Names and dependencies
 
 The official [MCP filesystem reference](https://raw.githubusercontent.com/modelcontextprotocol/servers/main/src/filesystem/README.md)

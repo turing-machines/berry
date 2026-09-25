@@ -41,6 +41,7 @@ export class FaultStore implements Store {
   failAt = Infinity
   after = false
   read(): Iterable<string> { return this.inner.read() }
+  initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void { this.inner.initialize(records) }
   append(sequence: number, record: string): void {
     if (sequence === this.failAt && !this.after) throw new Error('Injected persistence failure')
     this.inner.append(sequence, record)

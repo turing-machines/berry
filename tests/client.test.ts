@@ -25,8 +25,9 @@ const chat: Binding = {
   }),
 }
 
-async function until(condition: () => boolean) {
-  for (let i = 0; i < 200; i++) { if (condition()) return; await delay(10) }
+async function until(condition: () => boolean, timeout = 2000) {
+  const end = Date.now() + timeout
+  while (Date.now() < end) { if (condition()) return; await delay(10) }
   assert.fail('Client did not reach the expected state')
 }
 
@@ -141,4 +142,135 @@ test('stream parser rejects a skipped cursor rather than silently dropping conve
   const api = new Api({ url: 'http://127.0.0.1:8080', token }, async () => new Response(
     'id: 2\ndata: {"records":[],"cursor":2,"more":false,"outcome":null}\n\n', { headers: { 'content-type': 'text/event-stream' } }))
   await assert.rejects(async () => { for await (const _page of api.subscribe('execution', 0, AbortSignal.timeout(2000))) {} }, /skipped/)
+})
+
+test('observation recovers after more than three failures without clearing the chat or draft', async t => {
+  let remaining = 0, attempts = 0, stream: AbortController | undefined
+  const cursors: number[] = []
+  const request: typeof fetch = async (url, init) => {
+    if (!String(url).includes('/events')) return fetch(url, init)
+    attempts++
+    cursors.push(Number(new URL(String(url)).searchParams.get('after')))
+    if (remaining-- > 0) throw new TypeError('Failed to fetch')
+    stream = new AbortController()
+    return fetch(url, { ...init, signal: AbortSignal.any([init!.signal!, stream.signal]) })
+  }
+  const f = await fixture(t, request), client = f.create()
+  await client.connect()
+  await client.edit({ text: 'First message', attachments: [] })
+  await client.send()
+  await until(() => client.snapshot().messages.length === 2)
+  const messages = client.snapshot().messages
+  await client.edit({ text: 'Keep this draft', attachments: [] })
+  const observed: ReturnType<Conversation['snapshot']>[] = []
+  client.subscribe(() => observed.push(client.snapshot()))
+  remaining = 3
+  stream!.abort()
+  await until(() => client.snapshot().status === 'connecting')
+  f.machine.send(f.id, { id: 'accepted-while-disconnected', content: 'Recorded during the outage' })
+  await until(() => attempts === 5 && client.snapshot().status === 'connected' && client.snapshot().messages.length === 4, 12_000)
+  assert.ok(observed.every(state => !state.error && state.messages.length >= 2 && state.draft.text === 'Keep this draft'))
+  assert.deepEqual(client.snapshot().messages.slice(0, 2), messages)
+  assert.ok(cursors.slice(1).every(cursor => cursor === 3), 'Recovery must start at the last applied cursor')
+  assert.equal(f.machine.executions.length, 1)
+  assert.equal(f.machine.read(f.id).records.filter(record => record.direction === 'input').length, 2)
+  // Successful observation resets the retry budget even across many later sleeps.
+  for (let cycle = 0; cycle < 4; cycle++) {
+    const before = attempts
+    stream!.abort()
+    await until(() => attempts === before + 1 && client.snapshot().status === 'connected')
+  }
+  assert.ok(observed.every(state => !state.error && state.status !== 'offline'))
+})
+
+test('wake-up replaces a stalled stream without cancelling a pending send or losing edits', async t => {
+  const signals: AbortSignal[] = []
+  let stalled = true, release!: () => void, sending = false
+  const sent: string[] = []
+  const request: typeof fetch = async (url, init) => {
+    if (String(url).includes('/events')) {
+      signals.push(init!.signal!)
+      if (stalled) return new Response(new ReadableStream({ start(controller) {
+        init!.signal!.addEventListener('abort', () => controller.close(), { once: true })
+      } }), { headers: { 'content-type': 'text/event-stream' } })
+    }
+    if (String(url).endsWith('/messages')) {
+      sending = true
+      sent.push(JSON.parse(init!.body as string).messages[0].id)
+      await new Promise<void>(done => { release = done })
+      assert.equal(init!.signal!.aborted, false, 'Wake-up must not cancel the submission lifetime')
+    }
+    return fetch(url, init)
+  }
+  const f = await fixture(t, request), client = f.create()
+  await client.connect()
+  await client.edit({ text: 'Send once', attachments: [] })
+  const pending = client.send()
+  await until(() => sending)
+  await client.edit({ text: 'Still editing', attachments: [] })
+  stalled = false
+  client.refresh()
+  client.refresh()
+  await until(() => signals.length === 3)
+  assert.ok(signals.slice(0, -1).every(signal => signal.aborted))
+  assert.equal(signals.at(-1)!.aborted, false)
+  assert.equal(client.snapshot().sending, true)
+  assert.equal(client.snapshot().draft.text, 'Still editing')
+  release()
+  await pending
+  await until(() => client.snapshot().messages.length === 2)
+  assert.deepEqual(sent, ['message-1'])
+  assert.equal(client.snapshot().pending, undefined)
+  assert.equal(client.snapshot().draft.text, 'Still editing')
+  client.close()
+  client.refresh()
+  assert.ok(signals.every(signal => signal.aborted))
+  assert.equal(signals.length, 3)
+})
+
+test('initial transport failure retries automatically and closing cancels a pending retry', async t => {
+  let reachable = false, attempts = 0
+  const request: typeof fetch = async (url, init) => {
+    attempts++
+    if (!reachable) throw new TypeError('Failed to fetch')
+    return fetch(url, init)
+  }
+  const f = await fixture(t, request), client = f.create()
+  const connecting = client.connect()
+  await until(() => attempts === 1)
+  assert.equal(client.snapshot().error, undefined)
+  reachable = true
+  await connecting
+  assert.equal(client.snapshot().status, 'connected')
+  client.close()
+  reachable = false
+  const closed = f.create()
+  const retrying = closed.connect()
+  await until(() => closed.snapshot().status === 'connecting')
+  closed.close()
+  await retrying
+  const before = attempts
+  await delay(600)
+  assert.equal(attempts, before)
+  assert.equal(closed.snapshot().status, 'closed')
+})
+
+test('authentication and malformed streams require attention instead of endless retries', async t => {
+  for (const status of [401, 200]) {
+    let attempts = 0
+    const request: typeof fetch = async (url, init) => {
+      if (!String(url).includes('/events')) return fetch(url, init)
+      attempts++
+      return status === 401 ? Response.json({ error: 'Access denied' }, { status }) : new Response(
+        'id: 2\ndata: {"records":[],"cursor":2,"more":false,"outcome":null}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    }
+    const f = await fixture(t, request), client = f.create()
+    await client.connect()
+    await until(() => client.snapshot().status === 'offline')
+    assert.match(client.snapshot().error!, status === 401 ? /Access denied/ : /skipped/)
+    client.refresh()
+    await delay(600)
+    assert.equal(attempts, 1)
+    client.close()
+  }
 })

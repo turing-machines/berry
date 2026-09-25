@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseDocument } from 'yaml'
 import { address, immutable } from '../machine/history/value.ts'
+import { Memory, reference, isReference, type Reference } from '../machine/history/memory.ts'
+import { exportBundle, importBundle } from '../machine/history/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateDefinition, validateInput } from '../machine/control/tool-definition.ts'
@@ -9,10 +11,10 @@ import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { validatePort } from '../machine/ports/port.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { parseRoutine, readRoutine } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { loadRoutines } from './load.ts'
-import { models } from './models.ts'
+import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -32,24 +34,65 @@ export type Assembly = Readonly<{
   limits: Declaration['limits']
 }>
 
-export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
-  const document = parseDocument(readFileSync(path, 'utf8'), { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
-  if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
-  const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
-  const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
-    && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
-  if (!data || typeof data !== 'object' || Array.isArray(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
-    || typeof data.entry !== 'string' || !data.entry.trim() || !strings(data.permissions)
+type AssemblyDefinition = Readonly<{
+  implementation: 'assembly-v1'
+  models?: Reference
+  components: readonly string[]
+  routines: readonly Reference[]
+  entry: string
+  startup?: true
+  permissions: readonly string[]
+  limits: Declaration['limits']
+}>
+
+const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
+  && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
+
+function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits'>): void {
+  if (typeof data.entry !== 'string' || !data.entry.trim() || !strings(data.permissions)
     || data.startup !== undefined && data.startup !== true
-    || data.components !== undefined && !strings(data.components)
-    || data.routines !== undefined && !strings(data.routines)
     || !data.limits || Object.keys(data.limits).sort().join() !== 'calls,concurrency,steps,timeout') throw new Error('Invalid assembly declaration')
   const { timeout, ...limits } = data.limits
   validateLimits({ ...limits, deadline: timeout }, 0)
+}
+
+export function buildAssembly(path: string): Uint8Array {
+  const document = parseDocument(readFileSync(path, 'utf8'), { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
+  if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
+  const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
+  if (!data || typeof data !== 'object' || Array.isArray(data)
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || data.components !== undefined && !strings(data.components)
+    || data.routines !== undefined && !strings(data.routines)) throw new Error('Invalid assembly declaration')
+  validateConfiguration(data)
   if (data.models !== undefined && (!data.models || Object.keys(data.models).sort().join() !== 'catalog,connections'
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
     || !strings(data.models.connections) || !data.models.connections.length)) throw new Error('Invalid assembly model selection')
+
+  const memory = new Memory()
+  const relative = (file: string) => resolve(dirname(path), file)
+  const definitions = (data.routines ?? []).flatMap(file => loadRoutines(relative(file))).map(parseRoutine)
+    .sort((a, b) => a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0)
+  if (new Set(definitions.map(item => item.definition.name)).size !== definitions.length) throw new Error('Duplicate routine name')
+  const root = memory.put({ implementation: 'assembly-v1',
+    ...(data.models ? { models: reference(memory.put(parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections))) } : {}),
+    components: data.components ?? [], routines: definitions.map(definition => reference(memory.put(definition))),
+    entry: data.entry, ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
+  return exportBundle(memory, root)
+}
+
+export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
+  return loadBundle(buildAssembly(path), installed, keys, send)
+}
+
+export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
+  const { memory, root } = importBundle(bytes)
+  const data = memory.get(root) as AssemblyDefinition
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.implementation !== 'assembly-v1'
+    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || !strings(data.components) || !Array.isArray(data.routines) || data.routines.some(ref => !isReference(ref))
+    || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
+  validateConfiguration(data)
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -58,9 +101,8 @@ export function loadAssembly(path: string, installed: readonly Binding[], keys: 
     if (!binding) throw new Error(`Component is not installed: ${id}`)
     return binding
   })
-  const relative = (file: string) => resolve(dirname(path), file)
-  const catalog = data.models ? models(readFileSync(relative(data.models.catalog), 'utf8'), keys, send, data.models.connections) : new ModelCatalog([])
-  const definitions = (data.routines ?? []).flatMap(file => loadRoutines(relative(file))).map(parseRoutine)
+  const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true) : new ModelCatalog([])
+  const definitions = data.routines.map(ref => readRoutine(memory.get(ref.$ref)))
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const routines = definitions.length ? composeRoutines(definitions, catalog, code.filter(binding => 'tool' in binding),

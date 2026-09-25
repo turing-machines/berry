@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor } from 'electron'
 import { join } from 'node:path'
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises'
 import { serveAssets } from './assets.mjs'
@@ -34,6 +34,9 @@ else {
       },
     })
     window.setMenu(null)
+    const resume = () => { if (!window.isDestroyed()) window.webContents.send('app:resume') }
+    powerMonitor.on('resume', resume)
+    window.once('closed', () => powerMonitor.removeListener('resume', resume))
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     window.webContents.on('will-navigate', (event, url) => { if (new URL(url).origin !== assets.url) event.preventDefault() })
     window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))

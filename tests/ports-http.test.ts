@@ -60,8 +60,8 @@ async function witness(t: TestContext) {
   const recorded = () => {
     const db = new DatabaseSync(path, { readOnly: true })
     try {
-      const commits = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(row.record as string).commit)
-      return { events: commits.flatMap(c => c.events) as Record<string, any>[], values: Object.assign({}, ...commits.map(c => c.values)) as Record<string, any> }
+      const records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(row.record as string))
+      return { events: records.flatMap(record => record.commit.events) as Record<string, any>[], values: Object.assign({}, ...records.map(record => record.values)) as Record<string, any> }
     } finally { db.close() }
   }
   return { run, recorded, requests, failures }

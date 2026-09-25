@@ -1,21 +1,32 @@
 # Berry product hypothesis
 
 Date: 2026-09-24
-Updated: 2026-09-25
+Updated: 2026-09-26
 
 Status: working product hypothesis derived from the product discussion. This
-document records the intended product and the evidence needed to justify it.
-It does not claim that every described capability is implemented. Market demand,
-growth rates, willingness to pay, and competitive superiority are not verified.
+document records adoption and business assumptions and the evidence needed to
+justify them. The accepted [product frame](PRODUCT_FRAME.md) owns product scope
+and vocabulary: people create and install agents and libraries, and extend the
+personal assistant through reusable routines. It does not claim that every
+described capability is implemented. Market demand, growth rates, willingness
+to pay, and competitive superiority are not verified.
 
 ## Core hypothesis
 
 Berry should be a personal environment for installing, creating, and adapting
-applications that combine a user interface, an agent loop, models, and access to
-the user's permitted context.
+agents and libraries of reusable routines. Agents combine behavior, models, tools,
+and access to the user's permitted context, with a dedicated interface where
+useful. Libraries extend the personal assistant or other agents.
+
+Creation and daily use should happen in the same environment: a separate
+development session produces an agent, the person launches it in Berry, and
+later iterations preserve their data. A useful agent may combine a visual
+interface, deterministic operations, background work, and selected model calls.
+Its continued usefulness does not depend on continuously running inference.
+These are product requirements; demand for that experience remains a hypothesis.
 
 The environment belongs to the user's ongoing work. Models from different
-vendors are replaceable components selected from a catalog. Applications,
+vendors are replaceable components selected from a catalog. Agents, libraries,
 personal context, and configured behavior should remain useful as the user adds
 capabilities or changes model providers.
 
@@ -26,18 +37,20 @@ work in their lives and keeping it useful over time.
 User promise:
 
 > Install a capability, make it work your way, and use the models you choose.
-> Keep your applications and accumulated context as those models change.
+> Keep your agents, libraries, and accumulated context as those models change.
 
 ## Where pressure could accumulate
 
 The proposed growing resource is the amount and variety of useful work people
 can delegate to agents. Model count alone does not establish user demand.
 Longer execution matters when it produces useful results with less supervision.
+Persistent availability and retained data can provide value between executions;
+execution duration or inference volume alone is not a success measure.
 
 The causal hypothesis is:
 
 1. Improving models make more kinds of work feasible to delegate.
-2. Authors package those capabilities into specialized agents and applications.
+2. Authors package those capabilities into specialized agents and reusable libraries.
 3. A person wants several of these capabilities for their own circumstances.
 4. Each additional solution can require setup, context entry, adaptation,
    supervision, and maintenance.
@@ -56,10 +69,10 @@ Several pains may follow from this one cause:
 
 | What grows | Potential user pain | What Berry must demonstrate |
 | --- | --- | --- |
-| Useful specialized applications | Repeated setup before receiving value | A short path from installation to a useful result |
-| Applications used by one person | Re-entering context and transferring changes | Relevant context can be reused with permission |
+| Useful specialized agents and libraries | Repeated setup before receiving value | A short path from installation to a useful result |
+| Agents used by one person | Re-entering context and transferring changes | Relevant context can be reused with permission |
 | Long or recurring assignments | Tracking progress, waiting, failures, and decisions | Understandable execution with less supervision |
-| Personal rules and exceptions | Repeated customization and repair | Behavior can be adapted without maintaining an application codebase |
+| Personal rules and exceptions | Repeated customization and repair | Behavior can be adapted without personally maintaining its implementation |
 | Viable models and providers | Rebuilding a workflow to use a different model | Model substitution preserves the environment and acceptable task quality |
 
 The demand hypothesis depends on people wanting multiple useful delegated
@@ -70,12 +83,14 @@ insufficient evidence on its own.
 
 Vendor independence is a foundational product decision. Berry should use a model
 catalog across vendors, with suitable defaults and explicit user choice. Different
-parts of an application may use different models for conversation, speech,
-images, or other supported capabilities.
+parts of an agent may use different models for conversation, classification,
+speech, images, or other supported capabilities. Created agents and library
+routines use that catalog under their grants; access is not exclusive to the
+personal assistant.
 
 The user should be able to adopt a better-suited model, change their spending,
-or replace an unavailable provider while retaining applications, configuration,
-and accumulated context. An author should be able to distribute an application
+or replace an unavailable provider while retaining agents, libraries, configuration,
+and accumulated context. An author should be able to distribute an agent or library
 to people whose supported model choices differ from their own.
 
 The associated pressure hypothesis is that the more a person invests in their
@@ -85,26 +100,28 @@ components without rebuilding that environment.
 Provider connectivity and behavioral portability require separate evidence.
 An API connection does not establish that a routine will perform its task well
 on another model. The promise must apply to supported models that satisfy the
-application's requirements and pass meaningful task checks.
+agent's or routine's requirements and pass meaningful task checks.
 
-## The application people install
+## The agent people install
 
-The intended application combines:
+An installed agent should combine:
 
-- A task-specific interface for viewing, editing, and acting on its work.
+- An interface appropriate to its work: the personal assistant's conversation
+  or a dedicated view for inspecting, editing, and acting where useful.
 - An agent loop that chooses actions, uses tools, observes results, and continues
   toward its objective, including waiting for input or events where needed.
 - Models selected from the environment's catalog.
 - Persistent task state and access to relevant, permitted personal context.
 
-For example, a client-project application could show commitments, deadlines,
-and pending decisions while its agent identifies changes, gathers missing
+For example, a project agent could show commitments, deadlines,
+and pending decisions while it identifies changes, gathers missing
 information, prepares follow-ups, and updates its work after replies arrive.
 
 Desktop and mobile clients should expose the same personal environment. A
 default personal assistant should provide immediate utility and use the same
-machine and composition mechanisms available to application authors. Creation
-bundles should help people build additional applications through conversation.
+machine and composition mechanisms available to agent authors. Creation
+libraries should help people build additional agents and extend the assistant
+through conversation.
 
 For ongoing assignments, execution placement must be explicit. Closing a client
 must have a predictable effect on work: hosted execution, a running local host,
@@ -114,7 +131,7 @@ The longer-term platform direction includes moving machines between supported
 hosts through import/export, expanding their resources, and connecting independent
 machines into networks or federations. A machine retains its own identity,
 state, and authority across supported placements. This extends the machine's
-scope beyond the first personal application; it does not add distributed
+scope beyond the first personal assistant; it does not add distributed
 execution or federation to the initial product experiment. The technical framing
 is in the [implementation reference](docs/IMPLEMENTATION_REFERENCE.md#placement-portability-and-connected-machines).
 
@@ -140,7 +157,16 @@ and may incorporate externally implemented agents through adapters.
 
 The product hypothesis is that reusable routines reduce the effort of creating
 and changing agent behavior. A user should be able to request a change in how an
-application works and inspect the resulting behavior and interface.
+agent works and inspect the resulting behavior and interface. Reusing a library
+across agents should reduce repeated implementation and adaptation effort.
+
+The [product frame](PRODUCT_FRAME.md#skills-selected-during-execution) additionally
+allows agents to discover and activate skills as work develops. A routine or
+library can be offered this way. The hypothesis is that selection when needed
+reduces manual setup and irrelevant context; evaluate whether agents choose the
+right skill, use it correctly, and preserve the person's constraints. Background
+agents such as reflection can reuse the same libraries while carrying out their
+own work under explicit triggers and resource limits.
 
 This product document does not replace the machine's technical contracts.
 
@@ -155,40 +181,40 @@ does not gain catalog-based model substitution simply by being connected.
 
 ## Accumulated context and distribution
 
-A person should be able to find an application on the web, install it into
+A person should be able to find an agent or library on the web, install it into
 Berry, grant the relevant access, and adapt it to their own needs. Sharing an
-application distributes its behavior and interface; each recipient uses their
-own data and credentials.
+agent or library distributes reusable behavior and any associated interface;
+each recipient uses their own data and credentials.
 
-The central platform hypothesis is that a second application can become useful
-faster because the first application and the personal assistant have already
+The central platform hypothesis is that a second agent can become useful
+faster because an existing agent and the personal assistant have already
 helped establish relevant context.
 
 For example, after using Berry for project work, a person could install an
-application for reflection and proactive follow-up. With permission, it could
+agent or library for reflection and proactive follow-up. With permission, it could
 use prior commitments, decisions, and outcomes to identify useful next actions.
 We must test whether that context improves its results and reduces repeated
 explanation. A shared data store alone does not establish this benefit.
 
 The proposed distribution sequence is:
 
-1. Berry supplies useful applications and demonstrates concrete outcomes.
+1. Berry supplies useful agents and libraries and demonstrates concrete outcomes.
 2. Users install them through direct links or a catalog.
-3. Prosumers adapt applications to their own processes and share those versions.
+3. Prosumers adapt agents and libraries to their own processes and share those versions.
 4. Developers and domain experts supply reusable routines, components, and
-   complete applications to an existing audience.
+   complete agents to an existing audience.
 
 The proposed bridge connects authors' reusable solutions to users' personal
-environments. The operating-system analogy describes this ambition: a common
-place to run, extend, and distribute applications. It is not evidence that a
-marketplace or a dominant standard will necessarily emerge.
+environments. The [product frame](PRODUCT_FRAME.md) defines that common place
+to run, extend, and share agents and libraries. This ambition is not evidence
+that a marketplace or a dominant standard will necessarily emerge.
 
 ## Initial audience and entry
 
 The intended early audience is prosumers, particularly people who work for
 themselves and are willing to shape tools around their own processes. Developers
 and technically capable authors are also an audience for creating reusable
-applications and components.
+agents and libraries.
 
 The first test should concentrate on one recurring job with observable value.
 Managing commitments across client projects is a candidate from this discussion;
@@ -196,8 +222,8 @@ it is not a selected or validated market segment. Interview evidence should
 determine which job has both an existing workaround and sufficient willingness
 to adopt a new environment.
 
-Initial delivery should include one useful application, conversational
-adaptation, installation and sharing, and a second application that can benefit
+Initial delivery should include one useful agent, conversational
+adaptation, installation and sharing, and a second agent that can benefit
 from the same permitted context. This makes the platform hypothesis testable
 without requiring a broad catalog at launch.
 
@@ -225,8 +251,8 @@ reliability have not been verified through matched product trials.
 | Paperclip | Presents orchestration of external agents with goals, tasks, budgets, and governance. [Product site](https://paperclip.ing/) | Coordinating multiple harnesses is another existing competitive category. |
 
 Berry's proposed advantage is the combined user experience: install an
-application with UI and an agent loop, adapt its behavior, use accumulated
-context, and choose models across vendors while retaining the environment.
+agent or library, adapt its behavior and interface, use accumulated context,
+and choose models across vendors while retaining the environment.
 That advantage must be demonstrated against the direct competitors. This
 document does not assert that they lack any particular feature in that sequence.
 
@@ -241,10 +267,10 @@ OpenClaw, Hermes Agent, and their existing tools where applicable.
 | --- | --- | --- |
 | Adoption effort is a meaningful constraint | Time and assistance required to reach the first accepted result | Users have little trouble adopting their existing alternatives |
 | Routines make adaptation accessible | Users successfully change behavior and UI without developer intervention | Ordinary changes repeatedly require our engineering help |
-| Shared context increases value | The second application needs less explanation and produces better accepted results | Context reuse adds little benefit or repeatedly introduces irrelevant information |
-| Model independence matters | Users make useful provider changes while preserving applications and task quality | Users rarely need this choice, or substitutions cause excessive repair work |
+| Shared context increases value | The second agent needs less explanation and produces better accepted results | Context reuse adds little benefit or repeatedly introduces irrelevant information |
+| Model independence matters | Users make useful provider changes while preserving agents and task quality | Users rarely need this choice, or substitutions cause excessive repair work |
 | Delegation reduces work | Time saved after accounting for review, correction, and supervision | Agent maintenance consumes the time it was meant to save |
-| Distribution can expand adoption | Other people install and use shared applications or adaptations | Applications remain useful only to their original authors |
+| Distribution can expand adoption | Other people install and use shared agents or libraries | Agents and libraries remain useful only to their original authors |
 | The environment has commercial value | Continued use and payment, with viable execution and support costs | Interest remains exploratory or requires unsustainable assistance |
 
 A suggested first experiment is a six-week cohort of twenty people doing the
@@ -252,22 +278,22 @@ same recurring job. These are planning parameters, not market benchmarks.
 Before starting, agree on task-specific acceptance criteria, baseline effort,
 pricing, and the evidence required to continue investment.
 
-Deliver the first application, observe adaptations, introduce a second
-application using relevant prior context, and test a supported model change.
+Deliver the first agent, observe adaptations and library reuse, introduce a
+second agent using relevant prior context, and test a supported model change.
 Measure retention and human effort across the whole sequence rather than only
 successful installations or model calls.
 
-Payment for one application would support that application business. Evidence
+Payment for one agent would support that agent's business. Evidence
 for a broader Berry platform requires additional value from adaptation,
-multiple applications, context reuse, distribution, or model independence.
+multiple agents, library reuse, context reuse, distribution, or model independence.
 
 ## Business hypothesis
 
 Test a subscription for a useful personal environment and dependable ongoing
 execution, with understandable usage limits. Measure inference, hosting, and
-support costs alongside willingness to pay. Third-party application sales or
+support costs alongside willingness to pay. Third-party agent and library sales or
 marketplace fees are a later hypothesis that depends on actual distribution.
 
 The value to establish is a lower cost in human effort to add and sustain useful
-delegated work, while preserving the user's environment across applications
+delegated work, while preserving the user's environment across agents
 and model vendors.

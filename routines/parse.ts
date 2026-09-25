@@ -28,13 +28,24 @@ export function parseRoutine(source: string): RoutineDefinition {
     throw new Error('Unsupported routine field')
   }
   const { model, tools = [], questions, context, port, conversation, ...definition } = raw
+  return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!,
+    ...(questions === undefined ? {} : { questions }), ...(context === undefined ? {} : { context }),
+    ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
+}
+
+export function readRoutine(value: Json): RoutineDefinition {
+  const raw = immutable(value) as RoutineDefinition
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'questions', 'context', 'port', 'conversation'].includes(key))) {
+    throw new Error('Unsupported routine field')
+  }
+  const { definition, model, tools, instructions, questions, context, port, conversation } = raw
   validateDefinition(definition as ToolDefinition)
   validateSelection(model as ModelSelection)
   if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
     throw new Error('Routine tools must be distinct configured binding IDs')
   }
-  const instructions = match[2]!
-  if (!instructions.trim()) throw new Error('Routine instructions are empty')
+  if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
   const parsed = questions === undefined ? undefined : readQuestions(questions)
   const window = context === undefined ? undefined : readContextOptions(context)
   if (window && parsed) throw new Error('Generation context options cannot be used for classification')

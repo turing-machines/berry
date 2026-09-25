@@ -3,7 +3,7 @@
 Status: the first JSON history and SQLite adapter are implemented. The concrete
 recording contract is in section 7; verification scope is in section 8.
 Date: 2026-09-24.
-Updated: 2026-09-25.
+Updated: 2026-09-26.
 
 This document develops the recording boundary in the
 [implementation reference](IMPLEMENTATION_REFERENCE.md) and
@@ -231,7 +231,7 @@ These hashes do not replace the distinct identities of executions and calls.
 Historical inspection reads recorded facts and results. Starting a new execution
 from historical state requires a new execution identity and an explicit link to
 its source state; it must not accidentally reuse identities for newly intended
-external actions. Full branching and export formats are not initial features.
+external actions. Full branching and partial execution exports remain later work.
 
 The implemented continuation is a single chain, not arbitrary branching.
 `execution.started.previousExecutionId` references a terminal root with the same
@@ -251,14 +251,33 @@ references outside their scope. Whole-machine snapshots likewise need an
 explicit boundary. Retention is a separate decision: immutability during
 execution does not settle how long payloads must be kept.
 
+The 2026-09-26 [bundle direction](BUNDLES.md#composition-closure-and-bytes) uses
+one graph-closure serialization mechanism for compositions, data, and history.
+A history bundle fixes a selected recorded boundary and its required content;
+it is a transferable representation of that history, not a second execution
+store. Its root contract determines inspection or restoration behavior. The
+live journal can continue beyond an exported boundary without changing those
+exported bytes. The common encoder and whole retained-history restoration are
+implemented; partial exports and independent cloning remain later work.
+
+Current commits link backward through `previous`. Following those links from
+the latest included commit reaches the retained origin; the origin alone cannot
+reach later commits. A history export must identify its selected boundary and
+preserve the reference relation and required values. After an explicit reset,
+the retained generation has its own origin; export cannot reconstruct erased
+history. These rules concern selection, not a requirement to copy the legacy
+block layout.
+
 Machine import/export must establish a consistent snapshot and its intended use:
-restoring the same machine or creating an independent copy. Define ownership
-transfer and the treatment of outstanding calls before enabling either; copying
-a live storage file is not sufficient. Include the selected configuration,
-programs, history/state, and owned values, and declare external dependencies.
+restoring the same machine or creating an independent copy. Current history
+restoration preserves identity and dispatches no work. It requires empty storage
+and a stopped former owner before resume. Independent copying and transfer of
+host resources still need identity and ownership contracts; copying a live file
+is not sufficient. A broader snapshot would include selected configuration,
+agents, history/state, and owned values, with explicit external dependencies.
 Credentials and external provider state are not implicitly portable payloads.
 Required connection rebinding is explicit and cannot silently change an existing
-call. The format and protocol are future work under the
+call. Broader transfer and cloning protocols remain future work under the
 [placement and portability framing](IMPLEMENTATION_REFERENCE.md#placement-portability-and-connected-machines).
 
 Address verification belongs to the value contract: reject bytes that do not
@@ -348,16 +367,17 @@ inline bytes as base64 inside content parts under this same JSON contract.
 URL parts retain references, not fetched snapshots. Dedicated large-object
 storage and binary streaming remain future work.
 
-**Commits.** A Store record is canonical JSON `{ commit, hash }`, where `hash`
-addresses the encoded commit. A commit has exactly these fields:
+**Commits.** A Store record is canonical JSON `{ commit, hash, values }`, where
+`hash` addresses the encoded commit and envelope `values` maps new value addresses
+to their payloads. A commit has exactly these fields:
 
 ```text
 version:   1
 machineId: persistent machine identity
 sequence:  monotonically increasing machine journal position
-previous:  previous commit hash, or null at origin
+previous:  { $ref: previous commit address }, or null at origin
 events:    accepted execution events
-values:    map from value addresses to newly introduced JSON values
+values:    sorted array of { $ref: address } for newly introduced JSON values
 ```
 
 The initial origin at sequence zero establishes machine identity and has empty
@@ -389,6 +409,32 @@ their events in that append. Only the successful durable acknowledgement updates
 the in-memory indexes. A storage exception makes subsequent commits unavailable.
 `value(address)` returns a frozen value. Control validates event meaning and
 references before this recording boundary; History owns encoding and integrity.
+
+History uses [Memory](../machine/history/memory.ts) for both values and commits.
+Preparing a commit validates all explicit content edges before IO; publication
+follows the storage acknowledgement. The physical envelope carries precisely
+the new values named by the commit. Reopening verifies their addresses and
+closure against that same batch and preceding memory. There is no fallback
+reader for the superseded envelope. Format markers stay at v1 during development;
+older files are rejected, never rewritten or reset automatically.
+
+**Export and restoration.** `Machine.export()` returns the common
+[bundle](BUNDLES.md#implemented-memory-and-bundle-contract) rooted at the latest
+commit. The previous links retain the entire current generation, including data
+used only in earlier commits. Raw event IDs remain causal/semantic references;
+the previous chain and commit value edges establish whole-history closure.
+Partial-history and selected-execution export are not implemented.
+
+Restoration first validates bundle integrity and the complete commit chain in
+isolated memory. `compose(..., bundle)` also reconstructs Control to validate
+execution semantics before opening destination storage. `Store.initialize`
+admits all records atomically to empty storage; SQLite uses one transaction.
+Existing data is never overwritten. Identities, revision, generation, accepted
+targets, deadlines, results and dispatch evidence survive. Restoration itself
+does not reconcile or dispatch calls. The former machine owner must be stopped
+before running the restored history; host code, credentials and resources are
+rebound separately. This does not transfer ownership between running hosts or
+make an independently runnable clone.
 
 **File adapter.** The adapter uses Node's built-in `node:sqlite` and
 `DatabaseSync`; there are no runtime npm dependencies.
@@ -433,5 +479,8 @@ An independent mutation check removed the dispatch commit in an isolated copy;
 the lost-dispatch-acknowledgement witness failed as expected. The working source
 retains that commit.
 They do not simulate failing hardware or prove durability on every filesystem.
-Recovery snapshots, retention rules, continuous binary media transport, and
-export tools remain later work.
+Recovery checkpoints, retention rules, continuous binary media transport, and
+partial export remain later work. [Bundle tests](../tests/bundles.test.ts)
+exercise current history roundtrips, unchanged recorded outcomes without repeated
+inference, empty-destination enforcement, semantic rejection before disk access,
+and rollback after a later restoration insert fails.

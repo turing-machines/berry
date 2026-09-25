@@ -2,15 +2,21 @@ import { parseDocument } from 'yaml'
 import { AnthropicGeneration } from '../adapters/anthropic/generation.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { OpenRouterClassification } from '../adapters/openrouter/classification.ts'
-import { ModelCatalog, readModelDescriptor, type ModelConnection } from '../machine/models/catalog.ts'
+import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor } from '../machine/models/catalog.ts'
 import { immutable, type Json } from '../machine/history/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
-export function models(source: string, keys: Readonly<{ anthropic?: string; openrouter?: string }>, send: typeof fetch,
-  selected?: readonly string[]): ModelCatalog {
+type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }>
+type Keys = Readonly<{ anthropic?: string; openrouter?: string }>
+
+export function parseModelCatalog(source: string, selected?: readonly string[]): CatalogDeclaration {
   const document = parseDocument(source, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
   if (document.errors.length || document.warnings.length) throw new Error('Invalid model catalog YAML')
-  const data = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
+  return readModelCatalog(document.toJS({ maxAliasCount: 0 }), selected)
+}
+
+export function readModelCatalog(value: Json, selected?: readonly string[]): CatalogDeclaration {
+  const data = immutable(value) as Record<string, Json>
   if (!data || typeof data !== 'object' || Array.isArray(data)
     || Object.keys(data).some(k => !['models', 'preference'].includes(k))
     || !Array.isArray(data.models) || !Array.isArray(data.preference)) throw new Error('Invalid model catalog declaration')
@@ -22,9 +28,13 @@ export function models(source: string, keys: Readonly<{ anthropic?: string; open
   if (selected && (new Set(selected).size !== selected.length || selected.some(id => !ids.has(id)))) {
     throw new Error('Unknown or duplicate selected model connection')
   }
+  return immutable({ models: descriptors.filter(descriptor => !selected || selected.includes(descriptor.connection)),
+    preference: (preference as string[]).filter(id => !selected || selected.includes(id)) })
+}
+
+export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof fetch, required = false): ModelCatalog {
   const connections: ModelConnection[] = []
-  for (const descriptor of descriptors) {
-    if (selected && !selected.includes(descriptor.connection)) continue
+  for (const descriptor of data.models) {
     if (descriptor.provider === 'anthropic' && descriptor.operation === 'generation') {
       if (keys.anthropic) connections.push({ descriptor, generation: new AnthropicGeneration(descriptor, keys.anthropic, send) })
     } else if (descriptor.provider === 'openrouter') {
@@ -34,6 +44,12 @@ export function models(source: string, keys: Readonly<{ anthropic?: string; open
     } else throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
   }
   const available = new Set(connections.map(c => c.descriptor.connection))
-  for (const id of selected ?? []) if (!available.has(id)) throw new Error(`Selected model connection has no credentials: ${id}`)
-  return new ModelCatalog(connections, (preference as string[]).filter(id => available.has(id)))
+  if (required) for (const descriptor of data.models) {
+    if (!available.has(descriptor.connection)) throw new Error(`Selected model connection has no credentials: ${descriptor.connection}`)
+  }
+  return new ModelCatalog(connections, data.preference.filter(id => available.has(id)))
+}
+
+export function models(source: string, keys: Keys, send: typeof fetch, selected?: readonly string[]): ModelCatalog {
+  return connectModels(parseModelCatalog(source, selected), keys, send, selected !== undefined)
 }

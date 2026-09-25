@@ -25,5 +25,6 @@ export class Machine {
   }
   inspect(id: string, revision?: number) { return this.#control.view(id, revision) }
   value(ref: string): Json { return this.#control.value(ref) }
+  export(): Uint8Array { return this.#control.export() }
   close(): void { this.#control.close() }
 }

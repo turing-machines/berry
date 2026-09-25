@@ -3,13 +3,21 @@
 Status: design baseline with the first History, Control, and CLI implementation.
 Model integrations and the remaining stages are identified below.
 Date: 2026-09-24.
-Updated: 2026-09-25.
+Updated: 2026-09-26.
 
 This document records the current direction for the new implementation. It is a
 reference for designing contracts and evaluating code. The implemented subset
 is distinguished from planned features in section 7. Earlier brainstorming and the protected [legacy implementation](../berry/)
 provide evidence and examples; their terminology, formats, and mechanisms are
 not automatically requirements.
+
+The accepted [product frame](../PRODUCT_FRAME.md) defines the user experience,
+agents and libraries, and the personal assistant's role. Computer and OS
+comparisons explain relationships; agent terminology names product capabilities.
+The resource foundation and lifecycle requirements are in [Resources](RESOURCES.md).
+Startup bundles, source linking, installation, and the legacy comparison are in
+[Bundles](BUNDLES.md). These documents distinguish accepted direction from APIs
+that still need design and implementation.
 
 The agreed directory layout, ownership boundaries, and dependency rules are in
 [Structure and Composition](STRUCTURE.md).
@@ -29,7 +37,7 @@ The callable description, Tool interface, and call/result rules are in
   instruction set, memory layout, or software class hierarchy.
 - **The control unit is provider- and flow-agnostic.** Provider-specific formats
   belong in adapters. Shared context preparation stays outside the control unit.
-  Application programs determine call sequences, including whether to classify
+  Agent compositions determine call sequences, including whether to classify
   a generated result at all.
 - **The machine provides input and output ports.** The intended scope includes
   information in different forms, including text, structured data, files,
@@ -38,15 +46,23 @@ The callable description, Tool interface, and call/result rules are in
 - **A routine's frontmatter puts model selection and invocation settings inside
   `model`.** It can name a model/provider explicitly or require capabilities.
   Routine `input` and `output` describe arguments and results separately. The
-  exact schema remains to be finalized; control executes the resolved call
-  rather than inventing a different selection.
-- **A machine starts by running a selected agent.** The initial agent is the
-  startup program; its application behavior is not built into the control unit.
+  implemented native contract is specified in [Tools](TOOLS.md); Control executes
+  the resolved call rather than inventing a different selection.
+- **Build the startup bundle before loading its selected agent.** The main entry
+  is declared data. Its behavior and supporting agents belong to the bundle,
+  while the machine provides common contracts. [Assembly](ASSEMBLY.md) implements
+  the current path through common bundle build and admission; dynamic installation
+  and source linking remain subsequent work.
 - **A routine is the native reusable computation; an agent is a complete
-  composition.** An agent can compose Berry routines and tools or execute through
-  an external harness. The machine supplies resources and guarantees beneath
-  both. An execution holds running state and may issue many calls. Invoking a
+  composition.** An agent can compose Berry routines, code, tools, data access,
+  and its own interface or execute through an external harness. Its behavior
+  may be deterministic, model-directed, or both. The machine supplies resources
+  and guarantees beneath these compositions. An execution holds running state and may issue many calls. Invoking a
   routine creates a child execution; an ordinary tool call need not.
+- **Computer capabilities are the foundation beneath agents.** Execution,
+  storage, network, devices, and events come through explicit host adapters.
+  An agent's availability is separate from finite executions, conversations,
+  and owned host resources; it does not imply a continuously running model loop.
 - **Different kinds of models connect through adapters.** The machine must be
   able to expose their distinct computational capabilities to programs.
 - **TypeSafe Jev, a System One model, is the selected initial classifier.** Its
@@ -67,7 +83,7 @@ when reconciling older design documents.
 
 ```text
 Agents
-  complete behavior: native routine/tool compositions or external harnesses
+  complete behavior: routines, code, tools, data, interfaces, external harnesses
                          |
 Language machine
   identity, configuration, resources
@@ -103,10 +119,12 @@ Keep these directions separate:
 | Networking and federation | Connect independent machines through explicit communication contracts. Each retains its own identity, state, resource ownership, and authority; communication does not merge their journals or automatically grant access. |
 
 Machine identity must survive a host-process restart and must not be derived
-from a process ID, filesystem path, or provider session. The exact representation
-and the scope of execution/call identifiers remain to be specified. Restoring
+from a process ID, filesystem path, or provider session. Current machine,
+execution, and call identities are specified in [History](HISTORY.md#7-implemented-initial-format). Restoring
 the same machine and creating an independent copy require different identity and
-outstanding-effect rules; settle them before implementing import/export.
+outstanding-effect rules. Current history restoration preserves identity, requires
+empty storage, and never dispatches work by itself. Independent cloning and
+transfer of external resource ownership remain unspecified.
 
 Start with one host process, one writer, and one authoritative storage file.
 Models and other components may already be remote behind adapters. Keep host
@@ -123,7 +141,7 @@ boundaries remain to be designed.
 | Owner | Responsibility |
 |---|---|
 | Routine definition | Native instructions, model settings, available tools, and callable input/output. |
-| Agent composition | Complete application behavior, assembled from routines and tools or provided by an external harness. |
+| Agent composition | Complete behavior, including optional interfaces and deterministic code, assembled from reusable capabilities or supplied through an external harness. |
 | Machine assembly | Available components, their concrete connections, exposed ports, and the initial agent. |
 | Control unit | Execution lifecycle, routing addressed events and results to executions, dispatch, waiting, cancellation, and enforcement of granted resources. |
 | Tool definition and implementation | The callable description and its implementation through the Tool boundary; control owns the invocation lifecycle. |
@@ -144,25 +162,32 @@ from a target class count, file count, or line count.
 
 ## 3. Startup and execution
 
-Proposed startup sequence:
+Target startup sequence, extending the implemented [assembly path](ASSEMBLY.md):
 
-1. Construct the machine's components and connect its ports.
-2. Resolve the selected initial agent's entry point: a native composition or
-   an external harness binding.
-3. For a native routine, resolve its explicit model/provider or capability
-   requirements against configured connections using declared policy; validate
-   settings as described in [Model Catalog and Selection](MODEL_CATALOG.md).
-   For an external harness, validate the capabilities its integration exposes.
-4. Start the entry execution with the supplied startup argument, if any.
-5. Process subsequent input, model results, calls, and completions through the
-   control unit.
+1. Read the selected source and dependencies and build the startup bundle using
+   the shared [bundle mechanism](BUNDLES.md). Resolve references, included
+   instructions, metadata, and the declared entry before loading it.
+2. Bind declared requirements to permitted host resources. Resolve native model
+   selections and settings through the catalog; for external harnesses, validate
+   only capabilities their integrations actually expose.
+3. Construct the common machine and check its recorded active bindings before
+   dispatch. Credentials, user history, and physical storage stay outside the
+   startup bundle. A separate history bundle may explicitly restore the recorded
+   state. Source or compatibility errors must not start agent work.
+4. Apply declared startup policy to the main entry. Reopening respects retained
+   work and the [assistant continuation contract](ASSISTANT.md).
+5. Admit subsequent input, calls, results, and completion through Control. A
+   development agent can later build and install further capabilities using the
+   same build rules; dynamic installation remains to be specified.
 
 An unavailable requested model or unsupported parameter should produce an
 explicit failure. Any fallback should be declared by the program or assembly,
 not introduced silently by an adapter.
 
 Keep a routine definition, a complete agent composition, and a running execution
-distinct. Multiple executions may use the same routine. Several agents may use
+distinct. An installed capability, conversation, and host resource also have
+their own lifetimes, as described in [Resources](RESOURCES.md#separate-lifetimes).
+Multiple executions may use the same routine. Several agents may use
 one machine; starting another agent need not construct another machine. Define
 the state and resource relationship between their executions before delegation.
 For external harnesses, record the integration's observable lifecycle rather
@@ -421,6 +446,25 @@ stage remains an eventual foundation check.
 Close subsequent stages' decisions in their owning documents before implementing
 their behavior; illustrative trees and sketches do not replace those contracts.
 
+The user's corrected 2026-09-26 priority is memory, closures, bundles, and loading.
+Process and resource-lifecycle work is deferred. The implementation now provides
+immutable content memory, explicit references, canonical closure exchange, atomic
+history restoration, and source build through the same loader as built startup.
+The remaining gates proceed upward:
+
+1. Extend [source composition](BUNDLES.md#source-composition-requirements) with
+   scoped linking, inline instructions, metadata rendering and explicit exports.
+   Preserve recursive calls and distinguish them from inclusion cycles.
+2. Establish installed bindings, activation and update ownership over those
+   immutable artifacts. Preserve grants, retained work, and accepted targets.
+3. Prove one in-machine development session: create, build, test, install, run,
+   reopen and iterate, using the same build/loading contracts as initial startup.
+
+This does not make dynamic installation, managed hosting, or arbitrary interfaces
+implemented. The
+external-harness postponement remains in force. The stage table below records
+the earlier foundation gates rather than moving a harness ahead of this work.
+
 | Stage | Decisions required | Deliverable and acceptance |
 |---|---|---|
 | 1. Recording | [History](HISTORY.md): value encoding and addressing; machine, execution, call, and commit identity and scope; minimal event records; atomic commit API; one-file encoding, durability, writer exclusion, and interrupted-tail handling. | One file and disposable indexes. Reopen, interrupt writes, lose acknowledgements, and detect committed corruption without partial acceptance or duplicate commits. |
@@ -443,7 +487,7 @@ OpenRouter text generation now connects through these shared ports; its configur
 interaction and witnesses are in [Model Catalog](MODEL_CATALOG.md#streaming-generation).
 Later work includes additional provider/media streams and resumable external sessions, untrusted extension
 isolation, detached work, dynamic installation/reconciliation, automatic catalog
-synchronization, cost optimization, branching, machine import/export, partial
+synchronization, cost optimization, branching, full machine transfer/cloning, partial
 exports, retention, and persisted indexes. Scaling across hosts and machine
 networking/federation follow the framing above; no protocol or distributed
 storage architecture has been selected. These features must not be advertised

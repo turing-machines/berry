@@ -60,6 +60,13 @@ individual execution. Cancellation stops that execution and its effects; it does
 not erase the conversation or disable the composer. The next explicit user
 message can request a successor with fresh host-defined work limits.
 
+This is the personal assistant's interaction policy. The
+[product frame](../PRODUCT_FRAME.md) also permits another agent's separate
+development conversation, dedicated visual interface, or background work. Those
+target experiences do not turn the assistant into multiple chats or require
+every installed agent to remain in an active conversation execution. General
+lifetime requirements are in [Resources](RESOURCES.md#separate-lifetimes).
+
 The native binding's pure `resume` procedure selects retained state. Completed
 model exchanges and compaction selection survive. A partially completed Tool
 batch retains every call's recorded outcome, including calls cancelled before

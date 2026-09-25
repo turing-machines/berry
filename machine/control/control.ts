@@ -48,7 +48,8 @@ export class Control {
       return history.value(ref)
     }
     for (const commit of history.commits) {
-      for (const ref of Object.keys(commit.values)) available.add(ref)
+      for (const ref of commit.values) available.add(ref.$ref)
+      available.add(address(commit))
       this.#apply(commit.events.map(value => readEvent(value, read)), read)
     }
   }
@@ -69,7 +70,8 @@ export class Control {
     }
     for (const commit of this.#history.commits) {
       if (commit.sequence >= revision) break
-      for (const ref of Object.keys(commit.values)) available.add(ref)
+      for (const ref of commit.values) available.add(ref.$ref)
+      available.add(address(commit))
       for (const value of commit.events) {
         const event = readEvent(value, read)
         if (event.executionId !== id) continue
@@ -81,6 +83,7 @@ export class Control {
     return execution.view
   }
   value(ref: string): Json { return this.#history.value(ref) }
+  export(): Uint8Array { return this.#history.export() }
 
   send(id: string, message: Message): number {
     return this.sendBatch(id, [message])[0]!

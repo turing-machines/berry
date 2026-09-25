@@ -106,9 +106,9 @@ try {
   const db = new DatabaseSync(state, { readOnly: true })
   let events: any[], values: Record<string, any>
   try {
-    const commits = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(String(row.record)).commit)
-    events = commits.flatMap(commit => commit.events)
-    values = Object.assign({}, ...commits.map(commit => commit.values))
+    const records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(String(row.record)))
+    events = records.flatMap(record => record.commit.events)
+    values = Object.assign({}, ...records.map(record => record.values))
   } finally { db.close() }
   const outputs = events.filter(event => event.type === 'port.message' && event.portId === id && event.message.direction === 'output')
   assert.equal(outputs.filter(event => values[event.message.content]?.type === 'response.completed').length, 2)

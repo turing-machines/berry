@@ -5,6 +5,7 @@ import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
 import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { AppState } from 'react-native'
 import type { Environment } from './environment.ts'
 import type { Connection } from '../api.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
@@ -12,6 +13,10 @@ import type { Part } from '../../../../machine/ports/content.ts'
 export const environment: Environment = {
   request: request as typeof fetch,
   identity: randomUUID,
+  onResume: listener => {
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') listener() })
+    return () => subscription.remove()
+  },
   storage: { read: key => AsyncStorage.getItem(`berry:${key}`), write: (key, value) => AsyncStorage.setItem(`berry:${key}`, value) },
   connection: async () => {
     const value = await SecureStore.getItemAsync('berry.connection')

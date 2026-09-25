@@ -39,6 +39,69 @@ calls. Invoking a routine creates a child execution; an ordinary tool call need
 not. Keep machine configuration separate from agent composition. Native format
 support belongs in `routines/`; external harness details belong in adapters.
 
+Product framing clarified by the user on 2026-09-25: Berry is a language machine
+and meta-harness for creating, installing, and running native and external agents.
+The personal assistant is its main agent and can itself be extended with
+libraries of routines. Created agents also use the machine's model catalog;
+model access is not exclusive to the assistant. People create and install agents
+or libraries. Computer, OS, desktop, and Win32 are explanatory analogies, not
+product entities or a vocabulary to import. Prefer AI-era terms; borrow older
+terms only when no suitable AI term exists. The accepted product frame is
+[PRODUCT_FRAME.md](PRODUCT_FRAME.md).
+
+Product extension clarification (2026-09-25): independently working behavior,
+such as background reflection, is an agent with its own work and lifecycle.
+Routines, models, tools, and skills remain reusable components. A routine or
+library may be exposed through a skill that an agent discovers and activates
+during execution when needed. Installation, activation, and invocation are
+distinct; activation does not expand grants or change already accepted calls.
+Use the Agent Skills vocabulary and progressive disclosure as references. DLL
+is only the user's analogy for loading capabilities when needed, not a product
+entity or a binary linking requirement. These are product requirements; their
+runtime contracts and implementation must be established separately.
+
+Foundation and creation clarification (2026-09-26): agents are complete
+compositions and may include deterministic code, retained data, graphical
+interfaces, and model-directed behavior. Background reflection is one role an
+agent can take. Long-lived availability does not imply a recursive or constantly
+running agent loop. Keep installed capabilities, bounded executions, conversations,
+interfaces, and host resource lifetimes distinct. Build from minimal computation,
+data, IO, event, and resource-lifecycle capabilities through existing host
+mechanisms; do not rebuild a host OS or make every operation a model call.
+[Resources](docs/RESOURCES.md) owns these requirements and scenario checks.
+
+Bundle and development clarification (2026-09-26): build the startup bundle
+before loading its declared main agent. Assistant, development, and reflection
+behavior belongs in bundles, not Control. Use the same build mechanism for
+startup and for an installed development agent that knows the format and lets
+the user create, test, install, run, and iterate on agents inside Berry. Its
+separate development conversation does not replace the assistant's one continuing
+chat. A created agent may have its own web UI and use catalog models under its
+grants. Source linking, inline instructions, rendered metadata, installation,
+and activation requirements are in [Bundles](docs/BUNDLES.md). These are design
+requirements, not delivered APIs. User data, history, and credentials remain
+separate from built content. Keep existing v1 markers and postpone external
+harness integration as previously directed.
+
+Bundle identity clarification (2026-09-26): use a bundle as the common unit for
+building, exchanging, and loading compositions, including startup content.
+Its conceptual basis is serialization of a selected finite graph closure. The
+same mechanism may carry compositions, libraries, data, or selected history;
+the root's contract determines interpretation. Composition content includes
+entries/exports and declared external resource requirements. Define the graph
+boundary explicitly; content dependency, causality, and authority are distinct.
+The receiving machine binds its own resources. A startup composition does not
+implicitly export live execution or user data; those can be explicitly scoped
+bundle payloads too. The implemented v1 memory and encoding contract is in
+[Bundles](docs/BUNDLES.md#composition-closure-and-bytes).
+
+Foundation priority clarification (2026-09-26): work upward from immutable memory,
+explicit content references, graph closures, common bundles, and machine loading
+from a built bundle. The user explicitly deferred process/resource-lifecycle work
+for this stage. Keep one byte admission path for source startup and built startup,
+and use the same closure encoding for history. Remove superseded representations;
+do not retain old readers, bump v1 markers, or rewrite existing user state.
+
 Machine scope clarified by the user on 2026-09-25: the language machine has its
 own identity, configuration, state, resources, and multimodal IO ports. Keep
 these independent of a particular process, host, or provider. Local/server
@@ -86,7 +149,10 @@ its context and an editable composer. Finite execution limits remain in force;
 the next explicit user message can continue retained state in a new execution.
 
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
-[PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
+[PRODUCT_FRAME.md](PRODUCT_FRAME.md) for the accepted product scope and vocabulary.
+[PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) records market and business hypotheses.
+Use [Resources](docs/RESOURCES.md) for the computer capabilities and lifetimes
+beneath agents and [Bundles](docs/BUNDLES.md) for source build and installation.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
 current design baseline and [docs/HISTORY.md](docs/HISTORY.md) for the selected
 history model and recording contract. Model descriptors, settings, selection,
@@ -258,9 +324,12 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 |---|---|
 | `AGENTS.md` | Persistent user decisions and contributor instructions. |
 | `MANIFESTO.md` | Design convictions for the language machine. |
-| `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
+| `PRODUCT_FRAME.md` | Accepted product scope, agents and libraries, user journeys, and the meta-harness framing. |
+| `PRODUCT_HYPOTHESIS.md` | Adoption, competitive, validation, and business hypotheses within the product frame. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
+| `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
+| `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
+| `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
@@ -271,8 +340,8 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
-| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction, active-binding preflight, declared entry startup and server process startup. |
-| `clients/cli/` | CLI startup, inspection, resume, and cancellation. |
+| `composition/` | Assembly source build and bundle loading, installed host resources and cleanup, machine construction and history restoration, active-binding preflight, declared entry and server startup. |
+| `clients/cli/` | Bundle build, startup, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
@@ -303,6 +372,12 @@ numbers or version markers during feature work or refactoring, including
 implementation and persisted-format versions. Keep the native routine
 composition marker `routine-v1`. Change a version only when the user explicitly
 requests it.
+
+Client recovery decision (2026-09-25): sleep/wake and transient connection loss
+must recover automatically when the backend is available. Keep the conversation
+and draft visible; brief transport failures must not require a Reconnect action
+or show a raw fetch error. Conversation owns recovery, and platform lifecycle
+events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
 

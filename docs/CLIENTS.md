@@ -28,6 +28,24 @@ packages that web export for Windows, macOS and Linux. The machine has one sourc
 implementation; its host runs in the operating system where desktop starts.
 Provider SDKs, credentials, commands and SQLite stay outside the renderer.
 
+## Agent interfaces: product direction
+
+The [product frame](../PRODUCT_FRAME.md) allows a created agent to include its
+own visual interface, conversation, or background behavior. A development agent
+can have a separate work conversation while the main assistant retains its one
+continuing chat. This does not authorize a New conversation action for the
+personal assistant or claim that the current client installs arbitrary views.
+
+The target journey includes building and launching a site or an agent with a
+web UI inside Berry. Interface source and assets belong to its
+[bundle](BUNDLES.md); host-specific rendering and serving belong behind client
+and adapter boundaries. Interface actions use granted machine capabilities;
+provider credentials remain outside supplied UI code. Opening or closing a
+view does not by itself define the lifetime of its agent's data or background
+work. [Resources](RESOURCES.md) owns those lifecycle requirements. Interface
+installation, isolation, routing, and supported delivery targets still need a
+concrete contract and acceptance before implementation.
+
 ## Reference and boundaries
 
 The protected legacy supplied visual and behavioral references: a narrow Chat/
@@ -84,7 +102,7 @@ provider SDK. Desktop invokes a separate host using packaged Node.
 The client attaches to the startup execution and sends canonical text/media.
 Provisional text is replaced by the authoritative `response.completed` answer.
 User-provided JSON never becomes an assistant answer. Activity shows recorded
-calls. There is one continuing chat, without a New conversation action.
+calls. The personal assistant has one continuing chat, without a New conversation action.
 Stop response cancels work, not the chat. The composer remains editable while
 offline or after cancellation; dispatch still requires a connection. Sending
 after a terminal execution requests its recorded continuation and retains the
@@ -98,8 +116,51 @@ an old locally saved execution cannot pin the UI to a cancelled predecessor.
 Output is disposable and refetched from the recorded chain after client reopen;
 cursors are not persisted without their view. Drafts and pending submissions are scoped by
 endpoint and machine identity. Complete terminal replay returns an unaccepted
-pending message to the draft. Automatic stream reconnect stops after three
-failures or caller cancellation.
+pending message to the draft.
+
+Transient transport failures reconnect automatically for the lifetime of the
+open client, with exponential delays from 500 ms up to 30 seconds. Successful
+observation resets the delay. Closing or explicitly disconnecting the client
+cancels requests and retry waits. Authentication, protocol and other permanent
+errors remain visible and require attention. Recovery issues reads only; it
+does not resubmit a message or start an execution.
+
+A short interruption keeps the transcript, preview and draft on screen without
+an error banner or Reconnect button. After five consecutive failed attempts, a
+quiet status explains that automatic reconnection continues. Wake-up, returning
+to the foreground, and a browser `online` event replace observation immediately,
+starting at the last applied cursor. They do not cancel an in-flight send.
+Initial connection failures also retry automatically; each JSON request retains
+its 30-second timeout.
+
+Electron supplies the `resume` event: "Emitted when system is resuming."
+([powerMonitor](https://www.electronjs.org/docs/latest/api/power-monitor), checked
+2026-09-25). The preload passes only the notification; `Conversation` owns the
+reconnection policy. React Native supplies `AppState`'s `change` event and `active`
+state ([AppState](https://reactnative.dev/docs/appstate)). Web focus, visibility,
+and [online](https://developer.mozilla.org/en-US/docs/Web/API/Window/online_event)
+events are hints to attempt a connection, not proof that the backend is reachable.
+
+Recovery acceptance on 2026-09-25 passed 241 tests, both TypeScript projects and
+dependency checks. Controlled tests cover outages beyond the previous retry
+limit, repeated interruptions after successful recovery, cursor replay, a
+pending send during wake-up, draft retention, initial connection failure, close
+during retry, and permanent authentication/protocol failures. Restoring the
+previous Conversation in an isolated copy makes the recovery witness fail.
+
+Exported Chromium acceptance injected five failed stream requests and observed
+the sixth connect automatically, with one unchanged transcript and draft and no
+error banner or Reconnect button. Artifacts: `/tmp/berry-client-ui-SZEkzK/`.
+The full Windows client package was delivered to `C:\Berry`, retaining the
+installed backend runtime to preserve its active conversation binding.
+`clients/app/scripts/reconnect-live.mjs` passed against that installed executable:
+renderer transport failures, native `powerMonitor.resume` notifications, a quiet
+stream replaced on wake-up, retained draft, the same healthy backend PID and
+execution, and zero inference. Artifacts:
+`%LOCALAPPDATA%\Temp\berry-reconnect-live-NCmvfE\`.
+These tests inject the resume event; physical lid closure and actual OS sleep
+were not exercised. The ordinary profile reopened with the same machine and
+execution and no new calls.
 
 The composer accepts any media MIME type, totaling at most 3 MiB of inline bytes.
 The selected model/adapter still decides which modalities it supports. Images

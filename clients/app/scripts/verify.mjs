@@ -8,8 +8,14 @@ const browser = config.cdp ? await chromium.connectOverCDP(config.cdp) : await c
 const context = config.cdp ? browser.contexts()[0] : await browser.newContext({ viewport: { width: 1140, height: 860 }, colorScheme: 'light' })
 const page = config.cdp ? context.pages()[0] : await context.newPage()
 const errors = []
+let interrupting = false
+const transportErrors = []
 page.on('pageerror', error => errors.push(error.message))
-page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+page.on('console', message => {
+  if (message.type() !== 'error') return
+  if (interrupting && /net::ERR_INTERNET_DISCONNECTED/.test(message.text())) transportErrors.push(message.text())
+  else errors.push(message.text())
+})
 page.setDefaultTimeout(15000)
 try {
   await page.goto(config.client)
@@ -85,6 +91,30 @@ try {
   await page.getByRole('button', { name: 'Close viewer', exact: true }).click()
   await expect.poll(() => page.locator('audio').evaluate(audio => audio.readyState)).toBeGreaterThan(0)
   await composer.fill('Preserve this draft')
+  let failures = 0, unavailable = true
+  const eventRequests = []
+  const events = config.machine + '/ports/**/events*'
+  await page.route(events, route => {
+    eventRequests.push(route.request().url())
+    if (unavailable) { failures++; return route.abort('internetdisconnected') }
+    return route.continue()
+  })
+  interrupting = true
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => failures, { timeout: 12000 }).toBe(5)
+  await expect(page.getByText('Connection interrupted. Reconnecting automatically…', { exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0)
+  await expect(composer).toHaveValue('Preserve this draft')
+  await expect(page.getByText('Attachments received.', { exact: true })).toHaveCount(1)
+  unavailable = false
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 12000 })
+  await expect(page.getByText('Connection interrupted. Reconnecting automatically…', { exact: true })).toHaveCount(0)
+  await expect(composer).toHaveValue('Preserve this draft')
+  expect(eventRequests.length).toBe(6)
+  expect(new Set(eventRequests.map(url => new URL(url).searchParams.get('after'))).size).toBe(1)
+  interrupting = false
+  await page.unroute(events)
   await page.reload()
   await expect(composer).toHaveValue('Preserve this draft')
   await expect(page.getByText('Attachments received.', { exact: true })).toHaveCount(1)
@@ -113,5 +143,7 @@ try {
     expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
   }
   expect(errors).toEqual([])
-  writeFileSync(join(config.artifacts, 'browser-report.json'), JSON.stringify({ status: 'passed', errors, target: config.cdp ? 'Windows Electron' : 'Chromium web' }, null, 2))
+  writeFileSync(join(config.artifacts, 'browser-report.json'), JSON.stringify({ status: 'passed', errors,
+    recovery: { failures, attempts: eventRequests.length, transportErrors: transportErrors.length },
+    target: config.cdp ? 'Windows Electron' : 'Chromium web' }, null, 2))
 } finally { await browser.close() }

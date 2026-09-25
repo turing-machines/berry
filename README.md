@@ -4,12 +4,19 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter, YAML machine assemblies, and bounded text/JSON ports with live subscriptions. OpenRouter text
+OpenRouter, YAML machine assemblies built into portable bundles, history export
+and restoration, and bounded text/JSON ports with live subscriptions. OpenRouter text
 generation streams through output-enabled native routines; media input accepts
 text and MIME-typed parts, compiled separately by provider adapters. Local
 files support version-checked mutations. A local HTTP server exposes the same
 machine with JSON input and SSE output. Production harnesses and continuous
 media streams are subsequent stages.
+
+The [product direction](PRODUCT_FRAME.md) is an environment for creating,
+installing, and using agents and libraries, including deterministic behavior and
+dedicated interfaces. [Resources](docs/RESOURCES.md) defines the foundation beneath
+them; [Bundles](docs/BUNDLES.md) defines implemented memory, closure, and startup
+contracts and the remaining source-linking and in-machine development path.
 
 ## Start the personal assistant
 
@@ -52,7 +59,8 @@ fragments; use the completion message as the authoritative full answer. Follow-u
 can include [media](docs/MEDIA.md). Reopening retains an unfinished conversation's
 context and limits. The supplied limits are 256 calls, 768 steps and 24 hours;
 they apply to the whole execution and never refresh on another message. Restarting
-after termination boots a fresh conversation. See [Assistant](docs/ASSISTANT.md).
+after termination preserves the chat; only an explicit new message requests a
+successor execution. See [Assistant](docs/ASSISTANT.md).
 
 `npm run test:assistant` runs a separate paid two-turn conversation with a restart,
 image interpretation, a verified file edit, duplicate input and cancellation.
@@ -97,7 +105,7 @@ operates. It supports addresses, tabs, clicks, keyboard input and scrolling.
 Hiding the dock retains its pages. `npm run test:browser:ui` checks the shared
 view against real Chromium; [Browser](docs/BROWSER.md) records its boundaries.
 
-## Run a finite code program
+## Run a finite code agent
 
 Use Node 24 or later. TypeScript runs through Node's native type stripping.
 
@@ -110,7 +118,7 @@ npm run cli -- run /tmp/berry-machine.sqlite "A language machine runs programs"
 npm run cli -- inspect /tmp/berry-machine.sqlite
 ```
 
-The supplied code program calls a real word-count Tool and returns its report.
+The supplied code agent calls a real word-count Tool and returns its report.
 Its resources, permissions, entry and limits come from
 [assemblies/text.yaml](assemblies/text.yaml), the CLI's default assembly.
 `run` creates a new root execution. `inspect` prints the recorded machine identity
@@ -125,6 +133,29 @@ One process owns a storage file at a time, so close the running process before
 opening that file in another CLI. SQLite may retain a `-journal` companion while
 open or after a crash; preserve it for recovery. Put runtime data outside tracked
 source. `/tmp` is only a disposable example, not a durable storage recommendation.
+
+## Build and load a bundle
+
+```sh
+npm run cli -- build assemblies/text.yaml /tmp/text.bundle
+npm run cli -- run /tmp/bundled-machine.sqlite "One two three" --bundle /tmp/text.bundle
+npm run cli -- export /tmp/bundled-machine.sqlite /tmp/history.bundle
+npm run cli -- restore /tmp/history.bundle /tmp/restored-machine.sqlite
+npm run cli -- inspect /tmp/restored-machine.sqlite
+```
+
+Built startup loads without its source files. Native definitions and selected
+model declarations travel in the artifact; credentials and installed code come
+from the receiver. `--assembly` uses build then the same bundle loader. The HTTP
+host also accepts `npm start -- <state-file> --bundle <bundle>`.
+
+History uses the same closure encoding, with the latest commit as root.
+Restoration preserves identities and results into empty storage and starts no
+work. Stop the former owner before resuming the restored machine; bindings and
+external resources remain host requirements. CLI output files are created
+exclusively, so an existing bundle is not overwritten. The journal envelope has
+been replaced during v1 development: earlier files are rejected without automatic
+conversion or reset. Existing user histories are not rewritten by this change.
 
 ## Run a language routine
 
@@ -305,6 +336,9 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 
 ## Design and verification
 
+- [Product frame](PRODUCT_FRAME.md): agents, libraries, the personal assistant, and the language machine's product scope.
+- [Resources](docs/RESOURCES.md): computer capabilities, distinct lifetimes, and proposed scenario checks.
+- [Bundles](docs/BUNDLES.md): build, startup, installation, activation, and the legacy comparison.
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.

@@ -2,7 +2,7 @@
 
 Status: foundation implemented; the broader structure is being built incrementally.
 Date: 2026-09-24.
-Updated: 2026-09-25.
+Updated: 2026-09-26.
 
 This document gives the responsibilities in the
 [implementation reference](IMPLEMENTATION_REFERENCE.md) their planned homes.
@@ -42,6 +42,13 @@ configuration. The running machine supplies those resources and common
 execution guarantees. Native routine support and external harness integrations
 both sit above that common foundation.
 
+The [resource direction](RESOURCES.md) separates installed agents, bounded
+executions, conversations, interfaces, and host lifetimes. Computation, data,
+IO, and events are the foundation; an agent need not continuously infer.
+[Bundles](BUNDLES.md) owns the implemented memory, closure and startup build/load
+path and subsequent source linking, installation, and activation. These requirements do not create
+new implemented directories or permission to put agent behavior in Control.
+
 The machine's identity and persisted state are independent of its host process.
 Local and server placement use the same contracts; composition and adapters
 supply host-specific resources. Text, structured data, images, audio, and video
@@ -66,7 +73,7 @@ berry/
 ├── server/              optional network access to the public machine API
 ├── routines/            native routine definitions and execution support
 ├── adapters/            concrete infrastructure connections
-├── bundles/             application programs and associated resources
+├── bundles/             agent and library compositions with associated resources
 ├── assemblies/          declarations of particular machines
 ├── composition/         construction and wiring of concrete objects
 ├── clients/             CLI and shared graphical client with platform packaging
@@ -77,6 +84,8 @@ berry/
 ├── docs/
 │   ├── IMPLEMENTATION_REFERENCE.md
 │   ├── STRUCTURE.md
+│   ├── RESOURCES.md     resource foundation and agent/host lifecycle requirements
+│   ├── BUNDLES.md       build, startup, installation and activation requirements
 │   ├── CLIENTS.md       shared graphical client direction and platform boundaries
 │   ├── TOOLS.md         callable definitions, Tool interface, calls, and results
 │   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
@@ -93,9 +102,9 @@ berry/
 ```
 
 `routines/` implements Berry's reusable callable format. Complete native agents,
-including the assistant's composition and application decisions, live in
+including the assistant's composition and semantic decisions, live in
 `bundles/`. External harness connections live in `adapters/`. A bundle must not
-need to edit the control unit to introduce a new program or composition of calls.
+need to edit the control unit to introduce an agent using existing call contracts.
 
 Keep existing repository configuration and protected data in place. The tree
 above assigns architectural responsibilities; it is not an exhaustive listing.
@@ -118,7 +127,10 @@ machine/
 │   └── limits.ts        resource-limit rules
 │
 ├── history/
-│   ├── history.ts       immutable values and the atomic commit journal
+│   ├── value.ts         canonical JSON encoding and content addresses
+│   ├── memory.ts        immutable values, explicit references and closure
+│   ├── bundle.ts        common closure byte encoding and admission
+│   ├── history.ts       atomic commit journal, export and restoration
 │   └── store.ts         physical persistence contract
 │
 ├── models/
@@ -141,7 +153,8 @@ machine/
 | `Machine` | Public lifecycle and access to the assembled machine: startup, input, observation, and shutdown. Receives its collaborators explicitly. |
 | `Control` | Coordinates events, transitions, and dispatch through generic execution contracts. Does not interpret prompts or select application flows. |
 | `Execution` | Owns the invariants of one execution: admissible events, outstanding calls, and legal completion. Other objects do not rewrite its internal fields. |
-| `History` | Owns immutable value addressing and the journal's atomic recording boundary. Uses an injected persistence implementation; execution-event meaning belongs to control. |
+| `Memory` | Owns immutable addressed content and explicit reference closure. The same contract serves standalone builds and History's derived index. |
+| `History` | Owns the journal's atomic recording boundary and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
 | Calls and events | Explicit values and lifecycle representations. They need classes only where behavior or invariants justify them. |
 | Step, permission, limit, and context algorithms | Procedures where the responsibility is a transformation or check over explicit inputs. |
 
@@ -276,7 +289,8 @@ The control unit must support both without application-specific branches.
 An agent is the complete configured behavior assembled from these routines and
 tools, or supplied by an external harness. It need not correspond to one file,
 one model call, or one execution. Keep the agent's behavioral composition
-distinct from the machine's resource configuration. Distribution manifests,
+distinct from the machine's resource configuration. The common bundle packages
+native definitions and declared requirements. General library manifests,
 dynamic installation, and the external harness protocol remain open. The
 initial native directory format loads instructions only; host code explicitly
 supplies ordinary Tools. Code-driven compositions can use the existing step
@@ -355,17 +369,17 @@ assemblies/
 └── workspace.yaml       project inspection, mutation and command verification
 
 composition/
-├── assembly.ts          load resources, resolve entry and check active bindings
+├── assembly.ts          build sources, load bundles, resolve entry and check bindings
 ├── serve.ts             compose the HTTP host and apply declared entry startup
 ├── desktop-host.ts      the same native machine with desktop IPC ownership
 ├── reset.ts             confirmed reset of the dedicated desktop history/workspace
 ├── components.ts        installed host resources, bindings and asynchronous cleanup
-├── compose.ts           storage, clock and Control construction
+├── compose.ts           storage, clock, Control and validated history restoration
 ├── load.ts              shallow native source loading
 └── models.ts            validate model declarations and connect selected adapters
 
 clients/
-├── cli/main.ts          entry point for a selected assembly
+├── cli/main.ts          bundle build/load, execution, history export and restoration
 ├── app/                 shared graphical client and platform facilities
 └── desktop/             native backend lifecycle, resident tray and packaging
 ```

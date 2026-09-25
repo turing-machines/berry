@@ -1,31 +1,56 @@
-import { address, digest, encode, immutable, type Json } from './value.ts'
+import { address, encode, immutable, type Json } from './value.ts'
 import type { Store } from './store.ts'
+import { Memory, reference, isReference, type Reference } from './memory.ts'
+import { exportBundle, importBundle } from './bundle.ts'
 
 export type Commit = Readonly<{
   version: 1
   machineId: string
   sequence: number
-  previous: string | null
+  previous: Reference | null
   events: readonly Json[]
-  values: Readonly<Record<string, Json>>
+  values: readonly Reference[]
 }>
+
+type RecordValue = Readonly<{ commit: Commit; hash: string; values: Readonly<Record<string, Json>> }>
 
 export class History {
   readonly #store: Store
   readonly #commits: Commit[] = []
-  readonly #values = new Map<string, Json>()
+  #memory = new Memory()
   #hash: string | null = null
   #closed = false
   #failed = false
 
-  constructor(store: Store, newMachineId: () => string) {
+  constructor(store: Store, newMachineId: () => string, bundle?: Uint8Array) {
     this.#store = store
     try {
-      for (const record of store.read()) this.#restore(record)
+      const records = [...store.read()]
+      if (bundle) {
+        if (records.length) throw new Error('History restoration requires empty storage')
+        const imported = importBundle(bundle)
+        const chain: { ref: string; commit: Commit }[] = []
+        let ref: string | null = imported.root
+        while (ref !== null) {
+          const commit = imported.memory.get(ref) as Commit
+          if (!commit || typeof commit !== 'object' || !('previous' in commit)
+            || commit.previous !== null && !isReference(commit.previous)) throw new Error('Bundle root is not a history')
+          chain.push({ ref, commit })
+          ref = commit.previous?.$ref ?? null
+        }
+        for (const { ref, commit } of chain.reverse()) {
+          if (!Array.isArray(commit.values) || commit.values.some(value => !isReference(value))) throw new Error('Invalid history values')
+          const record = encode({ commit, hash: ref,
+            values: Object.fromEntries(commit.values.map(value => [value.$ref, imported.memory.get(value.$ref)])) })
+          this.#restore(record)
+          records.push(record)
+        }
+        store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
+      } else for (const record of records) this.#restore(record)
       if (this.#commits.length === 0) {
         const machineId = newMachineId()
         if (!/^[a-zA-Z0-9-]{1,128}$/.test(machineId)) throw new Error('Invalid machine identity')
-        this.#append({ version: 1, machineId, sequence: 0, previous: null, events: [], values: {} })
+        this.#append({ version: 1, machineId, sequence: 0, previous: null, events: [], values: [] }, {})
       }
     } catch (error) {
       store.close()
@@ -40,34 +65,37 @@ export class History {
 
   // The host must stop execution and join resource cleanup before replacing history.
   reset(generation: number): void {
-    if (this.#closed || this.#failed) throw new Error('History is unavailable; reopen to reconcile')
+    this.#available()
     if (generation !== this.generation) throw new Error('Machine generation changed')
     const commit = immutable<Commit>({ version: 1, machineId: this.machineId, sequence: this.revision,
-      previous: null, events: [], values: {} })
-    const hash = digest(encode(commit))
-    try { this.#store.reset(commit.sequence, encode({ commit, hash })) }
+      previous: null, events: [], values: [] })
+    const hash = address(commit)
+    const memory = new Memory()
+    memory.put(commit)
+    try { this.#store.reset(commit.sequence, encode({ commit, hash, values: {} })) }
     catch (error) { this.#failed = true; throw error }
     this.#commits.length = 0
-    this.#values.clear()
+    this.#memory = memory
     this.#publish(commit, hash)
   }
 
-  value(ref: string): Json {
-    if (!this.#values.has(ref)) throw new Error(`Unknown value: ${ref}`)
-    return this.#values.get(ref)!
+  value(ref: string): Json { return this.#memory.get(ref) }
+  export(): Uint8Array {
+    this.#available()
+    return exportBundle(this.#memory, this.#hash!)
   }
 
   commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Commit {
-    if (this.#closed || this.#failed) throw new Error('History is unavailable; reopen to reconcile')
+    this.#available()
     if (expected !== this.revision) throw new Error('Stale history revision')
     if (events.length === 0) throw new Error('An execution commit requires events')
     const added: Record<string, Json> = Object.create(null)
     for (const value of values) {
       const ref = address(value)
-      if (!this.#values.has(ref)) added[ref] = value
+      if (!this.#memory.has(ref)) added[ref] = value
     }
     return this.#append({ version: 1, machineId: this.machineId, sequence: expected,
-      previous: this.#hash, events, values: added })
+      previous: reference(this.#hash!), events, values: Object.keys(added).sort().map(reference) }, added)
   }
 
   close(): void {
@@ -76,47 +104,48 @@ export class History {
     this.#store.close()
   }
 
-  #append(proposal: Commit): Commit {
-    const commit = immutable(proposal)
-    const body = encode(commit)
-    const hash = digest(body)
-    try {
-      this.#store.append(commit.sequence, encode({ commit, hash }))
-    } catch (error) {
-      this.#failed = true
-      throw error
-    }
+  #available(): void {
+    if (this.#closed || this.#failed) throw new Error('History is unavailable; reopen to reconcile')
+  }
+
+  #append(proposal: Commit, values: Readonly<Record<string, Json>>): Commit {
+    const commit = immutable(proposal), held = immutable(values)
+    const hash = address(commit)
+    const prepared = this.#memory.prepare([...Object.values(held), commit])
+    try { this.#store.append(commit.sequence, encode({ commit, hash, values: held })) }
+    catch (error) { this.#failed = true; throw error }
+    prepared.publish()
     this.#publish(commit, hash)
     return commit
   }
 
   #restore(record: string): void {
-    const parsed = JSON.parse(record) as { commit: Commit; hash: string }
-    if (encode(parsed) !== record || Object.keys(parsed).sort().join() !== 'commit,hash') {
+    const parsed = JSON.parse(record) as RecordValue
+    if (encode(parsed) !== record || !parsed || Object.keys(parsed).sort().join() !== 'commit,hash,values') {
       throw new Error('Invalid history envelope')
     }
-    const { commit, hash } = parsed
+    const { commit, hash, values } = parsed
     if (!commit || Object.keys(commit).sort().join() !== 'events,machineId,previous,sequence,values,version'
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
-      || this.#commits.length > 0 && commit.sequence !== this.revision || commit.previous !== this.#hash
+      || this.#commits.length > 0 && commit.sequence !== this.revision
+      || (commit.previous === null ? this.#hash !== null : !isReference(commit.previous) || commit.previous.$ref !== this.#hash)
       || typeof commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(commit.machineId)
       || (this.#commits.length > 0 && commit.machineId !== this.machineId)
-      || !Array.isArray(commit.events) || !commit.values || Array.isArray(commit.values)
-      || typeof commit.values !== 'object' || digest(encode(commit)) !== hash) {
+      || !Array.isArray(commit.events) || !Array.isArray(commit.values) || commit.values.some(ref => !isReference(ref))
+      || !values || Array.isArray(values) || typeof values !== 'object' || address(commit) !== hash
+      || encode(commit.values) !== encode(Object.keys(values).sort().map(reference))) {
       throw new Error('Corrupt or unsupported history commit')
     }
-    if (this.#commits.length === 0 && (commit.events.length !== 0 || Object.keys(commit.values).length !== 0)) {
-      throw new Error('Invalid machine origin')
-    }
+    if (this.#commits.length === 0 && (commit.events.length !== 0 || commit.values.length !== 0)) throw new Error('Invalid machine origin')
     if (this.#commits.length > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
-    for (const [ref, value] of Object.entries(commit.values)) {
-      if (address(value) !== ref || this.#values.has(ref)) throw new Error('Invalid immutable value')
+    for (const [ref, value] of Object.entries(values)) {
+      if (address(value) !== ref || this.#memory.has(ref)) throw new Error('Invalid immutable value')
     }
+    this.#memory.prepare([...Object.values(values), commit]).publish()
     this.#publish(immutable(commit), hash)
   }
 
   #publish(commit: Commit, hash: string): void {
-    for (const [ref, value] of Object.entries(commit.values)) this.#values.set(ref, value)
     this.#commits.push(commit)
     this.#hash = hash
   }

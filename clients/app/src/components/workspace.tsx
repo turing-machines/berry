@@ -96,7 +96,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
           </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
         </View>
         {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
-        {state.status === 'offline' && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
+        {state.status === 'offline' && !!state.error && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
       </View>}
     </ScrollView> : <KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}
@@ -108,6 +108,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{ color: color.muted, fontSize: 11 }}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
         </View>}
         {!!state.preview && <Message value={state.preview} mine={false} provisional onOpen={onOpen} />}
+        {state.status === 'offline' && !state.error && <Text style={{ color: color.muted, fontSize: 12 }}>Connection interrupted. Reconnecting automatically…</Text>}
         {working && !state.preview && <View style={{ alignSelf: 'flex-start', padding: 15, borderRadius: 18, backgroundColor: color.bubbleIn }}><ActivityIndicator accessibilityLabel="Working" size="small" color={color.accent} /></View>}
         {ended && <View style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}><Text style={{ color: color.noticeInk, fontSize: 13 }}>Response stopped. You can continue here.</Text>
           {state.execution!.outcome!.status !== 'cancelled' && <Text selectable style={{ color: color.noticeInk, fontSize: 12 }}>{typeof state.execution!.outcome!.content === 'string' ? state.execution!.outcome!.content : JSON.stringify(state.execution!.outcome!.content)}</Text>}
@@ -119,7 +120,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </View>}
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
-        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' ? working ? 'Working' : 'Personal assistant' : state.status}</Text></View>
+        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : 'Personal assistant' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
         <View style={{ flexDirection: 'row', gap: 4 }}>
           {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type === 'browser'} onPress={() => setPanel(panel?.type === 'browser' ? undefined : { type: 'browser' })} />}
           <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />

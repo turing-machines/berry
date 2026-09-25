@@ -29,6 +29,9 @@ export type Snapshot = Readonly<{
 
 const empty: Draft = { text: '', attachments: [] }
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
+const retryable = (error: unknown) => error === undefined || error instanceof TypeError
+  || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+  || error instanceof ApiError && (error.status === 408 || error.status === 429 || error.status >= 500)
 const completed = (value: Json): { id: string; content: Json } | undefined => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !('type' in value) || value.type !== 'response.completed' || !('response' in value)) return undefined
   const response = value.response
@@ -75,9 +78,11 @@ export class Conversation {
   async connect(): Promise<void> {
     this.#lifetime.abort()
     this.#stream?.abort()
+    this.#stream = undefined
     const lifetime = this.#lifetime = new AbortController()
     this.#publish({ status: 'connecting', error: undefined })
-    try {
+    let failures = 0
+    while (!lifetime.signal.aborted) try {
       const info = await this.#api.info(lifetime.signal)
       await this.#writes.catch(() => {})
       const key = `${this.#api.url}/${info.machineId}`
@@ -115,9 +120,30 @@ export class Conversation {
       }
       this.#publish({ status: 'connected' })
       if (id) this.#observe(id, lifetime.signal)
+      return
     } catch (error) {
-      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: errorText(error) })
+      if (!await this.#retry(error, ++failures, lifetime.signal)) return
     }
+  }
+
+  refresh(): void {
+    // A wake-up replaces only observation. An in-flight submission keeps its
+    // lifetime and receipt identity, and the rendered chat keeps its cursor.
+    if (this.#snapshot.status === 'closed' || this.#snapshot.resetting
+      || this.#snapshot.status === 'offline' && this.#snapshot.error) return
+    const id = this.#snapshot.executionId
+    if (id && this.#stream) this.#observe(id, this.#lifetime.signal)
+  }
+
+  async #retry(error: unknown, failures: number, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false
+    if (!retryable(error)) {
+      this.#publish({ status: 'offline', error: errorText(error) })
+      return false
+    }
+    this.#publish({ status: failures < 5 ? 'connecting' : 'offline', error: undefined })
+    await pause(Math.min(500 * 2 ** Math.min(failures - 1, 6), 30_000), signal).catch(() => {})
+    return !signal.aborted
   }
 
   async edit(draft: Draft): Promise<void> {
@@ -282,7 +308,8 @@ export class Conversation {
           for await (const page of this.#api.subscribe(id, this.#cursor, signal)) {
             signal.throwIfAborted()
             this.#apply(page)
-            this.#publish({ status: 'connected' })
+            failures = 0
+            this.#publish({ status: 'connected', ...(this.#snapshot.status !== 'connected' ? { error: undefined } : {}) })
             if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'output' && completed(r.content))) {
               const execution = await this.#api.inspect(id, signal)
               signal.throwIfAborted()
@@ -291,13 +318,11 @@ export class Conversation {
             }
             if (page.outcome && !page.more) return
           }
-          throw new Error('Connection closed; reconnect to continue')
         } catch (error) {
-          if (signal.aborted) return
-          this.#publish({ status: 'offline', error: errorText(error) })
-          if (++failures >= 3 || error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) return
-          await pause(500 * failures, signal).catch(() => {})
+          if (!await this.#retry(error, ++failures, signal)) return
+          continue
         }
+        if (!await this.#retry(undefined, ++failures, signal)) return
       }
     })().catch(error => { if (!signal.aborted) this.#publish({ status: 'offline', error: errorText(error) }) })
   }

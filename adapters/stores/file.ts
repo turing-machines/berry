@@ -54,6 +54,21 @@ export class FileStore implements Store {
     this.#write(sequence, record, true)
   }
 
+  initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void {
+    if (!records.length || records.some((item, index) => !Number.isSafeInteger(item.sequence) || item.sequence < 0
+      || index > 0 && item.sequence !== records[index - 1]!.sequence + 1)) throw new Error('Invalid journal sequence')
+    this.#db.exec('BEGIN EXCLUSIVE')
+    try {
+      if (this.#db.prepare('SELECT COUNT(*) AS count FROM commits').get()!['count'] !== 0) throw new Error('History restoration requires empty storage')
+      const insert = this.#db.prepare('INSERT INTO commits(sequence, record) VALUES (?, ?)')
+      for (const item of records) insert.run(item.sequence, item.record)
+      this.#db.exec('COMMIT')
+    } catch (error) {
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
   #write(sequence: number, record: string, reset: boolean): void {
     this.#db.exec('BEGIN EXCLUSIVE')
     try {
