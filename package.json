@@ -10,6 +10,7 @@
     "start": "node --env-file-if-exists=.env apps/cli/main.ts",
     "test": "node scripts/test.ts",
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
+    "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
     "check": "tsc --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

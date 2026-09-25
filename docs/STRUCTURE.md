@@ -11,7 +11,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/,context/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
-`assemblies/models.yaml`, `bundles/text/`, `composition/`, `apps/cli/main.ts`,
+`assemblies/models.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines. Media ports, server, and external harness adapters remain planned.
 The working commands are in the root [README](../README.md).
@@ -66,6 +66,7 @@ berry/
 │   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
 │   ├── HISTORY.md       selected history model and recording guarantees
 │   ├── CONTEXT.md       explicit context selection and provider compilation
+│   ├── COMPOSITIONS.md  finite routing, verification, and dynamic search examples
 │   └── HISTORY_REVIEW.md legacy evidence and measurements
 │
 ├── AGENTS.md
@@ -229,6 +230,12 @@ dynamic installation, and the external harness protocol remain open. The
 initial native directory format loads instructions only; host code explicitly
 supplies ordinary Tools. Code-driven compositions can use the existing step
 contract rather than an executable configuration language.
+
+The implemented [decision compositions](COMPOSITIONS.md) exercise that boundary:
+classification selects a generation connection in a bounded cascade, or ranks
+candidates returned by a retrieval Tool before grounded generation. Their code
+and application policies live in `bundles/decisions/`; each computation remains
+an individually recorded call. They do not extend the native Markdown loader.
 
 ## Adapters
 

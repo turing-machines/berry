@@ -32,6 +32,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('bundles/')) return to.startsWith('bundles/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
     'machine/control/call.ts', 'machine/history/value.ts',
+    'machine/models/catalog.ts', 'machine/models/classification.ts', 'machine/models/generation.ts',
   ].includes(to)
   if (from.startsWith('apps/')) return to.startsWith('apps/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
   return from.startsWith('composition/') && (to === 'yaml' || to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && area !== 'apps'))

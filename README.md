@@ -118,6 +118,8 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
+- [Compositions](docs/COMPOSITIONS.md): classifier-led cascade and dynamic evidence selection.
+- [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.
 - [Manifesto](MANIFESTO.md) and [product hypothesis](PRODUCT_HYPOTHESIS.md).
 
 `npm run check` runs typechecking, architecture checks, and tests. The tests cover
@@ -171,7 +173,7 @@ classification exchange while sending the summary. Direct Anthropic was blocked
 at the first request by its account balance. These results do not establish
 general summary quality or reliability.
 
-The local suite passes all 70 tests. Local witnesses cover selected-context
+The local suite also covers selected-context
 recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
@@ -179,6 +181,23 @@ replay. An isolated mutation that ignored the selected start made the context
 witness fail. Native state now uses composition version `routine-v3`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
+
+Two code compositions in `bundles/decisions/` exercise classifier-led routing
+with bounded verification, and retrieval → dynamic classification → grounded
+generation. Their model connections are injected; Control has no prescribed
+call sequence. Run the paid checks with:
+
+```sh
+npm run test:compositions -- openrouter-jev openrouter-haiku openrouter-sonnet
+```
+
+All six cases passed on 2026-09-25: 11 provider requests, including five storage
+reopenings without repeated inference. Retrieval uses an explicit local corpus
+fixture. Escalation, malformed responses, permissions and changed dependencies
+have deterministic witnesses; broader task quality and streaming remain open.
+See [the composition reference](docs/COMPOSITIONS.md) for exact coverage,
+limits and artifacts. These code bindings are assembled through the existing
+Step contract, not the Markdown directory loader.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.

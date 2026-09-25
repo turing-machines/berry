@@ -308,6 +308,11 @@ The initial Tool sketch covers finite completion. Add explicit streaming ports
 when implemented; information that authorizes actions or affects continuation
 must enter the recording boundary, even if display-only deltas are transient.
 Bidirectional session lifecycle is a separate design requirement.
+These port contracts must apply to any participating component. Jev examples
+may reveal a need for progress or new input during execution; they do not define
+a Jev-specific machine port. Operation preparation stays in model contracts and
+provider encoding stays in adapters. The implemented finite-call examples in
+[Compositions](COMPOSITIONS.md) require no new interaction lifecycle.
 
 Child grants must not exceed the parent's delegated authority. Shared budget
 reservations must account for all siblings; giving each child the parent's full

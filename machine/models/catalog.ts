@@ -41,8 +41,8 @@ export type ModelSelection = Readonly<{
   [key: string]: Json
 }>
 
-type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
-type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
+export type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
+export type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
 export type ModelConnection = GenerationConnection | ClassificationConnection
 type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean }> | Readonly<{ operation: 'classification' }>
 

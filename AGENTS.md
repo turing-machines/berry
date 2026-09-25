@@ -47,6 +47,12 @@ machine's direction. Start with one process and one storage file; this does not
 require distributed mechanisms in the first implementation. The framing is in
 [the implementation reference](docs/IMPLEMENTATION_REFERENCE.md#placement-portability-and-connected-machines).
 
+Port design clarification (2026-09-25): machine IO contracts must be agnostic to
+models and providers. Requirements found through Jev examples are interaction
+requirements, not Jev-specific ports. Keep operation-specific preparation in
+model contracts and wire formats in adapters; general input, output, progress,
+cancellation and streaming lifecycles must serve other components too.
+
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
@@ -210,6 +216,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
+| `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `composition/` | Source loading and explicit construction of the machine and its bindings. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
