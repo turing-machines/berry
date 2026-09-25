@@ -9,6 +9,7 @@ import { targetOf, type Binding, type Step } from './step.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult } from './tool.ts'
 import { appendMessage, consumeMessages, validateMessage, validatePort, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
+import { Subscription } from '../ports/subscription.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
@@ -23,6 +24,7 @@ export class Control {
   readonly #inFlight = new Map<string, AbortController>()
   readonly #unresolved = new Set<string>()
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
+  readonly #subscriptions = new Map<string, Set<(error?: Error) => void>>()
   readonly #capacity: number
   #closed = false
   #fault: unknown = null
@@ -77,9 +79,13 @@ export class Control {
   value(ref: string): Json { return this.#history.value(ref) }
 
   send(id: string, message: Message): number {
-    const sequence = this.#message(id, message, 'input')
+    return this.sendBatch(id, [message])[0]!
+  }
+
+  sendBatch(id: string, messages: readonly Message[]): readonly number[] {
+    const sequences = this.#messages(id, messages, 'input')
     this.#deliverInput(id)
-    return sequence
+    return sequences
   }
 
   read(id: string, after = 0, limit = 64) {
@@ -89,6 +95,34 @@ export class Control {
     const records = port.records.slice(after, after + limit).map(record => ({ ...record, content: this.value(record.content) }))
     const cursor = records.at(-1)?.sequence ?? after
     return immutable({ records, cursor, more: cursor < port.records.length, outcome: call ? call.outcome : execution.outcome })
+  }
+
+  subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
+    this.#available()
+    const after = options.after ?? 0, limit = options.limit ?? 64
+    this.read(id, after, limit)
+    const deadline = this.#endpoint(id).execution.limits.deadline
+    return new Subscription(cursor => {
+      this.#available()
+      const { execution, call } = this.#endpoint(id)
+      if (!execution.outcome && !call?.outcome && deadline <= this.#clock.now()) {
+        this.#finishTree(execution.id, { status: 'deadline', content: 'Execution deadline reached during port observation' })
+      }
+      return this.read(id, cursor, limit)
+    }, notify => {
+      let subscribers = this.#subscriptions.get(id)
+      if (!subscribers) { subscribers = new Set(); this.#subscriptions.set(id, subscribers) }
+      subscribers.add(notify)
+      return () => {
+        subscribers.delete(notify)
+        if (!subscribers.size) this.#subscriptions.delete(id)
+      }
+    }, async signal => {
+      while (deadline > this.#clock.now()) {
+        signal.throwIfAborted()
+        await this.#clock.wait(Math.max(1, deadline - this.#clock.now()), signal)
+      }
+    }, options.signal, after).stream
   }
 
   start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {
@@ -157,6 +191,7 @@ export class Control {
   close(): void {
     if (this.#closed) return
     this.#closed = true
+    this.#notifyAll(new Error('Machine closed during port subscription'))
     for (const controller of this.#inFlight.values()) controller.abort()
     this.#history.close()
   }
@@ -295,7 +330,7 @@ export class Control {
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
       if (!this.#closed && this.#fault === null) this.#settle(call.id, outcome, true)
-    }).catch(error => { this.#fault = error }).finally(() => {
+    }).catch(error => { this.#fault = error; this.#notifyAll(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
     })
@@ -321,22 +356,32 @@ export class Control {
     return endpoint
   }
 
-  #message(id: string, message: Message | (Message & Update), direction: 'input' | 'output'): number {
+  #messages(id: string, messages: readonly (Message | (Message & Update))[], direction: 'input' | 'output'): readonly number[] {
     this.#available()
-    const copy = immutable(message)
-    validateMessage(copy, direction === 'output')
-    const kind = 'kind' in copy ? copy.kind : 'message'
-    const ref = address(copy.content)
-    const prior = this.#endpoint(id).port.records.find(record => record.direction === direction && record.id === copy.id)
-    if (prior) {
-      if (prior.kind !== kind || prior.content !== ref) throw new Error('Conflicting port message identity')
-      return prior.sequence
+    if (!Array.isArray(messages) || messages.length < 1 || messages.length > 128) throw new Error('Invalid port batch size')
+    const copies = immutable(messages)
+    const { execution, definition } = this.#endpoint(id)
+    let { port } = this.#endpoint(id)
+    const events: Event[] = [], values: Json[] = [], sequences: number[] = []
+    for (const copy of copies) {
+      validateMessage(copy, direction === 'output')
+      const kind = 'kind' in copy ? copy.kind : 'message'
+      const ref = address(copy.content)
+      const prior = port.records.find(record => record.direction === direction && record.id === copy.id)
+      if (prior) {
+        if (prior.kind !== kind || prior.content !== ref) throw new Error('Conflicting port message identity')
+        sequences.push(prior.sequence)
+        continue
+      }
+      this.#portOpen(id)
+      const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref }
+      port = appendMessage(port, definition, record, copy.content)
+      events.push({ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record })
+      values.push(copy.content)
+      sequences.push(record.sequence)
     }
-    const { execution, definition, port } = this.#portOpen(id)
-    const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref }
-    appendMessage(port, definition, record, copy.content)
-    this.#commit([{ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record }], [copy.content])
-    return record.sequence
+    if (events.length) this.#commit(events, values)
+    return Object.freeze(sequences)
   }
 
   #port(id: string, signal: AbortSignal): Port {
@@ -345,7 +390,8 @@ export class Control {
       this.#receivers.delete(id)
     }, { once: true })
     return Object.freeze({
-      emit: (message: Message & Update) => this.#message(id, message, 'output'),
+      emit: (message: Message & Update) => this.#messages(id, [message], 'output')[0]!,
+      emitBatch: (messages: readonly (Message & Update)[]) => this.#messages(id, messages, 'output'),
       receive: (): Promise<Message> => {
         try {
           const { definition } = this.#portOpen(id)
@@ -430,7 +476,11 @@ export class Control {
     const read = (ref: string): Json => added.has(ref) ? added.get(ref)! : this.value(ref)
     const projections = this.#prepare(frozen, read)
     try { this.#history.commit(expected, frozen.map(eventJson), payloads) }
-    catch (error) { this.#fault = error; throw error }
+    catch (error) {
+      this.#fault = error
+      this.#notifyAll(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
+      throw error
+    }
     this.#publish(frozen, projections)
   }
 
@@ -475,6 +525,13 @@ export class Control {
       else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
       else if (event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
+    const endpoints = new Set(events.flatMap(event => event.type === 'port.message' ? [event.portId]
+      : event.type === 'call.completed' ? [event.callId] : event.type === 'execution.completed' ? [event.executionId] : []))
+    for (const id of endpoints) for (const notify of this.#subscriptions.get(id) ?? []) notify()
+  }
+
+  #notifyAll(error: Error): void {
+    for (const subscribers of this.#subscriptions.values()) for (const notify of subscribers) notify(error)
   }
 
   #occupied(rootId?: string): number {

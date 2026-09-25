@@ -62,7 +62,7 @@ test('Tool ports exchange ordered text and JSON, publish progress and complete t
     invocation = call.id
     exposed = call.port!
     assert.equal(args, 'Prepare a report')
-    assert.equal(Object.keys(exposed).sort().join(), 'emit,receive')
+    assert.equal(Object.keys(exposed).sort().join(), 'emit,emitBatch,receive')
     const receipt = exposed.emit({ id: 'progress-1', kind: 'progress', content: { completed: 1 } })
     assert.equal(exposed.emit({ id: 'progress-1', kind: 'progress', content: { completed: 1 } }), receipt)
     exposed.emit({ id: 'question-1', kind: 'message', content: 'Which format?' })

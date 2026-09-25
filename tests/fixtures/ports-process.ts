@@ -1,4 +1,3 @@
-import { setTimeout } from 'node:timers/promises'
 import { FileStore } from '../../adapters/stores/file.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { Control } from '../../machine/control/control.ts'
@@ -73,26 +72,31 @@ try {
     console.log(JSON.stringify({ id, receipt, result, page: machine.read(id), steps: machine.inspect(id).steps }))
   } else if (mode === 'worker-resume') {
     const result = await machine.run(id)
-    console.log(JSON.stringify({ id, result, page: machine.read(machine.inspect(id).calls[0]!.id) }))
+    const callId = machine.inspect(id).calls[0]!.id
+    const tail = []
+    for await (const page of machine.subscribe(callId, { after: 2, signal: AbortSignal.timeout(5_000) })) tail.push(page)
+    console.log(JSON.stringify({ id, result, page: machine.read(callId), tail }))
   } else {
     const running = machine.run(id)
-    const end = Date.now() + 5_000
-    let callId: string | undefined
-    for (;;) {
-      callId = machine.inspect(id).calls[0]?.id
-      if (callId && machine.read(callId).records.some(m => m.id === 'question-1')) break
-      if (Date.now() >= end || machine.inspect(id).outcome) throw new Error('Executor did not ask its question')
-      await setTimeout(5)
+    const callId = machine.inspect(id).calls[0]!.id
+    const observed = []
+    for await (const page of machine.subscribe(callId, { signal: AbortSignal.timeout(5_000) })) {
+      observed.push(page)
+      if (page.records.some(m => m.id === 'question-1')) break
+      if (page.outcome) throw new Error('Executor did not ask its question')
     }
     const before = machine.read(callId)
     if (mode === 'worker-disconnect') {
       console.log(JSON.stringify({ id, before }))
       await running // The parent kills this process after the committed question.
     } else {
+      const tail = []
+      const stream = machine.subscribe(callId, { after: before.cursor, signal: AbortSignal.timeout(5_000), limit: 1 })
       if (mode === 'worker-cancel') machine.cancel(id)
       else machine.send(callId, { id: 'answer-1', content: { format: 'JSON' } })
+      for await (const page of stream) tail.push(page)
       const result = await running
-      console.log(JSON.stringify({ id, before, result, page: machine.read(callId) }))
+      console.log(JSON.stringify({ id, before, result, page: machine.read(callId), observed, tail }))
     }
   }
 } finally { machine.close() }

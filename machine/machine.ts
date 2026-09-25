@@ -15,7 +15,11 @@ export class Machine {
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): void { this.#control.cancel(id) }
   send(id: string, message: Message): number { return this.#control.send(id, message) }
+  sendBatch(id: string, messages: readonly Message[]): readonly number[] { return this.#control.sendBatch(id, messages) }
   read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }
+  subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
+    return this.#control.subscribe(id, options)
+  }
   inspect(id: string, revision?: number) { return this.#control.view(id, revision) }
   value(ref: string): Json { return this.#control.value(ref) }
   close(): void { this.#control.close() }

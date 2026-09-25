@@ -1,13 +1,13 @@
 # Machine ports
 
-Status: bounded text/JSON message ports implemented; local lifecycle and separate
-process/HTTP witnesses pass. Production harness and media integrations remain open.
+Status: bounded text/JSON ports, atomic message batches and live subscriptions
+implemented. Production harness, provider stream and media integrations remain open.
 Date: 2026-09-25.
 
 A port exchanges information with a running computation. Its semantics do not
 depend on a model, provider, harness, process, or transport. Computer, stdio,
-HTTP and provider streams can later implement concrete connections. This slice
-adds durable messages and progress to the existing execution and Tool lifecycle.
+HTTP and provider streams can later implement concrete connections. Ports add
+durable messages and progress to the existing execution and Tool lifecycle.
 It does not select a network protocol or implement media transport.
 
 ## Vocabulary and boundary
@@ -20,6 +20,12 @@ A2A names "Message", "messageId", and "TASK_STATE_INPUT_REQUIRED"
 ([Prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn)).
 These primary sources establish vocabulary and distinctions, not Berry wire
 compatibility. Berry retains its established execution, call, and Outcome names.
+
+A2A calls observation of existing work "SubscribeToTask". Berry's `subscribe`
+uses the standard `ReadableStream`, whose `pull`, `cancel` and `highWaterMark`
+come from the [WHATWG Streams Standard](https://streams.spec.whatwg.org/).
+These sources were checked on 2026-09-25. The implementation uses the platform
+stream implementation; it does not add a custom transport or stream library.
 
 The callable argument starts work. A port message is later input to that work;
 it never rewrites the original argument or implicitly becomes a new user turn
@@ -64,6 +70,8 @@ host boundary. Network authentication and multi-user authorization are separate.
 ## Input, output, and completion
 
 - `Machine.send(id, {id, content})` durably accepts input and returns its sequence.
+- `Machine.sendBatch(id, messages)` atomically accepts one to 128 input fragments
+  and returns the corresponding sequences. `send` uses this same admission path.
 - `Machine.read(id, after, limit)` returns a bounded page of accepted records,
   the next cursor, whether more records exist, and the current terminal outcome.
   Records identify input/output direction, message/progress kind and source ID.
@@ -73,7 +81,8 @@ host boundary. Network authentication and multi-user authorization are separate.
   continuation, output and outgoing calls commit atomically. A waiting execution
   occupies no physical Tool slot and remains subject to its shared deadline.
 - A Tool's call context may expose `port.emit({id, kind, content})` and
-  `port.receive()`. Emit commits before returning a sequence. Receive delivers
+  `port.receive()`, plus `port.emitBatch(messages)` for one atomic output batch.
+  Emit commits before returning a sequence. Receive delivers
   one input in order after recording its delivery; only one pending receive is
   allowed per call. The existing AbortSignal bounds waiting and cancels the call.
 - Output `kind` is `message` or `progress`. Neither completes work. Completion
@@ -83,6 +92,71 @@ host boundary. Network authentication and multi-user authorization are separate.
 Programs opt into input waiting explicitly. Pending input wakes a waiting Step;
 it does not interrupt or reenter a synchronous step. Native Markdown routines
 do not automatically accept messages or edit their model contexts in this slice.
+
+## Live subscriptions and recording granularity
+
+`Machine.subscribe(id, {signal, after?, limit?})` returns a
+`ReadableStream` of the same pages as `read`. A caller-supplied AbortSignal is
+required; `after` defaults to zero and `limit` to 64, with the same one-to-128
+page bound. It observes both directions of this endpoint, not other executions.
+The first demanded page reports the current snapshot, even if empty. Later
+pages arrive when new records or the endpoint's terminal outcome are available.
+
+```ts
+const stream = machine.subscribe(callId, { signal, after: savedCursor, limit: 16 })
+for await (const page of stream) {
+  for (const record of page.records) display(record)
+  savedCursor = page.cursor
+  if (page.outcome && !page.more) displayCompletion(page.outcome)
+}
+```
+
+The cursor is a delivery position, not a processing acknowledgement. Applications
+advance their saved cursor only after handling the page. Retrying from an older
+cursor deliberately redelivers retained records. A terminal page may have no
+records. When a completed endpoint still has unread records, pages retain
+`more: true`; the stream closes only after delivering the last page. The outcome
+is the existing recorded call/execution outcome, not a new stream completion fact.
+
+Subscriptions use pull-based delivery with `highWaterMark: 0`. A slow reader
+retains a cursor, not a growing queue of copied messages. Publication wakes
+readers only after the entire commit is acknowledged and applied; wakeups carry
+no content. The next pull reads the journal projection, so notifications can
+coalesce without dropping records. The journal and existing endpoint allowances
+bound retained content; streams do not make lifetime quotas unlimited. Each
+subscription owns its cancellation listener, deadline wait and notification
+registration, released on cancellation, error or final delivery.
+
+Cancelling the reader, breaking iteration or aborting its signal detaches that
+observer without cancelling computation. Machine closure and uncertain storage
+failure error the stream; they are not successful completion. Execution
+cancellation is instead delivered as the existing terminal outcome. A pending
+subscription checks the execution deadline even without a scheduler loop.
+Reading history never restarts the external producer.
+
+Producers choose finite semantic fragments. For example, an adapter can collect
+several token deltas into one text fragment and emit several fragments in one
+batch. One batch creates one commit with the existing `port.message` events.
+The machine does not concatenate content or interpret JSON/media formats.
+Every fragment becomes visible only after its batch is recorded. A malformed
+fragment, conflicting identity, byte allowance or pending-input overflow rejects
+the entire batch; no prefix is accepted. Identical duplicates within or across
+batches return their existing receipts and are not recorded or delivered twice.
+Fresh input is not accepted after termination, even in a batch with old receipts.
+
+Input pressure remains explicit rejection before acceptance, not an unbounded
+write queue. A producer can retry with the same IDs after input consumption;
+retries require its existing deadline/cancellation bound. Receipts establish
+local acceptance, not external processing. Tool input delivery retains its
+separate recorded consumption boundary.
+
+This is streaming of durable text/JSON fragments. Unrecorded previews, binary
+frames, audio timing/playback acknowledgements and media codecs are outside this
+implemented contract. If a connection buffers data before submission, it must
+bound both the buffer and waiting time. An incomplete unsubmitted fragment is
+not accepted machine state. Provider adapters must supply and verify their own
+fragmentation, cancellation and final-result handling before advertising model
+streaming support.
 
 ## Ordering and duplicate delivery
 
@@ -111,8 +185,8 @@ including input, output and progress. Pending input has a separate count bound.
 Over-limit submissions fail before acceptance and receive no successful receipt;
 the sender may retry a pending-buffer rejection after space becomes available.
 Lifetime exhaustion requires ending the interaction or starting explicit new work.
-There is no unbounded push queue for slow readers: readers page durable records
-with a cursor. The first slice records every accepted progress update and is
+There is no unbounded push queue for slow readers: both reads and subscriptions
+page durable records with a cursor. This contract records every accepted progress update and is
 intended for bounded exchanges, not audio samples or individual token firehoses.
 
 Disconnecting an observer does not cancel an execution. It can read from its last
@@ -171,12 +245,28 @@ reply witness initially failed: resubmitting an already consumed answer woke
 the next pending receive without input. Admission now leaves that receive alone
 when no input is pending. The witness fails against that original behavior.
 
-The public API is in-process `Machine.send/read`; output observation is cursor
-paging, not a push subscription or network server. CLI message commands, provider
-stream adapters, durable external session resume and media remain unimplemented.
+The public API is in-process `Machine.send/sendBatch/read/subscribe`. The HTTP
+witness now waits for the executor's question through a live subscription, then
+reconnects from its cursor for input, output and completion. Process death and
+reopening preserve the cursor and an honest `unknown` outcome. CLI message
+commands, the network server, provider stream adapters, durable external session
+resume and media remain unimplemented.
 
-The complete `npm run check` passed 96 tests on 2026-09-25, including 17 new port
-witnesses. A separate paid finite-composition regression passed five of six task
+The [stream witnesses](../tests/streams.test.ts) additionally verify atomic batch
+admission, lost commit acknowledgements, pull backpressure, independent cursors,
+listener cleanup, cancellation and deadlines without a running scheduler loop.
+Use `npm test -- tests/streams.test.ts tests/ports.test.ts tests/ports-http.test.ts`
+for the focused checks.
+
+After this extension, `npm run check` passed all 106 tests and checked inward
+dependencies across 37 source files. An independent copy changed
+`highWaterMark: 0` to `1`; the backpressure witness failed because a stalled
+reader prefetched. Its output is retained locally at
+`/tmp/berry-stream-mutation-ntGjjc/witness.txt`. The repository implementation was
+not altered by this mutation. No real provider stream was invoked in this step.
+
+Before the streaming extension, `npm run check` passed 96 tests on 2026-09-25,
+including 17 port witnesses. A separate paid finite-composition regression passed five of six task
 checks; Jev rejected one Sonnet answer at 0.77 against the existing 0.8 threshold.
 Its three calls completed normally and were not repeated. The result and local
 artifact path are retained in [Compositions](COMPOSITIONS.md).

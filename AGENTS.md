@@ -63,7 +63,8 @@ The callable boundary and call/result rules are described in
 [docs/TOOLS.md](docs/TOOLS.md).
 Explicit context selection and provider compilation are described in
 [docs/CONTEXT.md](docs/CONTEXT.md).
-Running-execution input, intermediate output, progress, port limits and recovery
+Running-execution input, intermediate output, progress, live subscriptions,
+atomic fragment batches, port limits and recovery
 are described in [docs/PORTS.md](docs/PORTS.md). These are general machine
 mechanisms; Computer and stdio are future concrete integrations.
 Legacy findings are documented separately in
@@ -213,7 +214,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `MANIFESTO.md` | Design convictions for the language machine. |
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `machine/` | Machine facade, Control, execution contracts, History, bounded message ports, model catalog/operation contracts, and explicit context selection. |
+| `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |

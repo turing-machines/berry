@@ -311,6 +311,11 @@ commit. Tool delivery has a separate `port.consumed` event before live code sees
 the input. It establishes a delivery attempt, not external processing. Per-port
 records, pending IDs and byte usage are derived execution projections with
 declared bounds. No separate queue store or second authoritative log is added.
+Several fragments may be admitted in one atomic commit. Live subscriptions read
+these same projections after acknowledgement, with explicit cursors and no new
+event format. An interrupted observer can reread recorded fragments; that does
+not establish that an external producer can resume. Unsubmitted fragments in a
+connection's buffer are outside accepted history.
 
 ## 7. Implemented initial format
 

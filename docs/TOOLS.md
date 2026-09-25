@@ -155,7 +155,7 @@ The source interface is [Tool](../machine/control/tool.ts). `ToolResult` is
 the output schema; error content is explicit operation evidence. Control adds
 authoritative call correlation and terminal state. The first boundary supports
 finite JSON results. An explicitly declared [port](PORTS.md) additionally exposes
-durable intermediate messages/progress and input through `emit/receive`. It is
+durable intermediate messages/progress and input through `emit/emitBatch/receive`. It is
 scoped to this call, not a machine-wide service locator. Media-specific content
 blocks and provider stream integration are not implemented.
 
@@ -308,8 +308,10 @@ Progress and streamed partial output do not complete the call. MCP separates
 progress notifications from request results.
 [MCP progress](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/progress)
 The implemented [message ports](PORTS.md) preserve finite completion while
-allowing bounded intermediate IO. Information that authorizes actions or affects continuation
-must enter the recording boundary, even if display-only deltas are transient.
+allowing bounded intermediate IO, atomic fragment batches and live subscriptions.
+Information that authorizes actions or affects continuation must enter the
+recording boundary. All fragments in the current contract are durable before
+delivery; transient display-only deltas are not implemented.
 Resumable external sessions and media streaming need additional contracts.
 These port contracts must apply to any participating component. Jev examples
 may reveal a need for progress or new input during execution; they do not define

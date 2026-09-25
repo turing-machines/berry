@@ -382,7 +382,8 @@ and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 
 The selected intermediate step before a production harness is now implemented:
 [Ports](PORTS.md) provides bounded text/JSON messages, progress, input waiting,
-cursor reads and duplicate handling. A controlled HTTP executor and separate
+cursor reads, live subscriptions, atomic fragment batches and duplicate handling.
+A controlled HTTP executor and separate
 machine processes verify clarification, cancellation and recovery uncertainty.
 Computer, stdio and a production harness adapter are not needed for this common
 mechanism and remain separate implementation work.

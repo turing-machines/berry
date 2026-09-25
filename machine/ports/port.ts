@@ -19,6 +19,7 @@ export type PortState = Readonly<{ records: readonly PortRecord[]; pending: read
 // A Tool receives only the port of its own call, not a machine-wide IO handle.
 export interface Port {
   emit(message: Message & Update): number
+  emitBatch(messages: readonly (Message & Update)[]): readonly number[]
   receive(): Promise<Message>
 }
 

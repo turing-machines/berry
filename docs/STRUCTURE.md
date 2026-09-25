@@ -15,7 +15,8 @@ adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routi
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines. Media ports, server, and external harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
-Tools. Cursor paging is the current observation API; see [Ports](PORTS.md).
+Tools. Atomic fragment batches, cursor paging and pull-based live subscriptions
+share their recording contract; see [Ports](PORTS.md).
 The working commands are in the root [README](../README.md).
 
 ## Design rule
@@ -111,7 +112,8 @@ machine/
 │   └── classification.ts classification contract
 │
 ├── ports/
-│   └── port.ts          message contracts, limits, ordered admission and consumption
+│   ├── port.ts          message contracts, limits, ordered admission and consumption
+│   └── subscription.ts pull-based delivery, cursor and observer lifetime
 │
 └── context/
     └── context.ts       completed exchanges, validated selection, input compilation
@@ -165,6 +167,10 @@ that same execution boundary. Execution owns the recorded port projection;
 procedures in `machine/ports` enforce message shape, bounds and FIFO consumption.
 Control commits changes and owns disposable Tool receive waiters. No provider,
 transport or application question-handling logic enters that mechanism.
+Subscription owns the observer's cursor, stream and cleanup; Control supplies
+read access, post-commit notifications and its injected clock. The standard
+ReadableStream pulls bounded pages from the same projection. No copied per-reader
+backlog or alternate authoritative stream log is introduced.
 
 ### Context and provider compilation
 

@@ -4,7 +4,7 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter, and bounded text/JSON message ports. Production harnesses,
+OpenRouter, and bounded text/JSON ports with live subscriptions. Production harnesses,
 provider/media streams, and the server are subsequent stages.
 
 ## Run the first program
@@ -92,7 +92,8 @@ The startup entry is required for a directory containing several routines.
   cancellation, and one accepted terminal outcome per call.
 - Dispatch recorded before effects. Uncertain external calls are not retried.
 - Declared input/output ports for running executions and Tools: durable messages,
-  progress, FIFO consumption, duplicate receipts, cursor paging and bounded buffers.
+  progress, FIFO consumption, duplicate receipts, atomic fragment batches, cursor
+  paging and pull-based live subscriptions without a growing reader backlog.
   Native code can wait for input and recover that continuation; an interrupted
   external Tool remains unknown. Markdown routines do not automatically gain
   conversational input or provider streaming.
@@ -210,15 +211,23 @@ The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.
 
 The port witnesses run with
-`npm test -- tests/ports.test.ts tests/ports-http.test.ts`. They exercise a real
+`npm test -- tests/streams.test.ts tests/ports.test.ts tests/ports-http.test.ts`. They exercise a real
 local HTTP connection to a controlled executor, a text question and JSON answer,
 separate process reopening, and SIGKILL after accepted external progress.
+The question and subsequent completion arrive through live subscriptions, with
+cursor-based reconnection. Stream witnesses check slow readers, cancellation,
+deadline waits and atomic batches across storage failures. The public
+`Machine.subscribe` returns a standard ReadableStream of recorded pages;
+provider-specific streaming and raw media are still subsequent integrations.
+With this extension, `npm run check` passes 106 tests. An isolated mutation that
+enabled prefetch made the slow-reader witness fail; the source retains zero
+prefetch. No paid model request was needed for these common port semantics.
 The SQLite records are checked independently. Local failure witnesses include
 lost acknowledgements, duplicate replies while another receive waits, quotas,
 FIFO order, cancellation and expiry during input delivery. These verify machine
 lifecycle behavior, not a production harness or model's interactive quality.
 
-After the port changes, `npm run check` passed all 96 tests. The paid composition
+Before the streaming extension, `npm run check` passed all 96 tests. The paid composition
 regression passed five of six task checks: Jev scored the complex Sonnet answer
 at 0.77 against the unchanged 0.8 threshold, so that program correctly retained
 a failed verification outcome. All 11 provider requests completed with one
