@@ -8,11 +8,12 @@ import { readClassification } from '../machine/models/classification.ts'
 import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
 import type { RoutineDefinition } from './parse.ts'
 import { compactUntil, summaryInput } from './context.ts'
+import type { Message } from '../machine/ports/port.ts'
 
 export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
 
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary'; context: ContextState;
-  pending: ContextTurn | null; composition: Json; summaryUntil: number | null }>
+  pending: ContextTurn | null; composition: Json; summaryUntil: number | null; messages: readonly Message[] }>
 type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
 
 export class Routine {
@@ -37,10 +38,11 @@ export class Routine {
     this.permissions = Object.freeze([...permissions])
     this.binding = Object.freeze({ id: source.definition.name,
       version: address(this.#composition),
+      ...(source.port === undefined ? {} : { port: this.#source.port! }),
       definition: this.#source.definition, step: (input: StepInput) => this.#step(input) })
   }
 
-  #request(state: State, consume: readonly string[], input: Json | undefined): Step {
+  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[]): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const before = new Context(state.context)
@@ -54,23 +56,25 @@ export class Routine {
         context = context.select({ start: end })
       }
     }
-    return this.#generate(state, consume, input, context)
+    return this.#generate(state, consume, input, context, messages)
   }
 
-  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context): Step {
+  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[]): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     const before = state.context.selection
     const changed = context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const prepared = context.compile({ instructions: source.instructions, ...(input === undefined ? {} : { input }),
+      ...(messages.length ? { messages } : {}),
       tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
-    return { state: { ...state, phase: 'generation', summaryUntil: null, context: { turns: context.turns, selection: context.selection } }, consume,
+    return { state: { ...state, phase: 'generation', summaryUntil: null, messages, context: { turns: context.turns, selection: context.selection } }, consume,
+      ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: this.#model.descriptor.connection,
         args: this.#model.generation.prepare(prepared, this.#model.settings, changed), permissions: [] }] }
   }
 
-  #step({ state, input, results }: StepInput): Step {
+  #step({ state, input, results, messages }: StepInput): Step {
     if ('classification' in this.#model) {
       const source = this.#source
       if (state === null) return { state: { composition: this.#composition }, consume: [],
@@ -91,7 +95,7 @@ export class Routine {
     }
     if (state === null) {
       return this.#request({ phase: 'generation', composition: this.#composition, pending: null, summaryUntil: null,
-        context: { turns: [], selection: { start: 0 } } }, [], input)
+        messages: [], context: { turns: [], selection: { start: 0 } } }, [], input, messages)
     }
     const saved = state as State
     if (results.length !== 1) throw new Error('Routine expects one pending call')
@@ -103,13 +107,18 @@ export class Routine {
       const summary = received.outcome.content
       if (typeof summary !== 'string' || !summary.trim()) return finish({ status: 'failed', content: 'Summary must be nonempty text' })
       const context = new Context(saved.context).select({ start: saved.summaryUntil!, summary })
-      return this.#generate(saved, consume, input, context)
+      return this.#generate(saved, consume, input, context, messages)
     }
     if (saved.phase === 'generation') {
       if (received.outcome.status !== 'completed') return finish(received.outcome)
       const response = readGeneration(received.outcome.content)
       if (response.status !== 'tool_calls') {
         if (response.status !== 'completed') return finish({ status: 'failed', content: `Generation ${response.status}` })
+        if (messages.length) {
+          const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.messages.length ? { messages: saved.messages } : {}) })
+          return this.#request({ ...saved, messages: [], context: { turns: context.turns, selection: context.selection } }, consume, input, messages)
+        }
         let value: Json = response.text
         try {
           if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
@@ -118,7 +127,8 @@ export class Routine {
         return finish({ status: 'completed', content: value })
       }
       if (response.calls.some(call => !this.#tools.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
-      const next: State = { ...saved, phase: 'tools', pending: { id: received.id, response, results: [] } }
+      const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response, results: [],
+        ...(saved.messages.length ? { messages: saved.messages } : {}) } }
       return this.#call(next, consume)
     }
     const last = saved.pending!
@@ -126,7 +136,7 @@ export class Routine {
     const pending: ContextTurn = { ...last, results: [...last.results, { id: call.id, outcome: received.outcome }] }
     if (pending.results.length !== pending.response.calls.length) return this.#call({ ...saved, pending }, consume)
     const context = new Context(saved.context).append(pending)
-    return this.#request({ ...saved, pending: null, context: { turns: context.turns, selection: context.selection } }, consume, input)
+    return this.#request({ ...saved, pending: null, context: { turns: context.turns, selection: context.selection } }, consume, input, messages)
   }
 
   #call(state: State, consume: readonly string[]): Step {

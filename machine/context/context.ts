@@ -1,5 +1,6 @@
 import { immutable } from '../history/value.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
+import { validateMessage } from '../ports/port.ts'
 
 export type ContextSelection = Readonly<{ start: number; summary?: string }>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
@@ -12,13 +13,19 @@ export class Context {
   constructor(state: ContextState = { turns: [], selection: { start: 0 } }) {
     const saved = immutable(state)
     const ids = new Set<string>()
+    const messages = new Set<string>()
     for (const turn of saved.turns) {
       if (typeof turn.id !== 'string' || !turn.id || ids.has(turn.id)) throw new Error('Invalid context turn identity')
       ids.add(turn.id)
       const response = readGeneration(turn.response)
-      if (response.status !== 'tool_calls' || turn.results.length !== response.calls.length
+      if (!['tool_calls', 'completed'].includes(response.status) || turn.results.length !== response.calls.length
         || turn.results.some((result, index) => result.id !== response.calls[index]!.id)) {
         throw new Error('Context requires complete, ordered tool exchanges')
+      }
+      for (const message of turn.messages ?? []) {
+        validateMessage(message, false)
+        if (messages.has(message.id)) throw new Error('Invalid context message identity')
+        messages.add(message.id)
       }
     }
     const { start, summary } = saved.selection
@@ -41,7 +48,8 @@ export class Context {
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results }) => ({ response, results })),
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages }) => ({ response, results,
+      ...(messages === undefined ? {} : { messages }) })),
       ...(this.selection.start === 0 ? {} : { summary: this.selection.summary ?? 'Earlier completed exchanges were omitted without a summary.' }) })
   }
 }

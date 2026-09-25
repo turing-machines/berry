@@ -281,6 +281,41 @@ for (const descriptor of selected) {
     assert.equal(requests.length, 5, 'Support composition must use exactly five provider requests')
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
+  await check(descriptor, 'routine-input', async () => {
+    const composition = routine(descriptor, 'Return only the latest destination named by the user, with no explanation.',
+      { port: { input: true, output: false, limits: { messages: 8, bytes: 4096, pending: 4 } } })
+    const path = join(directory, `${results.length}.sqlite`)
+    let control = open(path, composition)
+    const id = control.start(composition.entry.binding.id, 'Destination: Paris.', composition.entry.permissions,
+      { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 45_000 })
+    try {
+      const end = Date.now() + 40_000
+      while (!control.view(id).calls[0]?.outcome) {
+        assert.ok(Date.now() < end && !control.view(id).outcome, 'Initial model result did not arrive')
+        control.pump()
+        await setTimeout(10)
+      }
+      assert.equal(control.view(id).calls[0]!.outcome!.status, 'completed')
+      const message = { id: 'destination-correction', content: 'Correction: destination is Lisbon. Return only Lisbon.' }
+      const receipt = control.send(id, message)
+      control.close()
+      control = open(path, composition)
+      assert.equal(control.send(id, message), receipt)
+      const outcome = await control.run(id)
+      assert.equal(outcome.status, 'completed')
+      assert.equal(String(outcome.content).trim().toLowerCase(), 'lisbon', 'Answer must incorporate the queued correction')
+      assert.equal(requests.length, 2, 'Reopening must preserve the first generation and use one continuation')
+      assert.deepEqual(control.view(id).ports[id]!.pending, [])
+      const call = control.view(id).calls.at(-1)!
+      const prepared = control.value(call.args!) as { body: { messages: { role: string; content: Json }[] } }
+      assert.deepEqual(prepared.body.messages.at(-1), { role: 'user', content: message.content })
+      assert.equal(prepared.body.messages.filter(value => value.role === 'assistant').length, 1)
+      const revision = control.revision
+      assert.equal(control.send(id, message), receipt)
+      assert.equal(control.revision, revision)
+      return { path, outcome, receipt, revision, providerRequests: requests.length }
+    } finally { control.close() }
+  })
   await check(descriptor, 'context-summary', async () => {
     assert.ok(child, 'Jev connection is required for context verification')
     const result = await execute(routine(descriptor,

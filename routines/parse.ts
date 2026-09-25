@@ -4,6 +4,7 @@ import { validateDefinition, type ToolDefinition } from '../machine/control/tool
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
 import { readQuestions, type Questions } from '../machine/models/classification.ts'
 import { readContextOptions, type ContextOptions } from './context.ts'
+import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
 
 export type RoutineDefinition = Readonly<{
   definition: ToolDefinition
@@ -12,6 +13,7 @@ export type RoutineDefinition = Readonly<{
   instructions: string
   questions?: Questions
   context?: ContextOptions
+  port?: PortDefinition
 }>
 
 export function parseRoutine(source: string): RoutineDefinition {
@@ -21,10 +23,10 @@ export function parseRoutine(source: string): RoutineDefinition {
   if (document.errors.length || document.warnings.length) throw new Error('Invalid routine YAML')
   const raw = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
   if (!raw || Array.isArray(raw) || typeof raw !== 'object'
-    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context'].includes(k))) {
+    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port'].includes(k))) {
     throw new Error('Unsupported routine field')
   }
-  const { model, tools = [], questions, context, ...definition } = raw
+  const { model, tools = [], questions, context, port, ...definition } = raw
   validateDefinition(definition as ToolDefinition)
   validateSelection(model as ModelSelection)
   if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
@@ -35,9 +37,14 @@ export function parseRoutine(source: string): RoutineDefinition {
   const parsed = questions === undefined ? undefined : readQuestions(questions)
   const window = context === undefined ? undefined : readContextOptions(context)
   if (window && parsed) throw new Error('Generation context options cannot be used for classification')
+  if (port !== undefined) {
+    validatePort(port as PortDefinition)
+    if (parsed || !(port as PortDefinition).input || (port as PortDefinition).output) throw new Error('Native routines support generation input ports only')
+  }
   const operation = (model as ModelSelection).select?.operation
   if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object' || operation === 'generation'
     : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
-    ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { context: window }) })
+    ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { context: window }),
+    ...(port === undefined ? {} : { port: port as PortDefinition }) })
 }

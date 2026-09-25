@@ -93,8 +93,26 @@ host boundary. Network authentication and multi-user authorization are separate.
   There is no second terminal event or independent completion owner.
 
 Programs opt into input waiting explicitly. Pending input wakes a waiting Step;
-it does not interrupt or reenter a synchronous step. Native Markdown routines
-do not automatically accept messages or edit their model contexts in this slice.
+it does not interrupt or reenter a synchronous step.
+
+Native generation routines can declare the same `port` in frontmatter with
+`input: true`, `output: false`, and explicit limits. They consume accepted
+messages in FIFO order when preparing their next primary generation. Message
+consumption and the prepared request share one commit. Original invocation input,
+system instructions and permissions remain unchanged. Input is text or JSON;
+adapters encode it as user content, separately from tool results.
+
+Input does not interrupt a model, a child, or a tool batch. A complete tool batch
+finishes before the messages are applied. Messages arriving during compaction
+remain pending until the primary generation resumes. If a model returns a final
+answer while input is pending, that answer becomes prior context and the routine
+continues with the new input instead of completing with an obsolete answer.
+Failures still terminate normally; cancellation or failure may leave accepted
+messages unconsumed. New input after terminal completion is rejected.
+
+This does not add an idle conversation loop. Classification and summary routines
+remain finite calls without native input ports. Routine output ports and input
+waiting are outside this first native integration.
 
 ## Live subscriptions and recording granularity
 
@@ -227,11 +245,28 @@ ordering, limits, identity, endpoint ownership and legal consumption on recovery
 6. Ordered input and bounded output paging work with independent endpoints and
    without implicit authority transfer. Corrupt consumption/order fails recovery.
 
-The integration witness uses a controlled external executor, not a model or a
-production harness. Model quality, media, network transports, automatic context
-insertion, external session resumption, and Computer remain outside this slice.
+The original integration witness uses a controlled external executor. Native
+generation input is covered separately below. Model quality, media, network
+transports, external session resumption, and Computer remain outside these
+lifecycle guarantees.
 
 ## Verified scope
+
+Native routine input was verified on 2026-09-25. `npm run check` passed 169 tests
+and dependency checks across 45 source files. The witnesses in
+[routine-input.test.ts](../tests/routine-input.test.ts) cover whole tool batches,
+FIFO and duplicate delivery, corrections during a final answer, input before
+initial generation, queued and committed-request recovery, summary boundaries,
+attached-child isolation, cancellation, failure and both provider encodings.
+The context witness also checks message provenance through selection/restoration.
+
+The paid `routine-input` case passed on OpenRouter Haiku with two requests.
+It saved a correction after the first model result, closed and reopened SQLite,
+resubmitted the same message ID and returned the corrected destination. Independent
+SQLite inspection found one acceptance, one consumption, the original assistant
+response in context, and consumption in the same commit as the second request.
+Artifacts are retained at `/tmp/berry-models-live-9abIuD/`. This case exercises
+storage reopening in one process; it is not a process-kill or model-quality eval.
 
 Run `npm test -- tests/ports.test.ts tests/ports-http.test.ts` for the focused
 witnesses. The [HTTP witness](../tests/ports-http.test.ts) starts a separate Berry

@@ -2,6 +2,7 @@ import type { Json } from '../history/value.ts'
 import type { Outcome } from '../control/call.ts'
 import type { Tool } from '../control/tool.ts'
 import type { Schema, ToolDefinition } from '../control/tool-definition.ts'
+import type { Message } from '../ports/port.ts'
 
 export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
@@ -13,6 +14,7 @@ export type GenerationResult = Readonly<{
 }>
 
 export type GenerationTurn = Readonly<{
+  messages?: readonly Message[]
   response: GenerationResult
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
 }>
@@ -23,6 +25,7 @@ export type GenerationInput = Readonly<{
   tools: readonly ToolDefinition[]
   output?: Schema
   summary?: string
+  messages?: readonly Message[]
   turns: readonly GenerationTurn[]
 }>
 

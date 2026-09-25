@@ -9,6 +9,10 @@ model:
   max_output_tokens: 2048
 tools: [list_directory, read_text_file, write_file, edit_file, exec]
 context: {max_tokens: 120000, keep_turns: 2, summary: summarize}
+port:
+  input: true
+  output: false
+  limits: {messages: 128, bytes: 1048576, pending: 16}
 ---
 Complete the user's task in the workspace. Inspect relevant files before changing
 them. Keep changes within the task. Use read_text_file versions for mutations;

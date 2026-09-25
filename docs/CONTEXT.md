@@ -27,6 +27,22 @@ and all results in the model's requested order. Incomplete exchanges cannot
 enter this context. The current pending exchange stays separately in routine
 state, including while an attached child runs.
 
+An exchange may also carry the input `messages` shown before its response.
+Their port IDs remain in recorded context; adapters send their content as user
+messages. OpenRouter's primary schema names `messages` and `role: 'user'`.
+[Request schema](https://openrouter.ai/docs/api/reference/overview), checked
+2026-09-25. Message content never becomes a tool result or a system instruction.
+A completed assistant answer with no tool results can be retained when new
+input requires continuation. Refused or incomplete responses are not resumable
+context exchanges in this contract.
+
+Messages for the current generation stay in routine state until its exchange
+completes. The next request's messages follow every retained exchange; messages
+from earlier requests keep their original position before their response.
+Compaction includes those earlier messages with the exchanges it summarizes.
+Current unconsumed input stays in the port during compaction and is admitted
+to the next primary request, so it cannot disappear into an earlier summary.
+
 Selection is `{ start, summary? }`:
 
 - `start` is an integer from zero through the completed turn count. It excludes
@@ -51,7 +67,7 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v4`. Older unfinished
+The native composition implementation is now `routine-v5`. Older unfinished
 routine bindings are not migrated or interpreted by a fallback reader. Their
 history remains inspectable; starting a new execution uses the new state shape.
 
@@ -74,8 +90,9 @@ perform inference or other IO inside a deterministic step.
 ## Record and recovery
 
 The routine state records completed exchanges, selection, pending exchange,
-and pinned composition. The selected provider request is committed in the same
-step that records the selection. Reopening dispatches the recorded request;
+messages used by the current generation and pinned composition. The selected
+provider request is committed in the same step as the selection and any input
+consumption. Reopening dispatches the recorded request;
 it does not re-run selection to reinterpret an already committed call.
 
 The first implementation retains the complete per-routine transcript in state,

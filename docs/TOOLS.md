@@ -489,7 +489,20 @@ required; input and output retain their independent defaults. Optional `tools`
 lists configured callable binding IDs. Unknown fields, duplicate keys, aliases,
 unsupported tags, and duplicate tool IDs are rejected. The body is retained as
 written. The `yaml` dependency implements this authoring format; the machine's
-recording format and Control do not depend on YAML.
+recording format and Control do not depend on YAML. Optional generation `port`
+declares the existing input directions and limits; this initial integration
+requires `input: true` and `output: false`. For example:
+
+```yaml
+port:
+  input: true
+  output: false
+  limits: {messages: 128, bytes: 1048576, pending: 16}
+```
+
+Messages are separate from the invocation's `input` schema. They become user
+content at the next primary model request under the rules in [Ports](PORTS.md).
+The declaration is pinned both in the routine snapshot and in child targets.
 
 The [routine](../routines/routine.ts) derives one ToolDefinition and one step
 binding. Its version pins the complete composition snapshot described in section
@@ -533,7 +546,7 @@ Input is finite text or JSON in this slice. Generation receives the full
 conversation by default. An explicitly composed context policy can select a
 completed suffix and supply a summary; pending work remains separate. The exact
 contract and provider continuation limits are in [Context](CONTEXT.md).
-Parent-context inheritance, mid-execution instruction changes and media remain
+Parent-context inheritance, replacing system instructions mid-execution and media remain
 future work. A routine can select a streaming generation connection as described
 in [Model Catalog](MODEL_CATALOG.md#streaming-generation). Its continuation still
 advances on a complete model result; observing text does not dispatch tools.

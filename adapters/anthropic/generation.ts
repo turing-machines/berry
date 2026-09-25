@@ -40,17 +40,19 @@ export class AnthropicGeneration implements Generation {
     const messages: Json[] = [{ role: 'user', content: inputText(input.input) }]
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
+      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
         throw new Error('Context edit cannot replay Anthropic thinking under a changed prefix')
       }
       messages.push({ role: 'assistant', content: turn.response.continuation })
-      messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
+      if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
         is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'
           ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
           : encode(result.outcome) })) })
     }
+    for (const message of input.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
     const output_config: Record<string, Json> = {}
     if (settings.effort !== undefined) output_config.effort = settings.effort
     if (input.output) output_config.format = { type: 'json_schema', schema: outputSchema(input.output) }

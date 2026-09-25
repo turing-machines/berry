@@ -30,7 +30,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     if (source.context && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
     if (source.context?.summary) {
       const summary = sources.find(candidate => candidate.definition.name === source.context!.summary)
-      if (!summary || summary.questions || summary.tools.length || summary.context || summary.definition.input || summary.definition.output
+      if (!summary || summary.questions || summary.tools.length || summary.context || summary.port || summary.definition.input || summary.definition.output
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
@@ -60,7 +60,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
   const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...dependencies(node.source)]))
-  const composition = immutable({ implementation: 'routine-v4',
+  const composition = immutable({ implementation: 'routine-v5',
     routines: nodes.map(({ source, model }) => ({ source, model: model.descriptor, settings: model.settings,
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
@@ -68,7 +68,8 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
   })
   const version = address(composition)
   for (const source of sources) targets.set(source.definition.name, immutable({ id: source.definition.name,
-    version, kind: 'step', definition: source.definition } satisfies Target))
+    version, kind: 'step', definition: source.definition,
+    ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
   return Object.freeze(nodes.map(({ source, model }) => new Routine(source, model, composition,
     source.tools.map(id => ({ target: targets.get(id)!, permissions: required.get(id) ?? [] })),
     required.get(source.definition.name)!, policies.get(source.definition.name), source.context?.summary

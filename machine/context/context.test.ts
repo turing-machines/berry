@@ -41,3 +41,16 @@ test('context rejects invalid selection, partial exchanges, reordered results an
   assert.throws(() => new Context().append({ ...turn('a'), results: [{ id: 'wrong', outcome: { status: 'completed', content: 'x' } }] }), /complete, ordered/)
   assert.throws(() => context.append(turn('a')), /identity/)
 })
+
+test('context keeps message provenance through selection and accepts completed answers only with no pending tools', () => {
+  const messages = [{ id: 'correction', content: { task: 'Revised task' } }]
+  const earlier = { ...turn('a'), messages }
+  const context = new Context().append(earlier).append({ ...turn('b'),
+    response: { ...turn('b').response, status: 'completed' as const, text: 'prior answer', calls: [] }, results: [] })
+  assert.deepEqual(context.compile(input).turns[0]!.messages, messages)
+  assert.equal(context.select({ start: 1 }).compile(input).turns[0]!.messages, undefined)
+  assert.deepEqual(context.select({ start: 0 }).compile(input).turns[0]!.messages, messages)
+  assert.throws(() => context.append({ ...turn('c'), messages }), /message identity/)
+  assert.throws(() => new Context().append({ ...earlier, messages: [{ id: '', content: 'bad' }] }), /port message/)
+  assert.throws(() => new Context().append({ ...turn('a'), response: { ...turn('a').response, status: 'incomplete', calls: [] }, results: [] }), /complete, ordered/)
+})

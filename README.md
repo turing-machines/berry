@@ -142,8 +142,10 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   progress, FIFO consumption, duplicate receipts, atomic fragment batches, cursor
   paging and pull-based live subscriptions without a growing reader backlog.
   Native code can wait for input and recover that continuation; an interrupted
-  external Tool remains unknown. Markdown routines do not automatically gain
-  conversational input or provider streaming.
+  external Tool remains unknown. Native generation routines can declare an input
+  port and apply queued text/JSON at the next model request. A complete tool batch
+  finishes first. A pending correction continues past an otherwise final answer.
+  Native routines do not mirror child streaming output or wait for a new chat turn.
 - Explicit composition, strict TypeScript, dependency/cycle checks, and bounded
   test concurrency. YAML frontmatter and model declarations use the pinned
   `yaml` parser. Anthropic uses its official SDK; OpenRouter uses the official
@@ -236,7 +238,7 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native state now uses composition version `routine-v4`; unfinished
+witness fail. Native state now uses composition version `routine-v5`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
 
@@ -246,6 +248,12 @@ exchanges, verifies the repaired file independently and checks that completed
 resume issues no provider requests. The routine policy reads the last recorded
 `usage.total_tokens`; this is a soft trigger, not a prediction of the next input
 size. See [Context](docs/CONTEXT.md) for the policy and acceptance results.
+
+`npm run test:live -- openrouter-haiku --case routine-input` checks a queued
+correction across storage reopening: the first answer remains recorded, and one
+continuation applies the new destination. The host uses `Machine.send` with the
+routine execution ID; the workspace routine declares a bounded input port.
+See [Ports](docs/PORTS.md) for consumption and completion rules.
 
 Two code compositions in `bundles/decisions/` exercise classifier-led routing
 with bounded verification, and retrieval → dynamic classification → grounded

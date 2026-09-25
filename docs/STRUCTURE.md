@@ -203,6 +203,12 @@ exchanges; `Routine` calls the summary through ordinary child execution.
 share usage normalization in `adapters/models/usage.ts`; Control and the context
 value do not count tokens or invoke models.
 
+Generation routines can declare a bounded input port. `Routine` consumes its
+messages when preparing the next generation and records them with the exchange
+that used them. `Context` preserves their order; adapters compile their content
+as user messages. This uses existing port events and atomic step consumption,
+with no new Control flow or history event.
+
 ## Routines and agent compositions
 
 ```text

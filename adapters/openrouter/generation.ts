@@ -41,6 +41,7 @@ export class OpenRouterGeneration implements Generation {
     const messages: Json[] = [{ role: 'system', content: input.instructions }, { role: 'user', content: inputText(input.input) }]
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
+      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
       if (contextChanged && (continuation.reasoning || Array.isArray(continuation.reasoning_details) && continuation.reasoning_details.length)) {
@@ -52,6 +53,7 @@ export class OpenRouterGeneration implements Generation {
           ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
           : encode(result.outcome) })
     }
+    for (const message of input.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
     const streaming = this.#descriptor.interaction === 'stream'
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
