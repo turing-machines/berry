@@ -1,6 +1,30 @@
 import { fork } from 'node:child_process'
-import { readFile, mkdir } from 'node:fs/promises'
+import { readFile, mkdir, writeFile, link, unlink } from 'node:fs/promises'
 import { join, delimiter } from 'node:path'
+import { randomUUID } from 'node:crypto'
+
+const environmentKeys = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
+
+async function hostEnvironment(directory, supplied) {
+  const file = join(directory, 'host.json')
+  const defaults = Object.fromEntries(environmentKeys.flatMap(key => supplied[key] === undefined ? [] : [[key, supplied[key]]]))
+  try { await readFile(file) }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    const temporary = `${file}.${randomUUID()}.tmp`
+    try {
+      await writeFile(temporary, JSON.stringify(defaults), { flag: 'wx', mode: 0o600 })
+      try { await link(temporary, file) }
+      catch (error) { if (error.code !== 'EEXIST') throw error }
+    } finally { await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error }) }
+  }
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)
+    || Object.entries(stored).some(([key, value]) => !environmentKeys.includes(key) || typeof value !== 'string')) {
+    throw new Error('Invalid local host environment')
+  }
+  return stored
+}
 
 function connection(value) {
   const url = new URL(value.url)
@@ -55,12 +79,16 @@ export class DesktopMachine {
     if (!credentials?.openrouter) { this.#change('Setup required'); return null }
     this.#change('Starting')
     await mkdir(options.directory, { recursive: true, mode: 0o700 })
+    // Launchers can supply different PATH/TEMP spellings. The installation's
+    // execution environment is configuration, not ambient state on every boot.
+    const environment = await hostEnvironment(options.directory, options.environment)
     active()
     const nodeDirectory = join(options.runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
     const child = fork(join(options.runtime, 'host/composition/desktop-host.ts'), [options.directory, options.origin], {
       execPath: join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node'), execArgv: [],
       cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-      env: { ...options.environment, PATH: nodeDirectory + delimiter + (options.environment.PATH ?? '') },
+      env: { ...environment, PATH: nodeDirectory + delimiter + (environment.PATH ?? ''),
+        ...(options.environment.BERRY_SERVER_PORT === undefined ? {} : { BERRY_SERVER_PORT: options.environment.BERRY_SERVER_PORT }) },
     })
     this.#child = child
     child.stderr.on('data', () => {})

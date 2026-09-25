@@ -10,11 +10,13 @@ function paths(value: unknown): string[] {
   return value as string[]
 }
 
-function safePath(root: string, relative: string): string {
+function safePath(root: string, relative: string, checked?: Set<string>): string {
   let current = root
   for (const part of relative.split('/')) {
     current = join(current, part)
+    if (checked?.has(current)) continue
     if (existsSync(current) && lstatSync(current).isSymbolicLink()) throw new Error('Desktop deployment cannot traverse symbolic links')
+    checked?.add(current)
   }
   return current
 }
@@ -39,7 +41,8 @@ export function deployDesktop(source: string, destination: string, replace = fal
     }
   }
   visit(''); paths(files)
-  for (const file of [...files, ...previous]) safePath(destination, file)
+  const checked = new Set<string>()
+  for (const file of [...files, ...previous]) safePath(destination, file, checked)
   if (replace) rmSync(destination, { recursive: true, force: true })
   for (const file of files) {
     const target = safePath(destination, file)

@@ -108,6 +108,11 @@ The profile is `Berry Language Machine` under OS application data. Windows uses
 `%APPDATA%\Berry Language Machine`. Its `machine/` directory holds `machine.sqlite`,
 the private live connection descriptor and `workspace/`. These are outside the
 distribution. Electron `--user-data-dir` selects an isolated acceptance profile.
+`machine/host.json` retains the allowlisted command environment captured during
+initialization. Later launches reuse it: Explorer, shells and automation can
+otherwise supply different PATH/TEMP values and invalidate pinned Tool versions.
+Publication is exclusive and atomic. Provider keys are excluded. Changing this
+host policy deliberately remains subject to active-binding compatibility.
 Electron and Chromium logs also live under the profile's `logs/` directory:
 [setAppLogsPath](https://www.electronjs.org/docs/latest/api/app#appsetapplogspathpath),
 [log-file](https://www.electronjs.org/docs/latest/api/command-line-switches#--log-filepath).
@@ -158,7 +163,9 @@ themes, multiline composition, saved drafts, reload without duplicates and narro
 web layout. Artifacts: `/tmp/berry-client-ui-PTIETS/`.
 
 Native Windows runtime acceptance passed startup/reuse, native execution,
-timeout, file versions, shutdown and reopening. Installed `C:\Berry\Berry.exe`
+timeout, file versions, shutdown and reopening with changed launcher PATH and
+locale. Artifacts: `%LOCALAPPDATA%\Temp\berry-native-runtime-63nsNa\`.
+Installed `C:\Berry\Berry.exe`
 then passed paid acceptance with the real default model: two answers and eight
 machine calls, including native `exec` and file tools. Independent file reading
 confirmed `Cedar: blue: win32`. Closing the window retained the backend; a second
@@ -166,6 +173,13 @@ launch reused it and restored the window. Quit removed the live endpoint; restar
 retained the execution and all calls without another inference. Encrypted setup
 and absence of the raw key in its credential file were also checked. Artifacts:
 `%LOCALAPPDATA%\Temp\berry-desktop-live-ky7nHa\`.
+
+After the host-environment fix, ordinary Windows `Start-Process` launched the
+installed app and its native backend successfully. The existing default profile
+remained idle with zero calls, and Windows UI Automation found the enabled chat
+screen. Installed executable, app archive, Node runtime and host source hashes
+matched the staged distribution; no files outside the deployment manifest were
+found in `C:\Berry`.
 
 `npm run check` passed 221 tests plus both TypeScript projects and dependency
 checks. The Windows distribution replaced the previous `C:\Berry` contents.

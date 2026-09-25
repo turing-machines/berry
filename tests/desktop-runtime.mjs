@@ -35,6 +35,9 @@ try {
   assert.equal((await workspace.read('native.txt', call.signal)).content, 'Updated')
   await machine.stop()
   assert.equal(existsSync(join(directory, 'connection.json')), false)
+  // A different launcher must not silently replace the machine's capabilities.
+  options.environment.PATH = 'C:\\different-launcher-environment'
+  options.environment.LANG = 'changed-launcher-locale'
   const next = await machine.ensure()
   const reopened = await (await fetch(next.url + '/machine', { headers: { authorization: `Bearer ${next.token}` }, signal: AbortSignal.timeout(3000) })).json()
   assert.equal(reopened.machineId, info.machineId)
