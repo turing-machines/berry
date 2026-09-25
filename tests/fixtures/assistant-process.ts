@@ -7,7 +7,7 @@ import { token } from './server-bindings.ts'
 
 const [state, workspace, endpoint] = process.argv.slice(2)
 if (!state || !workspace || !endpoint) throw new Error('Missing assistant witness arguments')
-const installed = components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
 const assembly = loadAssembly('assemblies/assistant.yaml', installed.bindings, { openrouter: 'fixture' },
   (_url, init) => fetch(endpoint, init))
 const machine = compose(state, assembly.bindings, assembly.limits.concurrency)

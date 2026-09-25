@@ -19,7 +19,7 @@ console.log(`Assistant acceptance artifacts: ${directory}`)
 const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
 mkdirSync(workspace)
 writeFileSync(join(workspace, 'note.txt'), 'pending\n')
-const installed = components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
 const token = randomBytes(32).toString('hex'), requests: { status: number }[] = [], pages: any[] = []
 let attempts = 0, server: Server | undefined
 let report: Record<string, unknown> = { status: 'failed' }

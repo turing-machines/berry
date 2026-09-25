@@ -1,9 +1,9 @@
 models:
   catalog: models.yaml
   connections: [openrouter-haiku-stream, openrouter-haiku]
-components: [list_directory, read_text_file, write_file, edit_file, exec]
+components: [list_directory, read_text_file, write_file, edit_file, exec, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
 routines: [../bundles/assistant/main.md, ../bundles/context/summarize.md]
 entry: assistant
 startup: true
-permissions: [openrouter-haiku-stream, openrouter-haiku, list_directory, read_text_file, write_file, edit_file, exec, summarize]
+permissions: [openrouter-haiku-stream, openrouter-haiku, list_directory, read_text_file, write_file, edit_file, exec, summarize, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
 limits: {calls: 256, steps: 768, concurrency: 2, timeout: 86400000}

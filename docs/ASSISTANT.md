@@ -92,11 +92,12 @@ execution ID supplied by composition; it does not interpret native frontmatter.
 `npm start -- <state-file> [assembly.yaml] [workspace]` starts this host.
 `npm run cli` retains finite execution and history maintenance commands.
 
-The first assistant uses the configured OpenRouter streaming generation model,
-versioned file Tools and finite command execution. Its summary is another finite
-native routine. The prompt describes assistance, evidence, consent-sensitive
-actions and resource limits without claiming access to email, calendars, the web
-or personal data that has not been supplied. Provider choice stays in the catalog.
+The assistant uses the configured OpenRouter streaming generation model,
+versioned file Tools, finite command execution and [browser tools](BROWSER.md).
+Its summary is another finite native routine. The prompt describes assistance,
+evidence, consent-sensitive actions and resource limits without claiming access
+to email, calendars or personal data that has not been supplied. Browser actions
+remain ordinary declared tool calls. Provider choice stays in the catalog.
 The host retains the existing trusted-code/workspace limits; this is not an OS
 sandbox. Storage remains outside the workspace.
 
@@ -134,6 +135,12 @@ At completion, `npm run check` passed 211 tests and the dependency/type checks.
 A separate `npm start` smoke run booted the assistant, exposed its execution ID
 through HTTP, and verified zero model calls while idle through both the API and
 SQLite. Its report is at `/tmp/berry-assistant-startup-smoke-x_wmgx9i/`.
+
+An application update may add browser tools while retaining the conversation.
+Desktop retires the old startup execution and waits. The next user message
+continues under the updated native composition and its explicitly configured
+permissions, with matching model settings and a validated state format. See
+[Assembly](ASSEMBLY.md) and [Tools](TOOLS.md) for the update boundary.
 
 Continuation witnesses additionally cover retained model context after stopping,
 one successor across replay and lost commit acknowledgement, and interruption

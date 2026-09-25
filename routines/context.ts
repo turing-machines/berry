@@ -20,7 +20,8 @@ export function compactUntil(context: Context, options: ContextOptions): number 
   // The built-in summarizer reads text. Keep media-bearing exchanges until a
   // program supplies an explicit policy capable of summarizing their evidence.
   const media = context.turns.findIndex((turn, index) => index >= context.selection.start
-    && turn.messages?.some(message => readContent(message.content)?.parts.some(part => !('text' in part))))
+    && [...(turn.messages?.map(message => message.content) ?? []), ...turn.results.map(result => result.outcome.content)]
+      .some(content => readContent(content)?.parts.some(part => !('text' in part))))
   const end = Math.min(context.turns.length - options.keep_turns, media < 0 ? context.turns.length : media)
   return typeof total === 'number' && Number.isSafeInteger(total) && total >= options.max_tokens
     && end > context.selection.start ? end : context.selection.start

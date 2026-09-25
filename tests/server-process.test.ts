@@ -145,7 +145,7 @@ test('the composition entrypoint serves the declared code assembly without needi
 
 test('server startup refuses changed active grants before listening or advancing the journal', async t => {
   const w = workspace(t)
-  const installed = components()
+  const installed = await components()
   const assembly = loadAssembly('assemblies/text.yaml', installed.bindings, {}, fetch)
   const machine = compose(w.state, assembly.bindings, 2)
   machine.start(assembly.entry.target, 'pending', assembly.entry.permissions,

@@ -115,6 +115,15 @@ execution ID and resumes accepted roots. Additional HTTP starts require explicit
 request IDs. Persistent full configuration revisions,
 hot reconfiguration, installation, remote hosting and federation are later work.
 
+Desktop explicitly enables startup-entry replacement when installing an updated
+application. A changed resumable startup composition is cancelled before execution,
+including its outstanding descendants. Its terminal chat remains the startup tip;
+opening the application does not infer, create a successor or renew allowances.
+The next explicit message requests a continuation with the host's current grants.
+The native routine checks retained-state compatibility. Other active roots retain
+the strict preflight rule. The general server and CLI do not implicitly opt into
+entry replacement.
+
 ## CLI and acceptance
 
 `--assembly <yaml-path>` is the single CLI assembly selector. It replaces the

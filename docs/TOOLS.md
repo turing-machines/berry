@@ -420,9 +420,12 @@ A step binding with input may additionally provide a pure `resume` procedure.
 It receives the terminal execution's recorded state, original input, unconsumed
 results, pending messages and outcome, and returns state for a new waiting root.
 This is explicit continuation after termination, distinct from recovery of an
-unfinished execution. Control preserves the pinned target and grants, records
-one successor and its waiting state atomically, and performs no calls during
-resume. The host supplies fresh limits. Native conversations use this to keep
+unfinished execution. By default Control preserves the pinned target and grants.
+The host can explicitly supply a new grant set to continue using the currently
+configured binding with the same ID. That binding's pure procedure must reject
+incompatible retained state. Control records the selected target, grants and
+waiting state atomically and performs no calls during resume. The host supplies
+fresh limits. Native conversations use this to keep
 one chat across bounded work; Tool adapters do not inherit resumability.
 
 Control checks the history revision after computing a proposal. It validates
@@ -678,12 +681,14 @@ finite snapshot versions every routine binding; references inside the snapshot
 use names rather than recursively embedded child-version hashes. This supports
 self and mutual calls without a circular hash definition.
 
-The snapshot is retained in recorded routine state. Resuming requires the same
-snapshot and external binding versions; changed source, settings, or dependencies
-cannot silently rebind an unfinished execution. Initially, changing any loaded
-routine invalidates the composition's bindings, including unrelated routines.
-This conservative rule avoids partial upgrades. Relocating identical files does
-not change the snapshot. Existing histories remain intact; there is no fallback
+The snapshot is retained in recorded routine state. Recovering unfinished work
+requires the same snapshot and external binding versions. Changed source,
+settings or dependencies cannot rebind an unfinished execution. A host-authorized
+continuation of a terminal conversation can adopt updated instructions and tools
+while retaining context, provided the native state format, callable definition,
+model descriptor and settings match. Other changes are rejected. The predecessor
+remains immutable; no old call is resumed. Relocating identical files does not
+change the snapshot. Existing histories remain intact; there is no fallback
 reader for the superseded routine continuation format.
 
 A recursive dependency is legal, not a promise of termination. Execution still

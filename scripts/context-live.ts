@@ -20,7 +20,7 @@ const [mode, directory, executionId] = process.argv.slice(2)
 if (mode === 'worker') {
   if (!directory || !process.env.OPENROUTER_API_KEY) throw new Error('Missing worker inputs')
   const state = join(directory, 'machine.sqlite')
-  const installed = components({ workspace: join(directory, 'project'), state,
+  const installed = await components({ workspace: join(directory, 'project'), state,
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
   let requests = 0
   const assembly = loadAssembly(join(directory, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {

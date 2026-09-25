@@ -47,7 +47,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
   const path = join(directory, name), workspace = join(path, 'project'), state = join(path, 'machine.sqlite')
   mkdirSync(workspace, { recursive: true })
   let report: Record<string, unknown> = { name, status: 'failed' }
-  let installed: ReturnType<typeof components> | undefined
+  let installed: Awaited<ReturnType<typeof components>> | undefined
   let machine: ReturnType<typeof compose> | undefined
   let running: Promise<Outcome> | undefined
   let observe: Promise<void> | undefined
@@ -112,7 +112,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
       permissions: [connection, ...tools, ...(name === 'workspace' ? ['summarize'] : [])],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))
-    installed = components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+    installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
     const assembly = loadAssembly(join(path, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
       if (++attempts > (name === 'workspace' ? 12 : 1)) throw new Error('Provider request allowance exceeded')
       const response = await fetch(url, init)

@@ -53,7 +53,7 @@ export class OpenRouterGeneration implements Generation {
       messages.push(continuation)
       for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id,
         content: result.outcome.status === 'completed'
-          ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
+          ? result.outcome.content === '' ? '' : content(result.outcome.content)
           : encode(result.outcome) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })

@@ -52,7 +52,7 @@ export class AnthropicGeneration implements Generation {
       messages.push({ role: 'assistant', content: turn.response.continuation })
       if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
         is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'
-          ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
+          ? result.outcome.content === '' ? '' : content(result.outcome.content)
           : encode(result.outcome) })) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })

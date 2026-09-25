@@ -61,6 +61,40 @@ test('provider compilers encode media without describing, fetching or dropping i
   assert.equal(openrouter({ amount: 12 }, ['text']), '{"amount":12}')
 })
 
+test('tool screenshots retain their call identity and compile as images through both provider SDKs', async () => {
+  for (const provider of ['openrouter', 'anthropic']) {
+    let sent: any
+    const connection = provider === 'openrouter' ? 'openrouter-haiku' : 'anthropic-haiku'
+    const catalog = models(source, { openrouter: 'fixture', anthropic: 'fixture' }, async (_, init) => {
+      sent = JSON.parse(String(init!.body))
+      return Response.json(provider === 'openrouter'
+        ? { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Observed' } }] }
+        : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Observed' }] })
+    }, [connection])
+    const model = catalog.resolve({ select: { operation: 'generation', input_modalities: ['image'] } },
+      { operation: 'generation', tools: true, structured_output: false })
+    assert.ok('generation' in model)
+    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'screen', name: 'browser_take_screenshot', args: {} }],
+      usage: { total_tokens: 500 }, metadata: null, continuation: provider === 'openrouter'
+        ? { role: 'assistant', content: null, tool_calls: [{ id: 'screen', type: 'function', function: { name: 'browser_take_screenshot', arguments: '{}' } }] }
+        : [{ type: 'tool_use', id: 'screen', name: 'browser_take_screenshot', input: {} }] }
+    const turn = { id: 'turn', response, results: [{ id: 'screen', outcome: { status: 'completed' as const, content: image } }] }
+    const request = model.generation.prepare({ instructions: 'Read the screenshot.', tools: [
+      { name: 'browser_take_screenshot', description: 'Screenshot', input: { type: 'object' }, output: { type: 'object' } },
+    ], turns: [turn] }, model.settings)
+    await model.generation.execute(request, { id: 'inference', signal: AbortSignal.timeout(1000) })
+    const result = sent.messages.at(-1)
+    if (provider === 'openrouter') {
+      assert.equal(result.tool_call_id, 'screen')
+      assert.deepEqual(result.content, openrouter(image, ['text', 'image']))
+    } else {
+      assert.equal(result.content[0].tool_use_id, 'screen')
+      assert.deepEqual(result.content[0].content, anthropic(image, ['text', 'image']))
+    }
+    assert.equal(compactUntil(new Context({ turns: [turn], selection: { start: 0 } }), { max_tokens: 100, keep_turns: 0 }), 0)
+  }
+})
+
 test('native initial media and queued media compile through the SDK, survive reopening and remain distinct from tool arguments', async () => {
   for (const connection of ['openrouter-gemini', 'anthropic-haiku']) {
     const requests: Record<string, any>[] = []

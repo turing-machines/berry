@@ -11,7 +11,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
-files and finite native commands, `routines/`,
+files, finite native commands and Playwright MCP browser tools, `routines/`,
 `assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
 `server/http.ts`, `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
@@ -288,6 +288,8 @@ an individually recorded call. They do not extend the native Markdown loader.
 
 ```text
 adapters/
+├── browser/
+│   └── browser.ts       persistent browser context, MCP tool discovery and bounded calls
 ├── workspace/
 │   ├── workspace.ts     physical root, UTF-8 files, versions and serialized publication
 │   ├── files.ts         file operations exposed through the common Tool contract

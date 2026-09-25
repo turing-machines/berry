@@ -17,6 +17,8 @@ import { FileStore } from '../adapters/stores/file.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network request') }
+const installedBase = await components()
+
 const base = { components: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
   limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
 function fixture(t: TestContext) {
@@ -24,7 +26,7 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
   const write = (data: unknown) => writeFileSync(path, stringify(data))
-  const load = (installed = components().bindings) => loadAssembly(path, installed, {}, noNetwork)
+  const load = (installed = installedBase.bindings) => loadAssembly(path, installed, {}, noNetwork)
   return { directory, path, state, write, load }
 }
 function records(path: string) {
@@ -48,7 +50,7 @@ test('two declarations use the same machine with different entries, permissions 
   const echo: Binding = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Return the supplied input' },
     step: ({ input }) => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: input ?? 'No input' } }) }
   f.write({ components: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
-  const second = f.load([...components().bindings, echo])
+  const second = f.load([...installedBase.bindings, echo])
   const reopened = compose(f.state, second.bindings, second.limits.concurrency)
   t.after(() => reopened.close())
   checkAssembly(reopened, second)
@@ -128,7 +130,7 @@ test('assembly paths are relative to their file; selected connections retain por
   const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, components: ['word-count'],
     routines: ['report.md'], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
-  const assembly = loadAssembly(f.path, components().bindings, { openrouter: 'fixture', anthropic: 'unselected' }, noNetwork)
+  const assembly = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture', anthropic: 'unselected' }, noNetwork)
   assert.deepEqual(assembly.bindings.map(binding => binding.id), ['word-count', 'openrouter-haiku-stream', 'language-report'])
   const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
@@ -136,20 +138,20 @@ test('assembly paths are relative to their file; selected connections retain por
   assert.throws(() => f.load(), /no credentials/)
   f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
     permissions: [...data.permissions, 'text-report', 'language-report'] })
-  const mixed = loadAssembly(f.path, components().bindings, { openrouter: 'fixture' }, noNetwork)
+  const mixed = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork)
   assert.equal(mixed.entry.target, 'text-report')
   assert.ok(mixed.entry.permissions.includes('text-report'))
   assert.ok(mixed.bindings.some(binding => binding.id === 'language-report'))
   f.write({ ...data, models: { catalog: 'models.yaml', connections: ['missing'] } })
   assert.throws(() => f.load(), /Unknown or duplicate selected/)
   f.write({ ...data, permissions: ['openrouter-haiku-stream'] })
-  assert.throws(() => loadAssembly(f.path, components().bindings, { openrouter: 'fixture' }, noNetwork), /not granted/)
+  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /not granted/)
   f.write({ ...data, entry: 'missing' })
-  assert.throws(() => loadAssembly(f.path, components().bindings, { openrouter: 'fixture' }, noNetwork), /entry/)
+  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /entry/)
   f.write({ ...data, routines: ['report.md', resolve('bundles/text/report.md')] })
-  assert.throws(() => loadAssembly(f.path, components().bindings, { openrouter: 'fixture' }, noNetwork), /Duplicate routine/)
+  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /Duplicate routine/)
   f.write({ ...data, models: { catalog: 'models.yaml', connections: ['openrouter-jev'] }, permissions: ['word-count', 'openrouter-jev'] })
-  assert.throws(() => loadAssembly(f.path, components().bindings, { openrouter: 'fixture' }, noNetwork), /No configured model/)
+  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /No configured model/)
   assert.equal(existsSync(f.state), false)
 })
 
@@ -163,7 +165,7 @@ test('changed active targets and revoked grants refuse continuation without rewr
   const original = machine.inspect(id)
   machine.close()
   const before = records(f.state)
-  const changed = f.load(components().bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
+  const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
   const incompatible = compose(f.state, changed.bindings, changed.limits.concurrency)
   assert.throws(() => checkAssembly(incompatible, changed), /Active binding.*changed/)
   incompatible.close()
@@ -186,11 +188,42 @@ test('changed active targets and revoked grants refuse continuation without rewr
   assert.deepEqual(continued.inspect(id).limits, original.limits)
 })
 
+test('desktop entry replacement retires old work but does not renew work or infer before a new message', async t => {
+  const f = fixture(t)
+  const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },
+    port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
+    step: () => ({ state: 'retained', consume: [], calls: [], wait: true }), resume: ({ state }) => state }
+  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  const original = f.load([chat])
+  const first = compose(f.state, original.bindings, 1)
+  const id = startAssembly(first, original, Date.now())!
+  const drive = first.run(id)
+  first.cancel(id)
+  await drive
+  // Continue once to leave an active, waiting tip under the previous binding.
+  const active = first.resume(id, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 })
+  first.close()
+  const updated = f.load([{ ...chat, version: '2' }])
+  const machine = compose(f.state, updated.bindings, 1)
+  t.after(() => machine.close())
+  assert.throws(() => startAssembly(machine, updated, Date.now()), /Active binding/)
+  const count = machine.executions.length
+  assert.equal(startAssembly(machine, updated, Date.now(), true), active)
+  assert.equal(machine.executions.length, count)
+  assert.equal(machine.inspect(active).outcome?.status, 'cancelled')
+  assert.equal(machine.inspect(active).target.version, '1')
+  const next = machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
+  assert.equal(machine.inspect(next).target.version, '2')
+  assert.equal(machine.value(machine.inspect(next).state!), 'retained')
+  assert.equal(machine.inspect(next).calls.length, 0)
+  assert.equal(machine.inspect(next).waitingInput, true)
+})
+
 test('preflight compares outstanding Tool targets and their ports before recovery or dispatch', t => {
   const f = fixture(t)
   f.write(base)
   let invoked = 0
-  const installed = components().bindings.map(binding => binding.id !== 'word-count' ? binding : {
+  const installed = installedBase.bindings.map(binding => binding.id !== 'word-count' ? binding : {
     ...binding, port: { input: false, output: true, limits: { messages: 8, bytes: 10000, pending: 1 } },
     tool: { definition: 'tool' in binding ? binding.tool.definition : binding.definition, execute: async (_args: unknown, call: { signal: AbortSignal }) => {
       invoked++

@@ -4,7 +4,7 @@ import { components } from '../../composition/components.ts'
 import { fileURLToPath } from 'node:url'
 
 const raw = process.argv.slice(2)
-let installed: ReturnType<typeof components> | undefined
+let installed: Awaited<ReturnType<typeof components>> | undefined
 try {
   function option(name: string): string | undefined {
     const index = raw.indexOf(name)
@@ -24,7 +24,7 @@ try {
   }
   if (command !== 'run' && args.length !== (command === 'inspect' ? 0 : 1)) throw new Error('Unexpected or missing command argument')
   if ((assemblyPath || workspace) && ['inspect', 'cancel'].includes(command!)) throw new Error('Inspection and cancellation use history without an assembly or workspace')
-  if (['run', 'resume'].includes(command!)) installed = components(workspace ? { workspace, state: path,
+  if (['run', 'resume'].includes(command!)) installed = await components(workspace ? { workspace, state: path,
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } } : undefined)
   const assembly = ['run', 'resume'].includes(command!) ? loadAssembly(assemblyPath
     ?? fileURLToPath(new URL('../../assemblies/text.yaml', import.meta.url)), installed!.bindings, {

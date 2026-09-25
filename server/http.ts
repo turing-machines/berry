@@ -213,10 +213,9 @@ export class Server {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         const previous = this.#machine.inspect(id)
-        if (previous.target.id !== this.#configuration.entry.target
-          || previous.permissions.some(permission => !this.#configuration.entry.permissions.includes(permission))) throw new HTTPError(403, 'Continuation is outside the configured entry')
+        if (previous.target.id !== this.#configuration.entry.target) throw new HTTPError(403, 'Continuation is outside the configured entry')
         const { timeout, ...limits } = this.#configuration.limits
-        const executionId = this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout })
+        const executionId = this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout }, this.#configuration.entry.permissions)
         json({ machineId: this.#machine.id, executionId }, 202)
         this.#drive()
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {

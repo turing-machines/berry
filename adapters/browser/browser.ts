@@ -1,0 +1,154 @@
+import { createConnection } from '@playwright/mcp'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { chromium, type BrowserContext } from 'playwright-core'
+import { mkdirSync } from 'node:fs'
+import { resolve, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { address, immutable } from '../../machine/history/value.ts'
+import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
+import type { Tool, ToolResult } from '../../machine/control/tool.ts'
+import type { Part } from '../../machine/ports/content.ts'
+
+const names = ['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
+  'browser_press_key', 'browser_select_option', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot']
+
+type Configuration = Readonly<{ workspace: string; profile: string; headless: boolean;
+  environment: Readonly<Record<string, string>>; executablePath?: string }>
+
+// Preserve validation, dropping only annotations that Berry does not store.
+function schema(value: Record<string, unknown>): Schema {
+  const { $schema, default: defaultValue, properties, items, ...rest } = value
+  return { ...rest,
+    ...(properties ? { properties: Object.fromEntries(Object.entries(properties as Record<string, Record<string, unknown>>)
+      .map(([key, child]) => [key, schema(child)])) } : {}),
+    ...(items ? { items: schema(items as Record<string, unknown>) } : {}),
+  } as Schema
+}
+
+export class Browser {
+  readonly tools: readonly Tool[]
+  readonly version: string
+  readonly #configuration: Configuration
+  readonly #client: Client
+  readonly #server: Awaited<ReturnType<typeof createConnection>>
+  #context: Promise<BrowserContext> | undefined
+  #busy = false
+  #closed = false
+  #signal: AbortSignal | undefined
+
+  private constructor(configuration: Configuration, client: Client, server: Awaited<ReturnType<typeof createConnection>>,
+    definitions: readonly ToolDefinition[]) {
+    this.#configuration = configuration
+    this.#client = client
+    this.#server = server
+    this.version = address({ implementation: 'playwright-mcp-0.0.82-v1', profile: configuration.profile,
+      workspace: configuration.workspace, definitions })
+    this.tools = Object.freeze(definitions.map(definition => Object.freeze({ definition,
+      execute: (args: unknown, call: Parameters<Tool['execute']>[1]) => this.#execute(definition, args, call) })))
+  }
+
+  static async create(configuration: Configuration): Promise<Browser> {
+    const workspace = resolve(configuration.workspace), profile = resolve(configuration.profile)
+    const client = new Client({ name: 'berry', version: '0.1.0' }, { capabilities: { roots: {} } })
+    client.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: pathToFileURL(workspace).href, name: 'Workspace' }] }))
+    let browser: Browser
+    const server = await createConnection({ webmcp: false, codegen: 'none', imageResponses: 'allow', snapshot: { mode: 'none' },
+      outputDir: join(workspace, 'browser'), outputMaxSize: 64 * 1024 * 1024,
+      timeouts: { action: 10000, navigation: 20000, settle: 250 },
+    }, () => browser.#open())
+    const [serverTransport, clientTransport] = InMemoryTransport.createLinkedPair()
+    try {
+      await server.connect(serverTransport)
+      await client.connect(clientTransport)
+      const listed = await client.listTools({}, { timeout: 5000 })
+      const definitions = names.map(name => {
+        const tool = listed.tools.find(tool => tool.name === name)
+        if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
+        const definition = immutable({ name, description: tool.description ?? name,
+          input: schema(tool.inputSchema), output: { type: 'object' as const } })
+        validateDefinition(definition)
+        return definition
+      })
+      browser = new Browser({ ...configuration, workspace, profile }, client, server, definitions)
+      return browser
+    } catch (error) { await client.close(); await server.close(); throw error }
+  }
+
+  #open(): Promise<BrowserContext> {
+    if (this.#closed) throw new Error('Browser is closed')
+    this.#signal?.throwIfAborted()
+    if (!this.#context) {
+      const configuration = this.#configuration
+      mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
+      mkdirSync(join(configuration.workspace, 'browser'), { recursive: true })
+      const pending = chromium.launchPersistentContext(configuration.profile, {
+        channel: 'chromium', chromiumSandbox: true, headless: configuration.headless,
+        viewport: { width: 1280, height: 800 }, timeout: 20000,
+        env: { ...configuration.environment },
+        ...(configuration.executablePath ? { executablePath: configuration.executablePath } : {}),
+      })
+      this.#context = pending
+      void pending.then(context => {
+        context.on('close', () => { if (this.#context === pending) this.#context = undefined })
+      }, () => { if (this.#context === pending) this.#context = undefined })
+    }
+    return this.#context
+  }
+
+  async #stop(): Promise<void> {
+    const pending = this.#context
+    if (!pending) return
+    try { await (await pending).close() }
+    finally { if (this.#context === pending) this.#context = undefined }
+  }
+
+  async #execute(definition: ToolDefinition, args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
+    validateInput(definition, args)
+    call.signal.throwIfAborted()
+    if (this.#closed) throw new Error('Browser is closed')
+    if (this.#busy) return { isError: true, content: 'Browser is busy; this call did not act.' }
+    this.#busy = true
+    const signal = AbortSignal.any([call.signal, AbortSignal.timeout(45000)])
+    this.#signal = signal
+    let stopping: Promise<void> | undefined
+    const stop = () => { stopping ??= this.#stop(); void stopping.catch(() => {}) }
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      const response = await this.#client.callTool({ name: definition.name, arguments: args as Record<string, unknown> },
+        undefined, { signal, timeout: 45000 })
+      // With an injected context, Playwright MCP disposes its page tracking;
+      // this owner remains responsible for physically closing that context.
+      if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
+      signal.throwIfAborted()
+      const parts: Part[] = []
+      let remaining = 2 * 1024 * 1024
+      for (const block of response.content as { type: string; text?: string; data?: string; mimeType?: string }[]) {
+        if (block.type === 'text' && typeof block.text === 'string') {
+          const limit = Math.min(remaining, 128 * 1024)
+          const bytes = Buffer.from(block.text)
+          const text = bytes.length <= limit ? block.text : bytes.subarray(0, limit).toString('utf8')
+            + '\n[Observation truncated. Request a narrower snapshot; do not repeat the preceding action.]'
+          parts.push({ text }); remaining -= Math.min(bytes.length, limit)
+        } else if (block.type === 'image' && typeof block.data === 'string' && typeof block.mimeType === 'string') {
+          if (block.data.length <= remaining) { parts.push({ mediaType: block.mimeType, raw: block.data }); remaining -= block.data.length }
+          else parts.push({ text: 'Screenshot exceeds the result limit. Request a smaller element screenshot.' })
+        } else throw new Error('Unsupported browser result content')
+      }
+      return { isError: response.isError === true, content: { parts: parts.length ? parts : [{ text: 'Browser operation completed.' }] } }
+    } catch (error) {
+      // A failed observation cannot establish whether the external action happened.
+      stop()
+      throw error
+    } finally {
+      signal.removeEventListener('abort', stop)
+      try { await stopping } finally { this.#busy = false; this.#signal = undefined }
+    }
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    try { await this.#stop() } finally { await this.#client.close(); await this.#server.close() }
+  }
+}

@@ -83,7 +83,17 @@ export function loadAssembly(path: string, installed: readonly Binding[], keys: 
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.
-export function startAssembly(machine: Machine, assembly: Assembly, now: number): string | undefined {
+export function startAssembly(machine: Machine, assembly: Assembly, now: number, updateEntry = false): string | undefined {
+  // A desktop application update may retire its old startup composition. Keep
+  // the terminal chat tip; only a subsequent user message requests continuation.
+  const entry = assembly.bindings.find(binding => binding.id === assembly.entry.target)
+  if (updateEntry && assembly.startup && entry && 'step' in entry && entry.resume) {
+    for (const execution of machine.executions) {
+      if (!execution.outcome && execution.parentCallId === null && execution.target.id === entry.id
+        && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId)
+        && address(execution.target) !== address(targetOf(entry))) machine.cancel(execution.id)
+    }
+  }
   checkAssembly(machine, assembly)
   if (!assembly.startup) return undefined
   const existing = machine.executions.findLast(execution => execution.parentCallId === null

@@ -88,8 +88,9 @@ failures remain execution Outcomes, not fabricated HTTP success results.
 ## Start receipts
 
 Resume is available only for the configured entry with a binding-supplied state
-continuation procedure and still-permitted grants. The host supplies fresh
-limits, while the machine preserves the predecessor's target and permissions.
+continuation procedure. The server explicitly selects the host's current entry
+binding and grants, and supplies fresh limits. The binding must reject incompatible
+retained state; the predecessor's target and permissions remain unchanged in history.
 Retries converge on one successor; no external effect repeats as part of resume.
 `GET /machine` follows recorded continuation links to the current execution.
 Clients replay that chain as one transcript. This does not resume an external

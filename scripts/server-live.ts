@@ -18,7 +18,7 @@ if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is requ
 const directory = mkdtempSync(join(tmpdir(), 'berry-server-live-'))
 console.log(`Server acceptance artifacts: ${directory}`)
 const state = join(directory, 'machine.sqlite'), inputFile = join(directory, 'input.png')
-const installed = components(), token = randomBytes(32).toString('hex')
+const installed = await components(), token = randomBytes(32).toString('hex')
 const requests: { status: number }[] = [], pages: any[] = []
 let attempts = 0, server: Server | undefined
 let report: Record<string, unknown> = { status: 'failed' }

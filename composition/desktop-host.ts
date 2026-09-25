@@ -11,7 +11,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
 const endpoint = join(directory, 'connection.json')
-let host: Server | undefined, installed: ReturnType<typeof components> | undefined
+let host: Server | undefined, installed: Awaited<ReturnType<typeof components>> | undefined
 let stopping = false
 const stop = () => { stopping = true; void host?.close() }
 process.on('disconnect', stop)
@@ -30,12 +30,12 @@ try {
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   mkdirSync(workspace, { recursive: true })
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-  installed = components({ workspace, state, environment })
+  installed = await components({ workspace, state, environment, browser: { headless: false } })
   const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, credentials, fetch)
   const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
   const token = randomBytes(32).toString('hex')
   try {
-    const executionId = startAssembly(machine, assembly, Date.now())
+    const executionId = startAssembly(machine, assembly, Date.now(), true)
     host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
       ...(executionId ? { executionId } : {}) }, new SystemClock())
   } catch (error) { machine.close(); throw error }

@@ -31,7 +31,7 @@ function fixture(responses: Json[], extra = '') {
   if (extra.includes('summary:')) definitions.push(parseRoutine('---\nname: summarize\ndescription: Summarize\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize only.\n'))
   const routines = composeRoutines(definitions, catalog, [echo], ['openrouter-haiku', 'echo', ...definitions.slice(1).map(source => source.definition.name)])
   const main = routines.find(routine => routine.binding.id === 'main')!
-  return { main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
+  return { main, catalog, echo, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
 }
 
 async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
@@ -294,4 +294,40 @@ test('continuation commit and retained state survive failed append and lost ackn
       assert.equal(f.requests.length, 0)
     } finally { reopened.control.close() }
   }
+})
+
+test('an explicit composition update retains chat, grants only the new host selection and does not replay effects', async () => {
+  const f = fixture([reply('Remembered Cedar'), reply('Cedar with browser access')])
+  const first = setup(f.bindings)
+  const id = first.control.start('main', undefined, f.main.permissions, limits)
+  first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
+  await until(first.control, () => answers(first.control, id).length === 1)
+  first.control.cancel(id)
+  const records = [...first.store.read()]
+  first.control.close()
+  let browserEffects = 0
+  const browser = tool(async () => { browserEffects++; return { isError: false, content: 'Page' } }, 'browser_snapshot')
+  const updated = composeRoutines([parseRoutine(source().replace('[echo]', '[browser_snapshot]'))], f.catalog,
+    [browser], ['openrouter-haiku', 'browser_snapshot'])[0]!
+  const bindings = [...f.catalog.bindings, browser, updated.binding]
+  const second = setup(bindings, new MemoryStore(records))
+  assert.throws(() => second.control.resume(id, limits), /continuation/)
+  const next = second.control.resume(id, limits, updated.permissions)
+  assert.deepEqual(second.control.view(next).permissions, updated.permissions)
+  assert.equal(second.control.view(next).target.version, updated.binding.version)
+  assert.equal(second.control.view(id).target.version, f.main.binding.version)
+  second.control.pump()
+  assert.equal(f.requests.length, 1)
+  const saved = [...second.store.read()]
+  second.control.close()
+  const reopened = setup(bindings, new MemoryStore(saved))
+  try {
+    assert.equal(reopened.control.resume(id, limits, updated.permissions), next)
+    reopened.control.send(next, { id: 'next', content: 'Name our project and available browser tool.' })
+    await until(reopened.control, () => answers(reopened.control, next).length === 1)
+    assert.match(JSON.stringify(f.requests[1]), /Cedar/)
+    assert.deepEqual(f.requests[1].tools.map((t: any) => t.function.name), ['browser_snapshot'])
+    assert.equal(browserEffects, 0)
+    assert.equal(f.effects(), 0)
+  } finally { reopened.control.close() }
 })

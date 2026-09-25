@@ -18,6 +18,7 @@ Use Node 24 or later. Set `OPENROUTER_API_KEY` and a random 32–256 character
 
 ```sh
 npm ci
+npm run browser:install
 npm start -- /tmp/berry-assistant.sqlite
 ```
 
@@ -65,6 +66,12 @@ disposable example. Stop the server before opening its state with the CLI.
 
 ## Graphical client and desktop
 
+The assistant also has [browser tools](docs/BROWSER.md) backed by official
+Playwright MCP. Desktop opens a shared native Chromium window and preserves
+its site profile outside the installation directory. `npm run test:browser`
+runs a bounded paid model task against a local page, including a screenshot and
+form interaction. Chromium is bundled by the desktop build.
+
 ```sh
 npm --prefix clients/app ci
 npm --prefix clients/desktop ci
@@ -92,6 +99,7 @@ Use Node 24 or later. TypeScript runs through Node's native type stripping.
 ```sh
 npm ci
 npm --prefix clients/app ci
+npm run browser:install
 npm run check
 npm run cli -- run /tmp/berry-machine.sqlite "A language machine runs programs"
 npm run cli -- inspect /tmp/berry-machine.sqlite

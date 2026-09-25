@@ -159,15 +159,18 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  resume(id: string, limits: Limits): string {
+  resume(id: string, limits: Limits, permissions?: readonly string[]): string {
     this.#available()
     const previous = this.view(id)
     const existing = this.executions.find(execution => execution.previousExecutionId === id)
     if (existing) return existing.id
     const binding = this.#bindings.get(previous.target.id)
     if (!previous.outcome || previous.parentCallId !== null || !binding || 'tool' in binding.implementation
-      || !binding.implementation.resume || !previous.target.port?.input
-      || address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
+      || !binding.implementation.resume || !previous.target.port?.input || !binding.target.port?.input
+      || permissions === undefined && address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
+    const granted = permissions ?? previous.permissions
+    if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
+    validateInput(binding.target.definition, previous.input === null ? undefined : this.value(previous.input))
     const at = this.#clock.now()
     validateLimits(limits, at)
     const state = binding.implementation.resume({ state: previous.state === null ? null : this.value(previous.state),
@@ -179,8 +182,8 @@ export class Control {
       }) })
     const next = `${this.machineId}/execution/${this.revision}`
     this.#commit([
-      { type: 'execution.started', executionId: next, at, target: previous.target, input: previous.input,
-        rootId: next, parentCallId: null, previousExecutionId: id, permissions: previous.permissions, limits },
+      { type: 'execution.started', executionId: next, at, target: binding.target, input: previous.input,
+        rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [state])
     return next
@@ -580,8 +583,8 @@ export class Control {
           const previous = this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
             || event.rootId !== event.executionId || event.requestId !== undefined
-            || address(previous.target) !== address(event.target) || previous.input !== event.input
-            || address(previous.permissions) !== address(event.permissions)
+            || previous.target.id !== event.target.id || previous.target.kind !== 'step' || event.target.kind !== 'step'
+            || !previous.target.port?.input || !event.target.port?.input || previous.input !== event.input
             || [...this.#executions.values(), ...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
             throw new Error('Invalid execution continuation')
           }

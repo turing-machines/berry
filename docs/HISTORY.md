@@ -235,7 +235,10 @@ external actions. Full branching and export formats are not initial features.
 
 The implemented continuation is a single chain, not arbitrary branching.
 `execution.started.previousExecutionId` references a terminal root with the same
-pinned target, initial input and permissions. A predecessor has at most one
+binding ID and initial input. The target version and permissions are retained by
+default; explicit host-authorized continuation may select the current binding
+and new grants after its state-compatibility check. Both selections are recorded
+in the new start event, leaving the predecessor intact. A predecessor has at most one
 successor. Creation and its first waiting step, containing state selected by the
 binding's pure `resume` procedure, commit atomically. Retrying returns the same
 successor even after an uncertain acknowledgement. Previous outcomes and calls

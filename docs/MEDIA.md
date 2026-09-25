@@ -18,6 +18,12 @@ Its specification says: "A `Part` MUST contain exactly one of the following:
 complete A2A protocol. Arbitrary structured arguments keep their existing JSON
 contract; another structured-data part is unnecessary here.
 
+Successful Tool results can use this same content-parts convention. Generation
+adapters preserve the original call ID and compile returned images as image
+blocks, including browser screenshots. They do not stringify image bytes into
+prose. Text-only compaction retains exchanges containing media in either user
+messages or Tool results until a media-aware policy is supplied.
+
 ```json
 {
   "parts": [

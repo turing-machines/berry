@@ -88,6 +88,7 @@ export class DesktopMachine {
       execPath: join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node'), execArgv: [],
       cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: { ...environment, PATH: nodeDirectory + delimiter + (environment.PATH ?? ''),
+        PLAYWRIGHT_BROWSERS_PATH: join(options.runtime, 'browsers'),
         ...(options.environment.BERRY_SERVER_PORT === undefined ? {} : { BERRY_SERVER_PORT: options.environment.BERRY_SERVER_PORT }) },
     })
     this.#child = child
