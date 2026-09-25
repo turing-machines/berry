@@ -1,6 +1,8 @@
 node_modules/
 .berry/
 workspace/
+!/adapters/workspace/
+!/bundles/workspace/
 .env
 .expo/
 clients/glass/node_modules/

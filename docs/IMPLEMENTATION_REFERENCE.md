@@ -387,12 +387,14 @@ The selected intermediate step before a production harness is now implemented:
 cursor reads, live subscriptions, atomic fragment batches and duplicate handling.
 A controlled HTTP executor and separate
 machine processes verify clarification, cancellation and recovery uncertainty.
-Computer, stdio and a production harness adapter are not needed for this common
-mechanism and remain separate implementation work.
+Computer and production harness integration use this common mechanism. The
+first [workspace adapter](WORKSPACE.md) now supplies versioned text files and
+finite POSIX commands with streamed output. Interactive stdin, terminal sessions
+and production harness adapters remain separate implementation work.
 
-The user postponed external harness work on 2026-09-25. Assembly loading and
-startup are the current intervening step; the harness stage remains an eventual
-foundation check.
+The user postponed external harness work on 2026-09-25. Assembly loading, startup
+and the first workspace adapter are implemented intervening steps; the harness
+stage remains an eventual foundation check.
 
 Close subsequent stages' decisions in their owning documents before implementing
 their behavior; illustrative trees and sketches do not replace those contracts.

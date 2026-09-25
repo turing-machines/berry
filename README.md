@@ -5,7 +5,8 @@ common execution guarantees. The current implementation includes durable history
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
 OpenRouter, YAML machine assemblies, and bounded text/JSON ports with live subscriptions. OpenRouter text
-generation can stream through those ports. Production harnesses, media streams,
+generation and finite workspace commands can stream through those ports. Local
+files support version-checked mutations. Production harnesses, media streams,
 and the server are subsequent stages.
 
 ## Run the first program
@@ -104,6 +105,30 @@ refuse execution before reconciliation and leave history unchanged. `inspect`
 and `cancel` use only the state file, with no assembly or provider credentials.
 New runs use current assembly limits; resumed runs retain their recorded limits.
 
+## Work in a local project
+
+Supply an existing directory separately from the machine state:
+
+```sh
+npm start -- run /tmp/berry-project.sqlite "Inspect the project, fix the failing test and verify it" --assembly assemblies/workspace.yaml --workspace /path/to/project
+```
+
+This assembly provides `list_directory`, `read_text_file`, `write_file`,
+`edit_file` and `exec`. Reads return whole-file versions; mutations refuse stale
+versions. Commands run with closed stdin, at most 30 seconds and 64 KiB of output.
+Stdout/stderr fragments use the common call port. The CLI prints the final answer.
+Cancellation and host close terminate the POSIX process group and join cleanup.
+
+Commands execute with the host account's authority; the workspace is not an OS
+sandbox. State must be outside it. Windows, interactive terminals, detached jobs
+and process reattachment are not implemented. See [Workspace](docs/WORKSPACE.md)
+for publication, cleanup and recovery guarantees.
+
+`npm run test:workspace` runs a paid Haiku acceptance in a fresh temporary
+project: failing test → versioned edit → passing test, followed by an independent
+check and completed resume. Its first run passed; the report and SQLite history
+are at `/tmp/berry-workspace-live-KBQn9G/`.
+
 ## What is implemented
 
 - Content-addressed immutable JSON values and an ordered atomic journal.
@@ -148,6 +173,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
 - [Ports](docs/PORTS.md): running input, intermediate output, progress and reconnect limits.
+- [Workspace](docs/WORKSPACE.md): versioned text files, finite commands and process cleanup.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
 - [Compositions](docs/COMPOSITIONS.md): classifier-led cascade and dynamic evidence selection.
 - [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.
@@ -277,4 +303,7 @@ actual CLI assemblies (code report, streamed report and Jev classification)
 passed, including reopening without new calls or history changes. See
 [Assembly verification](docs/ASSEMBLY.md#verified-implementation) for scope and
 artifacts.
-The full `npm run check` passes 141 tests and checks 40 source files.
+The assembly stage passed 141 tests and checked 40 source files. Workspace
+verification extends those checks with actual filesystem and process witnesses.
+The full check now passes 152 tests across 43 checked source files. Disabling
+stale-version checks in an isolated copy made two file witnesses fail.

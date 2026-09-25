@@ -141,6 +141,21 @@ resume, unique dispatch/completion IDs and no extra calls. Reports and histories
 are at `/tmp/berry-assemblies-live-3cNWPa/`. This is integration evidence for these
 inputs, not broad model-quality evidence.
 
-The full `npm run check` passes 141 tests; the dependency checker covers 40 source
+At completion of the assembly stage, `npm run check` passed 141 tests; the dependency checker covered 40 source
 files with inward dependencies and no cycles. Local documentation links and
 whitespace were checked separately.
+
+## Local workspace resources
+
+The host's `--workspace <directory>` option installs versioned file Tools and
+finite command execution for an assembly to select. [workspace.yaml](../assemblies/workspace.yaml)
+uses the ordinary native routine and Tool boundaries. The physical root and
+process environment are host resources, separate from the assembly's behavior.
+Missing installation fails loading before opening state. State storage stays
+outside the workspace. Changed physical resources change binding versions.
+
+Installed components expose bindings and async cleanup. The CLI closes the
+machine, then joins adapter cleanup, including process groups. Commands use an
+explicit minimal environment and common output ports; their limits and failure
+semantics are in [Workspace](WORKSPACE.md). Inspection and cancellation still
+require neither installation nor provider access.

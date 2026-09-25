@@ -11,6 +11,7 @@
     "test": "node scripts/test.ts",
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
+    "test:workspace": "node --env-file-if-exists=.env scripts/workspace-live.ts",
     "check": "tsc --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

@@ -1,0 +1,8 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku]
+components: [list_directory, read_text_file, write_file, edit_file, exec]
+routines: [../bundles/workspace/main.md]
+entry: workspace-task
+permissions: [openrouter-haiku, list_directory, read_text_file, write_file, edit_file, exec]
+limits: {calls: 32, steps: 64, concurrency: 2, timeout: 180000}

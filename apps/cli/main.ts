@@ -4,6 +4,7 @@ import { components } from '../../composition/components.ts'
 import { fileURLToPath } from 'node:url'
 
 const raw = process.argv.slice(2)
+let installed: ReturnType<typeof components> | undefined
 try {
   function option(name: string): string | undefined {
     const index = raw.indexOf(name)
@@ -15,15 +16,18 @@ try {
     return value
   }
   const assemblyPath = option('--assembly')
+  const workspace = option('--workspace')
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
   if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--assembly <yaml-path>]')
+    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--assembly <yaml-path>] [--workspace <directory>]')
   }
   if (command !== 'run' && args.length !== (command === 'inspect' ? 0 : 1)) throw new Error('Unexpected or missing command argument')
-  if (assemblyPath && ['inspect', 'cancel'].includes(command!)) throw new Error('Inspection and cancellation use history without an assembly')
+  if ((assemblyPath || workspace) && ['inspect', 'cancel'].includes(command!)) throw new Error('Inspection and cancellation use history without an assembly or workspace')
+  if (['run', 'resume'].includes(command!)) installed = components(workspace ? { workspace, state: path,
+    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } } : undefined)
   const assembly = ['run', 'resume'].includes(command!) ? loadAssembly(assemblyPath
-    ?? fileURLToPath(new URL('../../assemblies/text.yaml', import.meta.url)), components(), {
+    ?? fileURLToPath(new URL('../../assemblies/text.yaml', import.meta.url)), installed!.bindings, {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
   }, fetch) : undefined
@@ -57,4 +61,10 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Machine failed')
   process.exitCode = 1
+} finally {
+  try { await installed?.close() }
+  catch (error) {
+    console.error(error instanceof Error ? error.message : 'Component cleanup failed')
+    process.exitCode = 1
+  }
 }

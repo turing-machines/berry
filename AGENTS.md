@@ -221,13 +221,14 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
-| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, finite/streaming OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
+| `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files and finite POSIX process groups. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
-| `composition/` | Assembly/source loading, installed host components, explicit machine construction and active-binding preflight. |
+| `bundles/workspace/` | Native project inspection, editing and verification routine. |
+| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction and active-binding preflight. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |

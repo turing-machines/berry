@@ -10,8 +10,9 @@ The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
-adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
-`assemblies/*.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
+adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
+files and finite POSIX commands, `routines/`,
+`assemblies/*.yaml`, `bundles/{text,support,decisions,workspace}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus OpenRouter generation with streamed text output.
 Media ports, server, and external harness adapters remain planned.
@@ -72,6 +73,7 @@ berry/
 │   ├── CONTEXT.md       explicit context selection and provider compilation
 │   ├── COMPOSITIONS.md  finite routing, verification, and dynamic search examples
 │   ├── PORTS.md         running input, output, progress, ordering and recovery
+│   ├── WORKSPACE.md     local file versions and bounded command lifecycle
 │   └── HISTORY_REVIEW.md legacy evidence and measurements
 │
 ├── AGENTS.md
@@ -257,6 +259,11 @@ an individually recorded call. They do not extend the native Markdown loader.
 
 ```text
 adapters/
+├── workspace/
+│   ├── workspace.ts     physical root, UTF-8 files, versions and serialized publication
+│   ├── files.ts         file operations exposed through the common Tool contract
+│   └── exec.ts          finite processes, common output ports and joined cleanup
+│
 ├── openrouter/
 │   ├── generation.ts    finite and streaming Chat Completions through the OpenAI SDK
 │   ├── stream.ts        gateway delta accumulation and bounded text publication
@@ -308,11 +315,12 @@ assemblies/
 ├── report.yaml          native word-count routine and finite generation
 ├── stream.yaml          same routine with a streaming model connection
 ├── classify.yaml        native classification routine
-└── support.yaml         native agent composition with generation and Jev
+├── support.yaml         native agent composition with generation and Jev
+└── workspace.yaml       project inspection, mutation and command verification
 
 composition/
 ├── assembly.ts          load resources, resolve entry and check active bindings
-├── components.ts        installed host code available for assembly selection
+├── components.ts        installed host resources, bindings and asynchronous cleanup
 ├── compose.ts           storage, clock and Control construction
 ├── load.ts              shallow native source loading
 └── models.ts            validate model declarations and connect selected adapters
