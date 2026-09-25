@@ -5,7 +5,7 @@ import type { PortRecord } from '../ports/port.ts'
 
 export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'execution.started'; target: Target; input: string | null; parentCallId: string | null;
-      rootId: string; permissions: readonly string[]; limits: Limits }>
+      rootId: string; permissions: readonly string[]; limits: Limits; requestId?: string }>
   | Readonly<{ type: 'execution.stepped'; state: string; consume: readonly string[]; calls: readonly Call[];
       consumeMessages?: readonly string[]; wait?: boolean }>
   | Readonly<{ type: 'port.message'; portId: string; message: PortRecord }>
@@ -28,7 +28,7 @@ export function readEvent(value: Json, read: (ref: string) => Json): Event {
     throw new Error('Invalid execution event envelope')
   }
   const fields: Record<Event['type'], readonly string[]> = {
-    'execution.started': ['target', 'input', 'parentCallId', 'rootId', 'permissions', 'limits'],
+    'execution.started': ['target', 'input', 'parentCallId', 'rootId', 'permissions', 'limits', ...('requestId' in event ? ['requestId'] : [])],
     'execution.stepped': ['state', 'consume', 'calls', ...('consumeMessages' in event ? ['consumeMessages'] : []), ...('wait' in event ? ['wait'] : [])],
     'port.message': ['portId', 'message'],
     'port.consumed': ['portId', 'messages'],

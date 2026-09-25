@@ -69,7 +69,8 @@ An execution port is addressed by execution ID. An interactive Tool's port is
 addressed by call ID. A child program uses its own execution ID, not an alias on
 the parent call. Owning-host APIs may address either endpoint; a Tool receives
 only the port of its own invocation. The first API retains the existing trusted
-host boundary. Network authentication and multi-user authorization are separate.
+host boundary. The [local server](SERVER.md) adds bearer-authenticated owner
+access; multi-user authorization remains separate.
 
 ## Input, output, and completion
 
@@ -354,12 +355,14 @@ reply witness initially failed: resubmitting an already consumed answer woke
 the next pending receive without input. Admission now leaves that receive alone
 when no input is pending. The witness fails against that original behavior.
 
-The public API is in-process `Machine.send/sendBatch/read/subscribe`. The HTTP
+The public API is `Machine.send/sendBatch/read/subscribe`; the [local server](SERVER.md)
+exposes it through HTTP and SSE. The controlled-executor HTTP
 witness now waits for the executor's question through a live subscription, then
 reconnects from its cursor for input, output and completion. Process death and
 reopening preserve the cursor and an honest `unknown` outcome. CLI message
-commands, the network server, durable external session resume and media remain
-unimplemented. [OpenRouter streaming generation](MODEL_CATALOG.md#streaming-generation)
+commands and durable external session resume remain unimplemented. Native
+[media content](MEDIA.md) is supported; continuous binary media transport remains
+future work. [OpenRouter streaming generation](MODEL_CATALOG.md#streaming-generation)
 now publishes text fragments through the same port on its model call; it adds no
 provider-specific Control event or program flow.
 

@@ -7,10 +7,11 @@ export class Machine {
   readonly #control: Control
   constructor(control: Control) { this.#control = control }
   get id(): string { return this.#control.machineId }
+  get available(): boolean { return this.#control.available }
   get revision(): number { return this.#control.revision }
   get executions() { return this.#control.executions }
-  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {
-    return this.#control.start(target, input, permissions, limits)
+  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
+    return this.#control.start(target, input, permissions, limits, requestId)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): void { this.#control.cancel(id) }

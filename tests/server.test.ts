@@ -1,0 +1,200 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { request as httpRequest } from 'node:http'
+import { connect } from 'node:net'
+import { once } from 'node:events'
+import { Server } from '../server/http.ts'
+import { Machine } from '../machine/machine.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+import { FaultStore } from './helpers.ts'
+import { Control } from '../machine/control/control.ts'
+import { History } from '../machine/history/history.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { ask, configuration, token } from './fixtures/server-bindings.ts'
+import type { Json } from '../machine/history/value.ts'
+
+async function fixture(t: TestContext, store?: FaultStore) {
+  const history = new History(store ?? new MemoryStore(), () => 'server-test')
+  const control = new Control(history, [ask], new SystemClock(), 2)
+  const machine = new Machine(control)
+  const server = new Server(machine, configuration, new SystemClock())
+  const url = await server.listen()
+  t.after(() => server.close())
+  const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
+    method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(5000),
+    headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  const start = async (requestId = 'start') => {
+    const response = await request('/executions', { requestId, input: {} })
+    assert.equal(response.status, 202)
+    const { executionId } = await response.json() as { executionId: string }
+    return { id: executionId, encoded: encodeURIComponent(executionId) }
+  }
+  return { machine, server, history, url, request, start }
+}
+
+async function page(reader: ReadableStreamDefaultReader<Uint8Array>, pending: { text: string }) {
+  while (!pending.text.includes('\n\n')) {
+    const next = await reader.read()
+    assert.equal(next.done, false, 'Expected another SSE page')
+    pending.text += new TextDecoder().decode(next.value)
+  }
+  const end = pending.text.indexOf('\n\n')
+  const event = pending.text.slice(0, end)
+  pending.text = pending.text.slice(end + 2)
+  const data = event.split('\n').find(line => line.startsWith('data: '))!
+  const value = JSON.parse(data.slice(6))
+  assert.equal(Number(event.split('\n')[0]!.slice(4)), value.cursor)
+  return value
+}
+
+test('HTTP admission fixes authority and bounds request syntax, media size and listener access', async t => {
+  const w = await fixture(t)
+  for (const [path, body, headers, status] of [
+    ['/machine', undefined, { authorization: '' }, 401],
+    ['/machine', undefined, { origin: 'https://example.com' }, 403],
+    ['/machine?extra=1', undefined, {}, 400],
+    ['/unknown', undefined, {}, 404],
+    ['/executions/missing', undefined, {}, 404],
+    ['/values/missing', undefined, {}, 404],
+    ['/executions', { requestId: 'x', permissions: ['anything'] }, {}, 400],
+    ['/executions', {}, {}, 400],
+    ['/executions', { requestId: 'x', input: {} }, { 'content-type': 'text/plain' }, 415],
+    ['/executions', { requestId: 'x', input: {} }, { 'content-encoding': 'gzip' }, 415],
+    ['/executions', { requestId: 'x', input: 'wrong input type' }, {}, 409],
+  ] as const) {
+    const response = await w.request(path, body, headers)
+    assert.equal(response.status, status, `${path} ${JSON.stringify(headers)}`)
+    await response.text()
+  }
+  const hostStatus = await new Promise<number>((resolve, reject) => {
+    httpRequest(w.url + '/machine', { headers: { host: 'example.com', authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000) }, response => {
+      resolve(response.statusCode!)
+      response.resume()
+    }).on('error', reject).end()
+  })
+  assert.equal(hostStatus, 403)
+  for (const bytes of [Buffer.from('{'), Buffer.from([0xff])]) {
+    const response = await fetch(w.url + '/executions', { method: 'POST', signal: AbortSignal.timeout(5000),
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: bytes })
+    assert.equal(response.status, 400)
+    await response.text()
+  }
+  // Chunked input proves the bound does not rely on the declared Content-Length.
+  const oversized = await new Promise<number>(resolve => {
+    const request = httpRequest(w.url + '/executions', { method: 'POST', headers: {
+      authorization: `Bearer ${token}`, 'content-type': 'application/json', 'transfer-encoding': 'chunked',
+    }, signal: AbortSignal.timeout(5000) }, response => {
+      resolve(response.statusCode!)
+      response.resume()
+    })
+    request.on('error', () => resolve(-1))
+    request.end(' '.repeat(8_388_609))
+  })
+  assert.equal(oversized, 413)
+  assert.equal(w.machine.executions.length, 0)
+})
+
+test('concurrent duplicate starts, media input and reconnecting SSE use the existing machine journal', async t => {
+  const w = await fixture(t)
+  const [first, duplicate] = await Promise.all([w.start(), w.start()])
+  assert.equal(first.id, duplicate.id)
+  assert.equal(w.machine.executions.length, 1)
+  const response = await w.request(`/ports/${first.encoded}/events?limit=1`)
+  assert.match(response.headers.get('content-type')!, /text\/event-stream/)
+  const reader = response.body!.getReader(), pending = { text: '' }
+  const progress = await page(reader, pending)
+  const question = await page(reader, pending)
+  assert.equal(progress.records[0].kind, 'progress')
+  assert.equal(question.records[0].content, 'Which format?')
+  await reader.cancel()
+  assert.equal(w.machine.inspect(first.id).outcome, null)
+  const media = { parts: [{ text: 'JSON please' }, { mediaType: 'audio/wav', raw: 'YWJj' }] }
+  const input = { messages: [{ id: 'answer-1', content: media }] }
+  for (let i = 0; i < 2; i++) {
+    const accepted = await w.request(`/ports/${first.encoded}/messages`, input)
+    assert.equal(accepted.status, 200)
+    assert.deepEqual(await accepted.json(), { sequences: [3] })
+  }
+  const resumed = await w.request(`/ports/${first.encoded}/events?limit=1`, undefined, { 'last-event-id': String(question.cursor) })
+  const tail = [], next = resumed.body!.getReader(), buffer = { text: '' }
+  for (;;) {
+    const value = await page(next, buffer)
+    tail.push(value)
+    if (value.outcome && !value.more) break
+  }
+  assert.deepEqual(tail.flatMap(value => value.records.map((record: any) => record.sequence)), [3, 4])
+  assert.deepEqual(tail.at(-1).outcome, { status: 'completed', content: [media] })
+  assert.equal((await next.read()).done, true)
+  const inspected = await w.request(`/executions/${first.encoded}`)
+  const view = await inspected.json() as { input: string }
+  assert.deepEqual(await (await w.request('/values/' + encodeURIComponent(view.input))).json(), {})
+  assert.equal((await w.request(`/ports/${first.encoded}/events?after=1`, undefined, { 'last-event-id': '2' })).status, 400)
+  assert.equal((await w.request('/executions', { requestId: 'start', input: { changed: true } })).status, 409)
+})
+
+test('cancellation closes observers while server shutdown preserves unfinished executions', async t => {
+  const w = await fixture(t)
+  const first = await w.start('cancel'), second = await w.start('keep')
+  const stream = await w.request(`/ports/${first.encoded}/events?after=2`)
+  const reader = stream.body!.getReader(), pending = { text: '' }
+  assert.equal((await page(reader, pending)).outcome, null)
+  const cancelled = await w.request(`/executions/${first.encoded}/cancel`, {})
+  assert.equal((await cancelled.json() as any).outcome.status, 'cancelled')
+  assert.equal((await page(reader, pending)).outcome.status, 'cancelled')
+  assert.equal((await reader.read()).done, true)
+  const open = await w.request(`/ports/${second.encoded}/events`)
+  const openReader = open.body!.getReader()
+  await openReader.read()
+  await w.server.close()
+  await w.server.closed
+  await assert.rejects(async () => { while (!(await openReader.read()).done) {} })
+  assert.equal(w.machine.inspect(second.id).outcome, null)
+  assert.equal(w.machine.available, false)
+})
+
+test('an uncertain HTTP start stops the server and does not dispatch unacknowledged work', async t => {
+  const store = new FaultStore()
+  const w = await fixture(t, store)
+  store.failAt = w.history.revision
+  store.after = true
+  // A lost connection is permitted when the machine fails before sending its 503.
+  const response = await w.request('/executions', { requestId: 'lost', input: {} }).catch(() => null)
+  if (response) assert.equal(response.status, 503)
+  await assert.rejects(w.server.closed, /uncertain/)
+  const events = [...store.read()].flatMap(record => JSON.parse(record).commit.events)
+  assert.equal(events.filter((event: any) => event.type === 'execution.started').length, 1)
+  assert.equal(events.filter((event: any) => event.type === 'execution.stepped').length, 0)
+})
+
+test('a stalled socket is disconnected within the write bound without cancelling computation', { timeout: 16000 }, async t => {
+  const content = 'x'.repeat(1_048_576)
+  const history = new History(new MemoryStore(), () => 'slow-observer')
+  const control = new Control(history, [{ ...ask,
+    port: { input: true, output: true, limits: { messages: 16, bytes: 16_777_216, pending: 1 } },
+    step: () => ({ state: 'done', consume: [], calls: [],
+      updates: Array.from({ length: 12 }, () => ({ kind: 'message', content })), result: { status: 'completed', content: [] } }),
+  }], new SystemClock(), 2)
+  const machine = new Machine(control)
+  const server = new Server(machine, configuration, new SystemClock())
+  t.after(() => server.close())
+  const url = new URL(await server.listen())
+  const started = await fetch(url + 'executions', { method: 'POST', signal: AbortSignal.timeout(3000),
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ requestId: 'large', input: {} }) })
+  const { executionId } = await started.json() as { executionId: string }
+  const socket = connect(Number(url.port), url.hostname)
+  t.after(() => socket.destroy())
+  const closed = once(socket, 'close')
+  await once(socket, 'connect')
+  socket.write(`GET /ports/${encodeURIComponent(executionId)}/events HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${token}\r\n\r\n`)
+  socket.pause()
+  let received = 0
+  socket.on('data', bytes => { received += bytes.length })
+  await new Promise(resolve => setTimeout(resolve, 11000))
+  assert.equal(machine.inspect(executionId).outcome?.status, 'completed')
+  socket.resume()
+  await closed
+  assert.ok(received > 0 && received < 12 * content.length, 'The stalled response was cut off before sending the whole page')
+})

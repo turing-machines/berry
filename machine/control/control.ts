@@ -20,6 +20,7 @@ export class Control {
   readonly #executions = new Map<string, Execution>()
   readonly #active = new Set<string>()
   readonly #callOwners = new Map<string, string>()
+  readonly #requests = new Map<string, string>()
   readonly #usage = new Map<string, { calls: number; steps: number }>()
   readonly #inFlight = new Map<string, AbortController>()
   readonly #unresolved = new Set<string>()
@@ -53,6 +54,7 @@ export class Control {
   }
 
   get machineId(): string { return this.#history.machineId }
+  get available(): boolean { return !this.#closed && this.#fault === null }
   get revision(): number { return this.#history.revision }
   get executions(): readonly ExecutionView[] { return [...this.#executions.values()].map(execution => execution.view) }
   view(id: string, revision?: number): ExecutionView {
@@ -125,11 +127,24 @@ export class Control {
     }, options.signal, after).stream
   }
 
-  start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {
+  start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
     this.#available()
     const target = this.#bindings.get(targetId)?.target
     if (!target || target.kind !== 'step') throw new Error('Startup requires a configured step binding')
     validateInput(target.definition, input)
+    if (requestId !== undefined) {
+      if (typeof requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid start request ID')
+      const prior = this.#requests.get(requestId)
+      if (prior) {
+        const execution = this.view(prior)
+        if (address(execution.target) !== address(target) || execution.input !== (input === undefined ? null : address(input))
+          || address(execution.permissions) !== address(permissions)
+          || (['calls', 'steps', 'concurrency'] as const).some(key => execution.limits[key] !== limits[key])) {
+          throw new Error('Conflicting start request identity')
+        }
+        return prior
+      }
+    }
     const now = this.#clock.now()
     validateLimits(limits, now)
     if (new Set(permissions).size !== permissions.length || permissions.some(id => !this.#bindings.has(id))) {
@@ -137,7 +152,8 @@ export class Control {
     }
     const id = `${this.machineId}/execution/${this.revision}`
     this.#commit([{ type: 'execution.started', executionId: id, at: now, target, input: input === undefined ? null : address(input),
-      rootId: id, parentCallId: null, permissions, limits }], input === undefined ? [] : [input])
+      rootId: id, parentCallId: null, permissions, limits,
+      ...(requestId === undefined ? {} : { requestId }) }], input === undefined ? [] : [input])
     return id
   }
 
@@ -531,6 +547,9 @@ export class Control {
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
+        if (event.requestId !== undefined && (typeof event.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.requestId)
+          || event.parentCallId !== null || event.rootId !== event.executionId || this.#requests.has(event.requestId)
+          || [...changed.values()].some(execution => execution.view.requestId === event.requestId))) throw new Error('Invalid or duplicate start receipt')
         validateDefinition(event.target.definition)
         if (event.input !== null) read(event.input)
         changed.set(event.executionId, new Execution(event))
@@ -551,6 +570,7 @@ export class Control {
     for (const event of events) {
       if (event.type === 'execution.started') {
         this.#active.add(event.executionId)
+        if (event.requestId !== undefined) this.#requests.set(event.requestId, event.executionId)
         if (event.rootId === event.executionId) this.#usage.set(event.rootId, { calls: 0, steps: 0 })
       } else if (event.type === 'execution.stepped') {
         const usage = this.#usage.get(this.view(event.executionId).rootId)!

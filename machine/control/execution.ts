@@ -21,6 +21,7 @@ export type ExecutionView = Readonly<{
   outcome: Outcome | null
   ports: Readonly<Record<string, PortState>>
   waitingInput: boolean
+  requestId?: string
 }>
 
 export class Execution {
@@ -33,6 +34,7 @@ export class Execution {
       input: start.input, state: null, permissions: start.permissions, limits: start.limits,
       calls: [], inbox: [], steps: 0, outcome: null,
       ports: start.target.port ? { [start.executionId]: emptyPort() } : {}, waitingInput: false,
+      ...(start.requestId === undefined ? {} : { requestId: start.requestId }),
     } : start)
   }
 

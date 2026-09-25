@@ -1,0 +1,156 @@
+# Machine server
+
+Status: local HTTP server implemented; lifecycle, process recovery and one paid
+model task verified.
+Date: 2026-09-25.
+
+The server owns one running Machine and its HTTP listener. Composition supplies
+the selected assembly, credentials and physical resources. HTTP does not own a
+second execution state, scheduler, message log or model loop. The server calls
+the public Machine methods; provider and routine details remain outside it.
+
+## Names and transport
+
+MCP uses "Streamable HTTP" and "Server-Sent Events" and states:
+"Disconnection SHOULD NOT be interpreted as the client cancelling its request."
+[MCP transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+The HTML standard defines the SSE `id`, `data` and `Last-Event-ID` fields.
+[Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html).
+Node's HTTP API supplies the listener and response backpressure; a false return
+from `write` requires waiting for `drain`.
+[Node HTTP](https://nodejs.org/docs/latest-v24.x/api/http.html).
+These primary sources were checked on 2026-09-25. The endpoints below expose
+Berry's existing execution and port vocabulary, not MCP or A2A wire compatibility.
+`requestId` is the ordinary request-identity term for the start receipt; an A2A
+message identifier or JSON-RPC correlation ID alone does not establish its
+idempotency guarantee.
+
+## Admission and ownership
+
+The first listener binds only to `127.0.0.1`. Every request requires the
+host-supplied bearer token (at least 32 visible ASCII characters). The token
+grants trusted-owner access to this one machine, including its recorded values.
+It is never stored in history or printed. Host headers must name this listener;
+browser Origin headers are rejected in this initial API. There is no CORS,
+multi-user authorization, remote listener, TLS termination or reverse-proxy trust
+configuration in this slice.
+
+The host fixes the entry binding, permissions and execution allowances. A
+client supplies only a request ID and optional input; it cannot select arbitrary
+bindings, widen grants, change deadlines or configure a workspace. HTTP JSON
+bodies are limited to 8 MiB, including chunked bodies, with a 15-second receive
+bound. The listener allows 32 connections, 100 requests per socket, 8 KiB headers
+and 10 seconds for headers. A blocked response write has 10 seconds to drain.
+Content is the existing
+JSON/[media](MEDIA.md) representation, not another upload protocol.
+
+## HTTP API
+
+All path identifiers are encoded as one URL segment with `encodeURIComponent`.
+Successful JSON responses and SSE pages use `Cache-Control: no-store`.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /machine` | — | Machine ID and current revision. |
+| `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
+| `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
+| `POST /executions/{id}/cancel` | `{}` | The resulting execution view. |
+| `GET /values/{address}` | — | One addressed JSON value. |
+| `POST /ports/{id}/messages` | `{messages: [{id, content}, ...]}` | Accepted `sequences`, in submission order. |
+| `GET /ports/{id}?after=0&limit=64` | — | The existing bounded port page. |
+| `GET /ports/{id}/events?after=0&limit=64` | Optional `Last-Event-ID` | SSE pages from `Machine.subscribe`. |
+
+SSE `data` is exactly one JSON port page; `id` is its cursor. A supplied
+`Last-Event-ID` selects the same `after` position. If both are supplied they must
+agree. Cursors are scoped to the endpoint in the URL. The initial snapshot can
+be empty. Completion is the page's existing Outcome; the last page closes the
+stream after all retained records are delivered. A final page can reuse the
+previous cursor because completion is not a new port record.
+
+The server waits for response backpressure before pulling another page. A
+disconnected or stalled observer releases its subscription without cancelling
+the computation. Stream failure closes the connection without fabricating a
+terminal outcome. Reconnecting reads the same journal. Clients stop reconnecting
+after receiving a terminal page and save cursors only after processing pages.
+
+Errors use `{error: string}`. Invalid HTTP input is 400, missing/invalid token
+401, rejected host/origin 403, missing endpoint/execution/value 404, rejected
+machine operation (including conflicting identity) 409, oversized body 413,
+unsupported content type 415, and a stopping/faulted server 503. Provider
+failures remain execution Outcomes, not fabricated HTTP success results.
+
+## Start receipts
+
+`Machine.start` accepts an optional `requestId`, recorded atomically in the root
+`execution.started` event. HTTP requires it. It is machine-scoped, uses one to
+128 ASCII letters, digits, dots, underscores, colons or hyphens, and identifies
+the intended start independently of equal input values. Its disposable index
+is reconstructed from that same journal; there is no separate server database.
+
+A repeated ID with the same pinned target, input, permissions and call/step/
+concurrency allowances returns the existing execution ID without committing or
+dispatching again. A conflicting request fails. The first accepted deadline is
+authoritative: retransmission neither extends it nor replaces an expired or
+completed execution. The newly calculated absolute deadline on a retry is ignored.
+Changed assembly bindings or allowances cannot rebind a receipt. A new intended
+execution needs a new request ID. Starts without request IDs remain distinct.
+
+An uncertain storage append stops the live machine. After reopening, the receipt
+either exists with its execution or neither was accepted. HTTP acknowledgement
+can be lost after acceptance; retrying the ID recovers the recorded execution.
+This guarantees one local start, not exactly-once external execution or billing.
+
+## Startup, shutdown and recovery
+
+Composition loads the assembly and checks every active binding before listening
+or running work. One background task drives existing `Machine.run` reconciliation;
+it is independent of client requests and observers. All accepted roots progress
+through the same Control. Opening the server resumes accepted unfinished work
+without creating a new startup execution. New roots require explicit POSTs.
+
+Shutdown stops network admission, releases observers, closes the machine and
+then lets the host dispose its resources. Closing the server does not cancel
+recorded tasks. A reopened native continuation resumes; an externally dispatched
+call without a recorded result becomes `unknown` under the existing recovery
+contract. A storage/run failure stops service and requires reopening.
+
+## Verification
+
+1. Lost start acknowledgements and duplicate HTTP requests yield one execution
+   and one dispatch; changed input conflicts, including after process restart.
+2. A client receives output, disconnects, then resumes from a cursor while work
+   continues. New text/media input, cancellation and terminal pages use existing
+   port semantics.
+3. Kill the server after an accepted native question; reopen and answer once.
+   Kill it after external progress; reopen with `unknown` and no repeated effect.
+4. Authentication, invalid origin/host, malformed/oversized bodies, changed
+   assembly, slow observers and server shutdown cannot bypass machine admission.
+5. Read SQLite independently and run one paid model task through the HTTP API.
+
+[Start receipt tests](../tests/start-receipts.test.ts) inject failure before append
+and after commit with a lost acknowledgement. [HTTP tests](../tests/server.test.ts)
+cover concurrent duplicate starts, media input, cursor reconnect, cancellation,
+access checks, malformed/chunked oversized bodies, failed storage and stalled
+sockets. The stalled-socket witness sends a 12 MiB page to a paused reader and
+verifies the transfer is cut off while computation remains completed.
+[Process tests](../tests/server-process.test.ts) kill real server processes,
+reopen the same SQLite file, inspect its records independently and verify native
+continuation versus external uncertainty. They also run the composition entrypoint
+and reject changed active grants before listening or changing history.
+
+`npm run test:server` is a separate, paid, bounded acceptance task. On 2026-09-25,
+OpenRouter generation received a chart over HTTP, identified the blue tallest
+bar and called the real word-count Tool once, returning 3. Two provider requests
+returned HTTP 200. Nine output fragments crossed SSE, including an observer
+disconnect and cursor reconnect. Reopening retained the same receipt and outcome
+without another append or inference. The report, pages and SQLite file are at
+`/tmp/berry-server-live-rvvGMK/`. This is evidence for that task, not a throughput
+or broad model-quality benchmark.
+
+The transport is [server/http.ts](../server/http.ts). Process startup and host
+cleanup live in [composition/serve.ts](../composition/serve.ts); there is no
+separate server application under `apps/`.
+
+At completion of this stage, `npm run check` passed all 198 tests and checked
+50 production source files for dependency boundaries and cycles. Local links
+in edited documents and diff whitespace were checked separately.

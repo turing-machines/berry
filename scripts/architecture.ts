@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'adapters', 'routines', 'bundles', 'composition', 'apps']
+const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'apps']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
@@ -24,6 +24,8 @@ function allowed(from: string, to: string): boolean {
     'machine/control/call.ts', 'machine/history/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
+  if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
+    || ['machine/machine.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/history/value.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('routines/')) return to === 'yaml' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')

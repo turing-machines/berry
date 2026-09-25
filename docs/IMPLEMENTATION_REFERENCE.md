@@ -377,8 +377,9 @@ model-specific flow. [YAML assemblies](ASSEMBLY.md) now select installed code,
 catalog connections, native sources, startup, grants and execution limits. The
 host supplies state storage and credentials. Explicit context-window selection,
 supplied summaries and usage-triggered summary routines are implemented outside
-Control; see [Context](CONTEXT.md). Representative task-quality acceptance
-remains outstanding in stage 3. Exact
+Control; see [Context](CONTEXT.md). A bounded whole-assembly acceptance now covers
+a workspace repair and image/audio/video/PDF interpretation; the scenarios and
+limits are recorded in [Media](MEDIA.md). This does not establish broad task quality. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 
@@ -395,9 +396,19 @@ and production harness adapters remain separate implementation work.
 Native generation routines can now declare bounded input/output ports. Queued messages
 are consumed with the next prepared request after a complete tool batch, including
 across reopening. A pending correction continues past a model's otherwise final
-answer. Output publishes nonblank assistant commentary once per tool batch,
-using the existing step and port commit. Final answers remain Outcomes.
-Idle conversation waiting and forwarding token fragments remain separate.
+answer. Request-mode output publishes nonblank assistant commentary once per tool
+batch. Streaming model calls forward fragments to the routine port in their
+source commit. Initial and queued input can carry text and MIME-typed media;
+provider compilation handles the selected connection's supported formats.
+Final answers remain Outcomes. Idle conversation waiting and continuous media
+transport remain separate work.
+
+The [local server](SERVER.md) exposes the same machine through HTTP and SSE.
+Machine-scoped start receipts prevent duplicate local executions across lost
+acknowledgements and restarts. Cursor reconnect, cancellation and server closure
+retain the existing port and recovery contracts. `server/` owns the network
+boundary; `composition/serve.ts` owns host startup. The initial listener is
+loopback-only with trusted-owner bearer access.
 
 The user postponed external harness work on 2026-09-25. Assembly loading, startup
 and the first workspace adapter are implemented intervening steps; the harness

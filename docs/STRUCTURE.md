@@ -13,10 +13,12 @@ Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, s
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files and finite POSIX commands, `routines/`,
 `assemblies/*.yaml`, `bundles/{text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
-`scripts/`, and `tests/`. Model execution supports finite text generation and
+`server/http.ts`, `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
-streamed text forwarded through routine ports. Continuous media transport,
-server, and external harness adapters remain planned.
+streamed text forwarded through routine ports. The local HTTP server exposes
+the public machine API with bearer access, JSON input and SSE output. Its process
+entrypoint is `composition/serve.ts`. Continuous media transport and external
+harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
 Tools. Atomic fragment batches, cursor paging and pull-based live subscriptions
 share their recording contract; see [Ports](PORTS.md).
@@ -385,6 +387,13 @@ It uses the public machine API; Control retains execution, authority, budgets,
 and history. Machine never imports server. A physical server is infrastructure,
 not this source module. Local CLI execution does not require the network module.
 
+The implemented [server contract](SERVER.md) uses Node HTTP and SSE on loopback.
+`Server` owns the listener and the supplied machine's lifetime. One background
+task drives existing Machine reconciliation independently of observers. Execution
+and message receipts remain in machine history. `composition/serve.ts` loads
+host configuration, checks active assembly compatibility, constructs these owners
+and joins resource cleanup. A separate `apps/server` wrapper is unnecessary.
+
 The directory layout does not prescribe deployment units. Start with one host
 process; remote components already fit behind adapters. Future scaling or
 communication between machines must use explicit contracts rather than exposing
@@ -404,7 +413,7 @@ The intended import graph is acyclic, not a single linear chain:
 | `adapters/` | The contracts they implement; no access to mutable execution internals. |
 | `composition/` | Public construction APIs from machine, routine support, and adapters. |
 | `apps/` | Composition at startup and the public machine API during use. |
-| `server/` | Public machine contracts and injected transport/authentication dependencies; no execution-internal mutation or separate agent loop. |
+| `server/` | Public Machine API, value/port/limit contracts and Node HTTP facilities; injected machine, clock and access configuration; no execution-internal mutation or separate agent loop. |
 | `bundles/` | Definition formats and public capabilities; no dependency on internal execution classes. |
 
 No part of `machine/` imports `adapters/`, `routines/`, application bundles, or

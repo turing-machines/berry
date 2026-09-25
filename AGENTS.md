@@ -73,6 +73,9 @@ Running-execution input, intermediate output, progress, live subscriptions,
 atomic fragment batches, port limits and recovery
 are described in [docs/PORTS.md](docs/PORTS.md). These are general machine
 mechanisms; Computer and stdio are future concrete integrations.
+Local network access, start receipts, SSE reconnect and hosting lifecycle are
+specified in [docs/SERVER.md](docs/SERVER.md). The server module lives beside
+the machine; its process entrypoint belongs in composition.
 Legacy findings are documented separately in
 [docs/HISTORY_REVIEW.md](docs/HISTORY_REVIEW.md).
 Separate intended behavior, implemented behavior, and verified behavior. These
@@ -232,6 +235,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
+| `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files and finite POSIX process groups. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
@@ -240,7 +244,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
-| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction and active-binding preflight. |
+| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction, active-binding preflight and server process startup. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |

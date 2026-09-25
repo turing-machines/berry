@@ -1,0 +1,51 @@
+import { loadAssembly, checkAssembly } from './assembly.ts'
+import { components } from './components.ts'
+import { compose } from './compose.ts'
+import { Server } from '../server/http.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+
+const [state, declaration, workspace, ...extra] = process.argv.slice(2)
+let installed: ReturnType<typeof components> | undefined
+let host: Server | undefined
+try {
+  if (!state || !declaration || extra.length) throw new Error('Usage: npm run serve -- <state-file> <assembly.yaml> [workspace]')
+  const token = process.env.BERRY_SERVER_TOKEN
+  if (!token) throw new Error('BERRY_SERVER_TOKEN is required')
+  const port = Number(process.env.BERRY_SERVER_PORT ?? '8080')
+  installed = components(workspace ? { workspace, state,
+    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } } : undefined)
+  const assembly = loadAssembly(declaration, installed.bindings, {
+    ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
+    ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
+  }, fetch)
+  const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
+  try {
+    checkAssembly(machine, assembly)
+    host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
+  } catch (error) {
+    machine.close()
+    throw error
+  }
+  const stop = () => { void host!.close() }
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
+  try {
+    const url = await host.listen(port)
+    console.log(JSON.stringify({ url, machineId: machine.id }))
+    await host.closed
+  } finally {
+    process.removeListener('SIGINT', stop)
+    process.removeListener('SIGTERM', stop)
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : 'Server failed')
+  process.exitCode = 1
+} finally {
+  try {
+    try { await host?.close() }
+    finally { await installed?.close() }
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Server cleanup failed')
+    process.exitCode = 1
+  }
+}

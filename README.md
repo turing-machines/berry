@@ -7,8 +7,9 @@ catalog, Anthropic/OpenRouter text generation, and Jev classification through
 OpenRouter, YAML machine assemblies, and bounded text/JSON ports with live subscriptions. OpenRouter text
 generation streams through output-enabled native routines; media input accepts
 text and MIME-typed parts, compiled separately by provider adapters. Local
-files support version-checked mutations. Production harnesses, media streams,
-and the server are subsequent stages.
+files support version-checked mutations. A local HTTP server exposes the same
+machine with JSON input and SSE output. Production harnesses and continuous
+media streams are subsequent stages.
 
 ## Run the first program
 
@@ -106,6 +107,41 @@ refuse execution before reconciliation and leave history unchanged. `inspect`
 and `cancel` use only the state file, with no assembly or provider credentials.
 New runs use current assembly limits; resumed runs retain their recorded limits.
 
+## Serve a machine locally
+
+Set `BERRY_SERVER_TOKEN` to a random 32–256 character visible-ASCII token in the
+host environment or untracked `.env`, then run:
+
+```sh
+npm run serve -- /tmp/berry-server.sqlite assemblies/text.yaml
+```
+
+The listener binds to `127.0.0.1:8080`; `BERRY_SERVER_PORT` selects another port
+(zero chooses an available one). An optional third argument supplies the workspace
+for an assembly that selects file/command Tools. The state file needs one owner;
+stop the server before opening it through the CLI.
+
+With the same token exported in the client shell:
+
+```sh
+curl http://127.0.0.1:8080/executions \
+  -H "Authorization: Bearer $BERRY_SERVER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"requestId":"example-1","input":"One two three"}'
+```
+
+The response contains the accepted execution ID. Repeating `example-1` returns
+that execution, including after restart; a new intended run uses a new ID.
+[Server](docs/SERVER.md) specifies inspection, input, cancellation, addressed
+values and SSE reconnect. Bindings must declare output ports for SSE observation.
+Closing a client connection does not cancel work. SIGINT/SIGTERM close the host
+while retaining accepted tasks for recovery.
+
+`npm run test:server` performs one paid image/tool/streaming task through HTTP,
+reconnects its observer and reopens its completed machine. It allows at most
+three provider requests, 512 output tokens per request and a 60-second execution;
+it retains reports in a fresh temporary directory and does not retry failed tasks.
+
 ## Work in a local project
 
 Supply an existing directory separately from the machine state:
@@ -148,7 +184,11 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   finishes first. A pending correction continues past an otherwise final answer.
   With output enabled, assistant commentary accompanying tool calls is published
   once per batch on the routine port; its final answer remains the Outcome.
-  Native routines do not mirror child streaming output or wait for a new chat turn.
+  Streaming primary model calls forward fragments to the routine's output port.
+  Native routines do not wait for a new chat turn after completion.
+- A loopback HTTP server with owner bearer access, durable start receipts,
+  execution inspection/cancellation, text/media input and SSE cursor reconnect.
+  Client disconnection does not cancel work; shutdown preserves accepted tasks.
 - Explicit composition, strict TypeScript, dependency/cycle checks, and bounded
   test concurrency. YAML frontmatter and model declarations use the pinned
   `yaml` parser. Anthropic uses its official SDK; OpenRouter uses the official
@@ -163,7 +203,8 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   preserving original history and pending work. Code composition supplies the
   versioned policy; Markdown can declare a usage threshold, recent exchanges to
   retain and a summary routine. With neither policy it keeps all context.
-  Hot instruction changes and native media context are not yet implemented.
+  Native context accepts text and supported media. Hot instruction changes remain
+  future work.
 
 This version runs trusted code. It cannot preempt synchronous JavaScript or
 prove that a remote action stopped. Unresolved attempts after a process crash
@@ -175,6 +216,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.
+- [Server](docs/SERVER.md): local HTTP endpoints, access, SSE and start receipts.
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.

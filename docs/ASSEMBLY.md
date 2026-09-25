@@ -1,6 +1,6 @@
 # Machine assembly and startup
 
-Status: first YAML assembly loader and CLI integration implemented.
+Status: YAML assembly loading, CLI and local server composition implemented.
 Date: 2026-09-25.
 
 An assembly selects the resources of a machine and its startup entry. Agent
@@ -71,8 +71,9 @@ its declared port directions and bounds through the existing Binding and Target.
 For example, selecting the streaming generation connection installs its
 output-only port. Runtime endpoint IDs remain execution/call IDs. Native generation
 routines can declare their own input/output port in frontmatter. Their output
-publishes commentary between steps; it does not mirror child streams. Connecting
-terminal or network transports is a separate host responsibility; this version
+publishes commentary between steps for request connections and forwards primary
+model fragments for streaming connections. Other child output requires explicit
+forwarding in code. Connecting terminal or network transports is a separate host responsibility; this version
 does not introduce port aliases or a routing language.
 
 ## Construction, startup and reopening
@@ -101,8 +102,10 @@ by this preflight; native composition already pins its declared dependencies.
 Machine identity continues to come from its history, not the assembly name or
 file path. The YAML declaration itself is not a new history record. Accepted
 execution targets, grants and limits keep the existing recording contract.
-Persistent full configuration revisions, hot reconfiguration, installation,
-network hosting and federation are later work.
+The [local server](SERVER.md) uses this same assembly and active-binding preflight.
+Its entrypoint is `composition/serve.ts`; opening resumes accepted roots, while
+HTTP starts require explicit request IDs. Persistent full configuration revisions,
+hot reconfiguration, installation, remote hosting and federation are later work.
 
 ## CLI and acceptance
 

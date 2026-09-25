@@ -356,6 +356,17 @@ call IDs are `<machineId>/call/<sequence>/<slot>`; an attached child is
 An uncertain append stops the live History. Reopening inspects that sequence;
 Control continues from accepted facts instead of resubmitting the old transition.
 
+A root `execution.started` may include a machine-scoped `requestId`. The start
+receipt and execution share one atomic commit; Control reconstructs its lookup
+from those events. Repeating the same request returns the original execution
+without another commit, including after completion or restart. Changed target,
+input, permissions or call/step/concurrency allowances conflict. The first
+deadline remains authoritative; a retry cannot extend it. Starts without a
+request ID still have distinct identities. This is local start deduplication,
+not a promise of exactly-once external effects. [Server](SERVER.md#start-receipts)
+specifies the boundary and [receipt tests](../tests/start-receipts.test.ts)
+exercise uncertain acceptance on both sides of the storage append.
+
 `History.commit(expectedRevision, events, values)` rejects a stale revision,
 freezes the proposal, and appends it atomically. Required new values accompany
 their events in that append. Only the successful durable acknowledgement updates
