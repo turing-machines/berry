@@ -13,6 +13,9 @@ export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; con
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
+  generation?: number
+  resettable?: boolean
+  resetting?: boolean
   resources?: readonly string[]
   executionId?: string | undefined
   execution?: Execution | undefined
@@ -85,11 +88,15 @@ export class Conversation {
         || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content'))) throw new Error('Saved conversation could not be read')
       lifetime.signal.throwIfAborted()
       this.#key = key
-      this.#saved = saved
+      // Execution identities never repeat across reset. Drop the prior local
+      // draft/receipt when its execution predates the retained machine origin.
+      const sequence = saved.executionId?.split('/execution/')[1]
+      this.#saved = info.generation > 0 && (sequence === undefined || Number(sequence) <= info.generation) ? { draft: empty } : saved
       const id = info.executionId ?? this.#saved.executionId
       this.#saved = { ...this.#saved, ...(id ? { executionId: id } : {}) }
       this.#cursor = 0
-      this.#publish({ machineId: info.machineId, resources: info.resources ?? [], executionId: id, execution: undefined, messages: [], preview: '',
+      this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
+        resources: info.resources ?? [], executionId: id, execution: undefined, messages: [], preview: '',
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -114,6 +121,7 @@ export class Conversation {
   }
 
   async edit(draft: Draft): Promise<void> {
+    if (this.#snapshot.resetting) return
     this.#saved = { ...this.#saved, draft }
     this.#publish({ draft })
     try { await this.#save() } catch (error) { this.#publish({ error: `Draft not saved: ${errorText(error)}` }) }
@@ -163,6 +171,36 @@ export class Conversation {
     } catch (error) {
       if (!signal.aborted) this.#publish({ error: errorText(error) })
     } finally { if (!signal.aborted) this.#publish({ sending: false }) }
+  }
+
+  async reset(): Promise<void> {
+    const { generation, machineId, resettable, resetting } = this.#snapshot
+    if (!resettable || resetting || generation === undefined) return
+    this.#lifetime.abort()
+    this.#stream?.abort()
+    const lifetime = this.#lifetime = new AbortController()
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000)])
+    this.#publish({ status: 'connecting', resetting: true, sending: false, error: undefined })
+    try {
+      try { await this.#api.reset(generation, signal) }
+      catch (error) {
+        // Reconcile a lost acknowledgement, but never retry the destructive POST.
+        if (error instanceof ApiError && error.status < 500 && error.status !== 409) throw error
+      }
+      for (;;) {
+        signal.throwIfAborted()
+        let info: Awaited<ReturnType<Api['info']>> | undefined
+        try { info = await this.#api.info(signal) } catch { signal.throwIfAborted() }
+        if (info && info.machineId === machineId && info.generation > generation) break
+        await pause(250, signal)
+      }
+      this.#saved = { draft: empty }
+      await this.#save()
+      signal.throwIfAborted()
+      await this.connect()
+    } catch (error) {
+      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `Reset could not be confirmed. Reconnect to check the machine: ${errorText(error)}` })
+    } finally { this.#publish({ resetting: false }) }
   }
 
   async cancel(): Promise<void> {

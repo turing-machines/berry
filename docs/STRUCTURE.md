@@ -357,6 +357,7 @@ composition/
 ├── assembly.ts          load resources, resolve entry and check active bindings
 ├── serve.ts             compose the HTTP host and apply declared entry startup
 ├── desktop-host.ts      the same native machine with desktop IPC ownership
+├── reset.ts             confirmed reset of the dedicated desktop history/workspace
 ├── components.ts        installed host resources, bindings and asynchronous cleanup
 ├── compose.ts           storage, clock and Control construction
 ├── load.ts              shallow native source loading

@@ -1,0 +1,53 @@
+import { useEffect, useRef, useState } from 'react'
+import { useTheme } from '../theme.tsx'
+
+export type SplitterProps = { value: number; min: number; max: number; onChange(value: number): void; onDrag(active: boolean): void }
+
+export function Splitter({ value, min, max, onChange, onDrag }: SplitterProps) {
+  const { color } = useTheme()
+  const [active, setActive] = useState(false)
+  const start = useRef<{ x: number; value: number; pointer: number } | undefined>(undefined)
+  const change = (next: number) => onChange(Math.round(Math.max(min, Math.min(max, next))))
+  useEffect(() => {
+    const finish = () => { start.current = undefined; setActive(false); onDrag(false) }
+    const move = (event: PointerEvent) => {
+      const drag = start.current
+      if (drag && drag.pointer === event.pointerId && (event.buttons & 1)) {
+        onChange(Math.round(Math.max(min, Math.min(max, drag.value + drag.x - event.clientX))))
+      }
+    }
+    // Hiding a native Electron guest can release Chromium's pointer capture.
+    // Track the same gesture at the window until release, cancellation or blur.
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    window.addEventListener('blur', finish)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      window.removeEventListener('blur', finish)
+      onDrag(false)
+    }
+  }, [min, max, onChange, onDrag])
+  return <div role="separator" aria-label="Resize dock" aria-orientation="vertical" aria-controls="workspace-dock"
+    aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.round(value)} aria-valuetext={`${Math.round(value)} pixels`} tabIndex={0}
+    style={{ width: 8, flexShrink: 0, cursor: 'col-resize', touchAction: 'none', userSelect: 'none',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? color.accentSoft : color.ground,
+      outlineColor: color.accent }}
+    onPointerDown={event => {
+      if (event.button !== 0) return
+      event.preventDefault()
+      event.currentTarget.focus()
+      event.currentTarget.setPointerCapture(event.pointerId)
+      start.current = { x: event.clientX, value, pointer: event.pointerId }
+      setActive(true); onDrag(true)
+    }}
+    onKeyDown={event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+      event.preventDefault()
+      change(event.key === 'Home' ? min : event.key === 'End' ? max : value + (event.key === 'ArrowLeft' ? 24 : -24))
+    }}>
+    <div style={{ width: 2, height: 36, borderRadius: 2, background: active ? color.accent : color.border, pointerEvents: 'none' }} />
+  </div>
+}

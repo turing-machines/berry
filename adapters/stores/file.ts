@@ -36,18 +36,30 @@ export class FileStore implements Store {
   }
 
   *read(): Iterable<string> {
-    let expected = 0
+    let expected: number | undefined
     for (const row of this.#db.prepare('SELECT sequence, record FROM commits ORDER BY sequence').iterate()) {
-      if (row['sequence'] !== expected++ || typeof row['record'] !== 'string') throw new Error('Invalid journal sequence')
+      if (typeof row['sequence'] !== 'number' || !Number.isSafeInteger(row['sequence']) || row['sequence'] < 0
+        || expected !== undefined && row['sequence'] !== expected || typeof row['record'] !== 'string') throw new Error('Invalid journal sequence')
+      expected = row['sequence'] + 1
       yield row['record']
     }
   }
 
   append(sequence: number, record: string): void {
+    this.#write(sequence, record, false)
+  }
+
+  reset(sequence: number, record: string): void {
+    this.#db.exec('PRAGMA secure_delete=ON')
+    this.#write(sequence, record, true)
+  }
+
+  #write(sequence: number, record: string, reset: boolean): void {
     this.#db.exec('BEGIN EXCLUSIVE')
     try {
       const next = this.#db.prepare('SELECT COALESCE(MAX(sequence) + 1, 0) AS next FROM commits').get()!['next']
       if (next !== sequence) throw new Error('Stale store sequence')
+      if (reset) this.#db.exec('DELETE FROM commits')
       this.#db.prepare('INSERT INTO commits(sequence, record) VALUES (?, ?)').run(sequence, record)
       this.#db.exec('COMMIT')
     } catch (error) {

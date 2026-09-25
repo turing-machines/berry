@@ -56,7 +56,8 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `GET /machine` | — | Machine ID, current revision and optional startup execution ID supplied by composition. |
+| `GET /machine` | — | Machine ID, generation, current revision, reset availability and optional startup execution ID supplied by composition. |
+| `POST /reset` | `{generation}` | HTTP 202 after persisting reset intent, only when host composition supplies reset. See [Reset](RESET.md). |
 | `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
 | `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
 | `POST /executions/{id}/cancel` | `{}` | The resulting execution view. |

@@ -7,7 +7,7 @@ import { BrowserSurface, type Frame } from '../platform/browser-surface'
 
 type State = { embedded?: boolean; active: string | null; busy: boolean; model: boolean; tabs: { id: string; title: string; url: string }[] }
 
-export function BrowserPane({ api, close }: { api: Api; close(): void }) {
+export function BrowserPane({ api, close, resizing = false }: { api: Api; close(): void; resizing?: boolean }) {
   const { color } = useTheme()
   const [state, setState] = useState<State>({ active: null, busy: false, model: false, tabs: [] })
   const [frame, setFrame] = useState<Frame>()
@@ -101,7 +101,7 @@ export function BrowserPane({ api, close }: { api: Api; close(): void }) {
       {!connected && <Button label="Reconnect browser" onPress={() => setRetry(value => value + 1)} />}</View>}
     <View style={{ flex: 1, minHeight: 0 }}>
       <BrowserSurface frame={frame?.pageId === state.active ? frame : undefined}
-        embedded={!!state.embedded} visible={connected && foreground && !!active}
+        embedded={!!state.embedded} visible={connected && foreground && !!active && !resizing}
         disabled={disabled || frame?.width !== viewport.width || frame?.height !== viewport.height}
         send={send} resize={(width, height) => setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })} />
       {!active && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 28, backgroundColor: color.surface }}>

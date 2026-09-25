@@ -59,13 +59,16 @@ export class Server {
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
   readonly #resources: ReadonlyMap<string, Resource>
+  readonly #reset: (() => void) | undefined
+  #resetting = false
   #port: number | undefined
   #running: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: Configuration, clock: Clock, resources: readonly Resource[] = []) {
+  constructor(machine: Machine, configuration: Configuration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
+    this.#reset = reset
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
       || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
     this.#resources = new Map(resources.map(resource => [resource.name, resource]))
@@ -184,7 +187,7 @@ export class Server {
       response.end(JSON.stringify(value))
     }
     try {
-      if (this.#stopping || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
+      if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
       if (this.#origin(request, response)) return
       this.#authenticate(request)
       if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
@@ -203,12 +206,26 @@ export class Server {
         for (const execution of this.#machine.executions) {
           if (executionId && execution.previousExecutionId === executionId) executionId = execution.id
         }
-        json({ machineId: this.#machine.id, revision: this.#machine.revision, resources: [...this.#resources.keys()],
+        json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
+          revision: this.#machine.revision, resources: [...this.#resources.keys()],
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'reset' && path.length === 1 && request.method === 'POST' && this.#reset) {
+        const value = object(await body(request), ['generation'])
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || value.generation !== this.#machine.generation) throw new HTTPError(409, 'Machine generation changed')
+        this.#reset()
+        this.#resetting = true
+        // A lost acknowledgement never cancels the persisted reset intent.
+        json({ resetting: true }, 202)
+        setImmediate(() => { void this.close() })
       } else if (resource === 'resources' && id && this.#resources.has(id)) {
         const target = this.#resources.get(id)!
         if (action === undefined && request.method === 'GET') json(await target.read(lifetime.signal))
-        else if (action === undefined && request.method === 'POST') json(await target.send(await body(request) as Json, lifetime.signal))
+        else if (action === undefined && request.method === 'POST') {
+          const value = await body(request) as Json
+          if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+          json(await target.send(value, lifetime.signal))
+        }
         else if (action === 'events' && request.method === 'GET') {
           if (request.headers['last-event-id']) throw new HTTPError(400, 'Resource observations have no replay cursor')
           clearTimeout(timeout)
@@ -225,6 +242,7 @@ export class Server {
         const value = object(await body(request), ['requestId', 'input'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')
         lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const { entry, limits: { timeout, ...limits } } = this.#configuration
         const executionId = this.#machine.start(entry.target, value.input, entry.permissions,
           { ...limits, deadline: this.#clock.now() + timeout }, value.requestId)
@@ -233,6 +251,7 @@ export class Server {
       } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const previous = this.#machine.inspect(id)
         if (previous.target.id !== this.#configuration.entry.target) throw new HTTPError(403, 'Continuation is outside the configured entry')
         const { timeout, ...limits } = this.#configuration.limits
@@ -244,6 +263,7 @@ export class Server {
         if (action === 'cancel') {
           object(await body(request), [])
           lifetime.signal.throwIfAborted()
+          if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
           this.#machine.cancel(id)
         }
         json(this.#machine.inspect(id))
@@ -255,6 +275,7 @@ export class Server {
         const value = object(await body(request), ['messages'])
         if (!Array.isArray(value.messages)) throw new HTTPError(400, 'Expected messages array')
         lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         json({ sequences: this.#machine.sendBatch(id, value.messages as readonly Message[]) })
       } else if (isPortRead && id) {
         const last = request.headers['last-event-id']

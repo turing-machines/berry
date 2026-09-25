@@ -7,6 +7,7 @@ import { loadAssembly, startAssembly } from './assembly.ts'
 import { compose } from './compose.ts'
 import { Server } from '../server/http.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
+import { Reset } from './reset.ts'
 
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
@@ -28,27 +29,36 @@ try {
   })
   if (stopping) throw new Error('Desktop startup was cancelled')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
-  mkdirSync(workspace, { recursive: true })
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-  installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
-  const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, boot.credentials, fetch)
-  const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
   const token = randomBytes(32).toString('hex')
-  try {
-    const executionId = startAssembly(machine, assembly, Date.now(), true)
-    host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-      ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources)
-  } catch (error) { machine.close(); throw error }
-  const url = await host.listen(Number(process.env.BERRY_SERVER_PORT ?? '17890'))
-  if (stopping) await host.close()
-  else {
-    const connection = { url, token, machineId: machine.id, pid: process.pid }
-    mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 })
-    writeFileSync(endpoint + '.tmp', JSON.stringify(connection), { mode: 0o600 })
-    renameSync(endpoint + '.tmp', endpoint)
-    process.send!({ type: 'ready', connection })
-  }
-  await host.closed
+  const reset = new Reset(directory)
+  let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
+  do {
+    reset.complete()
+    mkdirSync(workspace, { recursive: true })
+    installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
+    const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, boot.credentials, fetch)
+    const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
+    try {
+      const executionId = startAssembly(machine, assembly, Date.now(), true)
+      host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
+      () => reset.request(machine.id, machine.generation))
+    } catch (error) { machine.close(); throw error }
+    const url = await host.listen(port)
+    port = Number(new URL(url).port)
+    if (stopping) await host.close()
+    else {
+      const connection = { url, token, machineId: machine.id, pid: process.pid }
+      mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 })
+      writeFileSync(endpoint + '.tmp', JSON.stringify(connection), { mode: 0o600 })
+      renameSync(endpoint + '.tmp', endpoint)
+      process.send!({ type: 'ready', connection })
+    }
+    await host.closed
+    await installed.close()
+    installed = undefined
+  } while (!stopping && reset.pending)
 } catch (error) {
   if (process.connected) process.send!({ type: 'failed', message: error instanceof Error ? error.message : 'Local machine failed' })
   process.exitCode = 1

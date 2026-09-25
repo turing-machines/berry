@@ -48,11 +48,15 @@ export class Api {
     return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
   }
 
-  async info(signal: AbortSignal): Promise<{ machineId: string; executionId?: string; resources?: readonly string[] }> {
-    const value = await this.#json('/machine', signal) as { machineId?: unknown; executionId?: unknown; resources?: unknown }
+  async info(signal: AbortSignal): Promise<{ machineId: string; generation: number; resettable: boolean; executionId?: string; resources?: readonly string[] }> {
+    const value = await this.#json('/machine', signal) as { machineId?: unknown; generation?: unknown; resettable?: unknown; executionId?: unknown; resources?: unknown }
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
     if (value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.some(name => typeof name !== 'string'))) throw new Error('Invalid machine resources')
-    return value as { machineId: string; executionId?: string; resources?: readonly string[] }
+    if (!Number.isSafeInteger(value.generation) || Number(value.generation) < 0 || typeof value.resettable !== 'boolean') throw new Error('Invalid machine lifecycle')
+    return value as { machineId: string; generation: number; resettable: boolean; executionId?: string; resources?: readonly string[] }
+  }
+  async reset(generation: number, signal: AbortSignal): Promise<void> {
+    await this.#json('/reset', signal, { generation })
   }
   async resource(name: string, signal: AbortSignal, command?: Json): Promise<unknown> {
     return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command)

@@ -34,8 +34,23 @@ export class History {
   }
 
   get machineId(): string { return this.#commits[0]!.machineId }
-  get revision(): number { return this.#commits.length }
+  get generation(): number { return this.#commits[0]!.sequence }
+  get revision(): number { return (this.#commits.at(-1)?.sequence ?? -1) + 1 }
   get commits(): readonly Commit[] { return this.#commits.slice() }
+
+  // The host must stop execution and join resource cleanup before replacing history.
+  reset(generation: number): void {
+    if (this.#closed || this.#failed) throw new Error('History is unavailable; reopen to reconcile')
+    if (generation !== this.generation) throw new Error('Machine generation changed')
+    const commit = immutable<Commit>({ version: 1, machineId: this.machineId, sequence: this.revision,
+      previous: null, events: [], values: {} })
+    const hash = digest(encode(commit))
+    try { this.#store.reset(commit.sequence, encode({ commit, hash })) }
+    catch (error) { this.#failed = true; throw error }
+    this.#commits.length = 0
+    this.#values.clear()
+    this.#publish(commit, hash)
+  }
 
   value(ref: string): Json {
     if (!this.#values.has(ref)) throw new Error(`Unknown value: ${ref}`)
@@ -82,17 +97,18 @@ export class History {
     }
     const { commit, hash } = parsed
     if (!commit || Object.keys(commit).sort().join() !== 'events,machineId,previous,sequence,values,version'
-      || commit.version !== 1 || commit.sequence !== this.revision || commit.previous !== this.#hash
+      || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
+      || this.#commits.length > 0 && commit.sequence !== this.revision || commit.previous !== this.#hash
       || typeof commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(commit.machineId)
-      || (this.revision > 0 && commit.machineId !== this.machineId)
+      || (this.#commits.length > 0 && commit.machineId !== this.machineId)
       || !Array.isArray(commit.events) || !commit.values || Array.isArray(commit.values)
       || typeof commit.values !== 'object' || digest(encode(commit)) !== hash) {
       throw new Error('Corrupt or unsupported history commit')
     }
-    if (this.revision === 0 && (commit.events.length !== 0 || Object.keys(commit.values).length !== 0)) {
+    if (this.#commits.length === 0 && (commit.events.length !== 0 || Object.keys(commit.values).length !== 0)) {
       throw new Error('Invalid machine origin')
     }
-    if (this.revision > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
+    if (this.#commits.length > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
     for (const [ref, value] of Object.entries(commit.values)) {
       if (address(value) !== ref || this.#values.has(ref)) throw new Error('Invalid immutable value')
     }

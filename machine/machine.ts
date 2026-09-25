@@ -9,6 +9,7 @@ export class Machine {
   get id(): string { return this.#control.machineId }
   get available(): boolean { return this.#control.available }
   get revision(): number { return this.#control.revision }
+  get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
     return this.#control.start(target, input, permissions, limits, requestId)

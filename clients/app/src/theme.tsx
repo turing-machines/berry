@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useColorScheme } from 'react-native'
 import type { Storage } from './conversation.ts'
+import { ThemeStyles } from './platform/theme-styles'
 
 const light = {
   accent: '#1d6ef2', onAccent: '#ffffff', accentSoft: '#e8f0fe',
@@ -36,7 +37,10 @@ export function ThemeProvider({ storage, children }: { storage: Storage; childre
   const value = useMemo<Theme>(() => ({ color: (mode === 'system' ? system : mode) === 'dark' ? dark : light, mode, error,
     setMode: next => { setMode(next); setError(''); void storage.write('appearance', next).catch(() => setError('Appearance preference could not be saved')) },
   }), [mode, system, error, storage])
-  return <Context.Provider value={value}>{ready ? children : null}</Context.Provider>
+  return <Context.Provider value={value}>
+    <ThemeStyles dark={value.color === dark} thumb={value.color.muted} hover={value.color.secondary} track={value.color.ground} />
+    {ready ? children : null}
+  </Context.Provider>
 }
 export function useTheme(): Theme {
   const theme = useContext(Context)

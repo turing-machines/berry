@@ -92,6 +92,10 @@ one of them changes, deliberately and in the open.
    meanings. The first storage adapter uses one file, as specified in
    [History and Storage](docs/HISTORY.md).
 
+   The owner may explicitly [reset the machine](docs/RESET.md), erasing retained
+   history after stopping its work. Reset preserves machine identity and starts
+   a new generation; it never reuses execution or call identities.
+
 10. **Accepted execution changes through committed transitions.** A step
     consumes recorded input and proposes a transition with outgoing intents.
     Their acceptance is atomic. An external action is outside that transaction.

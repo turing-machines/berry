@@ -47,4 +47,5 @@ export class FaultStore implements Store {
     if (sequence === this.failAt) throw new Error('Injected lost acknowledgement')
   }
   close(): void { this.inner.close() }
+  reset(sequence: number, record: string): void { this.inner.reset(sequence, record) }
 }

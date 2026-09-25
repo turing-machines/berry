@@ -1,5 +1,25 @@
 # Shared clients and resident desktop
 
+The shared workspace includes a draggable dock separator with bounded widths,
+Arrow Left/Right and Home/End keys, and a saved width preference. The web/desktop
+implementation follows the WAI-ARIA window splitter's `separator` role and
+`aria-valuenow` ([pattern](https://www.w3.org/WAI/ARIA/apg/patterns/windowsplitter/)).
+Native browser guests are temporarily hidden while dragging so they cannot
+intercept pointer input; their bounds are refreshed when the drag ends.
+
+Web/desktop scrollbars follow the active light/dark palette through CSS
+`scrollbar-color` ([MDN](https://developer.mozilla.org/en-US/docs/Web/CSS/scrollbar-color)).
+They update with manual or system theme changes, including the composer and
+scrolling panels. Third-party pages keep their own styling.
+
+Settings exposes [machine reset](RESET.md) when the host supports it. It requires
+an explicit second confirmation and reports progress and reconciliation errors.
+
+Dock and theme acceptance passed in the exported web client, including dragging,
+keyboard limits and scrollbar color changes. Artifacts:
+`/tmp/berry-client-ui-jC9UkE/`. Installed Windows acceptance with a native browser
+guest is recorded in [Reset](RESET.md#verified-implementation).
+
 Date: 2026-09-25. Shared UI, native desktop hosting and Windows packaging are
 implemented. Acceptance evidence is recorded below; untested targets are explicit.
 

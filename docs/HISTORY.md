@@ -354,13 +354,16 @@ addresses the encoded commit. A commit has exactly these fields:
 ```text
 version:   1
 machineId: persistent machine identity
-sequence:  zero-based journal position
+sequence:  monotonically increasing machine journal position
 previous:  previous commit hash, or null at origin
 events:    accepted execution events
 values:    map from value addresses to newly introduced JSON values
 ```
 
-Sequence zero establishes machine identity and has empty events and values.
+The initial origin at sequence zero establishes machine identity and has empty
+events and values. An explicit owner [reset](RESET.md) replaces retained history
+with an empty origin at the next sequence, preserving machine identity. Its
+sequence is the new generation; execution is append-only within that generation.
 Composition supplies a random UUID for a new machine; reopening retains the
 recorded identity. A commit's identity is `(machineId, sequence)`, independent
 of its content hash. Root execution IDs are `<machineId>/execution/<sequence>`;

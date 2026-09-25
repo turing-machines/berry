@@ -9,6 +9,7 @@ import { Button } from './button.tsx'
 import { AttachmentViewer, type MediaPart } from './attachments.tsx'
 import type { Api } from '../api.ts'
 import { BrowserPane } from './browser.tsx'
+import { Splitter } from '../platform/splitter'
 
 type Panel = { type: 'activity' } | { type: 'browser' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
 
@@ -19,6 +20,24 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const [place, setPlace] = useState<'chat' | 'settings'>('chat')
   const [panel, setPanel] = useState<Panel>()
   const [composerHeight, setComposerHeight] = useState(85)
+  const [dockWidth, setDockWidth] = useState<number>()
+  const [resizing, setResizing] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const dockMaximum = Math.max(280, width - 68 - 8 - 320)
+  const dockSize = Math.max(280, Math.min(dockMaximum, dockWidth ?? (panel?.type === 'browser' ? width * 0.55 : 420)))
+  useEffect(() => {
+    let active = true
+    void environment.storage.read('dock-width').then(value => {
+      if (active && value !== null && Number.isFinite(Number(value)) && Number(value) >= 280) setDockWidth(Number(value))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [environment])
+  useEffect(() => {
+    if (dockWidth === undefined || resizing) return
+    const timer = setTimeout(() => { void environment.storage.write('dock-width', String(dockWidth)).catch(() => {}) }, 250)
+    return () => clearTimeout(timer)
+  }, [dockWidth, resizing, environment])
+  useEffect(() => { setPanel(undefined); setConfirmReset(false) }, [state.generation])
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
@@ -65,7 +84,20 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}
       </View>
       <View style={{ gap: 8 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Machine</Text><Text selectable style={{ color: color.muted, fontSize: 12 }}>{state.machineId ?? 'Not connected'}</Text></View>
-      <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" onPress={disconnect} /></View>
+      <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
+      {state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
+        <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
+        <Text style={{ color: color.secondary, lineHeight: 21 }}>Stop current work, erase this machine's chat, history, attachments and workspace files, and start a fresh assistant. API keys, browser sign-ins and appearance settings are kept.</Text>
+        {confirmReset && <Text style={{ color: color.danger }}>This cannot be undone. Files outside the machine workspace are not affected.</Text>}
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          {confirmReset ? <>
+            <Button label={state.resetting ? 'Resetting machine…' : 'Erase and restart'} disabled={!!state.resetting} onPress={() => { setPanel(undefined); void conversation.reset().then(() => { setConfirmReset(false); if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} />
+            <Button label="Cancel reset" disabled={!!state.resetting} onPress={() => setConfirmReset(false)} />
+          </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
+        </View>
+        {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
+        {state.status === 'offline' && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
+      </View>}
     </ScrollView> : <KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}
         onContentSizeChange={() => { if (following.current) scroll.current?.scrollToEnd({ animated: false }) }} scrollEventThrottle={100}
@@ -96,9 +128,12 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       {!atBottom && <View style={{ position: 'absolute', bottom: composerHeight + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22 }}><Button label="Latest messages" icon="arrow-down" compact onPress={() => { following.current = true; setAtBottom(true); scroll.current?.scrollToEnd({ animated: true }) }} /></View>}
       <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />
     </KeyboardAvoidingView>}
-    {isDock && place === 'chat' && <View style={{ width: panel?.type === 'browser' ? Math.min(1100, width * 0.55) : Math.min(420, width * 0.42), borderLeftWidth: 1, borderColor: color.border }}>
-      {panel?.type === 'browser' ? <BrowserPane api={api} close={() => setPanel(undefined)} /> : panel?.type === 'activity' ? activity : viewer}
-    </View>}
+    {isDock && place === 'chat' && <>
+      <Splitter value={dockSize} min={280} max={dockMaximum} onChange={setDockWidth} onDrag={setResizing} />
+      <View nativeID="workspace-dock" style={{ width: dockSize, borderLeftWidth: 1, borderColor: color.border }}>
+        {panel?.type === 'browser' ? <BrowserPane api={api} resizing={resizing} close={() => setPanel(undefined)} /> : panel?.type === 'activity' ? activity : viewer}
+      </View>
+    </>}
     {panel?.type === 'browser' && !isDock && place === 'chat' && <View style={{ position: 'absolute', inset: 0 }}><BrowserPane api={api} close={() => setPanel(undefined)} /></View>}
     {panel?.type === 'attachment' && !isDock && viewer}
     {panel?.type === 'activity' && !isDock && <View style={{ position: 'absolute', inset: 0 }}>{activity}</View>}
