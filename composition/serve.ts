@@ -26,7 +26,7 @@ try {
     executionId = startAssembly(machine, assembly, Date.now())
     host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock())
+      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), installed.resources)
   } catch (error) {
     machine.close()
     throw error

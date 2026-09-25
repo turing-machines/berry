@@ -11,6 +11,7 @@ import { Button } from './src/components/button.tsx'
 function Client() {
   const { color } = useTheme()
   const [conversation, setConversation] = useState<Conversation>()
+  const [api, setApi] = useState<Api>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -21,7 +22,9 @@ function Client() {
   const connect = async (settings: Connection) => {
     try {
       setError('')
-      const next = new Conversation(new Api(settings, environment.request), environment.storage, environment.identity)
+      const api = new Api(settings, environment.request)
+      const next = new Conversation(api, environment.storage, environment.identity)
+      setApi(api)
       current.current?.close(); current.current = next; setConversation(next)
       await next.connect()
       if (next.snapshot().status === 'connected') await environment.saveConnection(settings)
@@ -50,7 +53,7 @@ function Client() {
     finally { setStarting(false) }
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
-    {!ready ? <ActivityIndicator color={color.accent} style={{ flex: 1 }} /> : conversation ? <Workspace conversation={conversation} environment={environment} disconnect={disconnect} />
+    {!ready ? <ActivityIndicator color={color.accent} style={{ flex: 1 }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}

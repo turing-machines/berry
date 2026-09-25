@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native'
 import { useTheme, type ThemeMode } from '../theme.tsx'
 import type { Conversation } from '../conversation.ts'
@@ -7,10 +7,12 @@ import { Composer } from './composer.tsx'
 import { Message } from './message.tsx'
 import { Button } from './button.tsx'
 import { AttachmentViewer, type MediaPart } from './attachments.tsx'
+import type { Api } from '../api.ts'
+import { BrowserPane } from './browser.tsx'
 
-type Panel = { type: 'activity' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
+type Panel = { type: 'activity' } | { type: 'browser' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
 
-export function Workspace({ conversation, environment, disconnect }: { conversation: Conversation; environment: Environment; disconnect(): void }) {
+export function Workspace({ conversation, api, environment, disconnect }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const { color, mode, setMode, error: themeError } = useTheme()
   const { width } = useWindowDimensions()
@@ -22,7 +24,24 @@ export function Workspace({ conversation, environment, disconnect }: { conversat
   const [atBottom, setAtBottom] = useState(true)
   const ended = !!state.execution?.outcome
   const working = !ended && !!state.execution?.calls.some(call => !call.outcome)
-  const isDock = panel && (panel.type === 'activity' || panel.dock) && width >= 800
+  const isDock = panel && (panel.type !== 'attachment' || panel.dock) && width >= 900
+  const browserAvailable = state.resources?.includes('browser') ?? false
+  const browserCall = state.execution?.calls.findLast(call => call.target?.definition.name.startsWith('browser_'))?.id
+  const observedCall = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (browserAvailable && browserCall && browserCall !== observedCall.current) {
+      observedCall.current = browserCall
+      setPanel({ type: 'browser' })
+    }
+  }, [browserAvailable, browserCall])
+  useEffect(() => {
+    if (!browserAvailable) return
+    const controller = new AbortController()
+    void api.resource('browser', controller.signal).then(value => {
+      if (!controller.signal.aborted && (value as { tabs?: unknown[] }).tabs?.length) setPanel({ type: 'browser' })
+    }).catch(() => {})
+    return () => controller.abort()
+  }, [api, browserAvailable])
   const onOpen = (parts: readonly MediaPart[], index: number) => setPanel({ type: 'attachment', parts, index, dock: false })
   const activity = <View style={{ flex: 1, backgroundColor: color.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 }}><Text style={{ color: color.ink, fontWeight: '600' }}>Activity</Text><Button label="Close activity" icon="close" compact onPress={() => setPanel(undefined)} /></View>
@@ -69,12 +88,18 @@ export function Workspace({ conversation, environment, disconnect }: { conversat
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
         <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' ? working ? 'Working' : 'Personal assistant' : state.status}</Text></View>
-        <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />
+        <View style={{ flexDirection: 'row', gap: 4 }}>
+          {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type === 'browser'} onPress={() => setPanel(panel?.type === 'browser' ? undefined : { type: 'browser' })} />}
+          <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />
+        </View>
       </View>
       {!atBottom && <View style={{ position: 'absolute', bottom: composerHeight + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22 }}><Button label="Latest messages" icon="arrow-down" compact onPress={() => { following.current = true; setAtBottom(true); scroll.current?.scrollToEnd({ animated: true }) }} /></View>}
       <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />
     </KeyboardAvoidingView>}
-    {isDock && place === 'chat' && <View style={{ width: Math.min(420, width * 0.42), borderLeftWidth: 1, borderColor: color.border }}>{panel?.type === 'activity' ? activity : viewer}</View>}
+    {isDock && place === 'chat' && <View style={{ width: panel?.type === 'browser' ? Math.min(1100, width * 0.55) : Math.min(420, width * 0.42), borderLeftWidth: 1, borderColor: color.border }}>
+      {panel?.type === 'browser' ? <BrowserPane api={api} close={() => setPanel(undefined)} /> : panel?.type === 'activity' ? activity : viewer}
+    </View>}
+    {panel?.type === 'browser' && !isDock && place === 'chat' && <View style={{ position: 'absolute', inset: 0 }}><BrowserPane api={api} close={() => setPanel(undefined)} /></View>}
     {panel?.type === 'attachment' && !isDock && viewer}
     {panel?.type === 'activity' && !isDock && <View style={{ position: 'absolute', inset: 0 }}>{activity}</View>}
   </View>

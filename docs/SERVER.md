@@ -79,6 +79,29 @@ the computation. Stream failure closes the connection without fabricating a
 terminal outcome. Reconnecting reads the same journal. Clients stop reconnecting
 after receiving a terminal page and save cursors only after processing pages.
 
+## Optional host resources
+
+Composition may supply named `Resource` objects with `read`, `send` and
+`subscribe` operations. These are host resources, not executions or replayable
+ports. The server knows their names and transport contract, not page selectors
+or provider protocols. `GET /machine` lists installed resource names.
+
+- `GET /resources/{name}` reads the current observation.
+- `POST /resources/{name}` submits a resource-specific JSON command once.
+- `GET /resources/{name}/events` streams transient JSON SSE observations without
+  IDs or replay cursors. `Last-Event-ID` is rejected.
+
+All three inherit bearer, origin, host, body-size and connection checks. A single
+observation is bounded to 2 MiB; the server waits for backpressure with the same
+10-second drain bound. Resource owners bound their buffers and release observers
+on disconnect. Commands are not automatically retried, journaled, or given
+execution guarantees. The first resource is the [browser view](BROWSER.md),
+which owns its own action timeout and latest-frame buffer. Resource lifetime is
+owned by host composition and ends after server shutdown.
+Resources are explicitly supplied by the host, independently of the entry
+routine's Tool grants. The bearer token is trusted-owner access; agents receive
+their declared Tools, not this owner credential.
+
 Errors use `{error: string}`. Invalid HTTP input is 400, missing/invalid token
 401, rejected host/origin 403, missing endpoint/execution/value 404, rejected
 machine operation (including conflicting identity) 409, oversized body 413,

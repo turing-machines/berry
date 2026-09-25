@@ -17,6 +17,7 @@
     "desktop:runtime": "node scripts/desktop-runtime.ts",
     "browser:install": "playwright-core install chromium --no-shell",
     "test:browser": "node --env-file-if-exists=.env scripts/browser-live.ts",
+    "test:browser:ui": "node scripts/browser-ui.ts",
     "test": "node scripts/test.ts",
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",

@@ -13,13 +13,15 @@ Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, s
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files, finite native commands and Playwright MCP browser tools, `routines/`,
 `assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
-`server/http.ts`, `scripts/`, and `tests/`. Model execution supports finite text generation and
+`server/{http.ts,resource.ts}`, `scripts/`, and `tests/`. The browser adapter supplies
+a shared browser resource and screencast view in the client's right-hand dock.
+Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
 streamed text forwarded through routine ports. The local HTTP server exposes
 the public machine API with bearer access, JSON input and SSE output. Its process
 entrypoint is `composition/serve.ts`. The shared graphical client lives in
 `clients/app/`; `clients/desktop/` owns its resident Electron shell and starts
-the same native machine through `composition/desktop-host.ts`. Continuous media transport and external
+the same native machine through `composition/desktop-host.ts`. General continuous media transport and external
 harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
 Tools. The default personal assistant is a native conversation composition with

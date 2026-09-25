@@ -12,12 +12,13 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import type { Json } from '../machine/history/value.ts'
+import type { Resource } from '../server/resource.ts'
 
-async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string) {
+async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly Resource[] = []) {
   const history = new History(store ?? new MemoryStore(), () => 'server-test')
   const control = new Control(history, [ask], new SystemClock(), 2)
   const machine = new Machine(control)
-  const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock())
+  const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
   const url = await server.listen()
   t.after(() => server.close())
   const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
@@ -33,6 +34,37 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
   }
   return { machine, server, history, url, request, start }
 }
+
+test('host resources inherit HTTP authority and release transient observers without replaying actions', async t => {
+  let writes = 0, detached = false
+  const resource: Resource = { name: 'browser', read: async () => ({ writes }), send: async () => ({ writes: ++writes }),
+    async *subscribe(signal) {
+      try {
+        yield { type: 'state', writes }
+        await new Promise<void>(resolve => { if (signal.aborted) resolve(); else signal.addEventListener('abort', () => resolve(), { once: true }) })
+      } finally { detached = true }
+    },
+  }
+  const w = await fixture(t, undefined, 'http://127.0.0.1:17891', [resource])
+  const revision = w.machine.revision
+  assert.deepEqual((await (await w.request('/machine')).json()).resources, ['browser'])
+  for (const [headers, status] of [[{ authorization: '' }, 401], [{ origin: 'https://untrusted.example' }, 403]] as const) {
+    const denied = await w.request('/resources/browser', {}, headers)
+    assert.equal(denied.status, status); await denied.text()
+  }
+  assert.equal(writes, 0)
+  assert.deepEqual(await (await w.request('/resources/browser', {})).json(), { writes: 1 })
+  const response = await w.request('/resources/browser/events')
+  const reader = response.body!.getReader()
+  assert.match(new TextDecoder().decode((await reader.read()).value), /data: \{"type":"state","writes":1\}/)
+  await reader.cancel()
+  for (let i = 0; !detached && i < 30; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(detached, true)
+  assert.equal(writes, 1)
+  assert.equal(w.machine.revision, revision, 'Transient resource observations are not execution history')
+  const replay = await w.request('/resources/browser/events', undefined, { 'last-event-id': '1' })
+  assert.equal(replay.status, 400); await replay.text()
+})
 
 test('one explicit browser origin permits preflight but never replaces bearer authentication', async t => {
   const origin = 'http://127.0.0.1:17891'

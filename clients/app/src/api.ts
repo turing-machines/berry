@@ -48,10 +48,29 @@ export class Api {
     return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
   }
 
-  async info(signal: AbortSignal): Promise<{ machineId: string; executionId?: string }> {
-    const value = await this.#json('/machine', signal) as { machineId?: unknown; executionId?: unknown }
+  async info(signal: AbortSignal): Promise<{ machineId: string; executionId?: string; resources?: readonly string[] }> {
+    const value = await this.#json('/machine', signal) as { machineId?: unknown; executionId?: unknown; resources?: unknown }
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
-    return value as { machineId: string; executionId?: string }
+    if (value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.some(name => typeof name !== 'string'))) throw new Error('Invalid machine resources')
+    return value as { machineId: string; executionId?: string; resources?: readonly string[] }
+  }
+  async resource(name: string, signal: AbortSignal, command?: Json): Promise<unknown> {
+    return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command)
+  }
+  async *observe(name: string, signal: AbortSignal): AsyncGenerator<unknown> {
+    const response = await this.#request(`/resources/${encodeURIComponent(name)}/events`, signal)
+    if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Resource stream is unavailable')
+    const reader = response.body.getReader(), decoder = new TextDecoder()
+    const values: unknown[] = []
+    const parser = createParser({ maxBufferSize: 2_097_152, onError: error => { throw error }, onEvent: event => { values.push(JSON.parse(event.data)) } })
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) return
+        parser.feed(decoder.decode(chunk.value, { stream: true }))
+        while (values.length) yield values.shift()
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
   }
   async resume(id: string, signal: AbortSignal): Promise<string> {
     const value = await this.#json(`/executions/${encodeURIComponent(id)}/resume`, signal, {}) as { executionId?: unknown }

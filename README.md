@@ -92,6 +92,11 @@ backend. State and workspace live in the `Berry Language Machine` application-da
 profile, outside the install folder. Windows packaging and real-model behavior
 are verified; macOS/Linux builds and mobile execution remain unverified.
 
+The Browser button opens a right-hand dock with the same pages the assistant
+operates. It supports addresses, tabs, clicks, keyboard input and scrolling.
+Hiding the dock retains its pages. `npm run test:browser:ui` checks the shared
+view against real Chromium; [Browser](docs/BROWSER.md) records its boundaries.
+
 ## Run a finite code program
 
 Use Node 24 or later. TypeScript runs through Node's native type stripping.

@@ -30,14 +30,14 @@ try {
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   mkdirSync(workspace, { recursive: true })
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-  installed = await components({ workspace, state, environment, browser: { headless: false } })
+  installed = await components({ workspace, state, environment, browser: { headless: true } })
   const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, credentials, fetch)
   const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
   const token = randomBytes(32).toString('hex')
   try {
     const executionId = startAssembly(machine, assembly, Date.now(), true)
     host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-      ...(executionId ? { executionId } : {}) }, new SystemClock())
+      ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources)
   } catch (error) { machine.close(); throw error }
   const url = await host.listen(Number(process.env.BERRY_SERVER_PORT ?? '17890'))
   if (stopping) await host.close()

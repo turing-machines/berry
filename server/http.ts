@@ -6,6 +6,7 @@ import type { Clock } from '../machine/control/clock.ts'
 import type { Limits } from '../machine/control/limits.ts'
 import { immutable, type Json } from '../machine/history/value.ts'
 import type { Message } from '../machine/ports/port.ts'
+import type { Resource } from './resource.ts'
 
 type Configuration = Readonly<{
   entry: Readonly<{ target: string; permissions: readonly string[] }>
@@ -57,13 +58,17 @@ export class Server {
   readonly #configuration: Configuration
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
+  readonly #resources: ReadonlyMap<string, Resource>
   #port: number | undefined
   #running: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: Configuration, clock: Clock) {
+  constructor(machine: Machine, configuration: Configuration, clock: Clock, resources: readonly Resource[] = []) {
+    if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
+      || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
+    this.#resources = new Map(resources.map(resource => [resource.name, resource]))
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
     if (configuration.clientOrigin !== undefined) {
       const origin = new URL(configuration.clientOrigin)
@@ -198,8 +203,24 @@ export class Server {
         for (const execution of this.#machine.executions) {
           if (executionId && execution.previousExecutionId === executionId) executionId = execution.id
         }
-        json({ machineId: this.#machine.id, revision: this.#machine.revision,
+        json({ machineId: this.#machine.id, revision: this.#machine.revision, resources: [...this.#resources.keys()],
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'resources' && id && this.#resources.has(id)) {
+        const target = this.#resources.get(id)!
+        if (action === undefined && request.method === 'GET') json(await target.read(lifetime.signal))
+        else if (action === undefined && request.method === 'POST') json(await target.send(await body(request) as Json, lifetime.signal))
+        else if (action === 'events' && request.method === 'GET') {
+          if (request.headers['last-event-id']) throw new HTTPError(400, 'Resource observations have no replay cursor')
+          clearTimeout(timeout)
+          timeout = undefined
+          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+          for await (const value of target.subscribe(lifetime.signal)) {
+            const data = `data: ${JSON.stringify(value)}\n\n`
+            if (Buffer.byteLength(data) > 2_097_152) throw new Error('Resource observation exceeds 2 MiB')
+            if (!response.write(data)) await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
+          }
+          response.end()
+        } else throw new HTTPError(404, 'Unknown resource endpoint')
       } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
         const value = object(await body(request), ['requestId', 'input'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')

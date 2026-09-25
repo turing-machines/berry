@@ -1,4 +1,4 @@
-import { _electron, expect } from '@playwright/test'
+import { _electron, expect as baseExpect } from '@playwright/test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -8,20 +8,21 @@ import { parseEnv } from 'node:util'
 import { execFileSync } from 'node:child_process'
 
 if (process.platform !== 'win32') throw new Error('Run installed browser acceptance with Windows Node')
+const expect = baseExpect.configure({ timeout: 30000 })
 const [executable, environmentFile] = process.argv.slice(2)
 const key = parseEnv(readFileSync(environmentFile, 'utf8')).OPENROUTER_API_KEY
 if (!key) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-browser-desktop-'))
 console.log(`Installed browser acceptance: ${directory}`)
 const profile = join(directory, 'profile')
-let app, saved = '', writes = 0, report = { status: 'failed' }
+let app, page, saved = '', writes = 0, report = { status: 'failed' }
 const site = createServer((request, response) => {
   response.setHeader('Content-Type', 'text/html')
   if (request.url.startsWith('/save')) {
     saved = new URL(request.url, 'http://localhost').searchParams.get('note') ?? ''
     writes++
     response.end(`<title>Berry browser verified</title><h1>Saved: ${saved}</h1>`)
-  } else response.end(`<!doctype html><title>Berry browser witness</title><h1>Notebook</h1>
+  } else response.end(`<!doctype html><title>Berry browser witness</title><style>body{margin:0;font-family:sans-serif}input{position:absolute;left:24px;top:350px;width:240px;height:36px}button{position:absolute;left:24px;top:410px;height:36px}</style><h1>Notebook</h1>
     <canvas width="320" height="240"></canvas>
     <form action="/save"><label>Note<input name="note"></label><button>Save note</button></form>
     <script>const c=document.querySelector('canvas').getContext('2d');c.fillStyle='white';c.fillRect(0,0,320,240);
@@ -36,13 +37,13 @@ const request = async path => {
   assert.equal(response.status, 200)
   return response.json()
 }
-const windows = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-  'ConvertTo-Json -InputObject @(Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "Berry browser*" } | Select-Object Id,Path,MainWindowTitle)'], { encoding: 'utf8', timeout: 15000 }))
+const processes = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+  'ConvertTo-Json -InputObject @(Get-Process chrome -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "C:\\Berry\\resources\\runtime\\browsers\\*" } | Select-Object Id,Path,MainWindowTitle)'], { encoding: 'utf8', timeout: 15000 }))
 try {
   const environment = { ...process.env }
   delete environment.OPENROUTER_API_KEY
   app = await _electron.launch({ executablePath: executable, args: [`--user-data-dir=${profile}`], env: environment, timeout: 60000 })
-  const page = await app.firstWindow()
+  page = await app.firstWindow()
   page.setDefaultTimeout(30000)
   await page.getByRole('textbox', { name: 'OpenRouter API key', exact: true }).fill(key)
   await page.getByRole('button', { name: 'Start machine', exact: true }).click()
@@ -70,19 +71,40 @@ try {
   assert.ok(calls.some(call => call.target === 'browser_take_screenshot' && call.outcome === 'completed'))
   assert.ok(calls.some(call => call.target === 'browser_click' && call.outcome === 'completed'))
   assert.ok(!calls.some(call => call.target === 'exec'))
-  const nativeWindows = windows()
-  assert.equal(nativeWindows.length, 1)
-  assert.match(nativeWindows[0].Path, /Berry\\resources\\runtime\\browsers\\/)
+  const nativeProcesses = processes()
+  assert.ok(nativeProcesses.length > 0)
+  assert.ok(nativeProcesses.every(process => !process.MainWindowTitle), 'The shared browser must not open a separate native window')
+  const image = page.getByRole('img', { name: 'Browser page', exact: true })
+  await expect(image).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Berry browser verified', exact: true })).toBeVisible()
+  const browserState = await request('/resources/browser')
   await page.screenshot({ path: join(directory, 'chat.png') })
+  await page.getByRole('button', { name: 'Close browser dock', exact: true }).click()
+  assert.equal((await request('/resources/browser')).active, browserState.active)
+  await expect(image).toHaveCount(0)
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
-  assert.equal(windows()[0].Id, nativeWindows[0].Id, 'Hiding chat must retain the shared browser')
-  // Close the real native window as a person would, then use the same adapter again.
-  execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    `(Get-Process -Id ${nativeWindows[0].Id}).CloseMainWindow() | Out-Null`], { timeout: 15000 })
-  await expect.poll(() => windows().length).toBe(0)
+  assert.equal((await request('/resources/browser')).active, browserState.active, 'Hiding chat must retain the shared page')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
+  await page.getByRole('button', { name: 'Browser', exact: true }).click()
+  await expect(image).toBeVisible()
+  const address = page.getByRole('textbox', { name: 'Browser address', exact: true })
+  await address.fill(url)
+  await address.press('Enter')
+  await expect(page.getByRole('button', { name: 'Berry browser witness', exact: true })).toBeVisible()
+  const keyboard = page.getByRole('textbox', { name: 'Browser keyboard', exact: true })
+  await expect(keyboard).toBeEnabled()
+  const bounds = await image.boundingBox()
+  await page.mouse.click(bounds.x + 100, bounds.y + 368)
+  await page.keyboard.type('Human edit')
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: 'New browser tab', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Close tab 2', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Berry browser witness', exact: true }).click()
+  await page.getByRole('button', { name: 'Close tab 2', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Close tab 2', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: join(directory, 'human-input.png') })
   await composer.click()
-  await page.keyboard.type(`The browser window was closed manually. Open ${url} again and read its title using a fresh browser_snapshot. Do not submit the form again.`)
+  await page.keyboard.type('I edited the Note field in our browser dock. Read its current value using browser_snapshot and report the exact text. Do not navigate or submit the form.')
   await composer.press('Enter')
   const reopenedDeadline = Date.now() + 90000
   let reopened
@@ -95,18 +117,20 @@ try {
     reopened = output.records.find(record => record.direction === 'output' && record.content?.type === 'response.completed')?.content.response
     if (!reopened) await new Promise(resolve => setTimeout(resolve, 200))
   }
-  assert.ok(reopened, 'Browser did not reopen after manual close')
+  assert.ok(reopened, 'Model did not read the human edit from the shared browser')
+  assert.match(JSON.stringify(reopened.content), /Human edit/)
   assert.equal(writes, 1)
-  assert.equal(windows().length, 1)
+  await page.screenshot({ path: join(directory, 'shared-browser.png') })
   await app.close()
   app = undefined
-  assert.equal(windows().length, 0, 'Quitting must close the owned browser')
+  assert.equal(processes().length, 0, 'Quitting must close the owned browser')
   report = { status: 'passed', platform: process.platform, machineId: info.machineId,
-    executionId: info.executionId, saved, writes, calls, answer, reopened, nativeWindows,
-    lifecycle: 'packaged native Chromium, shared visible page, hide retains browser, manual close then reopen, quit closes browser' }
-  console.log('PASS installed Windows browser: real image observation, form submission, native window and shutdown')
+    executionId: info.executionId, saved, writes, calls, answer, reopened, nativeProcesses,
+    lifecycle: 'packaged headless Chromium, right browser dock, human keyboard input observed by model, tabs, hide retains pages, quit closes browser' }
+  console.log('PASS installed Windows browser dock: model image observation, human input, shared tabs and shutdown')
 } catch (error) {
   report = { status: 'failed', saved, writes, error: String(error?.stack ?? error).replaceAll(key, '[redacted]') }
+  if (page && !page.isClosed()) report.screen = (await page.locator('body').innerText().catch(() => 'Unavailable')).replaceAll(key, '[redacted]')
   console.error(report.error)
   process.exitCode = 1
 } finally {

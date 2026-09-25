@@ -95,10 +95,12 @@ failure is visible and prevents dispatch under a newly generated input identity.
 
 Desktop ships the machine source, production dependencies and native Node 24.
 It also packages the matching Chromium distribution for the [browser](BROWSER.md).
-Browser pages open in a separate native window, using a persistent profile beside
-machine state. Closing or hiding chat does not close the browser; quitting Berry
-closes its owned browser and backend. The browser is not an Electron renderer
-and has no access to the application's preload or credential IPC.
+Browser pages appear in a right-hand dock, using a persistent profile beside
+machine state. The shared UI receives Playwright screencast frames and sends
+bounded input to those same pages. Chromium runs headless. Closing or hiding the
+dock does not close the browser; quitting Berry closes its owned browser and
+backend. Page scripts never execute in the Electron renderer and have no access
+to the application's preload or credential IPC. See [Browser](BROWSER.md).
 The archive is checked against Node's published SHA-256 manifest. Build staging
 is generated content, never user state. [Workspace](WORKSPACE.md) specifies the
 Windows and POSIX command-cleanup guarantees.
@@ -210,3 +212,10 @@ Both answers survived application restart without repeated inference. Artifacts:
 that exposed the read-only bug passed a separate keyboard check; its draft was
 restored and no message was sent. Installed app archive and host source hashes
 matched the staged package.
+
+The browser dock delivery passed 229 tests, the existing chat UI acceptance, and
+real browser UI acceptance including keyboard input and narrow layout. Installed
+Windows acceptance verified shared human/model pages with real inference,
+tab switching, hiding and shutdown. All 12,482 distribution files matched the full
+build by SHA-256. [Browser](BROWSER.md#delivery-and-acceptance) records the current
+evidence and view limitations.

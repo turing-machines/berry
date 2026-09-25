@@ -13,6 +13,7 @@ export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; con
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
+  resources?: readonly string[]
   executionId?: string | undefined
   execution?: Execution | undefined
   messages: readonly MessageView[]
@@ -88,7 +89,7 @@ export class Conversation {
       const id = info.executionId ?? this.#saved.executionId
       this.#saved = { ...this.#saved, ...(id ? { executionId: id } : {}) }
       this.#cursor = 0
-      this.#publish({ machineId: info.machineId, executionId: id, execution: undefined, messages: [], preview: '',
+      this.#publish({ machineId: info.machineId, resources: info.resources ?? [], executionId: id, execution: undefined, messages: [], preview: '',
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
       lifetime.signal.throwIfAborted()

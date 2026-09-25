@@ -1,0 +1,69 @@
+import { useEffect, useRef } from 'react'
+
+export type Frame = Readonly<{ pageId: string; data: string; width: number; height: number }>
+export type BrowserSurfaceProps = {
+  frame: Frame | undefined
+  disabled: boolean
+  send(command: Record<string, string | number>): void
+  resize(width: number, height: number): void
+}
+
+// Page pixels never execute in the client renderer or inherit its credentials.
+export function BrowserSurface({ frame, disabled, send, resize }: BrowserSurfaceProps) {
+  const root = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null), image = useRef<HTMLImageElement>(null)
+  const current = useRef({ frame, disabled, send, resize })
+  current.current = { frame, disabled, send, resize }
+  useEffect(() => {
+    const element = root.current!
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) current.current.resize(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height))
+    })
+    observer.observe(element)
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const { frame, disabled, send } = current.current
+      const rect = image.current?.getBoundingClientRect()
+      if (!frame || disabled || !rect) return
+      const scale = event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? frame.height : 1
+      send({ action: 'wheel', pageId: frame.pageId, width: frame.width, height: frame.height,
+        x: (event.clientX - rect.left) / rect.width * frame.width, y: (event.clientY - rect.top) / rect.height * frame.height,
+        deltaX: Math.max(-2000, Math.min(2000, event.deltaX * scale)), deltaY: Math.max(-2000, Math.min(2000, event.deltaY * scale)) })
+    }
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => { observer.disconnect(); element.removeEventListener('wheel', wheel) }
+  }, [])
+  return <div ref={root} data-testid="browser-surface" style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden', background: '#fff' }}>
+    {frame && <img ref={image} src={`data:image/jpeg;base64,${frame.data}`} alt="Browser page" draggable={false}
+      style={{ width: '100%', height: 'auto', display: 'block', cursor: disabled ? 'wait' : 'default' }}
+      onContextMenu={event => event.preventDefault()}
+      onClick={event => {
+        if (disabled) return
+        input.current?.focus({ preventScroll: true })
+        const rect = event.currentTarget.getBoundingClientRect()
+        send({ action: 'click', pageId: frame.pageId, width: frame.width, height: frame.height, button: 'left', count: Math.min(3, event.detail || 1),
+          x: (event.clientX - rect.left) / rect.width * frame.width, y: (event.clientY - rect.top) / rect.height * frame.height })
+      }} />}
+    <textarea ref={input} aria-label="Browser keyboard" autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+      disabled={disabled || !frame} style={{ position: 'absolute', width: 1, height: 1, opacity: 0, top: 0, left: 0, resize: 'none' }}
+      onKeyDown={event => {
+        if (!frame || event.nativeEvent.isComposing || ['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return
+        // Native input/composition/paste inserts printable text. Keys represent
+        // navigation and shortcuts; no synthetic replay after a failed request.
+        if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) return
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') return
+        event.preventDefault()
+        const key = [event.ctrlKey ? 'Control' : '', event.metaKey ? 'Meta' : '', event.altKey ? 'Alt' : '', event.shiftKey ? 'Shift' : '', event.key === ' ' ? 'Space' : event.key].filter(Boolean).join('+')
+        send({ action: 'key', pageId: frame.pageId, key })
+      }}
+      onChange={event => {
+        if (!frame || (event.nativeEvent as InputEvent).isComposing) return
+        const text = event.currentTarget.value
+        event.currentTarget.value = ''
+        if (text) send({ action: 'text', pageId: frame.pageId, text })
+      }}
+      onCompositionEnd={event => {
+        if (frame && event.currentTarget.value) send({ action: 'text', pageId: frame.pageId, text: event.currentTarget.value })
+        event.currentTarget.value = ''
+      }} />
+  </div>
+}

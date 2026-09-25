@@ -37,7 +37,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
       bindings.push(...browser.tools.map(tool => ({ id: tool.definition.name, version: browser!.version, tool })))
     } catch (error) { await exec.close(); await workspace.close(); throw error }
   }
-  return { bindings: bindings as readonly Binding[], async close(): Promise<void> {
+  return { bindings: bindings as readonly Binding[], resources: browser ? [browser.view] : [], async close(): Promise<void> {
     try { await browser?.close() } finally { try { await exec?.close() } finally { await workspace?.close() } }
   } }
 }

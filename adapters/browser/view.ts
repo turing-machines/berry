@@ -1,0 +1,233 @@
+import { randomUUID } from 'node:crypto'
+import type { BrowserContext, Page } from 'playwright-core'
+import type { Json } from '../../machine/history/value.ts'
+
+type Tab = { id: string; page: Page; title: string }
+type Invoke = (name: string, args: Json, signal: AbortSignal) => Promise<void>
+type Act = (action: () => Promise<void>, signal: AbortSignal) => Promise<void>
+const object = (value: Json): value is { readonly [key: string]: Json } => !!value && typeof value === 'object' && !Array.isArray(value)
+
+// One view of the adapter's existing pages. Frames are transient, never History.
+export class BrowserView {
+  readonly name = 'browser'
+  readonly #invoke: Invoke
+  readonly #act: Act
+  readonly #listeners = new Set<(value: Json) => void>()
+  #tabs: Tab[] = []
+  #active: Tab | undefined
+  #busy = false
+  #model = false
+  #casting: Page | undefined
+  #reconciling: Promise<void> | undefined
+  #closed = false
+  #frame: Json | undefined
+  #viewportRevision = 0
+  #castRevision = -1
+  #selectNewPage = false
+
+  constructor(invoke: Invoke, act: Act) { this.#invoke = invoke; this.#act = act }
+
+  attach(context: BrowserContext): void {
+    const add = (page: Page) => {
+      const tab = { id: randomUUID(), page, title: '' }
+      this.#tabs.push(tab)
+      if (!this.#active || this.#selectNewPage) this.#active = tab
+      page.on('framenavigated', frame => { if (frame === page.mainFrame()) void this.refresh() })
+      page.on('domcontentloaded', () => { void this.refresh() })
+      page.once('close', () => {
+        const index = this.#tabs.indexOf(tab)
+        this.#tabs = this.#tabs.filter(value => value !== tab)
+        if (this.#active === tab) this.#active = this.#tabs[Math.min(index, this.#tabs.length - 1)]
+        this.#publish(); this.#reconcile()
+      })
+      this.#publish(); this.#reconcile()
+    }
+    for (const page of context.pages()) add(page)
+    context.on('page', add)
+  }
+
+  busy(value: boolean, model = false): void {
+    this.#busy = value; this.#model = value && model
+    if (!value) this.#selectNewPage = false
+    this.#publish()
+  }
+
+  prepare(name: string, args: Json): void {
+    // MCP selects a new tab before navigating it. A navigation error must not
+    // leave the human viewing a different tab from the model's selected page.
+    this.#selectNewPage = name === 'browser_tabs' && object(args) && args.action === 'new'
+  }
+
+  async completed(name: string, args: Json): Promise<void> {
+    // These are the selected MCP tools' tab transitions. Popups do not select
+    // themselves; closing the current tab selects its adjacent survivor.
+    if (name === 'browser_tabs' && object(args)) {
+      if (args.action === 'select' && typeof args.index === 'number') this.#active = this.#tabs[args.index]
+    }
+    await this.refresh()
+    this.#reconcile()
+  }
+
+  async refresh(): Promise<void> {
+    await Promise.all(this.#tabs.map(async tab => { tab.title = await tab.page.title().catch(() => '') }))
+    this.#publish()
+  }
+
+  #state(): Json {
+    return { type: 'state', busy: this.#busy, model: this.#model, active: this.#active?.id ?? null,
+      tabs: this.#tabs.map(tab => ({ id: tab.id, title: tab.title, url: tab.page.url() })) }
+  }
+  async read(signal: AbortSignal): Promise<Json> { signal.throwIfAborted(); return this.#state() }
+  #publish(): void { this.#emit(this.#state()) }
+  #emit(value: Json): void {
+    if (object(value) && value.type === 'frame') this.#frame = value
+    for (const listener of this.#listeners) listener(value)
+  }
+
+  #reconcile(): void {
+    if (this.#reconciling) return
+    const desired = () => this.#listeners.size && !this.#closed ? this.#active?.page : undefined
+    this.#reconciling = (async () => {
+      while (this.#casting !== desired() || this.#casting && this.#castRevision !== this.#viewportRevision) {
+        const previous = this.#casting
+        this.#frame = undefined
+        this.#casting = undefined
+        if (previous) await previous.screencast.stop().catch(() => {})
+        const page = desired(), tab = this.#active
+        if (!page || !tab || page.isClosed()) break
+        this.#casting = page
+        this.#castRevision = this.#viewportRevision
+        try {
+          await page.screencast.start({ quality: 85, size: { width: 1920, height: 1440 }, fps: 20,
+            onFrame: ({ data, viewportWidth, viewportHeight }) => {
+              if (this.#active !== tab || data.length > 1_400_000) return
+              this.#emit({ type: 'frame', pageId: tab.id, width: viewportWidth, height: viewportHeight, data: data.toString('base64') })
+            },
+          })
+        } catch {
+          if (!page.isClosed()) this.#emit({ type: 'error', message: 'Browser view could not start. Reopen the dock to reconnect.' })
+          break
+        }
+      }
+    })().finally(() => { this.#reconciling = undefined })
+  }
+
+  async *subscribe(signal: AbortSignal): AsyncGenerator<Json> {
+    signal.throwIfAborted()
+    if (this.#closed || this.#listeners.size >= 4) throw new Error('Browser view is unavailable')
+    let state: Json | undefined = this.#state(), frame = this.#frame, wake: (() => void) | undefined
+    const listener = (value: Json) => {
+      if (object(value) && value.type === 'frame') frame = value
+      else state = value
+      wake?.()
+    }
+    const abort = () => wake?.()
+    signal.addEventListener('abort', abort, { once: true })
+    this.#listeners.add(listener)
+    this.#reconcile()
+    try {
+      while (!signal.aborted && !this.#closed) {
+        // A slow observer retains only the latest state and latest frame.
+        if (state !== undefined) { const next = state; state = undefined; yield next }
+        else if (frame !== undefined) { const next = frame; frame = undefined; yield next }
+        else await new Promise<void>(resolve => { wake = resolve })
+      }
+    } finally {
+      signal.removeEventListener('abort', abort)
+      this.#listeners.delete(listener)
+      this.#reconcile()
+    }
+  }
+
+  async send(value: Json, signal: AbortSignal): Promise<Json> {
+    signal.throwIfAborted()
+    if (this.#closed || !object(value)) throw new Error('Invalid browser input')
+    const { action } = value
+    const fields: Record<string, readonly string[]> = {
+      navigate: ['url'], new: [], select: ['pageId'], close: ['pageId'], back: ['pageId'], forward: ['pageId'], reload: ['pageId'],
+      resize: ['pageId', 'width', 'height'], click: ['pageId', 'x', 'y', 'width', 'height', 'button', 'count'],
+      wheel: ['pageId', 'x', 'y', 'width', 'height', 'deltaX', 'deltaY'], key: ['pageId', 'key'], text: ['pageId', 'text'],
+    }
+    if (typeof action !== 'string' || !Object.hasOwn(fields, action)
+      || Object.keys(value).some(key => key !== 'action' && !fields[action]!.includes(key))) throw new Error('Invalid browser action')
+    // Hiding the observer does not cancel an accepted human action. Its own
+    // deadline still bounds it, and closing the browser stops it.
+    const commandSignal = AbortSignal.timeout(30000)
+    const invoke = (name: string, args: Json) => this.#invoke(name, args, commandSignal)
+    if (action === 'navigate') {
+      if (typeof value.url !== 'string' || value.url.length > 4096) throw new Error('Invalid browser URL')
+      const url = new URL(value.url)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP or HTTPS browser address')
+      await invoke('browser_navigate', { url: url.href })
+    } else if (action === 'new') await invoke('browser_tabs', { action: 'new' })
+    else {
+      const index = this.#tabs.findIndex(tab => tab.id === value.pageId)
+      const tab = this.#tabs[index]
+      if (!tab) throw new Error('Browser tab is no longer open')
+      if (action === 'select' || action === 'close') await invoke('browser_tabs', { action, index })
+      else {
+        if (tab !== this.#active) throw new Error('Browser tab changed; use the current view')
+        const page = tab.page
+        const number = (key: string, min: number, max: number) => {
+          const n = value[key]
+          if (typeof n !== 'number' || !Number.isFinite(n) || n < min || n > max) throw new Error('Invalid browser coordinates')
+          return n
+        }
+        let operation: () => Promise<void>
+        if (action === 'back' || action === 'forward' || action === 'reload') {
+          operation = async () => {
+            const options = { timeout: 10000, waitUntil: 'domcontentloaded' as const }
+            if (action === 'back') await page.goBack(options)
+            else if (action === 'forward') await page.goForward(options)
+            else await page.reload(options)
+          }
+        } else if (action === 'resize') {
+          const width = Math.round(number('width', 320, 1920)), height = Math.round(number('height', 240, 1440))
+          operation = async () => {
+            await page.setViewportSize({ width, height })
+            this.#viewportRevision++
+            this.#reconcile()
+          }
+        } else if (action === 'click' || action === 'wheel') {
+          const viewport = page.viewportSize()
+          if (!viewport || value.width !== viewport.width || value.height !== viewport.height) throw new Error('Browser viewport changed; wait for a new frame')
+          const x = number('x', 0, viewport.width), y = number('y', 0, viewport.height)
+          if (action === 'click') {
+            const button = value.button
+            if (button !== 'left' && button !== 'middle' && button !== 'right') throw new Error('Invalid mouse button')
+            const clickCount = number('count', 1, 3)
+            if (!Number.isInteger(clickCount)) throw new Error('Invalid click count')
+            // DOM click detail describes this event, not a request to emit N
+            // clicks. Playwright mouse.click({clickCount: N}) emits N pairs.
+            operation = async () => {
+              await page.mouse.move(x, y)
+              await page.mouse.down({ button, clickCount })
+              await page.mouse.up({ button, clickCount })
+            }
+          } else {
+            const dx = number('deltaX', -2000, 2000), dy = number('deltaY', -2000, 2000)
+            operation = async () => { await page.mouse.move(x, y); await page.mouse.wheel(dx, dy) }
+          }
+        } else if (action === 'key') {
+          if (typeof value.key !== 'string' || value.key.length > 80) throw new Error('Invalid browser key')
+          const key = value.key
+          operation = () => page.keyboard.press(key)
+        } else if (action === 'text') {
+          if (typeof value.text !== 'string' || value.text.length > 16384) throw new Error('Browser text exceeds the input limit')
+          const text = value.text
+          operation = () => page.keyboard.insertText(text)
+        } else throw new Error('Invalid browser action')
+        await this.#act(operation, commandSignal)
+        await this.refresh()
+      }
+    }
+    return this.#state()
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    this.#publish()
+    this.#reconcile()
+    await this.#reconciling
+  }
+}

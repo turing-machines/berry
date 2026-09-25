@@ -24,7 +24,8 @@ test('browser uses real pages, returns images, preserves a profile and stops can
     response.setHeader('Content-Type', 'text/html')
     response.end(`<!doctype html><title>Berry browser witness</title><h1>Browser notebook</h1>
       <form action="/submit"><label>Note<input name="note"></label><button>Save note</button></form>
-      <p id="cookie"></p><script>document.querySelector('#cookie').textContent = document.cookie.includes('berry=retained') ? 'Profile retained' : 'Fresh profile'; document.cookie='berry=retained; max-age=3600; path=/'</script>`)
+      <p id="cookie"></p><button style="position:absolute;left:8px;top:200px;height:40px" onclick="document.querySelector('#clicks').textContent='Clicks: '+(++window.clicks)">Count clicks</button><p id="clicks">Clicks: 0</p>
+      <script>window.clicks=0;document.querySelector('#cookie').textContent = document.cookie.includes('berry=retained') ? 'Profile retained' : 'Fresh profile'; document.cookie='berry=retained; max-age=3600; path=/'</script>`)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
@@ -78,4 +79,49 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   const denied = await browser.tools.find(tool => tool.definition.name === 'browser_navigate')!.execute({ url: 'file:///etc/passwd' }, { id: 'file', signal: AbortSignal.timeout(10000) })
   assert.equal(denied.isError, true)
   assert.equal(submitted, 'Cedar', 'Restart and cancellation must not resubmit the form')
+
+  // The human view and MCP tools share both page selection and the actual DOM.
+  const signal = AbortSignal.timeout(15000)
+  const observer = new AbortController()
+  const stream = browser.view.subscribe(AbortSignal.any([signal, observer.signal]))
+  let latest: any
+  for await (const value of stream) {
+    latest = value
+    if (latest.type === 'frame') break
+  }
+  assert.equal(Buffer.from(latest.data, 'base64').subarray(0, 2).toString('hex'), 'ffd8')
+  const state = await browser.view.read(signal) as any
+  const pageId = state.active
+  await browser.view.send({ action: 'resize', pageId, width: 640, height: 480 }, signal)
+  await browser.view.send({ action: 'click', pageId, width: 640, height: 480, x: 85, y: 88, button: 'left', count: 1 }, signal)
+  // Coordinate input is checked against a real, deterministic fixture.
+  await browser.view.send({ action: 'key', pageId, key: 'ControlOrMeta+A' }, signal)
+  await browser.view.send({ action: 'text', pageId, text: 'Human input' }, signal)
+  assert.match(text(await call('browser_snapshot', {})), /Human input/)
+  await browser.view.send({ action: 'click', pageId, width: 640, height: 480, x: 35, y: 220, button: 'left', count: 2 }, signal)
+  assert.match(text(await call('browser_snapshot', {})), /Clicks: 1/, 'One delivered click must remain one click, even with a double-click detail')
+  await browser.view.send({ action: 'new' }, signal)
+  const two = await browser.view.read(signal) as any
+  assert.equal(two.tabs.length, 2)
+  assert.notEqual(two.active, pageId)
+  await assert.rejects(browser.view.send({ action: 'text', pageId, text: 'Wrong tab' }, signal), /tab changed/)
+  await browser.view.send({ action: 'select', pageId }, signal)
+  assert.match(text(await call('browser_snapshot', {})), /Human input/)
+  await call('browser_tabs', { action: 'select', index: 1 })
+  assert.equal((await browser.view.read(signal) as any).active, two.active)
+  await call('browser_tabs', { action: 'close', index: 1 })
+  assert.equal((await browser.view.read(signal) as any).active, pageId)
+  await assert.rejects(browser.view.send({ action: 'navigate', url: 'file:///etc/passwd' }, signal), /HTTP/)
+  await assert.rejects(browser.view.send({ action: 'resize', pageId, width: 1e9, height: 480 }, signal), /coordinates/)
+  const failedTab = await browser.tools.find(tool => tool.definition.name === 'browser_tabs')!.execute(
+    { action: 'new', url: 'file:///etc/passwd' }, { id: 'failed-tab', signal })
+  assert.equal(failedTab.isError, true)
+  const failedState = await browser.view.read(signal) as any
+  assert.equal(failedState.tabs.length, 2)
+  assert.equal(failedState.active, failedState.tabs[1].id, 'MCP selects the new tab even when navigation is refused')
+  await call('browser_tabs', { action: 'select', index: 0 })
+  await call('browser_tabs', { action: 'close', index: 1 })
+  assert.equal(submitted, 'Cedar', 'Observation and dock input must not resubmit the earlier form')
+  // A closed observation does not close the underlying browser.
+  assert.match(text(await call('browser_snapshot', {})), /Human input/)
 })

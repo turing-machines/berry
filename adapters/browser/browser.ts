@@ -6,7 +6,8 @@ import { chromium, type BrowserContext } from 'playwright-core'
 import { mkdirSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { address, immutable } from '../../machine/history/value.ts'
+import { address, immutable, type Json } from '../../machine/history/value.ts'
+import { BrowserView } from './view.ts'
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
@@ -30,6 +31,7 @@ function schema(value: Record<string, unknown>): Schema {
 export class Browser {
   readonly tools: readonly Tool[]
   readonly version: string
+  readonly view: BrowserView
   readonly #configuration: Configuration
   readonly #client: Client
   readonly #server: Awaited<ReturnType<typeof createConnection>>
@@ -47,6 +49,11 @@ export class Browser {
       workspace: configuration.workspace, definitions })
     this.tools = Object.freeze(definitions.map(definition => Object.freeze({ definition,
       execute: (args: unknown, call: Parameters<Tool['execute']>[1]) => this.#execute(definition, args, call) })))
+    this.view = new BrowserView(async (name, args, signal) => {
+      const tool = this.tools.find(tool => tool.definition.name === name)!
+      const result = await this.#execute(tool.definition, args, { id: 'browser-user', signal }, false)
+      if (result.isError) throw new Error('Browser rejected the operation; refresh before trying again')
+    }, (action, signal) => this.#operate(signal, action, false))
   }
 
   static async create(configuration: Configuration): Promise<Browser> {
@@ -91,6 +98,7 @@ export class Browser {
       })
       this.#context = pending
       void pending.then(context => {
+        this.view.attach(context)
         context.on('close', () => { if (this.#context === pending) this.#context = undefined })
       }, () => { if (this.#context === pending) this.#context = undefined })
     }
@@ -104,23 +112,19 @@ export class Browser {
     finally { if (this.#context === pending) this.#context = undefined }
   }
 
-  async #execute(definition: ToolDefinition, args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
+  async #execute(definition: ToolDefinition, args: unknown, call: Parameters<Tool['execute']>[1], model = true): Promise<ToolResult> {
     validateInput(definition, args)
     call.signal.throwIfAborted()
     if (this.#closed) throw new Error('Browser is closed')
     if (this.#busy) return { isError: true, content: 'Browser is busy; this call did not act.' }
-    this.#busy = true
-    const signal = AbortSignal.any([call.signal, AbortSignal.timeout(45000)])
-    this.#signal = signal
-    let stopping: Promise<void> | undefined
-    const stop = () => { stopping ??= this.#stop(); void stopping.catch(() => {}) }
-    signal.addEventListener('abort', stop, { once: true })
-    try {
+    return this.#operate(call.signal, async signal => {
+      this.view.prepare(definition.name, args as Json)
       const response = await this.#client.callTool({ name: definition.name, arguments: args as Record<string, unknown> },
         undefined, { signal, timeout: 45000 })
       // With an injected context, Playwright MCP disposes its page tracking;
       // this owner remains responsible for physically closing that context.
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
+      if (response.isError !== true) await this.view.completed(definition.name, args as Json)
       signal.throwIfAborted()
       const parts: Part[] = []
       let remaining = 2 * 1024 * 1024
@@ -137,18 +141,35 @@ export class Browser {
         } else throw new Error('Unsupported browser result content')
       }
       return { isError: response.isError === true, content: { parts: parts.length ? parts : [{ text: 'Browser operation completed.' }] } }
+    }, model)
+  }
+
+  async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true): Promise<T> {
+    caller.throwIfAborted()
+    if (this.#closed || this.#busy) throw new Error('Browser is busy or closed; this input did not act')
+    this.#busy = true
+    this.view.busy(true, model)
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(45000)])
+    this.#signal = signal
+    let stopping: Promise<void> | undefined
+    const stop = () => { stopping ??= this.#stop(); void stopping.catch(() => {}) }
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      const result = await action(signal)
+      signal.throwIfAborted()
+      return result
     } catch (error) {
       // A failed observation cannot establish whether the external action happened.
       stop()
       throw error
     } finally {
       signal.removeEventListener('abort', stop)
-      try { await stopping } finally { this.#busy = false; this.#signal = undefined }
+      try { await stopping } finally { this.#busy = false; this.#signal = undefined; this.view.busy(false) }
     }
   }
 
   async close(): Promise<void> {
     this.#closed = true
-    try { await this.#stop() } finally { await this.#client.close(); await this.#server.close() }
+    try { await this.view.close(); await this.#stop() } finally { await this.#client.close(); await this.#server.close() }
   }
 }

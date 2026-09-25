@@ -22,13 +22,52 @@ Only supported schema annotations are removed; unknown validation keywords fail
 installation instead of silently weakening the contract.
 
 `adapters/browser/` owns one persistent Playwright context, its protocol connection
-and selected tools. Chromium starts on the first browser call. Desktop uses a
-visible native browser window; server hosts may explicitly select headless mode.
-The adapter explicitly enables Chromium's process sandbox.
-Both use the same adapter. The first delivery does not embed a browser pane in
-chat. The native window already permits direct human interaction with the same
-pages. Browser profile data stays beside machine state, outside the workspace and
+and selected tools. Chromium starts on the first browser action. Desktop and the
+server host use headless Chromium with an interactive browser dock in the shared
+client. Both use the same adapter, with Chromium's process sandbox enabled.
+Browser profile data stays beside machine state, outside the workspace and
 distribution. Chromium owns cookies and storage; they are not copied into History.
+
+## Shared browser dock
+
+The right-hand dock displays the same pages that MCP tools operate. Its toolbar
+provides an address, back, forward, reload and tabs. Browser tool activity opens
+the dock; the Browser button opens or hides it manually. Narrow windows show the
+pane over the chat. Hiding it, switching to settings or disconnecting the client
+stops observation without closing the pages. Quit closes the owned browser.
+
+Playwright calls the frame API `Screencast`; it "delivers JPEG-encoded frames to
+the callback". The adapter uses `page.screencast.start`, `stop`, `page.mouse` and
+`page.keyboard`, without a custom CDP relay or an embedded untrusted renderer.
+[Screencast](https://playwright.dev/docs/api/class-screencast#screencast-start),
+[Mouse](https://playwright.dev/docs/api/class-mouse),
+[Keyboard](https://playwright.dev/docs/api/class-keyboard).
+The installed SDK exposes the frame rate option used here; the target is 20 fps.
+These APIs and installed declarations were checked on 2026-09-25.
+
+`BrowserView` owns page identities, selected-page observations and screencast
+lifetime. The Browser owner serializes human actions and model calls. Tab
+selection uses the same MCP operation for humans and models. Closing a selected
+tab selects the adjacent survivor. A page ID and viewport dimensions accompany
+coordinate input; stale tabs and resized frames are rejected. Model work disables
+human input while its individual browser call runs. This is not a lock over an
+entire multi-call agent task. Rejected or uncertain actions are never retried
+automatically, and the client drops later queued input after a failed action.
+
+Frame delivery uses an optional host resource on the authenticated machine server;
+Control, routines and recorded execution ports do not acquire browser semantics.
+Each subscriber retains at most the latest state and frame, at most four viewers
+can subscribe, and frames are capped before encoding. Hiding the last view stops
+capture. Page pixels and human pointer/keyboard events are not added to the
+execution journal. Accepted human actions have their own 30-second bound;
+disconnecting an observer does not cancel them. MCP tool calls retain the ordinary
+recorded call and cancellation rules.
+
+The first view supports clicking, wheel scrolling, text insertion including
+paste, and keyboard navigation/shortcuts. It does not implement drag gestures,
+hover, browser-to-client clipboard copying, audio playback or OS browser dialogs.
+Native mobile has a basic touch/text surface; mobile runtime acceptance remains
+deferred. Web and desktop use the same dock and browser resource API.
 
 ## Execution and lifetime
 
@@ -64,24 +103,31 @@ and reopening after manual close. A separate model-driven check must demonstrate
 tool use and visual observation. Windows acceptance runs the installed native
 backend and browser. Other OS packages remain unverified until tested there.
 
-Development verification: `npm run check` passed 228 tests. The real Chromium
+Development verification: `npm run check` passed 229 tests. The real Chromium
 witness in `tests/browser.test.ts` covers snapshots, form submission, image bytes,
 tabs, cancellation of a hanging navigation, busy admission, persistent cookies,
-close/reopen and rejected file navigation. `npm run test:browser` passed against
-OpenRouter on Linux: nine HTTP 200 model requests, visual identification of a blue
-bar and exactly one verified form submission. One incorrect element reference was
-rejected; the model obtained a current snapshot and continued. Artifacts:
-`/tmp/berry-browser-live-RUP3pa/`. These bounded cases do not establish general
-website coverage.
+close/reopen and rejected file navigation. The view witness verifies human text
+through MCP snapshots, shared tab selection even after refused navigation,
+stale-tab rejection, frame bytes and exactly one click per delivered DOM event.
+The click witness was observed failing with two clicks before the correction.
+Server tests cover resource authentication, origin checks, disconnection and
+absence of automatic action replay or history writes.
 
-Installed Windows verification also passed through the shared graphical client
-and packaged native backend. The model used screenshots to save `Cedar: blue`
-exactly once. The visible browser process came from
-`C:\Berry\resources\runtime\browsers\chromium-1246\chrome-win64\chrome.exe`.
-Hiding chat retained that window; closing it manually and sending another message
-launched a new browser; quitting Berry closed the owned browser. Report and UI
-capture: `C:\Users\LEGION\AppData\Local\Temp\berry-browser-desktop-kIdlaa\`.
-The installed app, adapter, continuation implementation and Chromium executable
-matched their build artifacts by SHA-256. The normal user profile reopened with
-an editable composer. Its retained state was independently checked against the
-updated composition using a read-only SQLite read and an in-memory continuation.
+`npm run test:browser:ui` passed against real Chromium: keyboard text including
+Unicode, one form submission, streamed pixels, tabs, hide/reopen and narrow layout.
+Artifacts: `/tmp/berry-browser-ui-DjtnXp/`. Existing chat UI acceptance also passed
+at `/tmp/berry-client-ui-vKypt9/`.
+
+Installed Windows acceptance passed with the real default model and packaged
+native backend. The model identified the tallest bar from a screenshot and saved
+`Cedar: blue` exactly once. One click failed; the model took a fresh snapshot and
+continued. A person then typed `Human edit` through the dock; the model read that
+exact value through `browser_snapshot`. Tab switching, hiding the dock, hiding
+chat and shutdown were verified. Chromium ran from the packaged distribution
+without a separate visible browser window. Report and captures:
+`%LOCALAPPDATA%\Temp\berry-browser-desktop-JuO7cB\`.
+
+All 12,482 installed distribution files matched the full Windows build by SHA-256;
+no extra distribution files were found. The final delivery used the same
+`deployDesktop` implementation under native Windows Node. These bounded scenarios
+do not establish coverage of arbitrary websites or the deferred input features.
