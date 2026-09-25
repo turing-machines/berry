@@ -62,9 +62,9 @@ message can request a successor with fresh host-defined work limits.
 
 The native binding's pure `resume` procedure selects retained state. Completed
 model exchanges and compaction selection survive. A partially completed Tool
-batch retains recorded results; unissued calls are marked as such. Unanswered
-input and an interruption notice remain context evidence. No interrupted call
-is automatically dispatched again. The successor starts waiting for new input.
+batch retains every call's recorded outcome, including calls cancelled before
+dispatch. Unanswered input and an interruption notice remain context evidence.
+No interrupted call is automatically dispatched again. The successor starts waiting for new input.
 Finite routines and external Tools do not implicitly acquire this capability.
 
 Claude uses "resume" for returning to a recorded conversation

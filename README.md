@@ -262,6 +262,9 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   binding versions. Ordinary Tools return data without receiving all of History.
 - Granted binding IDs, shared call/step allowances, concurrency, deadlines,
   cancellation, and one accepted terminal outcome per call.
+- Parallel call batches through one Control scheduler, including nested routine
+  calls. A model's whole tool-call batch is admitted together, runs under shared
+  limits, and joins in request order before the next generation.
 - Dispatch recorded before effects. Uncertain external calls are not retried.
 - Declared input/output ports for running executions and Tools: durable messages,
   progress, FIFO consumption, duplicate receipts, atomic fragment batches, cursor
@@ -373,9 +376,8 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native execution now uses composition version `routine-v8`; unfinished
-older routine versions fail the binding check instead of being silently migrated.
-Their recorded histories remain intact and inspectable.
+witness fail. Native execution remains `routine-v1`; current feature development
+is part of v1.
 
 `npm run test:context` runs a paid workspace task with automatic compaction and
 an actual process restart after an accepted summary. It retains two recent

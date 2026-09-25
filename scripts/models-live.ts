@@ -162,6 +162,71 @@ for (const descriptor of selected) {
     })
     continue
   }
+  await check(descriptor, 'tool-fan-out', async () => {
+    const tokens = { alpha: randomUUID(), beta: randomUUID() }
+    const started: { id: string; key: string; finish: () => void }[] = []
+    const events: { type: 'started' | 'completed'; id: string; key: string }[] = []
+    const lookup: Binding = { id: 'read-token', version: '1', tool: {
+      definition: { name: 'read-token', description: 'Read the current token for one independent key.',
+        input: { type: 'object', properties: { key: { type: 'string', enum: ['alpha', 'beta'] } }, required: ['key'], additionalProperties: false },
+        output: { type: 'string' } },
+      execute(args, { id, signal }) {
+        const key = (args as { key: keyof typeof tokens }).key
+        events.push({ type: 'started', id, key })
+        return new Promise((resolve, reject) => {
+          const abort = () => reject(new Error('Live tool was cancelled'))
+          signal.addEventListener('abort', abort, { once: true })
+          started.push({ id, key, finish: () => {
+            signal.removeEventListener('abort', abort)
+            events.push({ type: 'completed', id, key })
+            resolve({ isError: false, content: tokens[key] })
+          } })
+        })
+      },
+    } }
+    const source = parseRoutine(`---\n${stringify({ name: 'live-fan-out', description: 'Verify concurrent tool execution from a real model response.',
+      model: { ...(descriptor.interaction === 'stream' ? { select: { operation: 'generation', interaction: 'stream' } }
+        : { provider: descriptor.provider, id: descriptor.id }), max_output_tokens: 512,
+        ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
+      tools: ['read-token'], output: { type: 'object', properties: { alpha: { type: 'string' }, beta: { type: 'string' } },
+        required: ['alpha', 'beta'], additionalProperties: false },
+    })}---\nCall read-token for alpha and beta in parallel: exactly two tool calls in your first response. These reads are independent. After both results, return their exact tokens as a JSON object with keys alpha and beta. Do not call any tool again.\n`)
+    const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id])
+    const path = join(directory, `${results.length}.sqlite`)
+    const control = new Control(new History(new FileStore(path), randomUUID),
+      [...catalog.bindings, lookup, entry!.binding], new SystemClock(), 2)
+    const id = control.start(entry!.binding.id, 'Read both current tokens.', entry!.permissions,
+      { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 45_000 })
+    try {
+      const end = Date.now() + 40_000
+      while (!control.view(id).calls[0]?.outcome) {
+        assert.ok(Date.now() < end && !control.view(id).outcome, 'Initial model result must arrive before the deadline')
+        control.pump()
+        await setTimeout(10)
+      }
+      const generationCall = control.view(id).calls[0]!
+      assert.equal(generationCall.outcome!.status, 'completed', 'Initial model call must complete')
+      const response = readGeneration(generationCall.outcome!.content)
+      assert.equal(response.calls.length, 2, 'The real model must emit both tool calls in one response')
+      assert.deepEqual(response.calls.map(call => (call.args as { key: string }).key).sort(), ['alpha', 'beta'])
+      control.pump()
+      assert.equal(started.length, 2, 'Both tools must start before either result is released')
+      assert.ok(control.view(id).calls.slice(1).every(call => call.dispatched && call.outcome === null))
+      started[1]!.finish()
+      await setTimeout(0)
+      control.pump()
+      assert.equal(control.view(id).calls.find(call => call.id === started[1]!.id)!.outcome!.status, 'completed')
+      assert.equal(requests.length, 1, 'Generation must wait for the entire batch')
+      started[0]!.finish()
+      const outcome = await control.run(id)
+      assert.deepEqual(outcome, { status: 'completed', content: tokens }, 'The model must use both actual tool results')
+      assert.equal(requests.length, 2, 'One batch must require exactly two model requests')
+      const state = control.value(control.view(id).state!) as { context: ContextState }
+      assert.deepEqual(state.context.turns[0]!.results.map(result => result.id), response.calls.map(call => call.id))
+      return { path, outcome, events, modelCalls: response.calls,
+        calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id ?? null, outcome: call.outcome })) }
+    } finally { control.close() }
+  })
   if (descriptor.interaction === 'stream') {
     for (const mode of ['text', 'tool-call', 'cancel']) await check(descriptor, `stream-${mode}`, async () => {
       const composition = routine(descriptor, mode === 'tool-call'

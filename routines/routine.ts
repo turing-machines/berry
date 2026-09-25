@@ -1,7 +1,7 @@
 import { address, immutable, type Json } from '../machine/history/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
-import type { Outcome, Target } from '../machine/control/call.ts'
+import type { Call, Outcome, Target } from '../machine/control/call.ts'
 import type { ModelConnection } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import { readClassification } from '../machine/models/classification.ts'
@@ -13,8 +13,18 @@ import type { Message } from '../machine/ports/port.ts'
 export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
 
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; context: ContextState;
-  pending: ContextTurn | null; composition: Json; summaryUntil: number | null; messages: readonly Message[] }>
+  pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[] }>
 type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
+
+function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
+  // The generation call precedes its atomically admitted batch. Control owns
+  // every outcome; arrival order never changes the provider's call/result pairs.
+  const start = calls.findIndex(call => call.id === turn.id) + 1
+  const batch = calls.slice(start)
+  if (start === 0 || batch.length !== turn.response.calls.length) throw new Error('Recorded tool batch does not match the model response')
+  if (batch.some(call => call.outcome === null)) return undefined
+  return { ...turn, results: batch.map((call, index) => ({ id: turn.response.calls[index]!.id, outcome: call.outcome! })) }
+}
 
 export class Routine {
   readonly binding: Binding
@@ -43,7 +53,7 @@ export class Routine {
       definition: this.#source.definition, step: (input: StepInput) => this.#step(input) })
   }
 
-  #resume({ state, input, results, messages, outcome }: StepInput & { outcome: Outcome }): State {
+  #resume({ state, input, calls, messages, outcome }: StepInput & { outcome: Outcome }): State {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
@@ -59,13 +69,9 @@ export class Routine {
     }
     let context = new Context(saved?.context)
     if (saved?.pending) {
-      const pending = saved.pending
-      const completed = [...pending.results]
-      for (const call of pending.response.calls.slice(completed.length)) {
-        const observed = completed.length === pending.results.length ? results[0]?.outcome : undefined
-        completed.push({ id: call.id, outcome: observed ?? { status: 'cancelled', content: 'This tool was not issued before interruption.' } })
-      }
-      context = context.append({ ...pending, results: completed })
+      const turn = completedTurn(saved.pending, calls)
+      if (!turn) throw new Error('Terminated routine has an unfinished tool batch')
+      context = context.append(turn)
     }
     const interrupted = [...(saved?.messages ?? []), ...messages]
     if (interrupted.length || saved && saved.phase !== 'waiting') {
@@ -127,7 +133,7 @@ export class Routine {
         args, permissions: [] }] }
   }
 
-  #step({ state, input, results, messages }: StepInput): Step {
+  #step({ state, input, calls, results, messages }: StepInput): Step {
     if ('classification' in this.#model) {
       const source = this.#source
       if (state === null) return { state: { composition: this.#composition }, consume: [],
@@ -156,6 +162,13 @@ export class Routine {
     if (saved.phase === 'waiting') {
       if (results.length || !messages.length) throw new Error('Waiting conversation requires new input')
       return this.#request(saved, [], input, messages)
+    }
+    if (saved.phase === 'tools') {
+      const consume = results.map(result => result.id)
+      const turn = completedTurn(saved.pending!, calls)
+      if (!turn) return { state, consume, calls: [] }
+      const context = new Context(saved.context).append(turn)
+      return this.#request({ ...saved, pending: null, context: { turns: context.turns, selection: context.selection } }, consume, input, messages)
     }
     if (results.length !== 1) throw new Error('Routine expects one pending call')
     const received = results[0]!
@@ -193,25 +206,16 @@ export class Routine {
         return finish({ status: 'completed', content: value })
       }
       if (response.calls.some(call => !this.#tools.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
-      const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response, results: [],
+      const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response,
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
-      return { ...this.#call(next, consume),
+      return { state: next, consume, calls: response.calls.map(call => {
+        const binding = this.#tools.get(call.name)!
+        return { target: binding.target.id, permissions: binding.permissions,
+          ...(call.args === undefined ? {} : { args: call.args }) }
+      }),
         ...(this.#source.port?.output && this.#model.descriptor.interaction !== 'stream' && response.text.trim()
           ? { updates: [{ kind: 'message', content: response.text }] } : {}) }
     }
-    const last = saved.pending!
-    const call = last.response.calls[last.results.length]!
-    const pending: ContextTurn = { ...last, results: [...last.results, { id: call.id, outcome: received.outcome }] }
-    if (pending.results.length !== pending.response.calls.length) return this.#call({ ...saved, pending }, consume)
-    const context = new Context(saved.context).append(pending)
-    return this.#request({ ...saved, pending: null, context: { turns: context.turns, selection: context.selection } }, consume, input, messages)
-  }
-
-  #call(state: State, consume: readonly string[]): Step {
-    const turn = state.pending!
-    const call = turn.response.calls[turn.results.length]!
-    const binding = this.#tools.get(call.name)!
-    return { state, consume, calls: [{ target: binding.target.id, permissions: binding.permissions,
-      ...(call.args === undefined ? {} : { args: call.args }) }] }
+    throw new Error('Invalid routine phase')
   }
 }

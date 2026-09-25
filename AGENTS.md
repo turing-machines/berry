@@ -290,6 +290,20 @@ pages with native interaction, as the legacy desktop did. Do not substitute a
 screenshot or screencast surface on desktop. People and browser tools operate
 the same pages. Keep Electron details outside the machine.
 
+Parallel calls decision (2026-09-25): Control is the single owner of call
+scheduling and concurrency limits. Calls submitted together are eligible for
+parallel execution through the same boundary, including Tools and child routines.
+Native routines submit the complete model tool-call batch; they do not serialize
+it themselves. Join results by recorded call identity and request order, never
+completion order. Dependent work is expressed by subsequent calls after its
+prerequisites return.
+
+Versioning decision (2026-09-25): we are developing v1. Do not change version
+numbers or version markers during feature work or refactoring, including
+implementation and persisted-format versions. Keep the native routine
+composition marker `routine-v1`. Change a version only when the user explicitly
+requests it.
+
 ## Invariants
 
 1. Follow the manifesto's guarantees for history, invocation, authority,

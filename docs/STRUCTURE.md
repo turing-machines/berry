@@ -221,7 +221,8 @@ that used them. `Context` preserves their order; adapters compile their content
 as user messages. This uses existing port events and atomic step consumption,
 with no new Control flow or history event. Nonblank assistant text accompanying
 tool calls becomes a Step update on the routine's port. The same commit records
-that message and the first call of the batch. Subscription, cursor recovery and
+that message and every call of the batch. Control schedules all calls under the
+same shared concurrency limits. Subscription, cursor recovery and
 limits remain owned by the existing machine port implementation.
 With `conversation: true`, a complete validated answer, saved context and input
 waiting share that same step commit. The next message resumes the routine;

@@ -50,14 +50,14 @@ test('native commentary publishes once per tool batch before effects, reconnects
   try {
     assert.equal((await reader.read()).value!.cursor, 0)
     const waiting = reader.read()
-    await until(control, () => completions.length === 1)
+    await until(control, () => completions.length === 2)
     const page = (await waiting).value!
     assert.deepEqual(page.records.map(record => [record.kind, record.content]), [['message', ' Checking files.\n']])
     assert.equal(page.outcome, null)
     const publication = history.commits.find(commit => commit.events.some(event => (event as { type: string }).type === 'port.message'))!
     const step = publication.events.find(event => (event as { type: string }).type === 'execution.stepped') as { consume: string[]; calls: { id: string }[] }
     assert.equal(step.consume.length, 1)
-    assert.equal(step.calls.length, 1)
+    assert.equal(step.calls.length, 2)
     const dispatch = history.commits.find(commit => commit.events.some(event => (event as { type: string; callId?: string }).type === 'call.dispatched'
       && (event as { callId: string }).callId === step.calls[0]!.id))!
     assert.ok(dispatch.sequence > publication.sequence)
@@ -65,7 +65,8 @@ test('native commentary publishes once per tool batch before effects, reconnects
     const resumed = machine.subscribe(id, { signal, after: page.cursor }).getReader()
     assert.equal((await resumed.read()).value!.records.length, 0)
     completions[0]!({ isError: false, content: 'first' })
-    await until(control, () => completions.length === 2)
+    await flush()
+    control.pump()
     assert.equal(machine.read(id).records.length, 1)
     completions[1]!({ isError: false, content: 'second' })
     await until(control, () => completions.length === 3)
@@ -86,7 +87,7 @@ test('native commentary publishes once per tool batch before effects, reconnects
 test('output publication and outgoing intent recover atomically before commit and after lost acknowledgement', async () => {
   for (const after of [false, true]) {
     let tools = 0
-    const f = fixture([reply('Inspecting.', ['echo']), reply('done')], port,
+    const f = fixture([reply('Inspecting.', ['echo', 'echo']), reply('done')], port,
       tool(async () => { tools++; return { isError: false, content: 'evidence' } }))
     const store = new FaultStore(), first = setup(f.bindings, store)
     const id = first.control.start('main', undefined, f.main.permissions, limits)
@@ -103,7 +104,7 @@ test('output publication and outgoing intent recover atomically before commit an
       assert.equal((await restored.control.run(id)).status, 'completed')
       const output = restored.control.read(id)
       assert.deepEqual(output.records.map(record => record.content), ['Inspecting.'])
-      assert.equal(tools, 1)
+      assert.equal(tools, 2)
       assert.equal(f.requests(), 2)
       const tail = restored.control.subscribe(id, { after: output.cursor, signal: new AbortController().signal }).getReader()
       assert.deepEqual((await tail.read()).value!.records, [])

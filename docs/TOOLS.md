@@ -402,8 +402,13 @@ account, or connection identity changes. Arbitrary code upgrades are not replaye
 
 ### Continuations and authority
 
-A step receives frozen recorded `state`, original `input`, and available call
-`results`, plus pending port `messages`. It returns `state`, explicit `consume` IDs, outgoing `calls`, and an
+A step receives frozen recorded `state`, original `input`, its ordered `calls`,
+available call `results`, and pending port `messages`. `calls` is the execution's
+existing Call projection, including pending and consumed terminal calls; it adds
+no journal format or independent result store. It lets a program correlate a
+batch with accepted outcomes even when results arrive out of order or were
+consumed before reopening. `results` remains the inbox for explicit consumption.
+The step returns `state`, explicit `consume` IDs, outgoing `calls`, and an
 optional terminal `result`. Each call names a configured target and optional
 `args`; child `permissions` may narrow the caller's binding IDs. A state may
 encode an application's current phase or aggregation without exposing it to
@@ -417,8 +422,8 @@ commit. Waiting input occupies no Tool slot. Original invocation input remains
 unchanged; receiving a message does not implicitly edit a model conversation.
 
 A step binding with input may additionally provide a pure `resume` procedure.
-It receives the terminal execution's recorded state, original input, unconsumed
-results, pending messages and outcome, and returns state for a new waiting root.
+It receives the terminal execution's recorded state, original input, ordered
+calls, unconsumed results, pending messages and outcome, and returns state for a new waiting root.
 This is explicit continuation after termination, distinct from recovery of an
 unfinished execution. By default Control preserves the pinned target and grants.
 The host can explicitly supply a new grant set to continue using the currently
@@ -442,6 +447,14 @@ Children inherit those limits and share reservations; they never receive an
 independent copy of the allowance. Tool attempts use both root and machine
 concurrency capacity. Waiting parents consume no Tool slot. Child authority can
 only narrow; parent cancellation closes the attached subtree in one commit.
+
+Control alone schedules calls. Every outgoing batch is admitted atomically and
+its members are eligible to run concurrently, whether they name ordinary Tools
+or child routines. A batch larger than available capacity queues within the
+existing shared limits. Completion order does not establish request order;
+programs join the recorded calls by identity. Dependent work belongs in a later
+step after its prerequisites return. A routine must not add another scheduler
+or turn an already proposed batch into a sequence of separately issued calls.
 
 This version does not expose revocation, separate child quotas, detachment,
 retries, monetary reservations, resumable external Tool sessions, or
@@ -533,11 +546,39 @@ Assembly supplies the catalog and callable implementations.
 A pure step prepares a credential-free model request and issues it through
 Control. Recorded continuation retains the composition snapshot, prior model
 responses, opaque adapter continuation, and associated tool outcomes.
-Only committed results advance the routine. The first implementation has one
-pending call per routine: model-requested tools run in their emitted order, then
-their results return to the model. This is the native routine's current policy,
-not a restriction on Control or other programs. Calling another routine uses the
-existing attached-child mechanism. No classifier or completion judge is implicit.
+Only committed results advance the routine. The complete model tool-call batch
+is submitted in one step through Control's common parallel call path. The saved
+pending exchange contains the model response and its input messages; partial
+outcomes remain in the execution's Call projection. The generation call identifies
+the following ordered batch, including equal targets and arguments. After every
+call has a terminal outcome, the routine constructs a complete exchange in the
+model's original call order and continues generation. A failed Tool contributes
+its own outcome and does not discard successful siblings. Recovery preserves
+accepted results, dispatches only undispatched calls and retains ambiguous
+external outcomes as `unknown`. Calling another routine uses the same attached-child
+mechanism and shared limits. No classifier or completion judge is implicit.
+
+Anthropic calls this interaction "Parallel tool use" and specifies: "Match each
+result to its call with `tool_use_id`" ([primary source](https://platform.claude.com/docs/en/agents-and-tools/tool-use/parallel-tool-use),
+checked 2026-09-25). Berry retains its existing `calls`, `id` and `results` names;
+provider IDs remain distinct from machine call identities. Parallel scheduling
+is Berry's explicit machine policy, not a claim that the provider prescribes it.
+
+The fan-out witnesses in [routines.test.ts](../tests/routines.test.ts) hold Tool
+results until every permitted branch starts. They cover reverse completion,
+failed siblings, reused provider IDs, nested routines, shared dispatch limits,
+reopening with consumed and unconsumed results, uncertain external calls,
+cancellation, and deadlines. Restoring the previous sequential Routine in an
+isolated copy makes the start-before-results witness fail. The paid
+`npm run test:live -- <connection> --case tool-fan-out` case also requires an actual model
+to emit two calls together, holds both results until both Tools start, releases
+them in reverse order, and checks that the model returns both observed tokens.
+
+On 2026-09-25, `openrouter-haiku` and `openrouter-haiku-stream` both passed this
+live case, each with two provider requests. Their SQLite journals independently
+show one two-call admission, both dispatches, then the second result before the
+first. Reports and journals remain in `/tmp/berry-models-live-SHPXhr/`. This
+verifies these two configured paths; other models were not exercised by this run.
 
 The routine's `permissions` includes its model, offered tools, and reachable
 children's dependencies. Composition validates them against host grants and
@@ -693,5 +734,7 @@ reader for the superseded routine continuation format.
 
 A recursive dependency is legal, not a promise of termination. Execution still
 consumes the shared finite call/step budgets and deadline. The native routine
-currently waits for its child and executes emitted calls sequentially; the
-dependency graph alone does not add parallel or detached execution.
+submits all calls from one model response together, including calls to other
+routines, and joins the whole batch before its next generation. Nested fan-out
+uses Control's shared scheduling, authority and resource rules. The dependency
+graph alone starts no work and grants no detached lifecycle.

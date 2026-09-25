@@ -161,8 +161,8 @@ tests. Absence statements below are scoped to those reviewed root paths as of
   parallel work; [Control](../machine/control/control.ts) owns admission and
   call limits. Those mechanisms do not require an LLM to choose each transition.
 - [Native routines](../routines/routine.ts) can invoke classification children
-  and other generation routines. Their current tool batch runs serially; do not
-  confuse this with the general Step contract's multiple outgoing calls.
+  and other generation routines. They submit whole tool-call batches through
+  Control's common parallel call path and wait for every result before generation.
 - [Context](../machine/context/context.ts) preserves original completed exchanges
   while selecting a suffix with an optional summary. Selection does not rewrite
   authoritative history. See [the exact contract](CONTEXT.md).

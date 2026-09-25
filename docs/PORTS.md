@@ -123,7 +123,7 @@ Classification and summary routines remain finite calls without native ports.
 With `output: true` and a request-mode model, a routine publishes the nonblank `text` of an
 accepted `tool_calls` response as one `kind: message` update on its own execution
 port. It preserves the text exactly. The update, generation-result consumption,
-pending tool batch and first tool-call intent commit atomically. A multi-tool
+pending exchange and all tool-call intents commit atomically. A multi-tool
 response emits once, not once per tool. This is assistant commentary about work;
 publication does not establish that the requested tools succeeded.
 

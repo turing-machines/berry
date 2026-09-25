@@ -1,5 +1,5 @@
 import type { Json } from '../history/value.ts'
-import type { Outcome, Target } from './call.ts'
+import type { Call, Outcome, Target } from './call.ts'
 import type { Tool } from './tool.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
@@ -8,6 +8,7 @@ export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: 
 export type StepInput = Readonly<{
   state: Json
   input: Json | undefined
+  calls: readonly Call[]
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
   messages: readonly Message[]
 }>

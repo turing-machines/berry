@@ -74,10 +74,9 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v8`. Older unfinished
-routine bindings are not migrated or interpreted by a fallback reader. Their
-history remains inspectable; starting a new execution uses the current routine
-semantics and state shape.
+The native composition implementation remains `routine-v1`. Current development
+belongs to v1; adding capabilities does not increment this marker. Composition
+snapshots still pin sources, models, settings, permissions, and dependencies.
 
 For example, after an application has obtained an authoritative answer from a
 child, its policy can select `start: context.turns.length` and supply that answer
@@ -97,8 +96,11 @@ perform inference or other IO inside a deterministic step.
 
 ## Record and recovery
 
-The routine state records completed exchanges, selection, pending exchange,
-messages used by the current generation and pinned composition. The selected
+The routine state records completed exchanges, selection, the pending model
+response, messages used by the current generation and pinned composition.
+Pending tool outcomes have one owner: the execution's ordered Call projection.
+The routine joins that recorded batch only after all outcomes are terminal,
+preserving provider call/result order independently of completion order. The selected
 provider request is committed in the same step as the selection and any input
 consumption. Reopening dispatches the recorded request;
 it does not re-run selection to reinterpret an already committed call.

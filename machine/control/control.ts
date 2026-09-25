@@ -177,6 +177,7 @@ export class Control {
     validateLimits(limits, at)
     const state = binding.implementation.resume({ state: previous.state === null ? null : this.value(previous.state),
       input: previous.input === null ? undefined : this.value(previous.input), outcome: previous.outcome,
+      calls: previous.calls,
       results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
       messages: previous.ports[id]!.pending.map(id => {
         const record = previous.ports[previous.id]!.records.find(record => record.id === id)!
@@ -264,6 +265,7 @@ export class Control {
       step = immutable(configured.implementation.step(Object.freeze({
         state: execution.state === null ? null : this.value(execution.state),
         input: execution.input === null ? undefined : this.value(execution.input),
+        calls: execution.calls,
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
         messages: immutable((execution.ports[execution.id]?.pending ?? []).map(id => {
           const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!

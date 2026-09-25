@@ -248,12 +248,12 @@ test('a stopped conversation continues with retained context, one successor and 
   } finally { reopened.control.close() }
 })
 
-test('continuation preserves observed Tool evidence and marks unissued tools without repeating an effect', async () => {
+test('continuation preserves observed and cancelled queued calls without repeating an effect', async () => {
   const proposed = reply('Inspecting evidence', true)
   const calls = proposed.choices[0]!.message.tool_calls!
-  calls.push({ ...calls[0]!, id: 'unissued-call' })
+  calls.push({ ...calls[0]!, id: 'queued-call' })
   const f = fixture([proposed, reply('Continued after interruption')])
-  const { control } = setup(f.bindings)
+  const { control } = setup(f.bindings, undefined, undefined, 1)
   const id = control.start('main', undefined, f.main.permissions, limits)
   control.send(id, { id: 'inspect', content: 'Inspect twice' })
   try {
@@ -267,7 +267,10 @@ test('continuation preserves observed Tool evidence and marks unissued tools wit
     assert.equal(control.view(next).outcome, null, JSON.stringify(control.view(next).outcome))
     const request = JSON.stringify(f.requests[1])
     assert.match(request, /Tool evidence/)
-    assert.match(request, /not issued before interruption/)
+    assert.equal(control.view(id).calls[2]!.dispatched, false)
+    assert.equal(control.view(id).calls[2]!.outcome!.status, 'cancelled')
+    assert.match(request, /queued-call/)
+    assert.match(request, /cancelled/)
     assert.match(request, /External effects may remain unresolved/)
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 2)

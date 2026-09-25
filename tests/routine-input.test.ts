@@ -62,7 +62,7 @@ test('native input waits for the complete tool batch and consumes ordered messag
   const first = { id: 'm1', content: 'Keep the public interface.' }
   const second = { id: 'm2', content: { constraint: 'Do not edit tests.' } }
   try {
-    await until(control, () => finish.length === 1)
+    await until(control, () => finish.length === 2)
     const receipt = control.send(id, first), revision = control.revision
     assert.equal(control.send(id, first), receipt)
     assert.equal(control.revision, revision)
@@ -70,10 +70,12 @@ test('native input waits for the complete tool batch and consumes ordered messag
     control.pump()
     assert.equal(f.model.inputs.length, 1)
     assert.deepEqual(consumed(store), [])
-    finish[0]!({ isError: false, content: 'first result' })
-    await until(control, () => finish.length === 2)
-    assert.deepEqual(consumed(store), [])
     finish[1]!({ isError: false, content: 'second result' })
+    await flush()
+    control.pump()
+    assert.deepEqual(consumed(store), [])
+    assert.equal(f.model.inputs.length, 1)
+    finish[0]!({ isError: false, content: 'first result' })
     assert.equal((await control.run(id)).status, 'completed')
     assert.deepEqual(f.model.inputs[1]!.messages, [first, second])
     assert.equal(f.model.inputs[1]!.input, 'Original invocation')
