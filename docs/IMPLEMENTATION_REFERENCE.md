@@ -390,7 +390,7 @@ A controlled HTTP executor and separate
 machine processes verify clarification, cancellation and recovery uncertainty.
 Computer and production harness integration use this common mechanism. The
 first [workspace adapter](WORKSPACE.md) now supplies versioned text files and
-finite POSIX commands with streamed output. Interactive stdin, terminal sessions
+finite native commands with streamed output. Interactive stdin, terminal sessions
 and production harness adapters remain separate implementation work.
 
 Native generation routines can now declare bounded input/output ports. Queued messages

@@ -23,7 +23,7 @@ let report: Record<string, unknown>
 try {
   const baseline = spawnSync(process.execPath, ['--test', 'sum.test.mjs'], { cwd: workspace, encoding: 'utf8', timeout: 5000 })
   assert.notEqual(baseline.status, 0)
-  const cli = spawnSync(process.execPath, ['apps/cli/main.ts', 'run', state,
+  const cli = spawnSync(process.execPath, ['clients/cli/main.ts', 'run', state,
     'Run node --test sum.test.mjs first to observe the failure. Read the implementation and fix sum.mjs using edit_file. Do not modify tests. Run the check again and report the observed result.',
     '--assembly', 'assemblies/workspace.yaml', '--workspace', workspace], { encoding: 'utf8', timeout: 190_000, maxBuffer: 1_048_576 })
   writeFileSync(join(directory, 'cli.stdout'), cli.stdout ?? '')
@@ -52,7 +52,7 @@ try {
   let records: string[]
   try { records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => String(row.record)) }
   finally { db.close() }
-  const resume = spawnSync(process.execPath, ['apps/cli/main.ts', 'resume', state, result.executionId,
+  const resume = spawnSync(process.execPath, ['clients/cli/main.ts', 'resume', state, result.executionId,
     '--assembly', 'assemblies/workspace.yaml', '--workspace', workspace], { encoding: 'utf8', timeout: 10_000 })
   assert.equal(resume.status, 0)
   const reopened = new DatabaseSync(state, { readOnly: true })

@@ -5,12 +5,18 @@ workspace/
 !/bundles/workspace/
 .env
 .expo/
-clients/glass/node_modules/
-clients/glass/.expo/
+clients/app/dist/
+clients/app/dist-android/
+clients/app/android/
+clients/app/ios/
+clients/app/test-results/
+clients/app/playwright-report/
 clients/desktop/node_modules/
 clients/desktop/dist/
 clients/desktop/renderer/
 clients/desktop/release/
+clients/desktop/runtime/
+clients/desktop/.downloads/
 
 # private research and docs stay local
 research/

@@ -1,0 +1,35 @@
+import { useEffect, useState } from 'react'
+import type { Part } from '../../../../machine/ports/content.ts'
+import { useTheme } from '../theme.tsx'
+
+export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text: string }>; thumbnail?: boolean }) {
+  const { color } = useTheme()
+  const uri = 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+  const [text, setText] = useState('Loading preview…')
+  const textual = part.mediaType.startsWith('text/') || /(?:json|xml|javascript)$/.test(part.mediaType)
+  useEffect(() => {
+    if (!textual) return
+    const controller = new AbortController()
+    void fetch(uri, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), credentials: 'omit' })
+      .then(async response => {
+        if (!response.ok || !response.body) throw new Error('Preview could not be loaded')
+        const reader = response.body.getReader(), decoder = new TextDecoder()
+        let value = '', bytes = 0
+        try {
+          while (bytes <= 262144) {
+            const chunk = await reader.read()
+            if (chunk.done) break
+            value += decoder.decode(chunk.value.subarray(0, 262144 - bytes), { stream: true })
+            bytes += chunk.value.byteLength
+          }
+        } finally { await reader.cancel() }
+        if (!controller.signal.aborted) setText(value + (bytes > 262144 ? '\nPreview limited. Download for the full file.' : ''))
+      }).catch(() => { if (!controller.signal.aborted) setText('Preview could not be loaded. Download the file to open it.') })
+    return () => controller.abort()
+  }, [uri, textual])
+  if (textual) return <pre style={{ whiteSpace: 'pre-wrap', overflow: 'auto', padding: 20, width: '100%', height: '100%', margin: 0, boxSizing: 'border-box', color: color.ink, background: color.surface }}>{text}</pre>
+  if (part.mediaType.startsWith('video/')) return <video aria-label={part.filename ?? 'Video'} src={uri} controls={!thumbnail} muted={thumbnail} playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: thumbnail ? 'cover' : 'contain' }} />
+  if (part.mediaType.startsWith('audio/')) return <audio aria-label={part.filename ?? 'Audio'} src={uri} controls preload="metadata" style={{ width: '100%', maxWidth: 600 }} />
+  if (part.mediaType === 'application/pdf') return <iframe title={part.filename ?? 'PDF document'} src={uri} style={{ width: '100%', height: '100%', border: 0, background: color.surface }} />
+  return <p style={{ color: color.ink, padding: 24 }}>Download this file to open it in a compatible application.</p>
+}

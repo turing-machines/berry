@@ -1,0 +1,45 @@
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useColorScheme } from 'react-native'
+import type { Storage } from './conversation.ts'
+
+const light = {
+  accent: '#1d6ef2', onAccent: '#ffffff', accentSoft: '#e8f0fe',
+  ink: '#1c1f26', secondary: '#5b6270', muted: '#8a8f99', faint: '#98a0ac',
+  surface: '#ffffff', panel: '#f7f8fa', ground: '#f2f4f7', fill: '#eef1f5', border: '#e3e7ee',
+  danger: '#c94f3f', notice: '#fbeae7', noticeInk: '#a13a2c', shadow: 'rgba(169,177,191,0.33)',
+  bubbleIn: '#ffffff', bubbleInInk: '#1c1f26', bubbleOut: '#1d6ef2', bubbleOutInk: '#ffffff',
+}
+type Colors = Readonly<{ [K in keyof typeof light]: string }>
+const dark: Colors = {
+  accent: '#ef9bb5', onAccent: '#1c191b', accentSoft: '#44303a',
+  ink: '#eee8ec', secondary: '#b1a5ad', muted: '#a0959d', faint: '#82757e',
+  surface: '#292428', panel: '#241f23', ground: '#1c191b', fill: '#302a2e', border: '#50464e',
+  danger: '#e2604e', notice: '#39201b', noticeInk: '#ffa294', shadow: 'rgba(0,0,0,0.34)',
+  bubbleIn: '#2b272c', bubbleInInk: '#eee8ec', bubbleOut: '#2b5278', bubbleOutInk: '#ffffff',
+}
+export type ThemeMode = 'system' | 'light' | 'dark'
+type Theme = Readonly<{ color: Colors; mode: ThemeMode; setMode(mode: ThemeMode): void; error: string }>
+const Context = createContext<Theme | undefined>(undefined)
+
+export function ThemeProvider({ storage, children }: { storage: Storage; children: ReactNode }) {
+  const system = useColorScheme()
+  const [mode, setMode] = useState<ThemeMode>('system')
+  const [error, setError] = useState('')
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    let live = true
+    void storage.read('appearance').then(value => {
+      if (live && ['light', 'dark', 'system'].includes(value ?? '')) setMode(value as ThemeMode)
+    }).catch(() => { if (live) setError('Appearance preference could not be loaded') }).finally(() => { if (live) setReady(true) })
+    return () => { live = false }
+  }, [storage])
+  const value = useMemo<Theme>(() => ({ color: (mode === 'system' ? system : mode) === 'dark' ? dark : light, mode, error,
+    setMode: next => { setMode(next); setError(''); void storage.write('appearance', next).catch(() => setError('Appearance preference could not be saved')) },
+  }), [mode, system, error, storage])
+  return <Context.Provider value={value}>{ready ? children : null}</Context.Provider>
+}
+export function useTheme(): Theme {
+  const theme = useContext(Context)
+  if (!theme) throw new Error('ThemeProvider is required')
+  return theme
+}

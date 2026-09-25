@@ -12,7 +12,7 @@ test('CLI runs a real tool and a new process inspects and resumes the same machi
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const path = join(directory, 'machine.sqlite')
   function run(...args: string[]) {
-    const result = spawnSync(process.execPath, ['apps/cli/main.ts', ...args], { encoding: 'utf8', timeout: 5_000 })
+    const result = spawnSync(process.execPath, ['clients/cli/main.ts', ...args], { encoding: 'utf8', timeout: 5_000 })
     assert.equal(result.status, 0, result.stderr)
     return JSON.parse(result.stdout)
   }
@@ -74,7 +74,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   type Result = { machineId: string; executionId: string; outcome: { status: string; content: string };
     executions: { target: { id: string }; permissions: string[] }[] }
   const run = (...args: string[]) => new Promise<Result>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', './tests/fixtures/provider-fetch.ts', 'apps/cli/main.ts', ...args],
+    const child = spawn(process.execPath, ['--import', './tests/fixtures/provider-fetch.ts', 'clients/cli/main.ts', ...args],
       { env: { ...process.env, OPENROUTER_API_KEY: 'fixture-key', ANTHROPIC_API_KEY: '', BERRY_TEST_ENDPOINT: endpoint },
         stdio: ['ignore', 'pipe', 'pipe'] })
     let output = '', errors = ''

@@ -1,0 +1,118 @@
+import { fork } from 'node:child_process'
+import { readFile, mkdir } from 'node:fs/promises'
+import { join, delimiter } from 'node:path'
+
+function connection(value) {
+  const url = new URL(value.url)
+  if (url.origin !== value.url || url.hostname !== '127.0.0.1' || url.protocol !== 'http:'
+    || !/^[\x21-\x7e]{32,256}$/.test(value.token) || typeof value.machineId !== 'string'
+    || !Number.isSafeInteger(value.pid) || value.pid < 1) throw new Error('Invalid local machine endpoint')
+  return value
+}
+
+export class DesktopMachine {
+  #options
+  #child
+  #starting
+  #stopping
+  #exited
+  #connection
+  #status = 'Stopped'
+  #epoch = 0
+
+  constructor(options) { this.#options = options }
+  get status() { return this.#status }
+  #change(status) { this.#status = status; this.#options.changed?.(status) }
+
+  ensure() {
+    if (this.#stopping) return Promise.reject(new Error('The local machine is stopping'))
+    this.#starting ??= this.#start(this.#epoch).catch(error => { this.#change('Failed'); throw error }).finally(() => { this.#starting = undefined })
+    return this.#starting
+  }
+
+  async #start(epoch) {
+    const options = this.#options
+    const active = () => { if (epoch !== this.#epoch) throw new Error('Local machine startup was cancelled') }
+    let saved
+    try { saved = connection(JSON.parse(await readFile(join(options.directory, 'connection.json'), 'utf8'))) }
+    catch (error) { if (error.code !== 'ENOENT') throw error }
+    if (saved) {
+      try {
+        const response = await fetch(saved.url + '/machine', { headers: { authorization: `Bearer ${saved.token}` }, signal: AbortSignal.timeout(2500) })
+        if (response.ok && (await response.json()).machineId === saved.machineId) {
+          active()
+          this.#connection = saved
+          this.#change('Running')
+          return { url: saved.url, token: saved.token }
+        }
+      } catch { /* Check the recorded owner before considering a new writer. */ }
+      try { process.kill(saved.pid, 0); throw new Error('The local machine owner is alive but not responding') }
+      catch (error) { if (error.code !== 'ESRCH') throw error }
+    }
+    if (this.#child) throw new Error('The previous local machine has not exited')
+    const credentials = await options.credentials()
+    active()
+    if (!credentials?.openrouter) { this.#change('Setup required'); return null }
+    this.#change('Starting')
+    await mkdir(options.directory, { recursive: true, mode: 0o700 })
+    active()
+    const nodeDirectory = join(options.runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+    const child = fork(join(options.runtime, 'host/composition/desktop-host.ts'), [options.directory, options.origin], {
+      execPath: join(nodeDirectory, process.platform === 'win32' ? 'node.exe' : 'node'), execArgv: [],
+      cwd: join(options.runtime, 'host'), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      env: { ...options.environment, PATH: nodeDirectory + delimiter + (options.environment.PATH ?? '') },
+    })
+    this.#child = child
+    child.stderr.on('data', () => {})
+    this.#exited = new Promise(resolve => {
+      const exited = () => { if (this.#child === child) { this.#child = undefined; this.#connection = undefined; this.#change('Stopped') }; resolve() }
+      child.once('exit', exited)
+      child.once('error', exited)
+    })
+    try {
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Local machine startup timed out')), 20000)
+        const finish = (error, value) => {
+          clearTimeout(timer)
+          child.off('message', receive)
+          child.off('error', failed)
+          child.off('exit', failed)
+          if (error) reject(error); else resolve(value)
+        }
+        const failed = () => finish(new Error('Local machine process stopped before startup'))
+        const receive = message => {
+          if (message?.type === 'ready') {
+            try {
+              this.#connection = connection(message.connection)
+              this.#change('Running')
+              finish(undefined, { url: this.#connection.url, token: this.#connection.token })
+            } catch (error) { finish(error) }
+          } else if (message?.type === 'failed') finish(new Error(message.message))
+        }
+        child.on('message', receive)
+        child.once('error', failed)
+        child.once('exit', failed)
+        child.send({ type: 'boot', credentials }, error => { if (error) finish(error) })
+      })
+    } catch (error) { await this.stop(); throw error }
+  }
+
+  stop() {
+    this.#epoch++
+    if (this.#stopping) return this.#stopping
+    const child = this.#child
+    if (!child) return Promise.resolve()
+    this.#change('Stopping')
+    this.#stopping = (async () => {
+      if (child.connected) child.send({ type: 'stop' }, () => {})
+      const force = setTimeout(() => child.kill('SIGKILL'), 10000)
+      let deadline
+      try {
+        await Promise.race([this.#exited, new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(new Error('Local machine termination could not be confirmed')), 15000)
+        })])
+      } finally { clearTimeout(force); clearTimeout(deadline) }
+    })().finally(() => { this.#stopping = undefined })
+    return this.#stopping
+  }
+}

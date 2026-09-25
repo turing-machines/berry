@@ -65,6 +65,21 @@ can wait after answers, preserve context, accept text/media follow-ups and resum
 after restart. This policy belongs in routines and the assistant bundle, not in
 Control or provider-specific server flow. The contract is [Assistant](docs/ASSISTANT.md).
 
+Client direction (2026-09-25): user-facing clients live in `clients/`, including
+the CLI. Build one shared graphical client for web, desktop and mobile delivery;
+keep platform capabilities and packaging separate from shared screens,
+conversation state and machine access. The protected legacy clients are a
+read-only reference. Client packaging and machine hosting are separate concerns;
+the server remains in `server/` and host construction in `composition/`.
+Desktop targets Windows, macOS and Linux and starts the backend in the native
+OS. Reuse a running backend, keep the app in the tray while the machine runs,
+and separate hiding the window from quitting the machine. Package the required
+runtime. Current acceptance is Windows; postpone Android tests. The Windows
+delivery destination is `C:\Berry`; the user explicitly requested replacement
+of all its previous legacy distribution contents on 2026-09-25. User machine
+state belongs in OS application data, outside that delivery directory.
+The graphical layout and verification boundaries are in [Clients](docs/CLIENTS.md).
+
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
@@ -242,7 +257,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
-| `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files and finite POSIX process groups. |
+| `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files and bounded native commands. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
@@ -252,7 +267,9 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
 | `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction, active-binding preflight, declared entry startup and server process startup. |
-| `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
+| `clients/cli/` | CLI startup, inspection, resume, and cancellation. |
+| `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
+| `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
 | `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |

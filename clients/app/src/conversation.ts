@@ -1,0 +1,248 @@
+import { Api, ApiError, type Execution, type Page } from './api.ts'
+import type { Json } from '../../../machine/history/value.ts'
+import { readContent, type Part } from '../../../machine/ports/content.ts'
+
+export interface Storage {
+  read(key: string): Promise<string | null>
+  write(key: string, value: string): Promise<void>
+}
+export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
+type Pending = Readonly<{ id: string; content: Json }>
+type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; startId?: string | undefined }>
+export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json }>
+export type Snapshot = Readonly<{
+  status: 'connecting' | 'connected' | 'offline' | 'closed'
+  machineId?: string | undefined
+  executionId?: string | undefined
+  execution?: Execution | undefined
+  messages: readonly MessageView[]
+  preview: string
+  draft: Draft
+  pending?: Pending | undefined
+  sending: boolean
+  error?: string | undefined
+}>
+
+const empty: Draft = { text: '', attachments: [] }
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
+const completed = (value: Json): { id: string; content: Json } | undefined => {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('type' in value) || value.type !== 'response.completed' || !('response' in value)) return undefined
+  const response = value.response
+  if (!response || typeof response !== 'object' || Array.isArray(response) || !('id' in response) || typeof response.id !== 'string' || !Object.hasOwn(response, 'content')) return undefined
+  return response as { id: string; content: Json }
+}
+const pause = (milliseconds: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  signal.throwIfAborted()
+  const abort = () => { clearTimeout(timer); reject(signal.reason) }
+  const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, milliseconds)
+  signal.addEventListener('abort', abort, { once: true })
+})
+
+export class Conversation {
+  readonly #api: Api
+  readonly #storage: Storage
+  readonly #identity: () => string
+  readonly #listeners = new Set<() => void>()
+  #lifetime = new AbortController()
+  #stream: AbortController | undefined
+  #key: string | undefined
+  #saved: Saved = { draft: empty }
+  #snapshot: Snapshot = { status: 'connecting', messages: [], preview: '', draft: empty, sending: false }
+  #cursor = 0
+  #writes: Promise<void> = Promise.resolve()
+
+  constructor(api: Api, storage: Storage, identity: () => string) {
+    this.#api = api; this.#storage = storage; this.#identity = identity
+  }
+  snapshot = (): Snapshot => this.#snapshot
+  subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
+  #publish(change: Partial<Snapshot>): void {
+    this.#snapshot = { ...this.#snapshot, ...change }
+    for (const listener of this.#listeners) listener()
+  }
+  #save(): Promise<void> {
+    if (!this.#key) return Promise.reject(new Error('Connect before editing a message'))
+    const key = this.#key, text = JSON.stringify(this.#saved)
+    const write = this.#writes.catch(() => {}).then(() => this.#storage.write(key, text))
+    this.#writes = write
+    return write
+  }
+
+  async connect(): Promise<void> {
+    this.#lifetime.abort()
+    this.#stream?.abort()
+    const lifetime = this.#lifetime = new AbortController()
+    this.#publish({ status: 'connecting', error: undefined })
+    try {
+      const info = await this.#api.info(lifetime.signal)
+      await this.#writes.catch(() => {})
+      const key = `${this.#api.url}/${info.machineId}`
+      const text = await this.#storage.read(key)
+      const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
+      if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
+        || saved.executionId !== undefined && typeof saved.executionId !== 'string'
+        || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content'))
+        || saved.startId !== undefined && typeof saved.startId !== 'string') throw new Error('Saved conversation could not be read')
+      lifetime.signal.throwIfAborted()
+      this.#key = key
+      this.#saved = saved
+      if (saved.startId) this.#saved = { ...saved, executionId: await this.#api.start(saved.startId, lifetime.signal), startId: undefined }
+      lifetime.signal.throwIfAborted()
+      const id = this.#saved.executionId ?? info.executionId
+      this.#saved = { ...this.#saved, ...(id ? { executionId: id } : {}) }
+      this.#cursor = 0
+      this.#publish({ machineId: info.machineId, executionId: id, execution: undefined, messages: [], preview: '',
+        draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
+      await this.#save()
+      lifetime.signal.throwIfAborted()
+      if (id) {
+        const execution = await this.#api.inspect(id, lifetime.signal)
+        lifetime.signal.throwIfAborted()
+        this.#publish({ execution })
+      }
+      this.#publish({ status: 'connected' })
+      if (id) this.#observe(id, lifetime.signal)
+    } catch (error) {
+      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: errorText(error) })
+    }
+  }
+
+  async edit(draft: Draft): Promise<void> {
+    this.#saved = { ...this.#saved, draft }
+    this.#publish({ draft })
+    try { await this.#save() } catch (error) { this.#publish({ error: `Draft not saved: ${errorText(error)}` }) }
+  }
+
+  async send(): Promise<void> {
+    const id = this.#snapshot.executionId
+    if (!id || this.#snapshot.sending || this.#snapshot.execution?.outcome) return
+    const signal = this.#lifetime.signal
+    try {
+      let pending = this.#saved.pending
+      if (!pending) {
+        const { text, attachments } = this.#saved.draft
+        if (!text.trim() && !attachments.length) return
+        const content: Json = attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text
+        pending = { id: this.#identity(), content }
+        this.#saved = { ...this.#saved, pending, draft: empty }
+        this.#publish({ pending, draft: empty })
+      }
+      this.#publish({ sending: true, error: undefined })
+      // Persist the original identity before sending; an acknowledgement may be lost.
+      await this.#save()
+      signal.throwIfAborted()
+      await this.#api.send(id, pending, signal)
+      signal.throwIfAborted()
+      this.#saved = { ...this.#saved, pending: undefined }
+      this.#publish({ pending: undefined })
+      await this.#save()
+    } catch (error) {
+      if (!signal.aborted) this.#publish({ error: errorText(error) })
+    } finally { if (!signal.aborted) this.#publish({ sending: false }) }
+  }
+
+  async cancel(): Promise<void> {
+    const id = this.#snapshot.executionId
+    if (!id) return
+    const signal = this.#lifetime.signal
+    try {
+      const execution = await this.#api.cancel(id, signal)
+      signal.throwIfAborted()
+      this.#publish({ execution })
+    } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
+  }
+
+  async start(): Promise<void> {
+    if (!this.#key || this.#snapshot.sending || this.#saved.pending) return
+    const signal = this.#lifetime.signal
+    this.#publish({ sending: true, error: undefined })
+    try {
+      this.#saved = { ...this.#saved, startId: this.#saved.startId ?? this.#identity() }
+      await this.#save()
+      signal.throwIfAborted()
+      const id = await this.#api.start(this.#saved.startId!, signal)
+      signal.throwIfAborted()
+      this.#stream?.abort()
+      this.#saved = { ...this.#saved, executionId: id, startId: undefined }
+      await this.#save()
+      signal.throwIfAborted()
+      const execution = await this.#api.inspect(id, signal)
+      signal.throwIfAborted()
+      this.#cursor = 0
+      this.#publish({ executionId: id, execution, messages: [], preview: '' })
+      this.#observe(id, signal)
+    } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
+    finally { if (!signal.aborted) this.#publish({ sending: false }) }
+  }
+
+  #apply(page: Page): void {
+    let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview
+    for (const record of page.records) {
+      if (record.sequence <= this.#cursor) continue
+      if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
+      if (record.direction === 'input') {
+        messages.push({ id: record.id, role: 'user', content: record.content })
+        if (this.#saved.pending?.id === record.id) {
+          this.#saved = { ...this.#saved, pending: undefined }
+          void this.#save().catch(error => this.#publish({ error: errorText(error) }))
+        }
+      } else if (record.kind === 'message') {
+        const response = completed(record.content)
+        if (response) {
+          messages.push({ id: response.id, role: 'assistant', content: response.content })
+          preview = ''
+        } else if (typeof record.content === 'string') preview += record.content
+      }
+      this.#cursor = record.sequence
+    }
+    // Once the terminal history is complete, absence proves this message was
+    // never accepted. Preserve it for a new conversation instead of trapping it.
+    if (page.outcome && !page.more && this.#saved.pending) {
+      const content = this.#saved.pending.content
+      const parts = readContent(content)?.parts ?? [{ text: typeof content === 'string' ? content : JSON.stringify(content) }]
+      const draft = this.#saved.draft
+      this.#saved = { ...this.#saved, pending: undefined, draft: {
+        text: [...parts.filter(part => 'text' in part).map(part => part.text), draft.text].filter(Boolean).join('\n'),
+        attachments: [...parts.filter(part => !('text' in part)), ...draft.attachments],
+      } }
+      void this.#save().catch(error => this.#publish({ error: errorText(error) }))
+    }
+    this.#publish({ messages, preview, pending: this.#saved.pending, draft: this.#saved.draft })
+  }
+
+  #observe(id: string, lifetime: AbortSignal): void {
+    this.#stream?.abort()
+    const stream = this.#stream = new AbortController()
+    const signal = AbortSignal.any([lifetime, stream.signal])
+    void (async () => {
+      let failures = 0, inspected = 0
+      while (!signal.aborted) {
+        try {
+          for await (const page of this.#api.subscribe(id, this.#cursor, signal)) {
+            signal.throwIfAborted()
+            this.#apply(page)
+            this.#publish({ status: 'connected' })
+            if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'output' && completed(r.content))) {
+              const execution = await this.#api.inspect(id, signal)
+              signal.throwIfAborted()
+              this.#publish({ execution })
+              inspected = Date.now()
+            }
+            if (page.outcome && !page.more) return
+          }
+          throw new Error('Connection closed; reconnect to continue')
+        } catch (error) {
+          if (signal.aborted) return
+          this.#publish({ status: 'offline', error: errorText(error) })
+          if (++failures >= 3 || error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) return
+          await pause(500 * failures, signal).catch(() => {})
+        }
+      }
+    })().catch(error => { if (!signal.aborted) this.#publish({ status: 'offline', error: errorText(error) }) })
+  }
+
+  close(): void {
+    this.#lifetime.abort(); this.#stream?.abort()
+    this.#publish({ status: 'closed' })
+  }
+}

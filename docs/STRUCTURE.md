@@ -11,13 +11,15 @@ is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
-files and finite POSIX commands, `routines/`,
-`assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
+files and finite native commands, `routines/`,
+`assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
 `server/http.ts`, `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
 streamed text forwarded through routine ports. The local HTTP server exposes
 the public machine API with bearer access, JSON input and SSE output. Its process
-entrypoint is `composition/serve.ts`. Continuous media transport and external
+entrypoint is `composition/serve.ts`. The shared graphical client lives in
+`clients/app/`; `clients/desktop/` owns its resident Electron shell and starts
+the same native machine through `composition/desktop-host.ts`. Continuous media transport and external
 harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
 Tools. The default personal assistant is a native conversation composition with
@@ -64,7 +66,7 @@ berry/
 ├── bundles/             application programs and associated resources
 ├── assemblies/          declarations of particular machines
 ├── composition/         construction and wiring of concrete objects
-├── apps/                entry points and user-facing applications
+├── clients/             CLI and shared graphical client with platform packaging
 │
 ├── tests/               cross-component and failure scenarios
 ├── evals/               task-quality evaluations against real models
@@ -72,6 +74,7 @@ berry/
 ├── docs/
 │   ├── IMPLEMENTATION_REFERENCE.md
 │   ├── STRUCTURE.md
+│   ├── CLIENTS.md       shared graphical client direction and platform boundaries
 │   ├── TOOLS.md         callable definitions, Tool interface, calls, and results
 │   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
 │   ├── HISTORY.md       selected history model and recording guarantees
@@ -348,14 +351,16 @@ assemblies/
 composition/
 ├── assembly.ts          load resources, resolve entry and check active bindings
 ├── serve.ts             compose the HTTP host and apply declared entry startup
+├── desktop-host.ts      the same native machine with desktop IPC ownership
 ├── components.ts        installed host resources, bindings and asynchronous cleanup
 ├── compose.ts           storage, clock and Control construction
 ├── load.ts              shallow native source loading
 └── models.ts            validate model declarations and connect selected adapters
 
-apps/
-└── cli/
-    └── main.ts          entry point for a selected assembly
+clients/
+├── cli/main.ts          entry point for a selected assembly
+├── app/                 shared graphical client and platform facilities
+└── desktop/             native backend lifecycle, resident tray and packaging
 ```
 
 These responsibilities are distinct:
@@ -363,6 +368,13 @@ These responsibilities are distinct:
 - An assembly is data describing the machine to construct.
 - Composition creates implementations and passes dependencies to their owners.
 - An application entry point starts that composition in a particular environment.
+
+The CLI is a client. The graphical application also lives under
+`clients/`: one shared `app/` builds for web and mobile, and `desktop/` packages
+its web renderer with desktop lifecycle support. Shared screens, conversation
+state and machine access have one implementation; platform facilities are
+explicit dependencies. See [Clients](CLIENTS.md) for the legacy evidence,
+implemented layout and target-specific acceptance boundaries.
 
 Composition is where concrete implementations meet. Control does not construct
 a Jev adapter; history does not choose a filesystem; a routine does not resolve
@@ -401,7 +413,8 @@ and message receipts remain in machine history. `composition/serve.ts` loads
 host configuration, checks active assembly compatibility, constructs these owners
 and joins resource cleanup. It applies explicit assembly startup and exposes the
 selected execution ID. `npm start` launches this composition; `npm run cli`
-provides finite execution and maintenance. A separate `apps/server` wrapper is unnecessary.
+provides finite execution and maintenance. Server hosting remains in composition,
+outside the clients.
 
 The directory layout does not prescribe deployment units. Start with one host
 process; remote components already fit behind adapters. Future scaling or
@@ -421,7 +434,7 @@ The intended import graph is acyclic, not a single linear chain:
 | `routines/` | Public machine contracts and context preparation; no adapter imports or mutation of control internals. |
 | `adapters/` | The contracts they implement; no access to mutable execution internals. |
 | `composition/` | Public construction APIs from machine, routine support, and adapters. |
-| `apps/` | Composition at startup and the public machine API during use. |
+| `clients/` | CLI and desktop host startup may use composition; client interaction uses the public machine API or its network contract. Shared graphical code does not import host construction. |
 | `server/` | Public Machine API, value/port/limit contracts and Node HTTP facilities; injected machine, clock and access configuration; no execution-internal mutation or separate agent loop. |
 | `bundles/` | Definition formats and public capabilities; no dependency on internal execution classes. |
 

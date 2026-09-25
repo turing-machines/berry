@@ -1,0 +1,45 @@
+import { createHash } from 'node:crypto'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { join, resolve } from 'node:path'
+
+const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
+if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
+const version = '24.21.0'
+const name = `node-v${version}-${platform === 'win32' ? 'win' : platform}-${arch}`
+const archive = name + (platform === 'win32' ? '.zip' : '.tar.gz')
+const downloads = resolve('clients/desktop/.downloads'), stage = resolve('clients/desktop/runtime')
+mkdirSync(downloads, { recursive: true })
+async function fetchBytes(name: string) {
+  const response = await fetch(`https://nodejs.org/dist/v${version}/${name}`, { signal: AbortSignal.timeout(120000) })
+  if (!response.ok) throw new Error(`Node distribution download failed (${response.status})`)
+  return Buffer.from(await response.arrayBuffer())
+}
+const sums = (await fetchBytes('SHASUMS256.txt')).toString('utf8')
+const expected = sums.split('\n').find(line => line.trim().endsWith(`  ${archive}`))?.split(' ')[0]
+if (!expected) throw new Error('Node distribution checksum was not published')
+const download = join(downloads, archive)
+if (!existsSync(download)) writeFileSync(download, await fetchBytes(archive))
+if (createHash('sha256').update(readFileSync(download)).digest('hex') !== expected) throw new Error('Node distribution checksum mismatch')
+function run(command: string, args: string[], cwd?: string) {
+  const result = spawnSync(command, args, { ...(cwd ? { cwd } : {}), stdio: 'inherit', timeout: 180000 })
+  if (result.status !== 0) throw new Error(`Desktop runtime command failed: ${command}`)
+}
+// This staging directory is generated distribution content, never runtime state.
+rmSync(stage, { recursive: true, force: true })
+mkdirSync(stage, { recursive: true })
+if (platform === 'win32' && process.platform !== 'win32') run('unzip', ['-q', download, '-d', stage])
+else run('tar', ['-xf', download, '-C', stage])
+cpSync(join(stage, name), join(stage, 'node'), { recursive: true })
+if (platform === 'win32' && process.platform !== 'win32') chmodSync(join(stage, 'node/node.exe'), 0o755)
+rmSync(join(stage, name), { recursive: true })
+const host = join(stage, 'host')
+mkdirSync(host)
+for (const path of ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'assemblies', 'package.json', 'package-lock.json']) {
+  cpSync(resolve(path), join(host, path), { recursive: true, filter: path => !path.endsWith('.test.ts') })
+}
+const npm = process.env.npm_execpath
+if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
+run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], host)
+writeFileSync(join(stage, 'target.json'), JSON.stringify({ platform, arch, node: version, sha256: expected }) + '\n')
+console.log(`Prepared native ${platform}/${arch} backend with verified Node ${version}`)

@@ -68,12 +68,19 @@ shell expansion. A shell can be invoked explicitly as the executable when the
 host grants this capability. Standard input is closed in this initial finite
 interaction. An interactive terminal is a subsequent integration.
 
-The initial process adapter supports POSIX process groups. It uses asynchronous
+The process adapter uses POSIX process groups on Linux and macOS. It uses asynchronous
 Node spawn with an explicitly supplied environment, never the machine process's
 whole environment. The CLI supplies PATH and a UTF-8 locale; provider credentials
 and Node preload options are not inherited. Command execution has the host
 account's authority. A working directory is not filesystem or network isolation.
-Container and Windows process adapters require their own guarantees.
+On Windows it launches native executables without an implicit shell or console
+window. Cancellation and timeout invoke the OS `taskkill /PID /T /F` with a
+bounded wait, then require process closure. Microsoft defines `/t` as ending
+the specified process and its children
+([taskkill](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/taskkill),
+checked 2026-09-25). This supervises a live foreground process tree, not a Windows
+Job Object: commands that detach and outlive an exited parent are outside this
+guarantee. Container isolation requires a separate adapter.
 
 The host bounds one command to 30 seconds and 64 KiB of combined output. A caller
 may request a shorter timeout. The execution's existing deadline and cancellation
@@ -84,9 +91,10 @@ signal, timedOut and truncated. An exit code describes the process, not whether
 the user's task is complete. Port publication failures stop the process and
 cannot produce a successful Tool result.
 
-Exec owns live processes and joins cleanup on host close. Cancellation, timeout,
-overflow and leader exit initiate group termination; after a bounded grace, a
-remaining group receives SIGKILL. Cleanup itself has a terminal bound. Programs
+Exec owns live processes and joins cleanup on host close. On POSIX, cancellation,
+timeout, overflow and leader exit initiate group termination; after a bounded
+grace, a remaining group receives SIGKILL. Windows uses the live-tree termination
+described above. Cleanup itself has a terminal bound. Programs
 that escape their process group or survive host death are not supervised by this
 adapter. Failure to observe closure remains uncertain. Completed commands cannot
 deliberately leave background work through the ordinary contract.

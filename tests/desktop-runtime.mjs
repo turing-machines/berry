@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { DesktopMachine } from '../clients/desktop/machine.mjs'
+import { Workspace } from '../adapters/workspace/workspace.ts'
+import { Exec } from '../adapters/workspace/exec.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+
+const runtime = resolve(process.argv[2])
+const directory = mkdtempSync(join(tmpdir(), 'berry-native-runtime-'))
+console.log(`Native runtime acceptance: ${directory}`)
+const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
+const options = { directory, runtime, environment: { ...environment, BERRY_SERVER_PORT: '0' }, origin: 'http://127.0.0.1:17891', credentials: async () => ({ openrouter: 'controlled-no-inference' }) }
+const machine = new DesktopMachine(options), attached = new DesktopMachine(options)
+let exec, workspace
+try {
+  const [first, duplicate] = await Promise.all([machine.ensure(), machine.ensure()])
+  assert.deepEqual(first, duplicate)
+  assert.deepEqual(await attached.ensure(), first)
+  await attached.stop()
+  const info = await (await fetch(first.url + '/machine', { headers: { authorization: `Bearer ${first.token}` }, signal: AbortSignal.timeout(3000) })).json()
+  assert.ok(info.executionId)
+  workspace = new Workspace(join(directory, 'workspace'))
+  exec = new Exec(workspace, environment, new SystemClock())
+  const call = { id: 'native-test', signal: AbortSignal.timeout(10000) }
+  const result = await exec.execute({ command: process.execPath, args: ['-e', 'process.stdout.write(process.platform)'] }, call)
+  assert.equal(result.content.stdout, process.platform)
+  assert.equal(result.content.exitCode, 0)
+  const timeout = await exec.execute({ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], timeout: 100 }, call)
+  assert.equal(timeout.content.timedOut, true)
+  const written = await workspace.write('native.txt', 'Native file IO', undefined, call.signal)
+  assert.equal((await workspace.read('native.txt', call.signal)).content, 'Native file IO')
+  await workspace.write('native.txt', 'Updated', written.version, call.signal)
+  assert.equal((await workspace.read('native.txt', call.signal)).content, 'Updated')
+  await machine.stop()
+  assert.equal(existsSync(join(directory, 'connection.json')), false)
+  const next = await machine.ensure()
+  const reopened = await (await fetch(next.url + '/machine', { headers: { authorization: `Bearer ${next.token}` }, signal: AbortSignal.timeout(3000) })).json()
+  assert.equal(reopened.machineId, info.machineId)
+  assert.equal(reopened.executionId, info.executionId)
+  console.log(`PASS ${process.platform}: native startup, one backend, attached owner, exec, timeout, file IO, shutdown and reopening`)
+} finally { await exec?.close(); await workspace?.close(); await machine.stop() }

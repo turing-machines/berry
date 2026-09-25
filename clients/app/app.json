@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Berry",
+    "slug": "berry-client",
+    "version": "0.1.0",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "android": {
+      "package": "ai.strawberry.berry.next"
+    },
+    "ios": {
+      "bundleIdentifier": "ai.strawberry.berry.next",
+      "supportsTablet": true
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-audio",
+      "expo-video",
+      "expo-sharing"
+    ]
+  }
+}

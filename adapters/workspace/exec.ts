@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { validateInput } from '../../machine/control/tool-definition.ts'
@@ -26,11 +27,10 @@ export class Exec implements Tool {
   #closed = false
 
   constructor(workspace: Workspace, environment: Readonly<Record<string, string>>, clock: Clock) {
-    if (process.platform === 'win32') throw new Error('The local exec adapter requires POSIX process groups')
     this.#workspace = workspace
     this.#environment = Object.freeze({ ...environment })
     this.#clock = clock
-    this.version = digest(encode({ implementation: 1, workspace: workspace.version, environment,
+    this.version = digest(encode({ implementation: 2, platform: process.platform, workspace: workspace.version, environment,
       timeout: 30_000, bytes: 65_536, grace: 100, cleanup: 1000 }))
   }
 
@@ -64,7 +64,8 @@ export class Exec implements Tool {
     if (!args.command || args.command.includes('\0') || args.args?.some(value => value.includes('\0'))) {
       return { isError: true, content: 'Expected an executable and arguments without NUL bytes' }
     }
-    const child = spawn(args.command, args.args ?? [], { cwd, env: this.#environment, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(args.command, args.args ?? [], { cwd, env: this.#environment, shell: false,
+      detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
     let closed = false, timedOut = false, truncated = false, size = 0, sequence = 0
     let failure: Error | undefined, spawnError: Error | undefined
     let stopPromise: Promise<void> | undefined
@@ -83,10 +84,24 @@ export class Exec implements Tool {
     const stop = (): Promise<void> => {
       if (!stopPromise) {
         stopPromise = (async () => {
-          signalGroup('SIGTERM')
-          if (child.pid) {
-            await this.#clock.wait(100)
-            signalGroup('SIGKILL')
+          if (process.platform === 'win32') {
+            if (child.pid && child.exitCode === null && child.signalCode === null) {
+              const systemRoot = this.#environment.SystemRoot
+              if (!systemRoot) throw new Error('Windows process cleanup requires SystemRoot')
+              await new Promise<void>((resolve, reject) => {
+                execFile(join(systemRoot, 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+                  { windowsHide: true, timeout: 3000, maxBuffer: 16384, env: this.#environment }, error => {
+                    if (error && child.exitCode === null && child.signalCode === null) reject(new Error('Windows process tree could not be stopped'))
+                    else resolve()
+                  })
+              })
+            }
+          } else {
+            signalGroup('SIGTERM')
+            if (child.pid) {
+              await this.#clock.wait(100)
+              signalGroup('SIGKILL')
+            }
           }
           if (!closed) {
             const bound = new AbortController()

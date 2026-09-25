@@ -12,6 +12,7 @@ type Configuration = Readonly<{
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   token: string
   executionId?: string
+  clientOrigin?: string
 }>
 
 class HTTPError extends Error {
@@ -64,6 +65,13 @@ export class Server {
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
+    if (configuration.clientOrigin !== undefined) {
+      const origin = new URL(configuration.clientOrigin)
+      if (origin.origin !== configuration.clientOrigin || !['http:', 'https:'].includes(origin.protocol)
+        || origin.protocol === 'http:' && !['127.0.0.1', 'localhost'].includes(origin.hostname)) {
+        throw new Error('Client origin must be HTTPS or loopback HTTP')
+      }
+    }
     if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry.target) {
       throw new Error('Startup execution does not match the configured entry')
     }
@@ -135,9 +143,28 @@ export class Server {
     const expected = Buffer.from(`Bearer ${this.#configuration.token}`)
     const supplied = Buffer.from(request.headers.authorization ?? '')
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) throw new HTTPError(401, 'Bearer token required')
-    if (request.headers.origin !== undefined || ![`127.0.0.1:${this.#port}`, `localhost:${this.#port}`].includes(request.headers.host ?? '')) {
+  }
+
+  #origin(request: IncomingMessage, response: ServerResponse): boolean {
+    const origin = request.headers.origin
+    if (![`127.0.0.1:${this.#port}`, `localhost:${this.#port}`].includes(request.headers.host ?? '')
+      || origin !== undefined && origin !== this.#configuration.clientOrigin) {
       throw new HTTPError(403, 'Host or Origin is not allowed')
     }
+    if (origin !== undefined) {
+      response.setHeader('access-control-allow-origin', origin)
+      response.setHeader('vary', 'Origin')
+    }
+    if (request.method !== 'OPTIONS') return false
+    const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
+    if (!origin || !['GET', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
+      || headers.some(h => !['authorization', 'content-type', 'last-event-id'].includes(h))) {
+      throw new HTTPError(403, 'Preflight is not allowed')
+    }
+    response.setHeader('access-control-allow-methods', 'GET, POST')
+    response.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Last-Event-ID')
+    response.writeHead(204).end()
+    return true
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -153,6 +180,7 @@ export class Server {
     }
     try {
       if (this.#stopping || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
+      if (this.#origin(request, response)) return
       this.#authenticate(request)
       if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
       const url = new URL(request.url, 'http://localhost')

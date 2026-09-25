@@ -27,13 +27,18 @@ idempotency guarantee.
 
 ## Admission and ownership
 
-The first listener binds only to `127.0.0.1`. Every request requires the
+The first listener binds only to `127.0.0.1`. Every data request requires the
 host-supplied bearer token (at least 32 visible ASCII characters). The token
 grants trusted-owner access to this one machine, including its recorded values.
 It is never stored in history or printed. Host headers must name this listener;
-browser Origin headers are rejected in this initial API. There is no CORS,
-multi-user authorization, remote listener, TLS termination or reverse-proxy trust
-configuration in this slice.
+browser Origin headers must match the optional, exact `clientOrigin`. The CLI
+host accepts it as `BERRY_CLIENT_ORIGIN`; the desktop host supplies its packaged
+renderer origin. Without configuration, origins remain rejected. An allowed
+origin receives narrowly scoped CORS headers. OPTIONS permits only GET/POST
+with Authorization, Content-Type and Last-Event-ID; it performs no machine
+operation and requires no bearer token. Actual requests still require the token.
+There is no wildcard origin, cookie authentication, multi-user authorization,
+remote listener, TLS termination or reverse-proxy trust configuration in this slice.
 
 The host fixes the entry binding, permissions and execution allowances. A
 client supplies only a request ID and optional input; it cannot select arbitrary
@@ -152,8 +157,8 @@ without another append or inference. The report, pages and SQLite file are at
 or broad model-quality benchmark.
 
 The transport is [server/http.ts](../server/http.ts). Process startup and host
-cleanup live in [composition/serve.ts](../composition/serve.ts); there is no
-separate server application under `apps/`.
+cleanup live in [composition/serve.ts](../composition/serve.ts), separately from
+the user-facing clients in `clients/`.
 
 At completion of this stage, `npm run check` passed all 198 tests and checked
 50 production source files for dependency boundaries and cycles. Local links

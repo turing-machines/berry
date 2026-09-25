@@ -1,0 +1,20 @@
+import { Text, View } from 'react-native'
+import { readContent } from '../../../../machine/ports/content.ts'
+import type { Json } from '../../../../machine/history/value.ts'
+import { Gallery, type MediaPart } from './attachments.tsx'
+import { useTheme } from '../theme.tsx'
+
+export function Message({ value, mine, provisional = false, onOpen }: { value: Json; mine: boolean; provisional?: boolean; onOpen(parts: readonly MediaPart[], index: number): void }) {
+  const { color } = useTheme()
+  let parts
+  try { parts = readContent(value)?.parts } catch { /* Structured output is still shown even when it is not media. */ }
+  const text = parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  const media = (parts ?? []).filter((part): part is MediaPart => !('text' in part))
+  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '92%', gap: 6, minWidth: media.length ? 230 : undefined, opacity: provisional ? 0.72 : 1 }}>
+    {!!text && <View style={{ borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
+      paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
+      <Text selectable style={{ fontSize: 15, lineHeight: 22, color: mine ? color.bubbleOutInk : color.bubbleInInk }}>{text}</Text>
+    </View>}
+    {!!media.length && <Gallery parts={media} onOpen={index => onOpen(media, index)} />}
+  </View>
+}

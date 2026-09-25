@@ -1,0 +1,89 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { deployDesktop } from '../scripts/desktop-deploy.ts'
+import { EventEmitter } from 'node:events'
+
+test('desktop deployment retires only manifest-owned files and rejects escaping paths before copying', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-test-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'source'), target = join(directory, 'target')
+  mkdirSync(join(source, 'resources'), { recursive: true })
+  mkdirSync(target)
+  writeFileSync(join(source, 'Berry.exe'), 'new executable')
+  writeFileSync(join(source, 'resources/app.asar'), 'new application')
+  writeFileSync(join(target, 'retired.dll'), 'old distribution')
+  writeFileSync(join(target, 'machine.sqlite'), 'user history')
+  writeFileSync(join(target, 'Berry-Android-preview.apk'), 'independent delivery')
+  const manifest = join(target, '.berry-desktop-files.json')
+  writeFileSync(manifest, JSON.stringify(['../outside']))
+  assert.throws(() => deployDesktop(source, target), /Invalid/)
+  assert.equal(existsSync(join(target, 'Berry.exe')), false)
+  writeFileSync(manifest, JSON.stringify(['retired.dll']))
+  assert.equal(deployDesktop(source, target), 2)
+  assert.equal(existsSync(join(target, 'retired.dll')), false)
+  assert.equal(readFileSync(join(target, 'machine.sqlite'), 'utf8'), 'user history')
+  assert.equal(readFileSync(join(target, 'Berry-Android-preview.apk'), 'utf8'), 'independent delivery')
+  assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'new application')
+  symlinkSync(join(directory, 'elsewhere'), join(source, 'link'))
+  assert.throws(() => deployDesktop(source, target), /symbolic/)
+})
+
+test('resident window close hides the UI; explicit quit waits for machine shutdown', async () => {
+  const { Resident } = await import(new URL('../clients/desktop/resident.mjs', import.meta.url).href)
+  let hidden = false, destroyed = false, quit = false, release!: () => void
+  let template: any[] = []
+  class Tray extends EventEmitter {
+    setToolTip() {}
+    setContextMenu(value: any[]) { template = value }
+    destroy() { destroyed = true }
+  }
+  const app = Object.assign(new EventEmitter(), { quit: () => { quit = true } })
+  const window = Object.assign(new EventEmitter(), { hide: () => { hidden = true }, isMinimized: () => false, show() {}, focus() {} })
+  new Resident({ app, window, Tray, Menu: { buildFromTemplate: (value: any[]) => value }, machine: { status: 'Running' },
+    stop: () => new Promise<void>(done => { release = done }), ensure: async () => {}, failed: (error: Error) => { throw error } })
+  let prevented = 0
+  window.emit('close', { preventDefault: () => prevented++ })
+  assert.equal(hidden, true)
+  assert.equal(quit, false)
+  assert.ok(template.some(item => item.label === 'Machine: Running'))
+  app.emit('before-quit', { preventDefault: () => prevented++ })
+  assert.equal(quit, false)
+  assert.equal(destroyed, false)
+  release()
+  await Promise.resolve()
+  assert.equal(quit, true)
+  assert.equal(destroyed, true)
+  assert.equal(prevented, 2)
+})
+
+test('cancelling desktop startup while credentials load cannot spawn a later backend', async () => {
+  const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  let release!: (value: unknown) => void, entered!: () => void
+  const loading = new Promise<void>(done => { entered = done })
+  const machine = new DesktopMachine({ directory: join(tmpdir(), 'berry-missing-' + crypto.randomUUID()),
+    credentials: () => { entered(); return new Promise(done => { release = done }) } })
+  const start = machine.ensure()
+  await loading
+  await machine.stop()
+  release({ openrouter: 'unused' })
+  await assert.rejects(start, /cancelled/)
+})
+
+test('packaged assets allow only their origin and safe static paths', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-assets-test-'))
+  writeFileSync(join(directory, 'index.html'), '<html>Berry</html>')
+  const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
+  const assets = await serveAssets(directory, 0)
+  t.after(async () => { await assets.close(); rmSync(directory, { recursive: true, force: true }) })
+  const page = await fetch(assets.url, { signal: AbortSignal.timeout(2000) })
+  assert.equal(await page.text(), '<html>Berry</html>')
+  assert.match(page.headers.get('content-security-policy')!, /script-src 'self';/)
+  for (const [path, method, expected] of [['/', 'POST', 403], ['/%2e%2e%2fsecret', 'GET', 403], ['/missing', 'GET', 404]] as const) {
+    const response = await fetch(assets.url + path, { method, signal: AbortSignal.timeout(2000) })
+    assert.equal(response.status, expected)
+    await response.text()
+  }
+})

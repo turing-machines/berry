@@ -1,0 +1,68 @@
+import type { Connection } from '../api.ts'
+import type { Storage } from '../conversation.ts'
+import type { Part } from '../../../../machine/ports/content.ts'
+
+export interface Environment {
+  request: typeof fetch
+  identity(): string
+  storage: Storage
+  connection(): Promise<Connection | null>
+  saveConnection(connection: Connection | null): Promise<void>
+  pick(): Promise<readonly Part[]>
+  download(part: Exclude<Part, { text: string }>): Promise<void>
+  local?: Readonly<{ configure(key: string): Promise<Connection> }>
+}
+
+declare global {
+  interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection> } }
+}
+
+const MAXIMUM = 3 * 1024 * 1024
+export const environment: Environment = {
+  ...(window.berry ? { local: { configure: (key: string) => window.berry!.configure(key) } } : {}),
+  request: (url, init) => fetch(url, init),
+  identity: () => crypto.randomUUID(),
+  storage: {
+    read: async key => localStorage.getItem(`berry:${key}`),
+    write: async (key, value) => { localStorage.setItem(`berry:${key}`, value) },
+  },
+  connection: async () => {
+    if (window.berry) return window.berry.connection()
+    const value = sessionStorage.getItem('berry:connection')
+    return value === null ? null : JSON.parse(value) as Connection
+  },
+  saveConnection: async connection => {
+    if (connection) sessionStorage.setItem('berry:connection', JSON.stringify(connection))
+    else sessionStorage.removeItem('berry:connection')
+  },
+  download: async part => {
+    const link = document.createElement('a')
+    link.href = 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+    link.download = part.filename ?? 'attachment'
+    link.rel = 'noreferrer'
+    document.body.appendChild(link); link.click(); link.remove()
+  },
+  pick: () => new Promise((resolve, reject) => {
+    const input = document.createElement('input')
+    input.type = 'file'; input.multiple = true
+    input.oncancel = () => resolve([])
+    input.onchange = () => {
+      void (async () => {
+        const files = [...input.files ?? []]
+        if (files.reduce((size, file) => size + file.size, 0) > MAXIMUM) throw new Error('Choose attachments totaling less than 3 MiB')
+        const parts: Part[] = []
+        for (const file of files) {
+          const raw = await new Promise<string>((done, fail) => {
+            const reader = new FileReader()
+            reader.onerror = () => fail(new Error('Could not read the selected file'))
+            reader.onload = () => done(String(reader.result).split(',')[1]!)
+            reader.readAsDataURL(file)
+          })
+          parts.push({ mediaType: file.type.toLowerCase() || 'application/octet-stream', raw, filename: file.name })
+        }
+        resolve(parts)
+      })().catch(reject)
+    }
+    input.click()
+  }),
+}

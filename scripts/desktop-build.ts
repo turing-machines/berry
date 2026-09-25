@@ -1,0 +1,15 @@
+import { spawnSync } from 'node:child_process'
+
+const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
+const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]
+if (!target || !['x64', 'arm64'].includes(arch)) throw new Error('Usage: npm run desktop:build -- <win32|darwin|linux> <x64|arm64>')
+const npm = process.env.npm_execpath
+if (!npm) throw new Error('Use npm run desktop:build')
+function run(args: string[]) {
+  const result = spawnSync(process.execPath, args, { stdio: 'inherit', timeout: 600000,
+    env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
+  if (result.status !== 0) throw new Error(`Desktop build failed (${result.status})`)
+}
+run([npm, 'run', 'client:build'])
+run([npm, 'run', 'desktop:runtime', '--', platform, arch])
+run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])

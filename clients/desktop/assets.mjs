@@ -1,0 +1,32 @@
+import { createServer } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { resolve, relative, extname } from 'node:path'
+
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.woff2': 'font/woff2' }
+
+// This listener serves the packaged UI only. Machine access remains authenticated
+// by the separate machine host, including its explicit client origin.
+export async function serveAssets(directory, port = 17891) {
+  const root = resolve(directory)
+  const server = createServer({ requestTimeout: 10000, headersTimeout: 5000 }, (request, response) => {
+    void (async () => {
+      if (!['GET', 'HEAD'].includes(request.method) || request.headers.host !== `127.0.0.1:${server.address().port}`) {
+        response.writeHead(403).end(); return
+      }
+      const url = new URL(request.url, 'http://127.0.0.1')
+      const pathname = decodeURIComponent(url.pathname)
+      const file = resolve(root, `.${pathname === '/' ? '/index.html' : pathname}`)
+      if (relative(root, file).startsWith('..') || pathname.includes('\\') || pathname.includes('\0')) {
+        response.writeHead(403).end(); return
+      }
+      const bytes = await readFile(file)
+      response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream',
+        'content-length': bytes.length, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store',
+        'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' data: http://127.0.0.1:* http://localhost:* https:; media-src 'self' data: blob: https:; frame-src 'self' data: blob:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" })
+      response.end(request.method === 'HEAD' ? undefined : bytes)
+    })().catch(() => { if (!response.headersSent) response.writeHead(404); response.end() })
+  })
+  server.maxConnections = 32
+  await new Promise((done, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', done) })
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise(done => { server.closeAllConnections(); server.close(done) }) }
+}

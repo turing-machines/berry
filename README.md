@@ -59,9 +59,31 @@ It permits at most eight provider requests and a 120-second execution. Reports
 and history stay in a fresh temporary directory; failures are not retried until
 they pass. One successful run is recorded in the assistant contract.
 
-The server currently has no graphical chat client. Storage must be outside the
-workspace; use a persistent host location for actual conversations. `/tmp` is a
+The graphical client and resident desktop are described in [Clients](docs/CLIENTS.md).
+Storage must be outside the workspace; use a persistent host location for actual conversations. `/tmp` is a
 disposable example. Stop the server before opening its state with the CLI.
+
+## Graphical client and desktop
+
+```sh
+npm --prefix clients/app ci
+npm --prefix clients/desktop ci
+npm run client
+```
+
+For web development, start the machine with `BERRY_CLIENT_ORIGIN` set to the exact
+origin printed by Expo. Connect using the host's access token.
+
+`npm run desktop:build -- win32 x64` builds the shared UI and packages the native
+backend with Node. Targets also include `darwin arm64` and `linux x64` on their
+build hosts. `npm run desktop` builds and deploys Windows to `C:\Berry` from
+Windows or WSL. Add `-- --replace` only to remove all existing destination contents.
+
+The desktop starts the local machine, stores its provider key using OS encryption,
+and keeps running in the tray when its window closes. Quit Berry stops its owned
+backend. State and workspace live in the `Berry Language Machine` application-data
+profile, outside the install folder. Windows packaging and real-model behavior
+are verified; macOS/Linux builds and mobile execution remain unverified.
 
 ## Run a finite code program
 
@@ -69,6 +91,7 @@ Use Node 24 or later. TypeScript runs through Node's native type stripping.
 
 ```sh
 npm ci
+npm --prefix clients/app ci
 npm run check
 npm run cli -- run /tmp/berry-machine.sqlite "A language machine runs programs"
 npm run cli -- inspect /tmp/berry-machine.sqlite

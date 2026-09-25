@@ -1,0 +1,71 @@
+import { useEffect, useRef, useState } from 'react'
+import { ActivityIndicator, Text, TextInput, View } from 'react-native'
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
+import { Api, type Connection } from './src/api.ts'
+import { Conversation } from './src/conversation.ts'
+import { environment } from './src/platform/environment'
+import { ThemeProvider, useTheme } from './src/theme.tsx'
+import { Workspace } from './src/components/workspace.tsx'
+import { Button } from './src/components/button.tsx'
+
+function Client() {
+  const { color } = useTheme()
+  const [conversation, setConversation] = useState<Conversation>()
+  const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
+  const [ready, setReady] = useState(false)
+  const [error, setError] = useState('')
+  const [remote, setRemote] = useState(!environment.local)
+  const [providerKey, setProviderKey] = useState('')
+  const [starting, setStarting] = useState(false)
+  const current = useRef<Conversation | undefined>(undefined)
+  const connect = async (settings: Connection) => {
+    try {
+      setError('')
+      const next = new Conversation(new Api(settings, environment.request), environment.storage, environment.identity)
+      current.current?.close(); current.current = next; setConversation(next)
+      await next.connect()
+      if (next.snapshot().status === 'connected') await environment.saveConnection(settings)
+    } catch (error) { setError(error instanceof Error ? error.message : 'Connection failed') }
+  }
+  useEffect(() => {
+    let live = true
+    void environment.connection().then(settings => { if (live && settings) { setConnection(settings); void connect(settings) } })
+      .catch(error => { if (live) setError(error instanceof Error ? error.message : 'Saved connection could not be opened') }).finally(() => { if (live) setReady(true) })
+    return () => { live = false; current.current?.close() }
+  }, [])
+  const disconnect = () => {
+    current.current?.close(); current.current = undefined; setConversation(undefined)
+    void environment.saveConnection(null).catch(() => setError('Saved connection could not be removed'))
+  }
+  const startLocal = async () => {
+    if (!environment.local || starting) return
+    setStarting(true)
+    setError('')
+    try {
+      const settings = providerKey ? await environment.local.configure(providerKey) : await environment.connection()
+      if (!settings) throw new Error('Enter your OpenRouter API key to start the local machine')
+      setProviderKey('')
+      await connect(settings)
+    } catch (error) { setError(error instanceof Error ? error.message : 'Local machine could not start') }
+    finally { setStarting(false) }
+  }
+  return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
+    {!ready ? <ActivityIndicator color={color.accent} style={{ flex: 1 }} /> : conversation ? <Workspace conversation={conversation} environment={environment} disconnect={disconnect} />
+      : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
+        <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
+        {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
+          onChangeText={url => setConnection({ ...connection, url })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
+        <Text style={{ color: color.muted, fontSize: 12 }}>Access token</Text><TextInput accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
+          onChangeText={token => setConnection({ ...connection, token })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} /></>
+          : <><Text style={{ color: color.muted, fontSize: 12 }}>OpenRouter API key</Text><TextInput accessibilityLabel="OpenRouter API key" secureTextEntry autoCapitalize="none" autoCorrect={false} value={providerKey}
+            onChangeText={setProviderKey} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
+            <Text style={{ color: color.muted, fontSize: 12 }}>Stored using your operating system's secret storage. Your machine and workspace stay on this computer.</Text></>}
+        {!!error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{error}</Text>}
+        {remote ? <Button label="Connect" primary onPress={() => { void connect(connection) }} /> : <Button label={starting ? 'Starting…' : 'Start machine'} primary disabled={starting} onPress={() => { void startLocal() }} />}
+        {!!environment.local && <Button label={remote ? 'Use local machine' : 'Connect to a remote machine'} onPress={() => setRemote(!remote)} />}
+      </View>}
+  </SafeAreaView>
+}
+export default function App() {
+  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><Client /></ThemeProvider></SafeAreaProvider>
+}

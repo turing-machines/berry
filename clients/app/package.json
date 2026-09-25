@@ -1,0 +1,36 @@
+{
+  "name": "berry-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "web": "expo start --web --localhost --max-workers 2",
+    "export:web": "expo export --platform web --max-workers 2",
+    "export:android": "expo export --platform android --max-workers 2",
+    "android": "expo run:android"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~57.0.16",
+    "@expo/vector-icons": "^15.0.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@types/react": "~19.2.4",
+    "eventsource-parser": "4.1.1",
+    "expo": "57.0.25",
+    "expo-audio": "~57.0.5",
+    "expo-crypto": "~57.0.3",
+    "expo-document-picker": "~57.0.2",
+    "expo-file-system": "~57.0.7",
+    "expo-secure-store": "~57.0.4",
+    "expo-sharing": "~57.0.22",
+    "expo-video": "~57.0.5",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.86.3",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-web": "^0.21.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

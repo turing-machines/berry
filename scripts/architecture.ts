@@ -1,19 +1,26 @@
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'apps']
+const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'clients/cli']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory()
-    ? files(`${directory}/${entry.name}`) : entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts') ? [`${directory}/${entry.name}`] : [])
+    ? files(`${directory}/${entry.name}`) : /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [`${directory}/${entry.name}`] : [])
 }
 
 function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
+  if (from.startsWith('clients/app/')) {
+    if (to.startsWith('clients/app/')) return true
+    if (['machine/machine.ts', 'machine/history/value.ts', 'machine/ports/content.ts'].includes(to)) return true
+    if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
+    if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
+    return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
+  }
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to === 'node:crypto'
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/history/value.ts'
@@ -38,17 +45,18 @@ function allowed(from: string, to: string): boolean {
     'machine/models/catalog.ts', 'machine/models/classification.ts', 'machine/models/generation.ts',
     'machine/ports/port.ts',
   ].includes(to)
-  if (from.startsWith('apps/')) return to.startsWith('apps/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
-  return from.startsWith('composition/') && (to === 'yaml' || to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && area !== 'apps'))
+  if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
+  return from.startsWith('composition/') && (to === 'yaml' || to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/')))
 }
 
 const api = new API({ cwd: root })
 try {
-  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json')] })
+  const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json')] })
   const project = snapshot.getProject(resolve('tsconfig.json'))!
-  for (const file of roots.flatMap(files)) {
+  const client = snapshot.getProject(resolve('clients/app/tsconfig.json'))!
+  for (const file of [...roots.flatMap(files), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
     const dependencies: string[] = []
-    const source = project.program.getSourceFile(resolve(file))
+    const source = (file.startsWith('clients/app/') ? client : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)
     function visit(node: ts.Node): void {
       let specifier: ts.Expression | undefined
@@ -59,7 +67,10 @@ try {
       }
       if (specifier && ts.isStringLiteral(specifier)) {
         const text = specifier.text
-        const target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
+        let target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
+        if (text.startsWith('.') && !existsSync(target)) target = ['.ts', '.tsx'].map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
+        if (file.startsWith('clients/app/') && ['machine/machine.ts', 'machine/history/value.ts'].includes(target)
+          && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (text.startsWith('.')) dependencies.push(target)
       }

@@ -1,0 +1,111 @@
+import { createParser } from 'eventsource-parser'
+import type { Machine } from '../../../machine/machine.ts'
+import type { Json } from '../../../machine/history/value.ts'
+
+export type Page = ReturnType<Machine['read']>
+export type Execution = ReturnType<Machine['inspect']>
+export type Connection = Readonly<{ url: string; token: string }>
+
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) { super(message); this.status = status }
+}
+
+export class Api {
+  readonly url: string
+  readonly #token: string
+  readonly #fetch: typeof fetch
+
+  constructor(connection: Connection, request: typeof fetch) {
+    const url = new URL(connection.url)
+    if (url.username || url.password || url.search || url.hash || url.pathname !== '/'
+      || url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+      throw new Error('Use an HTTPS machine address or local HTTP address')
+    }
+    if (!/^[\x21-\x7e]{32,256}$/.test(connection.token)) throw new Error('Enter the machine access token (32–256 characters)')
+    this.url = url.origin
+    this.#token = connection.token
+    this.#fetch = request
+  }
+
+  async #request(path: string, signal: AbortSignal, body?: Json): Promise<Response> {
+    const text = body === undefined ? undefined : JSON.stringify(body)
+    if (text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
+    const response = await this.#fetch(this.url + path, {
+      method: text === undefined ? 'GET' : 'POST', signal, credentials: 'omit', redirect: 'error',
+      headers: { authorization: `Bearer ${this.#token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(text === undefined ? {} : { body: text }),
+    })
+    if (!response.ok) {
+      let message = `Machine request failed (${response.status})`
+      try { const value = await response.json(); if (typeof value.error === 'string') message = value.error } catch { /* Keep the HTTP status when a host returns no JSON. */ }
+      throw new ApiError(response.status, message)
+    }
+    return response
+  }
+
+  async #json(path: string, signal: AbortSignal, body?: Json): Promise<unknown> {
+    return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
+  }
+
+  async info(signal: AbortSignal): Promise<{ machineId: string; executionId?: string }> {
+    const value = await this.#json('/machine', signal) as { machineId?: unknown; executionId?: unknown }
+    if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
+    return value as { machineId: string; executionId?: string }
+  }
+  async start(requestId: string, signal: AbortSignal): Promise<string> {
+    const value = await this.#json('/executions', signal, { requestId }) as { executionId?: unknown }
+    if (typeof value.executionId !== 'string') throw new Error('Invalid start receipt')
+    return value.executionId
+  }
+  async inspect(id: string, signal: AbortSignal): Promise<Execution> {
+    return await this.#json(`/executions/${encodeURIComponent(id)}`, signal) as Execution
+  }
+  async cancel(id: string, signal: AbortSignal): Promise<Execution> {
+    return await this.#json(`/executions/${encodeURIComponent(id)}/cancel`, signal, {}) as Execution
+  }
+  async send(id: string, message: { id: string; content: Json }, signal: AbortSignal): Promise<void> {
+    const value = await this.#json(`/ports/${encodeURIComponent(id)}/messages`, signal, { messages: [message] }) as { sequences?: unknown }
+    if (!Array.isArray(value.sequences) || value.sequences.length !== 1 || !Number.isSafeInteger(value.sequences[0])) throw new Error('Invalid message receipt')
+  }
+
+  async *subscribe(id: string, after: number, signal: AbortSignal): AsyncGenerator<Page> {
+    const response = await this.#request(`/ports/${encodeURIComponent(id)}/events?after=${after}&limit=64`, signal)
+    if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Machine did not open an event stream')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    const pages: Page[] = []
+    let cursor = after
+    let buffered = 0
+    const parser = createParser({
+      maxBufferSize: 20_971_520,
+      onError: error => { throw error },
+      onEvent: event => {
+        const page = JSON.parse(event.data) as Page
+        if (!Array.isArray(page.records) || page.records.length > 128 || !Number.isSafeInteger(page.cursor)
+          || page.cursor < cursor || typeof page.more !== 'boolean' || !Object.hasOwn(page, 'outcome')
+          || event.id !== String(page.cursor)) throw new Error('Invalid stream page')
+        for (const record of page.records) {
+          if (record.sequence !== ++cursor || typeof record.id !== 'string' || !['input', 'output'].includes(record.direction)
+            || !['message', 'progress'].includes(record.kind) || !Object.hasOwn(record, 'content')) throw new Error('Invalid stream record')
+        }
+        if (page.cursor !== cursor) throw new Error('Stream cursor skipped records')
+        pages.push(page)
+        buffered = 0
+      },
+    })
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) return
+        buffered += chunk.value.byteLength
+        if (buffered > 20_971_520) throw new Error('Stream page exceeds client limit')
+        parser.feed(decoder.decode(chunk.value, { stream: true }))
+        while (pages.length) yield pages.shift()!
+      }
+    } finally {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    }
+  }
+}

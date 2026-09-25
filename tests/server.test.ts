@@ -13,11 +13,11 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import type { Json } from '../machine/history/value.ts'
 
-async function fixture(t: TestContext, store?: FaultStore) {
+async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string) {
   const history = new History(store ?? new MemoryStore(), () => 'server-test')
   const control = new Control(history, [ask], new SystemClock(), 2)
   const machine = new Machine(control)
-  const server = new Server(machine, configuration, new SystemClock())
+  const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock())
   const url = await server.listen()
   t.after(() => server.close())
   const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
@@ -33,6 +33,32 @@ async function fixture(t: TestContext, store?: FaultStore) {
   }
   return { machine, server, history, url, request, start }
 }
+
+test('one explicit browser origin permits preflight but never replaces bearer authentication', async t => {
+  const origin = 'http://127.0.0.1:17891'
+  const w = await fixture(t, undefined, origin)
+  for (const [candidate, method, headers, expected] of [
+    [origin, 'POST', 'authorization,content-type', 204],
+    ['https://untrusted.example', 'POST', 'authorization', 403],
+    ['null', 'POST', 'authorization', 403],
+    [origin, 'DELETE', 'authorization', 403],
+    [origin, 'POST', 'x-extra', 403],
+  ] as const) {
+    const response = await fetch(w.url + '/executions', { method: 'OPTIONS', signal: AbortSignal.timeout(3000),
+      headers: { origin: candidate, 'access-control-request-method': method, 'access-control-request-headers': headers } })
+    assert.equal(response.status, expected)
+    await response.text()
+  }
+  const denied = await w.request('/machine', undefined, { origin, authorization: '' })
+  assert.equal(denied.status, 401)
+  assert.equal(denied.headers.get('access-control-allow-origin'), origin)
+  await denied.text()
+  const accepted = await w.request('/machine', undefined, { origin })
+  assert.equal(accepted.status, 200)
+  assert.equal(accepted.headers.get('vary'), 'Origin')
+  assert.equal(accepted.headers.get('access-control-allow-credentials'), null)
+  await accepted.text()
+})
 
 async function page(reader: ReadableStreamDefaultReader<Uint8Array>, pending: { text: string }) {
   while (!pending.text.includes('\n\n')) {

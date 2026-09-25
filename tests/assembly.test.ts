@@ -83,7 +83,7 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
   ]
   for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, () => {
     f.write(data)
-    const child = spawnSync(process.execPath, ['apps/cli/main.ts', 'run', f.state, 'Input', '--assembly', f.path],
+    const child = spawnSync(process.execPath, ['clients/cli/main.ts', 'run', f.state, 'Input', '--assembly', f.path],
       { encoding: 'utf8', timeout: 5000 })
     assert.equal(child.status, 1, child.stderr)
     assert.equal(existsSync(f.state), false)
