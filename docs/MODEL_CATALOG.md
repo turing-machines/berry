@@ -348,7 +348,7 @@ CLI accepts `--catalog <path>`; the repository file is its default. This is
 configured availability, not automatic discovery or proof of account access.
 
 Frontmatter supports either provider plus model ID, or `select` requirements.
-The implemented requirement fields are operation, input and output modalities,
+The implemented requirement fields are operation, interaction, input and output modalities,
 supported parameters, and minimum context length, as illustrated above. Only
 generation and classification are executable in this slice. Requirements and supplied settings must
 hold together; unsupported explicit choices fail. Multiple matches require a
@@ -399,6 +399,97 @@ an SDK transport test separately checks preservation of image content parts.
 name `name`, `description`, and `input_schema`;
 [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 name `output_config.format`. These are adapter fields, not new frontmatter fields.
+
+### Streaming generation
+
+OpenRouter generation additionally implements `interaction: stream`. This is
+one finite generation call with intermediate output, not a bidirectional model
+session. The descriptor must include the existing output-only `port` declaration
+and its limits; `ModelCatalog.bindings` copies that declaration into the pinned
+Tool target. Request-mode connections do not declare this stream port, and
+classification remains request-only. No provider or generation behavior enters
+Control, and native routine steps still advance only on the final call outcome.
+
+The YAML catalog includes `openrouter-haiku-stream`, alongside the request-mode
+connection to the same model. These are explicit serving configurations; their
+interaction and limits participate in binding identity. Existing preference
+keeps request-mode selection unchanged. A native routine can require streaming:
+
+```yaml
+model:
+  select:
+    operation: generation
+    interaction: stream
+    input_modalities: [text]
+    output_modalities: [text]
+  max_output_tokens: 512
+```
+
+The adapter prepares `stream: true` and `stream_options.include_usage` before
+the recorded call. OpenAI names streamed changes `delta`
+([Streaming responses](https://developers.openai.com/api/docs/guides/streaming-responses));
+OpenRouter documents `finish_reason`, including its repetition in the final
+usage frame ([Streaming](https://openrouter.ai/docs/api_reference/streaming)).
+These sources were checked on 2026-09-25. A repeated, content-free finish with
+usage is accounting evidence, not a second completion. Both that gateway shape
+and an empty-choice usage frame are accepted. A missing usage frame stays
+unknown usage, never zero usage or zero cost.
+
+The official OpenAI SDK owns HTTP, SSE framing and cancellation through
+`chat.completions.create`. Berry assembles the gateway's streamed fields in
+[stream.ts](../adapters/openrouter/stream.ts), then runs the same result
+normalization and schema validation as finite requests. The SDK's high-level
+stream helper overwrites unknown delta fields and auto-parses unfinished
+structured output; these behaviors were checked in the installed SDK and with
+HTTP witnesses. Using the lower-level SDK stream preserves the explicit
+incomplete/refused outcomes and OpenRouter reasoning fragments without copying
+an HTTP client or SSE parser.
+
+Output port messages contain plain assistant-text fragments. The first nonempty
+fragment is published immediately; later text is coalesced until 256 UTF-16 code
+units, 50 ms, or successful stream termination, whichever happens first under
+the host scheduler. These are adapter batching choices, not core laws or model
+settings. Timers use an injected clock. An individual provider chunk can exceed
+that batching threshold; cumulative serialized chunk bytes are bounded by the
+connection's port byte allowance, in addition to the ordinary recorded message
+and byte bounds. This accounting includes reasoning and tool arguments that are
+not displayed. It is not a bound on SDK/network framing buffers or a monetary cap.
+
+Consumers subscribe to the model **call ID**, using the shared port API. A parent
+routine does not automatically mirror child output. For structured generation,
+fragments are the model's raw JSON text, while the final result is validated and
+may reverse the provider's scalar wrapper. Partial text is not a validated final
+answer. Reasoning and partial tool arguments are not display messages. Tool
+arguments and ordered `reasoning_details` are accumulated before returning a
+result; offered tool schemas are checked before the routine can dispatch tools.
+Unsupported content-bearing extensions fail rather than silently disappearing
+from the next request. Model media and bidirectional sessions remain future work.
+
+Errors, cancellation, deadline and failed port publication abort the SDK stream.
+No automatic retry or model fallback is added. Accepted fragments remain in
+history after interruption; reopening an incomplete external generation retains
+the normal `unknown` outcome. Closing the connection does not prove that remote
+processing or billing stopped. The final usage and provider identity are retained
+when received.
+
+The [streaming HTTP witnesses](../tests/generation-stream.test.ts) use the real
+SDK with split SSE bytes, timed fragments, repeated finish/usage, tool calls,
+reasoning continuation, cancellation, quota failure, interruption, malformed
+streams, structured output, truncation and refusal. A reasoning/tool witness
+failed when SDK parser-only fields leaked into the next request; they are absent
+from the gateway accumulation. Truncation and refusal witnesses also exposed
+the high-level helper's exception behavior before the switch to SDK chunks.
+
+`npm run test:live -- openrouter-haiku-stream` ran three real cases successfully
+on 2026-09-25: text before its final result, generation → word-count → generation,
+and cancellation after the first output fragment. There were four HTTP requests,
+without retries. Reports and SQLite histories are at
+`/tmp/berry-models-live-aIiEag/`. The serving provider reported Amazon Bedrock;
+remote cancellation and billing cessation were not established by this check.
+An independent SQLite read verified one dispatch and one completion per call,
+text-fragment order before completion, and equality with each completed text
+result (`independent-journal-check.json` in the same artifact directory).
+`npm run check` passed all 122 tests and checked 38 source files after this change.
 
 ## 10. Implemented classification connection
 

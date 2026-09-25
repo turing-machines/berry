@@ -1,12 +1,13 @@
 # Machine ports
 
 Status: bounded text/JSON ports, atomic message batches and live subscriptions
-implemented. Production harness, provider stream and media integrations remain open.
+implemented. OpenRouter text generation uses these ports; production harness and
+media integrations remain open.
 Date: 2026-09-25.
 
 A port exchanges information with a running computation. Its semantics do not
 depend on a model, provider, harness, process, or transport. Computer, stdio,
-HTTP and provider streams can later implement concrete connections. Ports add
+HTTP and provider streams can use this boundary for concrete connections. Ports add
 durable messages and progress to the existing execution and Tool lifecycle.
 It does not select a network protocol or implement media transport.
 
@@ -249,8 +250,10 @@ The public API is in-process `Machine.send/sendBatch/read/subscribe`. The HTTP
 witness now waits for the executor's question through a live subscription, then
 reconnects from its cursor for input, output and completion. Process death and
 reopening preserve the cursor and an honest `unknown` outcome. CLI message
-commands, the network server, provider stream adapters, durable external session
-resume and media remain unimplemented.
+commands, the network server, durable external session resume and media remain
+unimplemented. [OpenRouter streaming generation](MODEL_CATALOG.md#streaming-generation)
+now publishes text fragments through the same port on its model call; it adds no
+provider-specific Control event or program flow.
 
 The [stream witnesses](../tests/streams.test.ts) additionally verify atomic batch
 admission, lost commit acknowledgements, pull backpressure, independent cursors,
@@ -258,12 +261,13 @@ listener cleanup, cancellation and deadlines without a running scheduler loop.
 Use `npm test -- tests/streams.test.ts tests/ports.test.ts tests/ports-http.test.ts`
 for the focused checks.
 
-After this extension, `npm run check` passed all 106 tests and checked inward
+After the common subscription extension, `npm run check` passed all 106 tests and checked inward
 dependencies across 37 source files. An independent copy changed
 `highWaterMark: 0` to `1`; the backpressure witness failed because a stalled
 reader prefetched. Its output is retained locally at
 `/tmp/berry-stream-mutation-ntGjjc/witness.txt`. The repository implementation was
-not altered by this mutation. No real provider stream was invoked in this step.
+not altered by this mutation. That step did not invoke a real provider stream;
+the subsequent OpenRouter checks are recorded in the model catalog reference.
 
 Before the streaming extension, `npm run check` passed 96 tests on 2026-09-25,
 including 17 port witnesses. A separate paid finite-composition regression passed five of six task

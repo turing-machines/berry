@@ -156,8 +156,9 @@ the output schema; error content is explicit operation evidence. Control adds
 authoritative call correlation and terminal state. The first boundary supports
 finite JSON results. An explicitly declared [port](PORTS.md) additionally exposes
 durable intermediate messages/progress and input through `emit/emitBatch/receive`. It is
-scoped to this call, not a machine-wide service locator. Media-specific content
-blocks and provider stream integration are not implemented.
+scoped to this call, not a machine-wide service locator. OpenRouter streaming
+generation publishes text fragments through this port; media-specific content
+blocks remain unimplemented.
 
 The boundary has these rules:
 
@@ -532,8 +533,10 @@ Input is finite text or JSON in this slice. Generation receives the full
 conversation by default. An explicitly composed context policy can select a
 completed suffix and supply a summary; pending work remains separate. The exact
 contract and provider continuation limits are in [Context](CONTEXT.md).
-Parent-context inheritance, mid-execution instruction changes, media, and
-streaming remain future work.
+Parent-context inheritance, mid-execution instruction changes and media remain
+future work. A routine can select a streaming generation connection as described
+in [Model Catalog](MODEL_CATALOG.md#streaming-generation). Its continuation still
+advances on a complete model result; observing text does not dispatch tools.
 Native routine code does not read parent history or obtain authority from text.
 
 OpenRouter uses the official OpenAI SDK against its compatible Chat Completions

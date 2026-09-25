@@ -73,7 +73,8 @@ function assemble(definitions: readonly RoutineDefinition[], name: string, conte
 
 function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}, context?: ContextPolicy) {
   const frontmatter = { name: 'live-check', description: 'Verify one real model interaction.',
-    model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
+    model: { ...(descriptor.interaction === 'stream' ? { select: { operation: 'generation', interaction: 'stream' } }
+      : { provider: descriptor.provider, id: descriptor.id }), max_output_tokens: 512,
       ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
   const source = parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`)
   return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name,
@@ -157,6 +158,54 @@ for (const descriptor of selected) {
       assert.ok(Number(answers.problem!.noul) > 0.5, 'Explicit problem must exceed 0.5')
       assert.ok(Number(answers.urgency!.score) > 1, 'Checkout outage must score above one')
       return { outcome: result.outcome, usage: result.usage, path: result.path }
+    })
+    continue
+  }
+  if (descriptor.interaction === 'stream') {
+    for (const mode of ['text', 'tool-call', 'cancel']) await check(descriptor, `stream-${mode}`, async () => {
+      const composition = routine(descriptor, mode === 'tool-call'
+        ? 'Call word-count exactly once with the supplied input. Return only the numeric count from its result.'
+        : mode === 'cancel' ? 'Write a detailed explanation of how a compiler works, in at least twenty paragraphs.'
+          : 'Write the numbers 1 through 40 separated by spaces. No explanation.',
+      mode === 'tool-call' ? { tools: ['word-count'] } : {})
+      const path = join(directory, `${results.length}.sqlite`)
+      const control = open(path, composition)
+      const id = control.start(composition.entry.binding.id, mode === 'tool-call' ? 'one two three four' : undefined,
+        composition.entry.permissions, { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 45_000 })
+      try {
+        const running = control.run(id)
+        void running.catch(() => {})
+        const callId = control.view(id).calls[0]!.id
+        const observed: Json[] = []
+        for await (const page of control.subscribe(callId, { signal: AbortSignal.timeout(45_000) })) {
+          observed.push(page)
+          if (mode === 'cancel' && page.records.length) control.cancel(id)
+        }
+        const outcome = await running
+        const records = control.read(callId).records
+        if (mode === 'cancel') {
+          assert.equal(outcome.status, 'cancelled', 'Cancellation after the first fragment must win')
+          assert.ok(records.length > 0, 'Cancellation must follow actual model output')
+          assert.equal(requests.length, 1, 'Cancellation must not restart inference')
+        } else {
+          assert.equal(outcome.status, 'completed', 'Streamed routine must complete')
+          const generation = readGeneration(control.view(id).calls[0]!.outcome!.content)
+          assert.equal(records.map(record => record.content).join(''), generation.text, 'Fragments must reconstruct the generation text')
+          if (mode === 'text') {
+            assert.equal(String(outcome.content).trim(), Array.from({ length: 40 }, (_, i) => i + 1).join(' '), 'Number sequence must be complete')
+            assert.ok(observed.some(page => (page as { records: Json[]; outcome: Json }).records.length
+              && (page as { outcome: Json }).outcome === null), 'Actual provider text must arrive before its recorded result')
+            assert.equal(requests.length, 1)
+          } else {
+            assert.equal(outcome.content, '4', 'Streamed tool loop must use the returned count')
+            assert.equal(generation.status, 'tool_calls')
+            assert.equal(control.view(id).calls.filter(call => call.target?.id === 'word-count').length, 1)
+            assert.equal(requests.length, 2, 'One generation, one tool, one generation')
+          }
+        }
+        return { path, outcome, fragments: records.length, observed,
+          calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id ?? null, outcome: call.outcome })) }
+      } finally { control.close() }
     })
     continue
   }

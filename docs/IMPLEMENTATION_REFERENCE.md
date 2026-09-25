@@ -409,7 +409,9 @@ composition explicit and supplied with the machine. Its packaging can be small;
 it does not require a distribution format, marketplace, or third-party sandbox
 before the first working machine.
 
-Later work includes provider/media streams and resumable external sessions, untrusted extension
+OpenRouter text generation now connects through these shared ports; its configured
+interaction and witnesses are in [Model Catalog](MODEL_CATALOG.md#streaming-generation).
+Later work includes additional provider/media streams and resumable external sessions, untrusted extension
 isolation, detached work, dynamic installation/reconciliation, automatic catalog
 synchronization, cost optimization, branching, machine import/export, partial
 exports, retention, and persisted indexes. Scaling across hosts and machine

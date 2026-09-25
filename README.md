@@ -4,8 +4,9 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter, and bounded text/JSON ports with live subscriptions. Production harnesses,
-provider/media streams, and the server are subsequent stages.
+OpenRouter, and bounded text/JSON ports with live subscriptions. OpenRouter text
+generation can stream through those ports. Production harnesses, media streams,
+and the server are subsequent stages.
 
 ## Run the first program
 
@@ -202,7 +203,7 @@ npm run test:compositions -- openrouter-jev openrouter-haiku openrouter-sonnet
 All six cases passed on 2026-09-25: 11 provider requests, including five storage
 reopenings without repeated inference. Retrieval uses an explicit local corpus
 fixture. Escalation, malformed responses, permissions and changed dependencies
-have deterministic witnesses; broader task quality and provider/media streaming remain open.
+have deterministic witnesses; broader task quality and media streaming remain open.
 See [the composition reference](docs/COMPOSITIONS.md) for exact coverage,
 limits and artifacts. These code bindings are assembled through the existing
 Step contract, not the Markdown directory loader.
@@ -218,8 +219,10 @@ The question and subsequent completion arrive through live subscriptions, with
 cursor-based reconnection. Stream witnesses check slow readers, cancellation,
 deadline waits and atomic batches across storage failures. The public
 `Machine.subscribe` returns a standard ReadableStream of recorded pages;
-provider-specific streaming and raw media are still subsequent integrations.
-With this extension, `npm run check` passes 106 tests. An isolated mutation that
+OpenRouter's text streaming is connected through that API; raw media remains a
+subsequent integration. The CLI currently prints final results rather than live
+fragments.
+The common subscription extension passed 106 tests. An isolated mutation that
 enabled prefetch made the slow-reader witness fail; the source retains zero
 prefetch. No paid model request was needed for these common port semantics.
 The SQLite records are checked independently. Local failure witnesses include
@@ -233,3 +236,16 @@ at 0.77 against the unchanged 0.8 threshold, so that program correctly retained
 a failed verification outcome. All 11 provider requests completed with one
 recorded result per call. See [Compositions](docs/COMPOSITIONS.md) for the failed
 case and artifacts; it was not retried to obtain a passing report.
+
+The catalog also contains `openrouter-haiku-stream`. Require
+`model.select.interaction: stream` with `operation: generation` in a routine to
+select it. Subscribe to the model call's port for intermediate text; the parent
+routine continues on the validated final result. Existing request-mode model
+selection remains unchanged. See [streaming generation](docs/MODEL_CATALOG.md#streaming-generation).
+
+`npm run test:live -- openrouter-haiku-stream` passed three real checks: streamed
+text, a complete tool loop, and cancellation after initial output (four provider
+requests, no retries). Artifacts: `/tmp/berry-models-live-aIiEag/`. These checks do
+not establish that upstream billing stops when the client cancels.
+The full `npm run check` now passes 122 tests, including 16 streaming-provider
+witnesses. Independent SQLite reads confirmed single outcomes and retained text.

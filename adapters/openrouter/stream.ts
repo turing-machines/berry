@@ -1,0 +1,138 @@
+import type OpenAI from 'openai'
+import { encode, type Json } from '../../machine/history/value.ts'
+import type { Clock } from '../../machine/control/clock.ts'
+import type { Port } from '../../machine/ports/port.ts'
+
+// The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
+// OpenRouter reasoning deltas and auto-parses unfinished structured output.
+// Accumulate the gateway's fields here, then use the ordinary result validator.
+export async function streamCompletion(client: OpenAI, body: Readonly<Record<string, Json>>,
+  call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number): Promise<Record<string, Json>> {
+  const stream = await client.chat.completions.create(body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: call.signal })
+  let failure: unknown
+  let bytes = 0, sequence = 0
+  let finish: string | null = null
+  let buffer = ''
+  const result: Record<string, Json> = {}
+  const message: Record<string, Json> = { content: '' }
+  const details: Record<string, Json>[] = []
+  const calls = new Map<number, Record<string, Json>>()
+  let timer: AbortController | undefined
+  const flush = () => {
+    timer?.abort()
+    timer = undefined
+    if (!buffer) return
+    call.signal.throwIfAborted()
+    call.port.emit({ id: call.id + '/text/' + sequence++, kind: 'message', content: buffer })
+    buffer = ''
+  }
+  try {
+    for await (const value of stream) {
+      call.signal.throwIfAborted()
+      const chunk = value as unknown as Record<string, Json>
+      bytes += new TextEncoder().encode(encode(chunk)).length
+      if (bytes > byteLimit) throw new Error('Model stream exceeds its declared byte allowance')
+      for (const field of ['id', 'model', 'provider', 'usage']) if (chunk[field] != null) {
+        if (field === 'id' && result.id !== undefined && result.id !== chunk.id) throw new Error('Generation identity changed during stream')
+        result[field] = chunk[field]!
+      }
+      if (!Array.isArray(chunk.choices) || chunk.choices.length > 1) throw new Error('Expected one generation choice')
+      const choice = chunk.choices[0] as Record<string, Json> | undefined
+      if (!choice) {
+        if (!chunk.usage) throw new Error('Empty model stream frame')
+        continue
+      }
+      const delta = choice.delta as Record<string, Json>
+      if (choice.index !== 0 || !delta || typeof delta !== 'object' || Array.isArray(delta)
+        || delta.role != null && delta.role !== 'assistant'
+        || choice.finish_reason !== null && typeof choice.finish_reason !== 'string') throw new Error('Invalid model stream choice')
+      if (finish !== null) {
+        // OpenRouter repeats finish_reason in its content-free usage frame.
+        if (!chunk.usage || choice.finish_reason !== finish
+          || Object.entries(delta).some(([key, value]) => !['role', 'content'].includes(key) || key === 'content' && value !== '' && value !== null)) {
+          throw new Error('Model emitted content after completion')
+        }
+        continue
+      }
+      if (delta.role) message.role = delta.role
+      for (const field of ['content', 'reasoning', 'refusal']) if (delta[field] != null) {
+        if (typeof delta[field] !== 'string') throw new Error('Unsupported streamed content')
+        message[field] = String(message[field] ?? '') + delta[field]
+      }
+      if (delta.reasoning_details != null) {
+        if (!Array.isArray(delta.reasoning_details)) throw new Error('Invalid reasoning details')
+        for (const item of delta.reasoning_details) {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Invalid reasoning detail')
+          const index = item.index
+          if (index !== undefined && (!Number.isSafeInteger(index) || typeof index !== 'number' || index < 0)) throw new Error('Invalid reasoning index')
+          let previous = index === undefined ? undefined : details.find(detail => detail.index === index)
+          if (!previous) { previous = {}; details.push(previous) }
+          for (const [key, value] of Object.entries(item as Record<string, Json>)) {
+            if (value === null && previous[key] != null) continue
+            if (['text', 'summary', 'data', 'signature'].includes(key) && typeof value === 'string') {
+              if (previous[key] != null && typeof previous[key] !== 'string') throw new Error('Conflicting reasoning fragment')
+              previous[key] = String(previous[key] ?? '') + value
+            } else {
+              if (previous[key] != null && encode(previous[key]) !== encode(value)) throw new Error('Conflicting reasoning identity')
+              previous[key] = value
+            }
+          }
+        }
+      }
+      if (delta.tool_calls != null) {
+        if (!Array.isArray(delta.tool_calls)) throw new Error('Invalid tool call fragments')
+        for (const item of delta.tool_calls) {
+          const part = item as Record<string, Json>, index = part?.index
+          if (!part || !Number.isSafeInteger(index) || typeof index !== 'number' || index < 0 || index >= 128) throw new Error('Invalid tool call index')
+          const previous: Record<string, Json> = calls.get(index) ?? { function: { arguments: '' } }
+          calls.set(index, previous)
+          for (const key of ['id', 'type']) if (part[key] != null) {
+            if (typeof part[key] !== 'string' || previous[key] !== undefined && previous[key] !== part[key]) throw new Error('Conflicting tool call identity')
+            previous[key] = part[key]!
+          }
+          if (part.function != null) {
+            if (typeof part.function !== 'object' || Array.isArray(part.function)) throw new Error('Invalid tool call function')
+            const fragment = part.function as Record<string, Json>
+            const fn = previous.function as Record<string, Json>
+            for (const key of ['name', 'arguments']) if (fragment[key] != null) {
+              if (typeof fragment[key] !== 'string') throw new Error('Invalid tool call fragment')
+              fn[key] = String(fn[key] ?? '') + fragment[key]
+            }
+          }
+        }
+      }
+      // Reject unimplemented content-bearing extensions rather than losing replay data.
+      if (Object.keys(delta).some(key => !['role', 'content', 'reasoning', 'reasoning_details', 'refusal', 'tool_calls'].includes(key) && delta[key] != null)) {
+        throw new Error('Unsupported model stream extension')
+      }
+      if (typeof delta.content === 'string' && delta.content) {
+        buffer += delta.content
+        if (sequence === 0 || buffer.length >= 256) flush()
+        else if (!timer) {
+          timer = new AbortController()
+          const timeout = AbortSignal.any([timer.signal, call.signal])
+          void clock.wait(50, timeout).then(() => {
+            if (!timeout.aborted) { try { flush() } catch (error) { failure = error; stream.controller.abort() } }
+          }).catch(error => {
+            if (!timeout.aborted) { failure = error; stream.controller.abort() }
+          })
+        }
+      }
+      if (choice.finish_reason !== null) finish = choice.finish_reason as string
+    }
+    call.signal.throwIfAborted()
+    if (failure) throw failure
+    stream.controller.signal.throwIfAborted()
+    if (finish === null || message.role !== 'assistant') throw new Error('Model stream ended without a complete response')
+    flush()
+    if (details.length) message.reasoning_details = details
+    if (calls.size) message.tool_calls = [...calls].sort(([a], [b]) => a - b).map(([index, value], position) => {
+      if (index !== position) throw new Error('Missing tool call index')
+      return value
+    })
+    return { ...result, choices: [{ finish_reason: finish, message }] }
+  } catch (error) {
+    stream.controller.abort()
+    throw failure ?? error
+  } finally { timer?.abort() }
+}

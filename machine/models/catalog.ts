@@ -3,6 +3,7 @@ import { validateSchema, validateValue, type Schema } from '../control/tool-defi
 import type { Binding } from '../control/step.ts'
 import type { Generation } from './generation.ts'
 import type { Classification } from './classification.ts'
+import { validatePort, type PortDefinition } from '../ports/port.ts'
 
 type Descriptor = Readonly<{
   connection: string
@@ -11,7 +12,7 @@ type Descriptor = Readonly<{
   id: string
   input_modalities: readonly string[]
   output_modalities: readonly string[]
-  interaction: 'request'
+  interaction: 'request' | 'stream'
   context_length: number
   settings: Schema
   defaults: Readonly<Record<string, Json>>
@@ -24,6 +25,7 @@ export type GenerationDescriptor = Descriptor & Readonly<{
   tools: boolean
   structured_output: boolean
   max_output_tokens: number
+  port?: PortDefinition
 }>
 export type ClassificationDescriptor = Descriptor & Readonly<{ operation: 'classification' }>
 export type ModelDescriptor = GenerationDescriptor | ClassificationDescriptor
@@ -33,6 +35,7 @@ export type ModelSelection = Readonly<{
   id?: string
   select?: Readonly<{
     operation: ModelDescriptor['operation']
+    interaction?: ModelDescriptor['interaction']
     input_modalities?: readonly string[]
     output_modalities?: readonly string[]
     supported_parameters?: readonly string[]
@@ -66,6 +69,7 @@ export class ModelCatalog {
 
   get bindings(): readonly Binding[] {
     return this.#connections.map(connection => ({ id: connection.descriptor.connection, version: address(connection.descriptor),
+      ...('port' in connection.descriptor ? { port: connection.descriptor.port } : {}),
       tool: 'generation' in connection ? connection.generation : connection.classification }))
   }
 
@@ -81,6 +85,7 @@ export class ModelCatalog {
       if (needs.operation === 'generation' && d.operation === 'generation'
         && (needs.tools && !d.tools || needs.structured_output && !d.structured_output)) continue
       if (select && (select.operation !== d.operation
+        || select.interaction !== undefined && select.interaction !== d.interaction
         || select.input_modalities?.some(m => !d.input_modalities.includes(m))
         || select.output_modalities?.some(m => !d.output_modalities.includes(m))
         || select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))
@@ -108,15 +113,20 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
     || !['generation', 'classification'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'context_length', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
-      ...(d.operation === 'generation' ? ['tools', 'structured_output', 'max_output_tokens'] : [])].includes(k))
+      ...(d.operation === 'generation' ? ['tools', 'structured_output', 'max_output_tokens', 'port'] : [])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
-    || d.interaction !== 'request' || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
+    || !['request', 'stream'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
     || ![...d.input_modalities, ...d.output_modalities].every(s => typeof s === 'string' && s.length > 0)
     || !Number.isSafeInteger(d.context_length) || d.context_length < 1) throw new Error('Invalid model descriptor')
   validateSchema(d.settings)
   if (d.settings.type !== 'object' || d.settings.additionalProperties !== false) throw new Error('Settings must reject unknown fields')
   validateValue(d.defaults, d.settings)
+  if (d.interaction === 'stream') {
+    if (d.operation !== 'generation' || !d.port) throw new Error('Streaming generation requires a declared port')
+    validatePort(d.port)
+    if (d.port.input || !d.port.output) throw new Error('Generation streaming requires an output-only port')
+  } else if ('port' in d) throw new Error('Finite request connections do not declare a stream port')
   if (d.operation === 'generation' && (typeof d.tools !== 'boolean' || typeof d.structured_output !== 'boolean'
     || !Number.isSafeInteger(d.max_output_tokens) || d.max_output_tokens < 1
     || typeof d.defaults.max_output_tokens !== 'number' || !Number.isSafeInteger(d.defaults.max_output_tokens)
@@ -133,9 +143,10 @@ export function validateSelection(value: ModelSelection): void {
   if (value.select !== undefined) {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined || !s || !['generation', 'classification'].includes(s.operation)
-      || Object.keys(s).some(k => !['operation', 'input_modalities', 'output_modalities', 'supported_parameters', 'context_length'].includes(k))) {
+      || Object.keys(s).some(k => !['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'context_length'].includes(k))) {
       throw new Error('Use explicit provider and id, or select requirements')
     }
+    if (s.interaction !== undefined && !['request', 'stream'].includes(s.interaction)) throw new Error('Invalid interaction requirement')
     for (const list of [s.input_modalities, s.output_modalities, s.supported_parameters]) {
       if (list !== undefined && (!Array.isArray(list) || list.some(v => typeof v !== 'string'))) throw new Error('Invalid model requirement')
     }

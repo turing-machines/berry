@@ -215,7 +215,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
-| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
+| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, finite/streaming OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |

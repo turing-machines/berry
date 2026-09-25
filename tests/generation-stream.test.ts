@@ -1,0 +1,240 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer, type ServerResponse } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { parse, stringify } from 'yaml'
+import { models } from '../composition/models.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { readGeneration } from '../machine/models/generation.ts'
+import type { GenerationDescriptor, ModelDescriptor } from '../machine/models/catalog.ts'
+import type { Binding } from '../machine/control/step.ts'
+import type { Schema } from '../machine/control/tool-definition.ts'
+import type { Json } from '../machine/history/value.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { setup, limits, flush } from './helpers.ts'
+
+const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const selection = { select: { operation: 'generation' as const, interaction: 'stream' as const } }
+const needs = { operation: 'generation' as const, tools: true, structured_output: true }
+const chunk = (delta: Json, finish: string | null = null, extra: Record<string, Json> = {}) => ({
+  id: 'generation-1', model: 'served-model', provider: 'served-provider', created: 1, object: 'chat.completion.chunk',
+  choices: [{ index: 0, delta, finish_reason: finish }], ...extra,
+})
+type Request = { body: Record<string, any>; response: ServerResponse }
+
+async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSource = source, output?: Schema) {
+  const pending: Request[] = []
+  const receivers: ((request: Request) => void)[] = []
+  const requests: Request[] = []
+  const server = createServer(async (request, response) => {
+    const parts: Buffer[] = []
+    for await (const part of request) parts.push(part as Buffer)
+    const accepted = { body: JSON.parse(Buffer.concat(parts).toString()), response }
+    requests.push(accepted)
+    const receive = receivers.shift()
+    if (receive) receive(accepted)
+    else pending.push(accepted)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
+  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send)
+  const selected = catalog.resolve(selection, needs)
+  const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}---\nAnswer using the supplied tools when needed.\n`)
+  const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test'))
+  const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
+  const c = setup(bindings)
+  t.after(() => c.control.close())
+  const id = c.control.start('stream-test', 'Hello', routines[0]!.permissions, limits)
+  c.control.pump()
+  const callId = c.control.view(id).calls[0]!.id
+  const request = () => pending.length ? Promise.resolve(pending.shift()!) : new Promise<Request>(resolve => receivers.push(resolve))
+  const event = (response: ServerResponse, value: Json) => {
+    if (!response.headersSent) response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const bytes = Buffer.from(`data: ${JSON.stringify(value)}\n\n`)
+    // Exercise SDK framing across arbitrary byte boundaries, including UTF-8.
+    for (let offset = 0; offset < bytes.length; offset += 7) response.write(bytes.subarray(offset, offset + 7))
+  }
+  const end = (response: ServerResponse) => response.end('data: [DONE]\n\n')
+  return { ...c, id, callId, bindings, selected, requests, request, event, end,
+    reader: () => c.control.subscribe(callId, { signal: t.signal }).getReader() }
+}
+
+test('OpenRouter SDK streams recorded text before completion, flushes short fragments and retains final accounting', { timeout: 5000 }, async t => {
+  const c = await fixture(t)
+  const { body, response } = await c.request()
+  assert.equal(body.stream, true)
+  assert.deepEqual(body.stream_options, { include_usage: true })
+  assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+  const reader = c.reader()
+  await reader.read()
+  const first = reader.read()
+  c.event(response, chunk({ role: 'assistant', content: 'Hello 🌍' }))
+  const preview = (await first).value!
+  assert.equal(preview.outcome, null)
+  assert.equal(preview.records[0]!.content, 'Hello 🌍')
+  const buffered = reader.read()
+  c.event(response, chunk({ content: ' again' }))
+  assert.equal((await buffered).value!.records[0]!.content, ' again', 'The short fragment flushes while the provider remains open')
+  c.event(response, chunk({ content: '' }, 'stop'))
+  c.event(response, chunk({ role: 'assistant', content: '' }, 'stop', { usage: { prompt_tokens: 9, completion_tokens: 3, cost: 0.001 } }))
+  c.end(response)
+  const outcome = await c.control.run(c.id)
+  assert.deepEqual(outcome, { status: 'completed', content: 'Hello 🌍 again' })
+  const terminal = (await reader.read()).value!
+  const result = readGeneration(terminal.outcome!.content)
+  assert.deepEqual(result.usage, { prompt_tokens: 9, completion_tokens: 3, cost: 0.001 })
+  assert.deepEqual(result.metadata, { id: 'generation-1', model: 'served-model', provider: 'served-provider' })
+  assert.equal((await reader.read()).done, true)
+  assert.equal(c.requests.length, 1)
+})
+
+test('streamed tool arguments wait for complete validation; reasoning fragments survive the next SDK request', { timeout: 5000 }, async t => {
+  let called = 0
+  const echo: Binding = { id: 'echo', version: '1', tool: { definition: { name: 'echo', description: 'Echo the argument' },
+    async execute(args) { called++; assert.equal(args, 'hello'); return { isError: false, content: 'checked' } } } }
+  const c = await fixture(t, [echo])
+  const first = await c.request()
+  c.event(first.response, chunk({ role: 'assistant', content: null, reasoning: 'first ', reasoning_details: [
+    { index: 0, type: 'reasoning.text', text: 'first ', signature: null, id: 'r', format: 'anthropic-claude-v1' },
+  ], tool_calls: [{ index: 0, id: 'tool-1', type: 'function', function: { name: 'echo', arguments: '{"input":' } }] }))
+  c.event(first.response, chunk({ reasoning: 'second', reasoning_details: [
+    { index: 0, type: 'reasoning.text', text: 'second', signature: 'signed', id: 'r', format: 'anthropic-claude-v1' },
+  ], tool_calls: [{ index: 0, function: { arguments: '"hello"}' } }] }))
+  await flush()
+  assert.equal(called, 0)
+  assert.equal(c.control.view(c.id).calls.length, 1)
+  assert.equal(c.control.read(c.callId).records.length, 0, 'Reasoning and incomplete tool calls do not enter the display port')
+  c.event(first.response, chunk({}, 'tool_calls'))
+  c.end(first.response)
+  const running = c.control.run(c.id)
+  void running.catch(() => {}) // Teardown may close Control after an earlier assertion fails.
+  const second = await c.request()
+  assert.equal(called, 1)
+  const continuation = second.body.messages[2]
+  assert.equal(continuation.reasoning, 'first second')
+  assert.deepEqual(continuation.reasoning_details, [
+    { index: 0, type: 'reasoning.text', text: 'first second', signature: 'signed', id: 'r', format: 'anthropic-claude-v1' },
+  ])
+  assert.equal(continuation.tool_calls[0].function.arguments, '{"input":"hello"}')
+  assert.equal('parsed' in continuation, false)
+  assert.equal('parsed_arguments' in continuation.tool_calls[0].function, false)
+  c.event(second.response, chunk({ role: 'assistant', content: 'Done' }, 'stop'))
+  c.end(second.response)
+  assert.deepEqual(await running, { status: 'completed', content: 'Done' })
+  assert.equal(c.requests.length, 2)
+})
+
+test('cancelling generation closes the SDK connection and preserves partial output without resuming work', { timeout: 5000 }, async t => {
+  const c = await fixture(t)
+  const { response } = await c.request()
+  const closed = new Promise<void>(resolve => response.on('close', resolve))
+  const reader = c.reader()
+  await reader.read()
+  const first = reader.read()
+  c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
+  await first
+  c.control.cancel(c.id)
+  assert.equal((await reader.read()).value!.outcome!.status, 'cancelled')
+  assert.equal((await reader.read()).done, true)
+  await closed
+  await flush()
+  assert.equal(c.control.read(c.callId).records.length, 1)
+  assert.equal(c.requests.length, 1)
+  const reopened = setup(c.bindings, new MemoryStore([...c.store.read()]))
+  try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { reopened.control.close() }
+})
+
+test('provider interruption after progress remains unknown across reopening and never restarts inference', { timeout: 5000 }, async t => {
+  const c = await fixture(t)
+  const { response } = await c.request()
+  const reader = c.reader()
+  await reader.read()
+  const first = reader.read()
+  c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
+  await first
+  const records = [...c.store.read()]
+  c.control.close()
+  const second = setup(c.bindings, new MemoryStore(records))
+  t.after(() => second.control.close())
+  assert.equal((await second.control.run(c.id)).status, 'unknown')
+  assert.equal(second.control.read(c.callId).records[0]!.content, 'Partial')
+  assert.equal(c.requests.length, 1)
+})
+
+test('EOF, provider errors and content after terminal evidence cannot become a successful generation', { timeout: 5000 }, async t => {
+  for (const mode of ['eof', 'error', 'after-stop', 'invalid-choice']) {
+    await t.test(mode, async t => {
+      const c = await fixture(t)
+      const { response } = await c.request()
+      c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
+      if (mode === 'error') c.event(response, { error: { message: 'secret-provider-detail', code: 500 } })
+      if (mode === 'after-stop') {
+        c.event(response, chunk({}, 'stop'))
+        c.event(response, chunk({ content: 'late' }))
+      }
+      if (mode === 'invalid-choice') c.event(response, { ...chunk({}), choices: [{ index: 1, delta: { content: 'other' }, finish_reason: 'stop' }] })
+      c.end(response)
+      const outcome = await c.control.run(c.id)
+      assert.equal(outcome.status, 'unknown')
+      assert.equal(JSON.stringify(c.history.commits).includes('secret-provider-detail'), false)
+      assert.equal(c.requests.length, 1)
+    })
+  }
+})
+
+test('stream catalog pins port limits, separates interaction requirements and rejects unsupported combinations', () => {
+  const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }
+  const descriptor = data.models.find(d => d.connection === 'openrouter-haiku-stream') as GenerationDescriptor
+  const catalog = models(source, { openrouter: 'fixture-key' }, async () => { throw new Error('No IO during selection') })
+  assert.deepEqual(catalog.bindings.find(b => b.id === descriptor.connection)!.port, descriptor.port)
+  assert.equal(catalog.resolve(selection, needs).descriptor.interaction, 'stream')
+  assert.equal(catalog.resolve({ provider: descriptor.provider, id: descriptor.id }, needs).descriptor.interaction, 'request')
+  for (const changed of [ { ...descriptor, port: undefined }, { ...descriptor, port: { ...descriptor.port, input: true } },
+    { ...descriptor, interaction: 'duplex' }, { ...descriptor, interaction: 'request' } ]) {
+    assert.throws(() => models(stringify({ ...data, models: data.models.map(d => d.connection === descriptor.connection ? changed : d) }), {}, fetch))
+  }
+})
+
+test('a buffered publication failure aborts the provider instead of losing an asynchronous error', { timeout: 5000 }, async t => {
+  const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }
+  data.models = data.models.map(d => d.operation === 'generation' && d.port
+    ? { ...d, port: { ...d.port, limits: { ...d.port.limits, messages: 1 } } } : d)
+  const c = await fixture(t, [], stringify(data))
+  const { response } = await c.request()
+  const closed = new Promise<void>(resolve => response.on('close', resolve))
+  const reader = c.reader()
+  await reader.read()
+  const first = reader.read()
+  c.event(response, chunk({ role: 'assistant', content: 'First' }))
+  await first
+  c.event(response, chunk({ content: ' buffered' }))
+  assert.equal((await c.control.run(c.id)).status, 'unknown')
+  await closed
+  assert.equal(c.control.read(c.callId).records.length, 1)
+  assert.equal(c.requests.length, 1)
+})
+
+test('stream completion distinguishes schema validation, truncation and refusal from successful text', { timeout: 5000 }, async t => {
+  for (const scenario of [
+    { text: '{"result":7}', finish: 'stop', status: 'completed', content: 7 },
+    { text: '{"result":"wrong"}', finish: 'stop', status: 'failed' },
+    { text: '{"result":', finish: 'length', status: 'failed' },
+    { text: '', finish: 'content_filter', status: 'failed' },
+  ]) await t.test(scenario.finish + scenario.text, async t => {
+    const c = await fixture(t, [], source, { type: 'integer' })
+    const { response } = await c.request()
+    c.event(response, chunk({ role: 'assistant', content: scenario.text }, scenario.finish))
+    c.end(response)
+    const outcome = await c.control.run(c.id)
+    assert.equal(outcome.status, scenario.status)
+    if ('content' in scenario) assert.equal(outcome.content, scenario.content)
+    if (scenario.finish !== 'stop') {
+      const recorded = readGeneration(c.control.view(c.id).calls[0]!.outcome!.content)
+      if (scenario.finish === 'length') assert.equal(recorded.status, 'incomplete')
+      if (scenario.finish === 'content_filter') assert.equal(recorded.status, 'refused')
+    }
+  })
+})

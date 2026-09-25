@@ -13,7 +13,8 @@ Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, s
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
 `assemblies/models.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
-classification routines. Media ports, server, and external harness adapters remain planned.
+classification routines, plus OpenRouter generation with streamed text output.
+Media ports, server, and external harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
 Tools. Atomic fragment batches, cursor paging and pull-based live subscriptions
 share their recording contract; see [Ports](PORTS.md).
@@ -257,7 +258,8 @@ an individually recorded call. They do not extend the native Markdown loader.
 ```text
 adapters/
 ├── openrouter/
-│   ├── generation.ts    Chat Completions through the OpenAI SDK
+│   ├── generation.ts    finite and streaming Chat Completions through the OpenAI SDK
+│   ├── stream.ts        gateway delta accumulation and bounded text publication
 │   └── classification.ts System One through the TypeSafe SDK
 │
 ├── <provider>/

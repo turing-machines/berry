@@ -21,7 +21,7 @@ function allowed(from: string, to: string): boolean {
     || ['machine/models/generation.ts', 'machine/history/value.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
-    'machine/control/call.ts', 'machine/history/value.ts',
+    'machine/control/call.ts', 'machine/history/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('routines/')) return to === 'yaml' || to.startsWith('routines/')

@@ -4,6 +4,9 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
+import type { Clock } from '../../machine/control/clock.ts'
+import type { Port } from '../../machine/ports/port.ts'
+import { streamCompletion } from './stream.ts'
 import { inputText, toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
@@ -13,14 +16,16 @@ export class OpenRouterGeneration implements Generation {
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #descriptor: GenerationDescriptor
   readonly #client: OpenAI
+  readonly #clock: Clock
 
-  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('OpenRouter API key is required')
-    if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
+    if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'generation'
       || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'text') {
-      throw new Error('This OpenRouter adapter implements finite text generation only')
+      throw new Error('This OpenRouter adapter implements text generation only')
     }
     this.#descriptor = immutable(descriptor)
+    this.#clock = clock
     this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
@@ -46,7 +51,9 @@ export class OpenRouterGeneration implements Generation {
           ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
           : encode(result.outcome) })
     }
-    const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: false,
+    const streaming = this.#descriptor.interaction === 'stream'
+    const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
+      ...(streaming ? { stream_options: { include_usage: true } } : {}),
       provider: { require_parameters: true, allow_fallbacks: false },
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
@@ -60,17 +67,21 @@ export class OpenRouterGeneration implements Generation {
     return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }) })
   }
 
-  async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
+  async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
     const request = immutable(args) as Prepared
-    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
+    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)
+      || request.body.stream !== (this.#descriptor.interaction === 'stream')
+      || request.body.stream && (!call.port || !this.#descriptor.port)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
     let body: Record<string, Json>
     try {
       // OpenRouter extensions remain in the prepared body and opaque response.
       // The SDK serializes them without filtering by its OpenAI-specific types.
-      body = await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
-        { signal: call.signal }) as unknown as Record<string, Json>
+      body = request.body.stream
+        ? await streamCompletion(this.#client, request.body, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes)
+        : await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
+          { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
         return { isError: true, content: `OpenRouter request failed with HTTP ${error.status}` }
