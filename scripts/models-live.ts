@@ -18,6 +18,8 @@ import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } 
 import { readGeneration } from '../machine/models/generation.ts'
 import { parseRoutine, type RoutineDefinition } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
+import type { ContextPolicy } from '../routines/routine.ts'
+import type { ContextState } from '../machine/context/context.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.
 const source = readFileSync('assemblies/models.yaml', 'utf8')
@@ -48,6 +50,12 @@ const send: typeof fetch = async (url, init) => {
 const catalog = models(source, keys, send)
 const descriptors = (parse(source) as { models: unknown[] }).models.map(readModelDescriptor)
 const filter = process.argv.slice(2)
+const caseIndex = filter.indexOf('--case')
+const caseFilter = caseIndex === -1 ? undefined : filter[caseIndex + 1]
+if (caseIndex !== -1) {
+  if (!caseFilter || caseFilter.startsWith('--')) throw new Error('--case requires a test name')
+  filter.splice(caseIndex, 2)
+}
 if (filter.some(id => !descriptors.some(d => d.connection === id))) throw new Error('Arguments must be catalog connection IDs')
 const selected = descriptors.filter(d => !filter.length || filter.includes(d.connection))
 const available = new Set(catalog.bindings.map(b => b.id))
@@ -57,18 +65,19 @@ const child = available.has('openrouter-jev') ? parseRoutine(childSource) : unde
 const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
 const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }
 
-function assemble(definitions: readonly RoutineDefinition[], name: string) {
+function assemble(definitions: readonly RoutineDefinition[], name: string, context?: ReadonlyMap<string, ContextPolicy>) {
   const routines = composeRoutines(definitions, catalog, [wordCount],
-    [...available, wordCount.id, ...definitions.map(source => source.definition.name)])
+    [...available, wordCount.id, ...definitions.map(source => source.definition.name)], context)
   return { routines, entry: routines.find(routine => routine.binding.id === name)! }
 }
 
-function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}) {
+function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}, context?: ContextPolicy) {
   const frontmatter = { name: 'live-check', description: 'Verify one real model interaction.',
     model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
       ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
   const source = parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`)
-  return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name)
+  return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name,
+    context ? new Map([[source.definition.name, context]]) : undefined)
 }
 
 function open(path: string, composition: ReturnType<typeof assemble>): Control {
@@ -103,7 +112,10 @@ async function execute(composition: ReturnType<typeof assemble>, input: Json | u
       return content && typeof content === 'object' && !Array.isArray(content) && 'usage' in content
         ? [{ target: call.target?.id ?? null, usage: content.usage!, metadata: content.metadata ?? null }] : []
     }))
-    return { outcome, executions, usage, path }
+    const state = control.view(id).state
+    return { outcome, executions, usage, path, state: state === null ? null : control.value(state),
+      prepared: control.view(id).calls.filter(call => call.target && available.has(call.target.id))
+        .map(call => call.args === null ? null : control.value(call.args)) }
   } finally { control.close() }
 }
 
@@ -114,6 +126,7 @@ function record(result: Result): void {
 }
 
 async function check(descriptor: ModelDescriptor, name: string, work: () => Promise<Json>): Promise<void> {
+  if (caseFilter && name !== caseFilter) return
   requests = []
   attempts = 0
   if (!available.has(descriptor.connection) || blocked.has(descriptor.provider)) {
@@ -219,7 +232,32 @@ for (const descriptor of selected) {
     assert.equal(requests.length, 5, 'Support composition must use exactly five provider requests')
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
+  await check(descriptor, 'context-summary', async () => {
+    assert.ok(child, 'Jev connection is required for context verification')
+    const result = await execute(routine(descriptor,
+      'Determine the topic using classify-text exactly once. After receiving its answer, either as a tool result or a context summary, reply only "Topic: <choice>". Do not classify again.',
+      { tools: ['classify-text'] }, { version: 'live-context-v1', select: context => {
+        if (!context.turns.length) return { start: 0 }
+        const result = context.turns.at(-1)!.results[0]!.outcome
+        assert.equal(result.status, 'completed', 'Summary requires the completed classifier answer')
+        const answers = result.content as { topic: { choice: string } }
+        return { start: context.turns.length, summary: `classify-text has completed. Its recorded topic is ${answers.topic.choice}.` }
+      } }), text, true)
+    assert.equal(requests.length, 3, 'Context editing and reopening must not add or repeat inference')
+    const state = result.state as { pending: Json; context: ContextState }
+    assert.equal(state.pending, null)
+    assert.equal(state.context.selection.start, 1)
+    assert.equal(state.context.turns.length, 1, 'Original exchange must remain in history')
+    const prepared = result.prepared.at(-1) as { body: { messages: { role: string; content: string }[] } }
+    assert.ok(prepared, 'Selected request must be recorded')
+    assert.equal(prepared.body.messages.length, descriptor.provider === 'anthropic' ? 2 : 3)
+    assert.equal(prepared.body.messages.at(-1)!.role, 'user')
+    assert.match(prepared.body.messages.at(-1)!.content, /recorded topic is billing/)
+    assert.deepEqual(result.outcome, { status: 'completed', content: 'Topic: billing' }, 'Model must continue from the recorded context summary')
+    return { outcome: result.outcome, usage: result.usage, path: result.path, selection: state.context.selection }
+  })
 }
+if (!results.length) throw new Error('No live cases matched the requested selection')
 const counts = { passed: 0, failed: 0, skipped: 0 }
 for (const result of results) counts[result.status]++
 console.log(JSON.stringify({ directory, ...counts }))

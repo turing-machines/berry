@@ -9,7 +9,7 @@ This document gives the responsibilities in the
 The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
-Implemented: `machine/{machine.ts,control/,history/,models/}`, storage and clock
+Implemented: `machine/{machine.ts,control/,history/,models/,context/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
 `assemblies/models.yaml`, `bundles/text/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
@@ -65,6 +65,7 @@ berry/
 │   ├── TOOLS.md         callable definitions, Tool interface, calls, and results
 │   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
 │   ├── HISTORY.md       selected history model and recording guarantees
+│   ├── CONTEXT.md       explicit context selection and provider compilation
 │   └── HISTORY_REVIEW.md legacy evidence and measurements
 │
 ├── AGENTS.md
@@ -109,8 +110,7 @@ machine/
 │   └── port.ts          information-exchange contracts
 │
 └── context/
-    ├── context.ts       representations of input information
-    └── compile.ts       shared input-preparation transformations
+    └── context.ts       completed exchanges, validated selection, input compilation
 ```
 
 ### Owners and procedures
@@ -170,6 +170,12 @@ belong to programs; the shared preparation layer executes the declared choices.
 Expose connection constraints through contracts so preparation can account for
 them without checking provider names. Prompt optimization or substitution of
 models is application behavior, not an implicit serialization step.
+
+The implemented [context contract](CONTEXT.md) keeps pending exchanges separate
+from the completed context. A program-composed, versioned procedure selects a
+suffix and optional summary. The provider adapter checks opaque continuation
+compatibility when that prefix changes. Context selection does not delete
+original history and has no access to Control or its pending calls.
 
 ## Routines and agent compositions
 

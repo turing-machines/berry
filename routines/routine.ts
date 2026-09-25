@@ -3,11 +3,14 @@ import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
 import type { Outcome, Target } from '../machine/control/call.ts'
 import type { ModelConnection } from '../machine/models/catalog.ts'
-import { readGeneration, type GenerationInput } from '../machine/models/generation.ts'
+import { readGeneration } from '../machine/models/generation.ts'
 import { readClassification } from '../machine/models/classification.ts'
+import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
 import type { RoutineDefinition } from './parse.ts'
 
-type State = Readonly<{ phase: 'generation' | 'tools'; context: GenerationInput; composition: Json }>
+export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
+
+type State = Readonly<{ phase: 'generation' | 'tools'; context: ContextState; pending: ContextTurn | null; composition: Json }>
 type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
 
 export class Routine {
@@ -17,24 +20,35 @@ export class Routine {
   readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
   readonly #composition: Json
+  readonly #context: ContextPolicy | undefined
 
   constructor(source: RoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
-    composition: Json, tools: readonly Dependency[], permissions: readonly string[]) {
+    composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy) {
     this.#source = immutable(source)
     this.#tools = new Map(tools.map(dependency => [dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
     this.#model = model
     this.#composition = immutable(composition)
+    this.#context = context === undefined ? undefined : Object.freeze({ version: context.version, select: context.select })
     this.permissions = Object.freeze([...permissions])
     this.binding = Object.freeze({ id: source.definition.name,
       version: address(this.#composition),
       definition: this.#source.definition, step: (input: StepInput) => this.#step(input) })
   }
 
-  #request(state: State, consume: readonly string[]): Step {
+  #request(state: State, consume: readonly string[], input: Json | undefined): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
-    return { state: { ...state, phase: 'generation' }, consume,
-      calls: [{ target: this.#model.descriptor.connection, args: this.#model.generation.prepare(state.context, this.#model.settings), permissions: [] }] }
+    if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
+    const before = new Context(state.context)
+    const context = this.#context ? before.select(this.#context.select(before)) : before
+    const changed = context.selection.start !== before.selection.start || context.selection.summary !== before.selection.summary
+    const source = this.#source
+    const prepared = context.compile({ instructions: source.instructions, ...(input === undefined ? {} : { input }),
+      tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
+      ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
+    return { state: { ...state, phase: 'generation', context: { turns: context.turns, selection: context.selection } }, consume,
+      calls: [{ target: this.#model.descriptor.connection,
+        args: this.#model.generation.prepare(prepared, this.#model.settings, changed), permissions: [] }] }
   }
 
   #step({ state, input, results }: StepInput): Step {
@@ -57,11 +71,8 @@ export class Routine {
       return { state, consume: [received.id], calls: [], result: outcome }
     }
     if (state === null) {
-      const source = this.#source
-      return this.#request({ phase: 'generation', composition: this.#composition,
-        context: { instructions: source.instructions, ...(input === undefined ? {} : { input }),
-          tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
-          ...(source.definition.output === undefined ? {} : { output: source.definition.output }), turns: [] } }, [])
+      return this.#request({ phase: 'generation', composition: this.#composition, pending: null,
+        context: { turns: [], selection: { start: 0 } } }, [], input)
     }
     const saved = state as State
     if (results.length !== 1) throw new Error('Routine expects one pending call')
@@ -81,20 +92,19 @@ export class Routine {
         return finish({ status: 'completed', content: value })
       }
       if (response.calls.some(call => !this.#tools.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
-      const next: State = { ...saved, phase: 'tools', context: { ...saved.context,
-        turns: [...saved.context.turns, { response, results: [] }] } }
+      const next: State = { ...saved, phase: 'tools', pending: { id: received.id, response, results: [] } }
       return this.#call(next, consume)
     }
-    const turns = [...saved.context.turns]
-    const last = turns.at(-1)!
+    const last = saved.pending!
     const call = last.response.calls[last.results.length]!
-    turns[turns.length - 1] = { ...last, results: [...last.results, { id: call.id, outcome: received.outcome }] }
-    const next: State = { ...saved, context: { ...saved.context, turns } }
-    return last.results.length + 1 === last.response.calls.length ? this.#request(next, consume) : this.#call(next, consume)
+    const pending: ContextTurn = { ...last, results: [...last.results, { id: call.id, outcome: received.outcome }] }
+    if (pending.results.length !== pending.response.calls.length) return this.#call({ ...saved, pending }, consume)
+    const context = new Context(saved.context).append(pending)
+    return this.#request({ ...saved, pending: null, context: { turns: context.turns, selection: context.selection } }, consume, input)
   }
 
   #call(state: State, consume: readonly string[]): Step {
-    const turn = state.context.turns.at(-1)!
+    const turn = state.pending!
     const call = turn.response.calls[turn.results.length]!
     const binding = this.#tools.get(call.name)!
     return { state, consume, calls: [{ target: binding.target.id, permissions: binding.permissions,

@@ -99,8 +99,11 @@ The startup entry is required for a directory containing several routines.
   model selection and requests, provider continuation, and schema-checked output.
 - Classification routines with named questions, structured answers, complete
   probability distributions, and the same finite-call and recovery guarantees.
-- Historical execution inspection at a committed revision. Context-window
-  editing, hot instruction changes, and media are not yet implemented.
+- Historical execution inspection at a committed revision. Explicit context
+  selection keeps a completed suffix, with an optional supplied summary, while
+  preserving original history and pending work. Code composition supplies the
+  versioned policy; Markdown alone keeps all context. Automatic summarization,
+  hot instruction changes, and media are not yet implemented.
 
 This version runs trusted code. It cannot preempt synchronous JavaScript or
 prove that a remote action stopped. Unresolved attempts after a process crash
@@ -112,6 +115,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
+- [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
 - [Manifesto](MANIFESTO.md) and [product hypothesis](PRODUCT_HYPOTHESIS.md).
@@ -129,14 +133,18 @@ keys, including the optional root `.env`. Cases run sequentially with at most
 six provider requests, 512 output tokens per generation, and a 45-second
 execution deadline. It checks text, absent input, tools, structured objects and
 scalars, image transport, all three Jev question types, and model composition
-across storage reopening, plus the directory-based support composition. Pass connection IDs to limit a rerun, for example
+across storage reopening, the directory-based support composition, and explicit
+context summaries. Pass connection IDs to limit a run, for example
 `npm run test:live -- openrouter-haiku`. Missing keys and account blocks are
 reported explicitly; any failure or skip exits nonzero. Histories and a JSON
 report are saved outside the repository in a printed temporary directory.
 These are integration checks on small known cases; task-quality calibration,
 hardware power loss, and billing reconciliation require separate evidence.
 
-Verified on 2026-09-25. The latest paid run selected the three OpenRouter
+Use `--case context-summary` to run only the new context scenario, for example
+`npm run test:live -- openrouter-sonnet --case context-summary`.
+
+Verified on 2026-09-25. The earlier broad paid run selected the three OpenRouter
 connections; failures were retained rather than retried until passing:
 
 | Connection | Real-provider result |
@@ -144,16 +152,33 @@ connections; failures were retained rather than retried until passing:
 | OpenRouter Haiku | Six of eight cases passed. It greeted instead of returning `READY` in one case, and rewrote the child response instead of preserving its `Topic: billing` prefix in the directory case. |
 | OpenRouter Sonnet | All eight cases passed, including the directory composition. |
 | OpenRouter Jev | The standalone case passed all three question types; classification also succeeded inside both generation compositions. |
-| Direct Anthropic Haiku | An earlier run was rejected for insufficient credit (HTTP 400). It was not retried in the latest run. |
+| Direct Anthropic Haiku | Rejected for insufficient credit (HTTP 400). The later context run received the same account rejection. |
 
-The latest result is 15 passing live cases and two failed model-behavior checks.
-The deterministic suite passes all 59 tests. Reopening in the live composition
+That broad run had 15 passing live cases and two failed model-behavior checks.
+Reopening in the live composition
 cases issued exactly three provider requests: generation, classification,
 generation. The separate local-HTTP witness additionally crosses process exit.
 Both directory compositions made the intended five provider requests and
 delegated the expected permissions. A successful call lifecycle does not ensure
 that a model follows a text instruction. Mandatory sequencing or verbatim result
 forwarding requires explicit code behavior rather than a prompt alone.
+
+The subsequent context-only run passed on Sonnet. Haiku completed the same
+generation → Jev → generation sequence but returned `Topic: Billing` instead
+of the required `Topic: billing`; its exact-answer check remains failed. Both
+issued three provider requests across reopening and retained the original
+classification exchange while sending the summary. Direct Anthropic was blocked
+at the first request by its account balance. These results do not establish
+general summary quality or reliability.
+
+The local suite passes all 70 tests. Local witnesses cover selected-context
+recovery across separate processes,
+selection committed before a failed dispatch, pending batches and children,
+restoration of omitted evidence, and adapter rejection of incompatible reasoning
+replay. An isolated mutation that ignored the selected start made the context
+witness fail. Native state now uses composition version `routine-v3`; unfinished
+older routine versions fail the binding check instead of being silently migrated.
+Their recorded histories remain intact and inspectable.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.

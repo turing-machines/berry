@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('native routine resumes in a new process through actual HTTP and SQLite without repeating recorded generation', async t => {
+for (const summary of [false, true]) test(`native routine resumes in a new process through HTTP and SQLite with ${summary ? 'selected' : 'full'} context`, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-routine-http-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   let requests = 0
@@ -21,7 +21,11 @@ test('native routine resumes in a new process through actual HTTP and SQLite wit
       assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
       requests++
       const first = requests === 1
-      if (!first) {
+      if (!first && summary) {
+        assert.equal(body.messages.length, 3)
+        assert.deepEqual(body.messages.at(-1), { role: 'user',
+          content: 'Context summary (derived from earlier completed exchanges):\nword-count returned 3.' })
+      } else if (!first) {
         assert.deepEqual(body.messages.at(-1), { role: 'tool', tool_call_id: 'provider-call', content: '3' })
         assert.deepEqual(body.messages.at(-2).reasoning_details, [{ type: 'reasoning.encrypted', data: 'retained' }])
       }
@@ -37,7 +41,7 @@ test('native routine resumes in a new process through actual HTTP and SQLite wit
   const port = (server.address() as { port: number }).port
   const path = join(directory, 'machine.sqlite')
   const run = (...args: string[]) => new Promise<Record<string, any>>((resolve, reject) => {
-    const child = spawn(process.execPath, ['tests/fixtures/routine-process.ts', args[0]!, path, `http://127.0.0.1:${port}`, ...args.slice(1)],
+    const child = spawn(process.execPath, ['tests/fixtures/routine-process.ts', args[0]!, path, `http://127.0.0.1:${port}`, args[1] ?? '', summary ? 'summary' : 'full'],
       { stdio: ['ignore', 'pipe', 'pipe'] })
     let out = '', err = ''
     child.stdout.on('data', data => { out += data })

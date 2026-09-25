@@ -10,9 +10,11 @@ import type { Binding } from '../machine/control/step.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import { parseRoutine } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
+import type { ContextPolicy } from '../routines/routine.ts'
 
 export function compose(path: string, native?: Readonly<{
   sources: readonly string[]; entry?: string; catalog: ModelCatalog; permissions?: readonly string[]
+  context?: ReadonlyMap<string, ContextPolicy>
 }>) {
   const bindings: Binding[] = [
     { id: 'word-count', version: '1', tool: new WordCount() },
@@ -25,7 +27,7 @@ export function compose(path: string, native?: Readonly<{
     // The trusted host installs one code Tool; directory contents cannot import code.
     const permissions = native.permissions ?? [...bindings, ...native.catalog.bindings].map(binding => binding.id)
       .concat(definitions.map(source => source.definition.name))
-    const routines = composeRoutines(definitions, native.catalog, bindings, permissions)
+    const routines = composeRoutines(definitions, native.catalog, bindings, permissions, native.context)
     const routine = routines.find(routine => routine.binding.id === entryId)!
     bindings.push(...native.catalog.bindings, ...routines.map(routine => routine.binding))
     entry = { target: routine.binding.id, permissions: routine.permissions }

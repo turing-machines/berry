@@ -373,7 +373,9 @@ attached child and continue from its recorded answers after reopening storage.
 The CLI also loads a directory of native routines with a named entry. Composition
 resolves mutual references, pins a complete snapshot, and narrows child grants;
 its flow remains in the routines or code programs. Control contains no
-model-specific flow. Context-window editing and representative
+model-specific flow. Explicit context-window selection and supplied summaries
+are implemented through program-composed policies outside Control; see
+[Context](CONTEXT.md). Automatic summarization and representative
 task-quality acceptance remain outstanding in stage 3. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
@@ -438,7 +440,17 @@ snapshot versions, mutual calls, bounded self-recursion, and changed children
 during recovery. An isolated mutation that delegated the parent's full grant
 made the child-permission witness fail. The real CLI is also exercised through
 both vendor SDKs and local HTTP, with inspection and resume in separate processes.
-The latest live run passed 15 of 17 OpenRouter cases; two Haiku instruction-following
+The broad composition live run passed 15 of 17 OpenRouter cases; two Haiku instruction-following
 failures are recorded in the [README](../README.md#design-and-verification).
 They do not establish a recording or permission failure, and are not reported as
 passing task-quality evaluations.
+
+Explicit context selection adds witnesses for completed-prefix omission,
+restoration of original exchanges, pending batches and children across reopening,
+changed policy versions, and a committed selected request surviving a failed
+dispatch without running selection again. SDK/local-HTTP verification also
+crosses process exit. An isolated mutation that ignored the selected start made
+its witness fail. Sonnet passed the real context-summary composition through
+Jev; Haiku completed it but failed the exact answer's capitalization check.
+Direct Anthropic was blocked by account balance. The [README](../README.md)
+records the scope and limits of these live results.

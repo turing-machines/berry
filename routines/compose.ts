@@ -3,10 +3,10 @@ import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import type { RoutineDefinition } from './parse.ts'
-import { Routine } from './routine.ts'
+import { Routine, type ContextPolicy } from './routine.ts'
 
 export function composeRoutines(definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
-  bindings: readonly Binding[], permissions: readonly string[]): readonly Routine[] {
+  bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map()): readonly Routine[] {
   if (!definitions.length) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('Native composition accepts external Tools; code steps require explicit composition')
   const external = [...catalog.bindings, ...bindings]
@@ -15,9 +15,16 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
   const sources = [...definitions].map(immutable).sort((a, b) => a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0)
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
+  const policies = new Map(context)
+  for (const [name, policy] of policies) {
+    if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
+      throw new Error('Invalid routine context policy')
+    }
+  }
   const grants = new Set(permissions)
   if (grants.size !== permissions.length || permissions.some(id => !targets.has(id) && !names.has(id))) throw new Error('Invalid composition permissions')
   const nodes = sources.map(source => {
+    if (source.questions !== undefined && policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
     for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
     const model = source.questions === undefined
       ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined })
@@ -45,9 +52,10 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
   const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...node.source.tools]))
-  const composition = immutable({ implementation: 'routine-v2',
+  const composition = immutable({ implementation: 'routine-v3',
     routines: nodes.map(({ source, model }) => ({ source, model: model.descriptor, settings: model.settings,
-      permissions: required.get(source.definition.name)! })),
+      permissions: required.get(source.definition.name)!,
+      ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
     tools: [...targets.values()].filter(target => referenced.has(target.id)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   })
   const version = address(composition)
@@ -55,5 +63,5 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     version, kind: 'step', definition: source.definition } satisfies Target))
   return Object.freeze(nodes.map(({ source, model }) => new Routine(source, model, composition,
     source.tools.map(id => ({ target: targets.get(id)!, permissions: required.get(id) ?? [] })),
-    required.get(source.definition.name)!)))
+    required.get(source.definition.name)!, policies.get(source.definition.name))))
 }

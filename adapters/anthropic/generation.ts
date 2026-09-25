@@ -25,7 +25,7 @@ export class AnthropicGeneration implements Generation {
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
 
-  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json {
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.#descriptor.settings)
     if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported Anthropic setting')
     const max = settings.max_output_tokens
@@ -37,8 +37,13 @@ export class AnthropicGeneration implements Generation {
     }
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const messages: Json[] = [{ role: 'user', content: inputText(input.input) }]
+    if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
+      if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
+        && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
+        throw new Error('Context edit cannot replay Anthropic thinking under a changed prefix')
+      }
       messages.push({ role: 'assistant', content: turn.response.continuation })
       messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
         is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'

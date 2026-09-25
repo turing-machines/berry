@@ -8,14 +8,18 @@ import { WordCount } from '../../bundles/text/word-count.ts'
 import { models } from '../../composition/models.ts'
 import { composeRoutines } from '../../routines/compose.ts'
 import { parseRoutine } from '../../routines/parse.ts'
+import type { ContextPolicy } from '../../routines/routine.ts'
 
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
-const [mode, path, endpoint, executionId] = process.argv.slice(2)
+const [mode, path, endpoint, executionId, contextMode] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
 const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init))
 const count = { id: 'word-count', version: '1', tool: new WordCount() }
+const policy: ContextPolicy = { version: 'witness-summary-1', select: context => context.turns.length
+  ? { start: context.turns.length, summary: `word-count returned ${context.turns.at(-1)!.results[0]!.outcome.content}.` }
+  : { start: 0 } }
 const routine = composeRoutines([parseRoutine(readFileSync('bundles/text/report.md', 'utf8'))], catalog, [count],
-  ['openrouter-haiku', 'word-count'])[0]!
+  ['openrouter-haiku', 'word-count'], contextMode === 'summary' ? new Map([['language-report', policy]]) : undefined)[0]!
 const history = new History(new FileStore(path), () => 'http-witness')
 const control = new Control(history, [...catalog.bindings, count, routine.binding], new SystemClock(), 2)
 try {

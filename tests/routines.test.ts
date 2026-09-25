@@ -6,8 +6,10 @@ import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import { address, immutable, type Json } from '../machine/history/value.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
-import { setup, limits, flush, tool } from './helpers.ts'
+import { setup, limits, flush, tool, FaultStore } from './helpers.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
+import type { ContextState, ContextTurn } from '../machine/context/context.ts'
+import type { ContextPolicy } from '../routines/routine.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'test-model', version: '1', provider: 'test', id: 'text-model', operation: 'generation',
@@ -21,11 +23,13 @@ const descriptor: GenerationDescriptor = {
 class ScriptedGeneration implements Generation {
   definition: ToolDefinition = { name: 'generate', description: 'Test model', input: { type: 'object' }, output: { type: 'object' } }
   requests: GenerationInput[] = []
+  changes: boolean[] = []
   respond: (input: GenerationInput) => GenerationResult = () => answer('done')
-  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json { return { input, settings } }
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json { return { input, settings, contextChanged } }
   async execute(args: unknown) {
     const input = (args as { input: GenerationInput }).input
     this.requests.push(input)
+    this.changes.push((args as { contextChanged: boolean }).contextChanged)
     return { isError: false, content: this.respond(input) }
   }
 }
@@ -257,4 +261,158 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   assert.equal(generation.requests.length, 1)
   assert.equal(next.control.executions.length, 1)
   next.control.close()
+})
+
+test('context selection waits for every tool and attached child, survives reopen, and keeps original history', async () => {
+  const generation = new ScriptedGeneration()
+  generation.respond = input => input.instructions.startsWith('Child') ? answer('child evidence')
+    : input.summary ? answer('finished from summary') : { ...answer(''), status: 'tool_calls', calls: [
+      { id: 'child', name: 'child', args: 'original child input' }, { id: 'echo', name: 'echo', args: 'original echo input' },
+    ], continuation: { original: 'provider continuation' } }
+  const selections: number[] = []
+  const policy: ContextPolicy = { version: '1', select: context => {
+    selections.push(context.turns.length)
+    return context.turns.length ? { start: context.turns.length, summary: 'Both child and echo returned evidence.' } : { start: 0 }
+  } }
+  const model = catalog(generation)
+  const echo = tool(async args => ({ isError: false, content: String(args) }))
+  const routines = composeRoutines([parseRoutine(source('tools: [child, echo]\n')), parseRoutine(source('', 'Child task.', 'child'))],
+    model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]]))
+  const parent = routines.find(r => r.binding.id === 'native')!
+  const bindings = [...model.bindings, echo, ...routines.map(r => r.binding)]
+  const first = setup(bindings)
+  const id = first.control.start('native', 'original parent input', parent.permissions, limits)
+  first.control.pump()
+  await flush()
+  first.control.pump()
+  first.control.pump()
+  await flush()
+  const before = first.control.view(id)
+  const revision = first.control.revision
+  const pending = first.control.value(before.state!) as { pending: ContextTurn; context: ContextState }
+  assert.equal(pending.context.turns.length, 0)
+  assert.equal(pending.pending.response.calls.length, 2)
+  assert.equal(pending.pending.results.length, 0)
+  const child = first.control.executions.find(e => e.parentCallId)!
+  assert.equal(child.outcome, null)
+  assert.equal(child.calls[0]!.outcome!.status, 'completed')
+  assert.deepEqual(selections, [0])
+  first.control.close()
+
+  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock)
+  assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'finished from summary' })
+  assert.deepEqual(selections, [0, 1])
+  assert.equal(restored.control.executions.length, 2)
+  assert.deepEqual(restored.control.view(child.id).permissions, ['test-model'])
+  assert.deepEqual(restored.control.view(id, revision), before)
+  assert.deepEqual(restored.control.value(before.state!), pending)
+  assert.equal(generation.requests.length, 3)
+  const shown = generation.requests.at(-1)!
+  assert.deepEqual(shown.turns, [])
+  assert.equal(shown.summary, 'Both child and echo returned evidence.')
+  assert.equal(shown.input, 'original parent input')
+  const saved = restored.control.value(restored.control.view(id).state!) as { pending: null; context: ContextState }
+  assert.equal(saved.pending, null)
+  assert.equal(saved.context.turns[0]!.id, before.calls[0]!.id)
+  assert.deepEqual(saved.context.turns[0]!.results.map(r => r.outcome.content), ['child evidence', 'original echo input'])
+  assert.equal(saved.context.selection.start, 1)
+  assert.ok(restored.control.view(id).calls.every(call => call.outcome !== null))
+  restored.control.close()
+})
+
+test('a committed selected request reopens without rerunning policy or repeating completed tools', async () => {
+  const generation = new ScriptedGeneration()
+  generation.respond = input => input.summary ? answer('done') : { ...answer(''), status: 'tool_calls',
+    calls: [{ id: 'echo', name: 'echo', args: 'evidence' }] }
+  const model = catalog(generation)
+  let tools = 0, selections = 0
+  const echo = tool(async () => { tools++; return { isError: false, content: 'evidence' } })
+  const policies = new Map<string, ContextPolicy>([['native', { version: '1', select: context => {
+    assert.ok(++selections <= 2, 'Committed selection must not run again')
+    return context.turns.length ? { start: 1, summary: 'Recorded evidence.' } : { start: 0 }
+  } }]])
+  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'], policies)[0]!
+  const bindings = [...model.bindings, echo, routine.binding]
+  const store = new FaultStore()
+  const first = setup(bindings, store)
+  const id = first.control.start('native', 'input', routine.permissions, limits)
+  first.control.pump()
+  await flush()
+  first.control.pump()
+  await flush()
+  // The next step commits selection and request; fail the following dispatch record.
+  store.failAt = first.control.revision + 1
+  assert.throws(() => first.control.pump(), /Injected persistence failure/)
+  const before = first.control.view(id)
+  const request = before.calls.at(-1)!
+  assert.equal(request.dispatched, false)
+  const prepared = first.control.value(request.args!)
+  first.control.close()
+  const restored = setup(bindings, new MemoryStore([...store.read()]))
+  assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'done' })
+  assert.equal(selections, 2)
+  assert.equal(tools, 1)
+  assert.equal(generation.requests.length, 2)
+  assert.deepEqual(restored.control.value(request.args!), prepared)
+  assert.equal(restored.control.view(id).calls.at(-1)!.id, request.id)
+  restored.control.close()
+})
+
+test('invalid context selection cannot dispatch the next generation or alter granted tools', async () => {
+  const generation = new ScriptedGeneration()
+  generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'echo', name: 'echo' }] })
+  const model = catalog(generation)
+  const echo = tool(async () => ({ isError: false, content: 'evidence' }))
+  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
+    new Map([['native', { version: '1', select: context => ({ start: context.turns.length ? 2 : 0 }) }]]))[0]!
+  const { control } = setup([...model.bindings, echo, routine.binding])
+  const id = control.start('native', undefined, routine.permissions, limits)
+  assert.equal((await control.run(id)).status, 'failed')
+  assert.equal(generation.requests.length, 1)
+  assert.deepEqual(control.view(id).permissions, ['echo', 'test-model'])
+  assert.equal(control.view(id).calls.length, 2)
+  assert.ok(control.view(id).calls.every(call => call.outcome !== null))
+  control.close()
+})
+
+test('changed context policy is rejected on recovery before any new model request', async () => {
+  const generation = new ScriptedGeneration()
+  generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'echo', name: 'echo' }] })
+  const model = catalog(generation)
+  const echo = tool(async () => ({ isError: false, content: 'evidence' }))
+  const build = (version: string) => composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
+    new Map([['native', { version, select: context => context.selection }]]))[0]!
+  const initial = build('1')
+  const first = setup([...model.bindings, echo, initial.binding])
+  const id = first.control.start('native', undefined, initial.permissions, limits)
+  first.control.pump()
+  await flush()
+  first.control.close()
+  const changed = build('2')
+  assert.notEqual(changed.binding.version, initial.binding.version)
+  const restored = setup([...model.bindings, echo, changed.binding], new MemoryStore([...first.store.read()]))
+  assert.equal((await restored.control.run(id)).status, 'failed')
+  assert.equal(generation.requests.length, 1)
+  restored.control.close()
+  assert.throws(() => build(''), /Invalid routine context policy/)
+  assert.throws(() => composeRoutines([parseRoutine(source())], model, [], ['test-model'],
+    new Map([['missing', { version: '1', select: context => context.selection }]])), /Invalid routine context policy/)
+})
+
+test('a response generated after selection continues under the same prefix without a second edit', async () => {
+  const generation = new ScriptedGeneration()
+  generation.respond = input => input.summary && input.turns.length ? answer('done')
+    : { ...answer(''), status: 'tool_calls', calls: [{ id: 'provider-reused', name: 'echo' }], continuation: { opaque: 'retained' } }
+  const model = catalog(generation)
+  const echo = tool(async () => ({ isError: false, content: 'evidence' }))
+  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
+    new Map([['native', { version: '1', select: context => context.turns.length
+      ? { start: 1, summary: 'First exchange was processed.' } : { start: 0 } }]]))[0]!
+  const { control } = setup([...model.bindings, echo, routine.binding])
+  const id = control.start('native', undefined, routine.permissions, limits)
+  assert.equal((await control.run(id)).status, 'completed')
+  assert.deepEqual(generation.changes, [false, true, false])
+  assert.deepEqual(generation.requests.map(request => request.turns.length), [0, 0, 1])
+  assert.deepEqual(generation.requests[2]!.turns[0]!.response.continuation, { opaque: 'retained' })
+  control.close()
 })

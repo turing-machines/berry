@@ -509,9 +509,12 @@ before invocation. Explicit output is similarly wrapped and locally validated.
 Absent and empty logical inputs remain distinct; the adapter records a start
 message describing either case when a nonempty initial message is required.
 
-Input is finite text or JSON in this slice. Every generation receives the full
-recorded conversation of this routine. Window editing, parent-context inheritance,
-mid-execution instruction changes, media, and streaming remain future work.
+Input is finite text or JSON in this slice. Generation receives the full
+conversation by default. An explicitly composed context policy can select a
+completed suffix and supply a summary; pending work remains separate. The exact
+contract and provider continuation limits are in [Context](CONTEXT.md).
+Parent-context inheritance, mid-execution instruction changes, media, and
+streaming remain future work.
 Native routine code does not read parent history or obtain authority from text.
 
 OpenRouter uses the official OpenAI SDK against its compatible Chat Completions

@@ -16,6 +16,12 @@ function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to === 'node:crypto'
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/control/')
+  if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
+    || ['machine/models/generation.ts', 'machine/history/value.ts'].includes(to)
+  if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
+    'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
+    'machine/control/call.ts', 'machine/history/value.ts',
+  ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('routines/')) return to === 'yaml' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))

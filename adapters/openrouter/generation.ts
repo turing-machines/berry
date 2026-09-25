@@ -25,7 +25,7 @@ export class OpenRouterGeneration implements Generation {
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
 
-  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json {
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.#descriptor.settings)
     if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported OpenRouter setting')
     const max = settings.max_output_tokens
@@ -33,9 +33,13 @@ export class OpenRouterGeneration implements Generation {
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const messages: Json[] = [{ role: 'system', content: input.instructions }, { role: 'user', content: inputText(input.input) }]
+    if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
+      if (contextChanged && (continuation.reasoning || Array.isArray(continuation.reasoning_details) && continuation.reasoning_details.length)) {
+        throw new Error('Context edit cannot replay OpenRouter reasoning under a changed prefix')
+      }
       messages.push(continuation)
       for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id,
         content: result.outcome.status === 'completed'

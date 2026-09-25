@@ -286,20 +286,20 @@ The initial schemas and recording API are specified below. Trajectory exports,
 long-term retention, and portability still need concrete scenarios before their
 formats are set.
 
-Historical inspection and retained model requests are implemented in the first
-native text path. Window editing and context inheritance remain requirements
-for subsequent work. Their implementation must distinguish retained history, visible
-context, and execution state without creating independently writable sources
-of truth. This does not prescribe legacy registers, a head object, or a storage
-layout. Instruction changes during execution and full branching remain later
-work.
+Historical inspection, retained model requests, and explicit window selection
+are implemented in the native text path. [Context](CONTEXT.md) separates retained
+completed exchanges, the selected model input, and pending execution work. A
+selection and its prepared request are recorded in one step. Context inheritance,
+instruction changes during execution, and full branching remain later work.
+This does not prescribe legacy registers, a head object, or a storage layout.
 
 The trusted-owner machine API can inspect an execution at a committed journal
 revision and read an addressed value. Historical inspection reconstructs that
 execution without running code or effects and excludes later commits. It is a
 linear scan intended for inspection, not a scheduler path or a persisted index.
-The current native routine retains the full conversation; this is not yet a
-window-selection or compaction facility.
+The current native routine retains the full conversation in state even when a
+program excludes a prefix from model input. This changes what the model sees
+without reducing journal or live-state size; it is not a storage compactor.
 
 The [legacy review](HISTORY_REVIEW.md) records the evidence behind this choice.
 A performance advantage over the legacy system has not been verified.

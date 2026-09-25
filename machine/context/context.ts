@@ -1,0 +1,47 @@
+import { immutable } from '../history/value.ts'
+import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
+
+export type ContextSelection = Readonly<{ start: number; summary?: string }>
+export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
+export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection }>
+
+export class Context {
+  readonly turns: readonly ContextTurn[]
+  readonly selection: ContextSelection
+
+  constructor(state: ContextState = { turns: [], selection: { start: 0 } }) {
+    const saved = immutable(state)
+    const ids = new Set<string>()
+    for (const turn of saved.turns) {
+      if (typeof turn.id !== 'string' || !turn.id || ids.has(turn.id)) throw new Error('Invalid context turn identity')
+      ids.add(turn.id)
+      const response = readGeneration(turn.response)
+      if (response.status !== 'tool_calls' || turn.results.length !== response.calls.length
+        || turn.results.some((result, index) => result.id !== response.calls[index]!.id)) {
+        throw new Error('Context requires complete, ordered tool exchanges')
+      }
+    }
+    const { start, summary } = saved.selection
+    if (Object.keys(saved.selection).some(key => !['start', 'summary'].includes(key))
+      || !Number.isSafeInteger(start) || start < 0 || start > saved.turns.length
+      || summary !== undefined && (typeof summary !== 'string' || !summary.trim() || start === 0)) {
+      throw new Error('Invalid context selection')
+    }
+    this.turns = saved.turns
+    this.selection = saved.selection
+    Object.freeze(this)
+  }
+
+  append(turn: ContextTurn): Context {
+    return new Context({ turns: [...this.turns, turn], selection: this.selection })
+  }
+
+  select(selection: ContextSelection): Context {
+    return new Context({ turns: this.turns, selection })
+  }
+
+  compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results }) => ({ response, results })),
+      ...(this.selection.start === 0 ? {} : { summary: this.selection.summary ?? 'Earlier completed exchanges were omitted without a summary.' }) })
+  }
+}

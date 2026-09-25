@@ -12,21 +12,24 @@ export type GenerationResult = Readonly<{
   metadata: Json
 }>
 
+export type GenerationTurn = Readonly<{
+  response: GenerationResult
+  results: readonly Readonly<{ id: string; outcome: Outcome }>[]
+}>
+
 export type GenerationInput = Readonly<{
   instructions: string
   input?: Json
   tools: readonly ToolDefinition[]
   output?: Schema
-  turns: readonly Readonly<{
-    response: GenerationResult
-    results: readonly Readonly<{ id: string; outcome: Outcome }>[]
-  }>[]
+  summary?: string
+  turns: readonly GenerationTurn[]
 }>
 
 // Preparation is pure. Its credential-free result is recorded before execute.
 // Continuation data belongs to the selected adapter, never to Control.
 export interface Generation extends Tool {
-  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>): Json
+  prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged?: boolean): Json
 }
 
 export function readGeneration(value: Json): GenerationResult {

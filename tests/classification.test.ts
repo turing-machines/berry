@@ -58,6 +58,8 @@ test('catalog keeps classification distinct from generation settings and capabil
   for (const model of [{ ...selection, effort: 'low' }, { ...selection, max_output_tokens: 100 },
     { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5' }]) assert.throws(() => catalog.resolve(model, needs))
   assert.throws(() => catalog.resolve(selection, { operation: 'generation', tools: false, structured_output: false }))
+  assert.throws(() => composeRoutines([definition], catalog, [], ['openrouter-jev'],
+    new Map([[definition.definition.name, { version: '1', select: context => context.selection }]])), /cannot be used for classification/)
   const data = parse(declaration)
   data.models.find((d: { connection: string }) => d.connection === 'openrouter-jev').max_output_tokens = 0
   assert.throws(() => models(stringify(data), {}, fetch))

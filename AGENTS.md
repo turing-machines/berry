@@ -55,6 +55,8 @@ history model and recording contract. Model descriptors, settings, selection,
 and pricing are described in [docs/MODEL_CATALOG.md](docs/MODEL_CATALOG.md).
 The callable boundary and call/result rules are described in
 [docs/TOOLS.md](docs/TOOLS.md).
+Explicit context selection and provider compilation are described in
+[docs/CONTEXT.md](docs/CONTEXT.md).
 Legacy findings are documented separately in
 [docs/HISTORY_REVIEW.md](docs/HISTORY_REVIEW.md).
 Separate intended behavior, implemented behavior, and verified behavior. These
@@ -202,7 +204,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `MANIFESTO.md` | Design convictions for the language machine. |
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `machine/` | Machine facade, Control, execution contracts, History, and model catalog/operation contracts. |
+| `machine/` | Machine facade, Control, execution contracts, History, model catalog/operation contracts, and explicit context selection. |
 | `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
