@@ -280,9 +280,9 @@ legacy frame mechanism:
 The [runtime composition](../berry/composition/runtime.ts) selects this bridge
 for classifier programs and applies its existing metering and guards.
 
-Preserve the common call lifecycle. Reconsider the JSON-text generation bridge:
-the new result contract may carry structured values directly. That choice is
-still open; classification should not require fabricated conversational output.
+The new implementation preserves the common call lifecycle and returns structured
+answers directly. It does not reproduce the legacy JSON-text generation bridge.
+See the selected [classification contract](TOOLS.md#10-classification-routine-contract).
 
 ### Application uses worth retaining as examples
 
@@ -367,8 +367,11 @@ The first recording and finite-control contracts have been implemented and
 tested. The CLI runs a code program or a native YAML routine calling a word-count
 Tool. Native routines resolve the YAML catalog, invoke Anthropic or OpenRouter
 through SDK adapters, and retain model requests and continuations in history.
-This implements the first generation slice of stage 3. Jev, context-window
-editing, and live task-quality acceptance remain outstanding. Exact
+Jev classification now uses the native System One API through the official
+TypeSafe SDK on OpenRouter. Generation can call a classification routine as an
+attached child and continue from its recorded answers after reopening storage.
+Control contains no model-specific flow. Context-window editing and representative
+task-quality acceptance remain outstanding in stage 3. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 
@@ -416,7 +419,12 @@ historical inspection, provider continuations, and restart across actual SDK,
 local HTTP, SQLite, and separate processes. A transport test detects dropped
 image parts; it is not a media-quality evaluation. The test was independently
 checked against an isolated mutation that removed image parts and made it fail.
-Throughput on representative workloads, power-loss recovery, live model quality,
-provider billing, and external harnesses remain unverified. The attempted live
-Anthropic request was rejected for insufficient credit. No OpenRouter key was
-available for live inference.
+Classification checks cover all three question types, malformed distributions,
+single attempts, cancellation, pinned definitions, and cross-process composition
+through the actual SDKs and local HTTP. An independent mutation that disabled
+the distribution-sum check made its witness fail. A real Jev run on 2026-09-25
+returned all three answer types; a real Haiku → Jev → Haiku composition returned
+the expected billing topic. The repeatable `npm run test:live` command extends
+these checks to all configured connections and records failures and unavailable
+accounts explicitly. Throughput, representative task quality, power-loss recovery,
+billing reconciliation, and external harnesses remain unverified.

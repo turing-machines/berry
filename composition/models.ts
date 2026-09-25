@@ -1,6 +1,7 @@
 import { parseDocument } from 'yaml'
 import { AnthropicGeneration } from '../adapters/anthropic/generation.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
+import { OpenRouterClassification } from '../adapters/openrouter/classification.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection } from '../machine/models/catalog.ts'
 import { immutable, type Json } from '../machine/history/value.ts'
 
@@ -18,11 +19,13 @@ export function models(source: string, keys: Readonly<{ anthropic?: string; open
     || preference.some(id => typeof id !== 'string' || !ids.has(id))) throw new Error('Invalid model catalog preference or duplicate connection')
   const connections: ModelConnection[] = []
   for (const descriptor of descriptors) {
-    if (descriptor.provider === 'anthropic') {
+    if (descriptor.provider === 'anthropic' && descriptor.operation === 'generation') {
       if (keys.anthropic) connections.push({ descriptor, generation: new AnthropicGeneration(descriptor, keys.anthropic, send) })
     } else if (descriptor.provider === 'openrouter') {
-      if (keys.openrouter) connections.push({ descriptor, generation: new OpenRouterGeneration(descriptor, keys.openrouter, send) })
-    } else throw new Error(`Unsupported model provider: ${descriptor.provider}`)
+      if (keys.openrouter) connections.push(descriptor.operation === 'generation'
+        ? { descriptor, generation: new OpenRouterGeneration(descriptor, keys.openrouter, send) }
+        : { descriptor, classification: new OpenRouterClassification(descriptor, keys.openrouter, send) })
+    } else throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
   }
   const available = new Set(connections.map(c => c.descriptor.connection))
   return new ModelCatalog(connections, (preference as string[]).filter(id => available.has(id)))

@@ -509,7 +509,7 @@ message describing either case when a nonempty initial message is required.
 
 Input is finite text or JSON in this slice. Every generation receives the full
 recorded conversation of this routine. Window editing, parent-context inheritance,
-mid-execution instruction changes, media, streaming, and Jev remain future work.
+mid-execution instruction changes, media, and streaming remain future work.
 Native routine code does not read parent history or obtain authority from text.
 
 OpenRouter uses the official OpenAI SDK against its compatible Chat Completions
@@ -521,3 +521,55 @@ bound error diagnostics without recording raw provider errors or credentials.
 [OpenRouter tool calling](https://openrouter.ai/docs/guides/features/tool-calling),
 [reasoning tokens](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens),
 [provider routing](https://openrouter.ai/docs/guides/routing/provider-selection).
+
+## 10. Classification routine contract
+
+Classification uses the existing call and attached-execution lifecycle. The
+operation consumes `state` and named `questions`, and returns structured
+`answers` plus usage and serving metadata. These names and the `noul`, `choice`,
+and `score` question types follow the [TypeSafe API](https://docs.typesafe.ai/api).
+Instructions and criteria may contain text or structured JSON. Question IDs
+identify answers; they grant no authority and select no executable target.
+
+A classification routine declares `questions` beside its common frontmatter
+fields. `model` selects a classification connection. The instruction body and
+the invocation argument form state as `{instructions, input?}`; absent input
+remains absent. No parent conversation or execution history is implicitly read.
+Classification routines cannot offer tools. They require an explicit object
+`output` schema because their return is the answers object, not generated text.
+The ordinary default text contract remains unchanged for routines without an
+explicit output. Question/type mismatch and incompatible model selections fail
+before execution. Classification does not manufacture a generation or stop token.
+
+The prepared request, selected descriptor, effective settings, and routine source
+are recorded before dispatch. Every question must receive exactly one answer of
+its declared type. Choice labels, complete probability keys, score bounds and
+legends must correspond to the supplied criteria. Probabilities and confidence
+are finite numbers in [0, 1]. Berry initially accepts a distribution sum within
+0.01 of one (plus floating-point epsilon) without renormalizing it; this is a
+local structural acceptance bound, not a correctness or calibration guarantee.
+Invalid or incomplete answers cannot complete a routine successfully. Programs
+own semantic thresholds and what happens next.
+
+The first transport is OpenRouter's `/api/v1/systemone`, using the official
+`@typesafe-ai/sdk` with its retries disabled and the caller's cancellation.
+OpenRouter documents this [TypeSafe-compatible endpoint](https://openrouter.ai/docs/guides/community/typesafe-sdk).
+Chat Completions continues to use the OpenAI SDK. No provider or question type
+enters Control. Live quality and billing require separate evaluation.
+
+Implemented in [classification.ts](../machine/models/classification.ts), the
+[OpenRouter adapter](../adapters/openrouter/classification.ts), and the existing
+[Routine](../routines/routine.ts). The example [classify.md](../bundles/text/classify.md)
+is runnable as a CLI entry. Its explicit output is `{type: object}`; the operation
+contract additionally validates every answer against the fixed questions.
+The adapter enforces the documented limits of 255 choice options and 10 score
+levels, uses a ten-second attempt timeout, and rejects redirects. These limits
+do not create a retry or an application decision.
+
+[Classification tests](../tests/classification.test.ts) cover mixed question
+types, invalid/missing answers, settings, cancellation, HTTP errors, retained
+usage, and changed questions on recovery. The [process witness](../tests/classification-http.test.ts)
+uses both actual SDKs, local HTTP, SQLite, a child classification routine, and a
+restart before its recorded response is consumed. A live CLI request also
+returned validated answers for all three question types on 2026-09-25.
+Task-level calibration and quality still require a representative evaluation set.

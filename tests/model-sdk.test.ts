@@ -15,7 +15,7 @@ for (const selection of connections) {
   test(`${selection.provider} SDK makes one attempt on HTTP failure and propagates cancellation`, { timeout: 5000 }, async () => {
     let attempts = 0
     const keys = { [selection.provider]: 'fixture-key' }
-    const needs = { tools: false, structured_output: false }
+    const needs = { operation: 'generation' as const, tools: false, structured_output: false }
     for (const status of [429, 500]) {
       const selected = models(source, keys, async () => {
         attempts++
@@ -56,7 +56,7 @@ test('OpenAI SDK transport retains OpenRouter image parts and provider extension
     assert.deepEqual(body.messages[1].content, content)
     assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'received' } }] })
-  }).resolve(connections[1]!, { tools: false, structured_output: false })
+  }).resolve(connections[1]!, { operation: 'generation' as const, tools: false, structured_output: false })
   // This isolates wire transport; native media input construction remains a later slice.
   const prepared = selected.generation.prepare(input, selected.settings) as { body: { messages: unknown[] } }
   const request = { ...prepared, body: { ...prepared.body, messages: [

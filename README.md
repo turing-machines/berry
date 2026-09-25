@@ -3,8 +3,8 @@
 Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
-catalog, and Anthropic/OpenRouter text-generation adapters. Jev, external harnesses,
-streaming, and the server are subsequent stages.
+catalog, Anthropic/OpenRouter text generation, and Jev classification through
+OpenRouter. External harnesses, streaming, and the server are subsequent stages.
 
 ## Run the first program
 
@@ -33,7 +33,9 @@ source. `/tmp` is only a disposable example, not a durable storage recommendatio
 
 ## Run a language routine
 
-Set `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the process environment, then run:
+Set `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in the process environment or the
+root `.env`. `npm start` loads that optional file without overriding existing
+environment variables. Then run:
 
 ```sh
 npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --routine bundles/text/report.md
@@ -52,6 +54,17 @@ and output tokens, not monetary spend. No automatic provider retries occur.
 Use the same routine and connection declaration to resume unfinished work;
 changing them cannot silently rebind a recorded execution.
 
+The classification example uses Jev's native `noul`, `choice`, and `score`
+questions and returns structured answers directly:
+
+```sh
+npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --routine bundles/text/classify.md
+```
+
+Generation and classification can be composed as ordinary routine calls. The
+CLI currently loads one entry source; multi-routine assemblies are composed in
+code, as exercised by the composition witnesses.
+
 ## What is implemented
 
 - Content-addressed immutable JSON values and an ordered atomic journal.
@@ -64,9 +77,12 @@ changing them cannot silently rebind a recorded execution.
 - Explicit composition, strict TypeScript, dependency/cycle checks, and bounded
   test concurrency. YAML frontmatter and model declarations use the pinned
   `yaml` parser. Anthropic uses its official SDK; OpenRouter uses the official
-  OpenAI SDK with OpenRouter's base URL. SDK dependencies stay inside adapters.
+  OpenAI SDK for OpenRouter Chat Completions and the official TypeSafe SDK for
+  OpenRouter System One. SDK dependencies stay inside adapters.
 - Native text routines with tool calls and attached routine calls, persisted
   model selection and requests, provider continuation, and schema-checked output.
+- Classification routines with named questions, structured answers, complete
+  probability distributions, and the same finite-call and recovery guarantees.
 - Historical execution inspection at a committed revision. Context-window
   editing, hot instruction changes, and media are not yet implemented.
 
@@ -90,9 +106,34 @@ restart, sibling budgets, cancellation races, and CLI runs across processes.
 The native-routine witness uses the actual SDK, local HTTP, a real Tool, SQLite,
 and two processes. Adapter tests check cancellation, single attempts, provider
 continuation, and image-part preservation at the SDK transport boundary; native
-media input is not yet available. Hardware power loss and live model quality
-have not been verified. The attempted Anthropic live run was rejected for
-insufficient credit; no OpenRouter key was available for live inference.
+media input is not yet available.
+
+`npm run test:live` separately runs paid, real-provider checks using configured
+keys, including the optional root `.env`. Cases run sequentially with at most
+four provider requests, 512 output tokens per generation, and a 45-second
+execution deadline. It checks text, absent input, tools, structured objects and
+scalars, image transport, all three Jev question types, and model composition
+across storage reopening. Pass connection IDs to limit a rerun, for example
+`npm run test:live -- openrouter-haiku`. Missing keys and account blocks are
+reported explicitly; any failure or skip exits nonzero. Histories and a JSON
+report are saved outside the repository in a printed temporary directory.
+These are integration checks on small known cases; task-quality calibration,
+hardware power loss, and billing reconciliation require separate evidence.
+
+Verified on 2026-09-25:
+
+| Connection | Real-provider result |
+|---|---|
+| OpenRouter Haiku | All seven generation, tool, schema, image-transport, and composition cases passed. |
+| OpenRouter Sonnet | All seven cases passed. |
+| OpenRouter Jev | All three question types passed in the standalone case and both generation compositions. |
+| Direct Anthropic Haiku | First request rejected for insufficient credit (HTTP 400); the other five cases were skipped. |
+
+The verified total is 15 passing live cases, one account-blocked case, and five
+skipped cases.
+The deterministic suite passes all 53 tests. Reopening in the live composition
+cases issued exactly three provider requests: generation, classification,
+generation. The separate local-HTTP witness additionally crosses process exit.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.

@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout } from 'node:timers/promises'
+import { parse, stringify } from 'yaml'
+import { SystemClock } from '../adapters/clock/system.ts'
+import { FileStore } from '../adapters/stores/file.ts'
+import { WordCount } from '../bundles/text/word-count.ts'
+import { models } from '../composition/models.ts'
+import { Control } from '../machine/control/control.ts'
+import type { Binding } from '../machine/control/step.ts'
+import { History } from '../machine/history/history.ts'
+import type { Json } from '../machine/history/value.ts'
+import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import { readGeneration } from '../machine/models/generation.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { Routine } from '../routines/routine.ts'
+
+// Explicitly opt in: this command uses paid providers, sequentially, with no retries.
+const source = readFileSync('assemblies/models.yaml', 'utf8')
+const keys = {
+  ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
+  ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
+}
+const directory = mkdtempSync(join(tmpdir(), 'berry-models-live-'))
+type RequestRecord = { path: string; status: number; reason?: string }
+type Result = { connection: string; test: string; status: 'passed' | 'failed' | 'skipped'; detail: Json; requests: RequestRecord[] }
+const results: Result[] = []
+let requests: RequestRecord[] = []
+let attempts = 0
+const send: typeof fetch = async (url, init) => {
+  if (++attempts > 4) throw new Error('Live case exceeded four provider requests')
+  const response = await fetch(url, init)
+  const entry: RequestRecord = { path: new URL(String(url)).pathname, status: response.status }
+  if (!response.ok) {
+    // Categorize account blocks without printing provider bodies or headers.
+    const body = await response.clone().text()
+    if (/credit balance|insufficient.{0,30}(credit|balance)|billing/i.test(body)) entry.reason = 'billing'
+    else if (response.status === 401 || response.status === 403) entry.reason = 'authentication-or-access'
+    else entry.reason = 'provider-error'
+  }
+  requests.push(entry)
+  return response
+}
+const catalog = models(source, keys, send)
+const descriptors = (parse(source) as { models: unknown[] }).models.map(readModelDescriptor)
+const filter = process.argv.slice(2)
+if (filter.some(id => !descriptors.some(d => d.connection === id))) throw new Error('Arguments must be catalog connection IDs')
+const selected = descriptors.filter(d => !filter.length || filter.includes(d.connection))
+const available = new Set(catalog.bindings.map(b => b.id))
+const blocked = new Set<string>()
+const childSource = readFileSync('bundles/text/classify.md', 'utf8')
+const child = available.has('openrouter-jev') ? new Routine(parseRoutine(childSource), catalog, []) : undefined
+const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
+const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }
+
+function routine(descriptor: GenerationDescriptor, instructions: string, extra: Record<string, Json> = {}): Routine {
+  const frontmatter = { name: 'live-check', description: 'Verify one real model interaction.',
+    model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
+      ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
+  return new Routine(parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`), catalog,
+    [wordCount, ...(child ? [child.binding] : [])])
+}
+
+function open(path: string, entry: Routine): Control {
+  return new Control(new History(new FileStore(path), randomUUID),
+    [...catalog.bindings, wordCount, ...(child && child.binding.id !== entry.binding.id ? [child.binding] : []), entry.binding], new SystemClock(), 2)
+}
+
+async function execute(entry: Routine, input: Json | undefined, restart = false) {
+  const path = join(directory, `${results.length}.sqlite`)
+  let control = open(path, entry)
+  const id = control.start(entry.binding.id, input, [...new Set([...entry.permissions, ...(child?.permissions ?? [])])],
+    { calls: 4, steps: 12, concurrency: 2, deadline: Date.now() + 45_000 })
+  try {
+    if (restart) {
+      const end = Date.now() + 40_000
+      while (!control.executions.find(e => e.parentCallId)?.calls[0]?.outcome) {
+        assert.ok(Date.now() < end && !control.view(id).outcome, 'Child classification did not reach a recorded result')
+        control.pump()
+        await setTimeout(10)
+      }
+      const nested = control.executions.find(e => e.parentCallId)!
+      assert.equal(nested.calls[0]!.outcome!.status, 'completed')
+      assert.equal(nested.outcome, null, 'Restart must precede child result consumption')
+      control.close()
+      control = open(path, entry)
+    }
+    const outcome = await control.run(id)
+    const executions = control.executions
+    const usage = executions.flatMap(e => e.calls.flatMap(call => {
+      const content = call.outcome?.content
+      return content && typeof content === 'object' && !Array.isArray(content) && 'usage' in content
+        ? [{ target: call.target?.id ?? null, usage: content.usage!, metadata: content.metadata ?? null }] : []
+    }))
+    return { outcome, executions, usage, path }
+  } finally { control.close() }
+}
+
+function record(result: Result): void {
+  results.push(result)
+  writeFileSync(join(directory, 'report.json'), JSON.stringify({ at: new Date().toISOString(), results }, null, 2))
+  console.log(JSON.stringify(result))
+}
+
+async function check(descriptor: ModelDescriptor, name: string, work: () => Promise<Json>): Promise<void> {
+  requests = []
+  attempts = 0
+  if (!available.has(descriptor.connection) || blocked.has(descriptor.provider)) {
+    record({ connection: descriptor.connection, test: name, status: 'skipped', requests,
+      detail: !available.has(descriptor.connection) ? 'Provider key unavailable' : 'Provider account blocked in an earlier case' })
+    return
+  }
+  try {
+    const detail = await work()
+    record({ connection: descriptor.connection, test: name, status: 'passed', requests, detail })
+  } catch (error) {
+    if (requests.some(r => r.reason === 'billing' || r.reason === 'authentication-or-access')) blocked.add(descriptor.provider)
+    // Assertion labels are authored here; never serialize arbitrary SDK errors.
+    const detail = error instanceof assert.AssertionError ? error.message.split('\n')[0]! : 'Live verification failed; inspect the recorded case'
+    record({ connection: descriptor.connection, test: name, status: 'failed', requests, detail })
+  }
+}
+
+console.log(`Live model artifacts: ${directory}`)
+for (const descriptor of selected) {
+  if (descriptor.operation === 'classification') {
+    await check(descriptor, 'noul-choice-score', async () => {
+      const entry = new Routine(parseRoutine(childSource.replace('typesafe/jev-1.13', descriptor.id)), catalog, [])
+      const result = await execute(entry, text)
+      assert.equal(result.outcome.status, 'completed', 'Classification must complete')
+      const answers = result.outcome.content as Record<string, Record<string, Json>>
+      assert.equal(answers.topic!.choice, 'billing', 'Explicit payment failure must classify as billing')
+      assert.ok(Number(answers.problem!.noul) > 0.5, 'Explicit problem must exceed 0.5')
+      assert.ok(Number(answers.urgency!.score) > 1, 'Checkout outage must score above one')
+      return { outcome: result.outcome, usage: result.usage, path: result.path }
+    })
+    continue
+  }
+  for (const input of ['hello', undefined]) {
+    await check(descriptor, input === undefined ? 'absent-input' : 'text', async () => {
+      const result = await execute(routine(descriptor, 'Reply with exactly READY and no other text.'), input)
+      assert.deepEqual(result.outcome, { status: 'completed', content: 'READY' }, 'Text response must be READY')
+      return { outcome: result.outcome, usage: result.usage, path: result.path }
+    })
+  }
+  await check(descriptor, 'tool-call', async () => {
+    const result = await execute(routine(descriptor,
+      'Call word-count exactly once with the supplied input. Return only the numeric count from its result.', { tools: ['word-count'] }),
+    'one two three four')
+    assert.deepEqual(result.outcome, { status: 'completed', content: '4' }, 'Tool routine must return four')
+    const calls = result.executions.flatMap(e => e.calls).filter(c => c.target?.id === 'word-count')
+    assert.equal(calls.length, 1, 'Model must actually call word-count once')
+    assert.deepEqual(calls[0]!.outcome, { status: 'completed', content: 4 }, 'Tool must actually return four')
+    return { outcome: result.outcome, usage: result.usage, path: result.path }
+  })
+  for (const scalar of [false, true]) {
+    await check(descriptor, scalar ? 'structured-scalar' : 'structured-object', async () => {
+      const output = scalar ? { type: 'integer' } : { type: 'object', properties: { count: { type: 'integer' } },
+        required: ['count'], additionalProperties: false }
+      const result = await execute(routine(descriptor, scalar ? 'Return the integer 7.' : 'Return an object with count equal to 7.',
+        { output }), undefined)
+      assert.deepEqual(result.outcome, { status: 'completed', content: scalar ? 7 : { count: 7 } }, 'Structured output must preserve its native value')
+      return { outcome: result.outcome, usage: result.usage, path: result.path }
+    })
+  }
+  if (descriptor.provider === 'openrouter') await check(descriptor, 'image-wire', async () => {
+    const selected = catalog.resolve({ provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
+      ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
+    { operation: 'generation', tools: false, structured_output: false })
+    const prepared = selected.generation.prepare({ instructions: 'Identify the image color. Reply with one lowercase color word.',
+      tools: [], turns: [] }, selected.settings) as { body: Record<string, Json>; tools: Json[] }
+    // A deterministic 32x32 red PNG isolates SDK image transport. Native routines remain text-only.
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg=='
+    const request = { ...prepared, body: { ...prepared.body, messages: [
+      { role: 'user', content: [{ type: 'text', text: 'What color is this image? Reply with one lowercase color word.' },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } }] },
+    ] } }
+    const result = await selected.generation.execute(request, { id: randomUUID(), signal: AbortSignal.timeout(45_000) })
+    assert.equal(result.isError, false, 'Provider must accept the image request')
+    const response = readGeneration(result.content)
+    assert.equal(response.status, 'completed', 'Image response must complete')
+    assert.equal(response.text.trim().toLowerCase(), 'red', 'Model must identify the actual image as red')
+    return { text: response.text, usage: response.usage, metadata: response.metadata }
+  })
+  await check(descriptor, 'generation-classification-reopen-generation', async () => {
+    assert.ok(child, 'Jev connection is required for composition verification')
+    const result = await execute(routine(descriptor,
+      'Call classify-text with the supplied message exactly once. Use its returned topic and answer only "Topic: <choice>".',
+      { tools: ['classify-text'] }), text, true)
+    assert.deepEqual(result.outcome, { status: 'completed', content: 'Topic: billing' }, 'Composition must return the recorded classification')
+    assert.equal(result.executions.length, 2, 'A routine call must create exactly one child')
+    assert.equal(requests.length, 3, 'Reopening must not repeat committed inference')
+    assert.equal(requests.filter(r => r.path.endsWith('/systemone')).length, 1, 'Jev must run once across reopening')
+    return { outcome: result.outcome, usage: result.usage, path: result.path }
+  })
+}
+const counts = { passed: 0, failed: 0, skipped: 0 }
+for (const result of results) counts[result.status]++
+console.log(JSON.stringify({ directory, ...counts }))
+if (counts.failed || counts.skipped) process.exitCode = 1

@@ -10,10 +10,10 @@ The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,control/,history/,models/}`, storage and clock
-adapters, Anthropic and OpenRouter generation adapters, `routines/`,
+adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
 `assemblies/models.yaml`, `bundles/text/`, `composition/`, `apps/cli/main.ts`,
-`scripts/`, and `tests/`. Model execution currently supports finite text routines.
-Classification, media ports, server, and external harness adapters remain planned.
+`scripts/`, and `tests/`. Model execution supports finite text generation and
+classification routines. Media ports, server, and external harness adapters remain planned.
 The working commands are in the root [README](../README.md).
 
 ## Design rule
@@ -220,10 +220,9 @@ format and external harness protocol are still open.
 
 ```text
 adapters/
-├── <jev-connection>/
-│   ├── classifier.ts    Jev classification connection
-│   ├── encode.ts        protocol request encoding
-│   └── decode.ts        response decoding
+├── openrouter/
+│   ├── generation.ts    Chat Completions through the OpenAI SDK
+│   └── classification.ts System One through the TypeSafe SDK
 │
 ├── <provider>/
 │   ├── generation.ts    generation implementation
@@ -242,9 +241,10 @@ adapters/
 
 Angle-bracketed names denote future integrations, not literal directories.
 Group an adapter by its integration boundary: provider, protocol, or host
-facility. Do not create one adapter directory per model version. The choice of
-Jev's first transport remains open; the legacy connection is documented in the
-[implementation reference](IMPLEMENTATION_REFERENCE.md#5-jev-verified-legacy-reference).
+facility. Do not create one adapter directory per model version. Jev uses
+OpenRouter's TypeSafe-compatible System One endpoint; its questions and criteria
+remain in native routine definitions. The legacy connection remains documented
+separately in the [implementation reference](IMPLEMENTATION_REFERENCE.md#5-jev-verified-legacy-reference).
 
 Separate encoding and decoding files when they have substantial independent
 logic. A small adapter can remain a single file. Share protocol code when
@@ -296,7 +296,8 @@ prices, and preference are data, not TypeScript constants. YAML parsing stays
 outside the machine. Full assembly loading and reconciliation remain planned.
 
 Provider SDKs stay inside their adapters. Anthropic uses `@anthropic-ai/sdk`;
-OpenRouter's compatible API uses `openai`, following the user's explicit choice.
+OpenRouter Chat Completions uses `openai`, following the user's explicit choice.
+OpenRouter System One uses TypeSafe's official `@typesafe-ai/sdk`.
 Retries are disabled and cancellation is supplied by Control. The architecture
 check permits each SDK only in its respective adapter. The SDK owns HTTP;
 Berry's adapter owns request compilation and normalized results.

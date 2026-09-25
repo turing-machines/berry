@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ModelCatalog, type ModelDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import { address, immutable, type Json } from '../machine/history/value.ts'
@@ -9,7 +9,7 @@ import { parseRoutine } from '../routines/parse.ts'
 import { setup, limits, flush, tool } from './helpers.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 
-const descriptor: ModelDescriptor = {
+const descriptor: GenerationDescriptor = {
   connection: 'test-model', version: '1', provider: 'test', id: 'text-model', operation: 'generation',
   input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,
   context_length: 1000, max_output_tokens: 100,
@@ -52,7 +52,7 @@ test('frontmatter has one callable projection and rejects ambiguous or executabl
 test('catalog enforces combined requirements, settings, explicit identity and deliberate preferences', () => {
   const generation = new ScriptedGeneration()
   const current = catalog(generation)
-  const needs = { tools: true, structured_output: false }
+  const needs = { operation: 'generation' as const, tools: true, structured_output: false }
   assert.equal(current.resolve({ provider: 'test', id: 'text-model', effort: 'high' }, needs).settings.effort, 'high')
   for (const selection of [
     { provider: 'other', id: 'text-model' }, { provider: 'test', id: 'text-model', effort: 'extreme' },

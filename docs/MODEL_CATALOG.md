@@ -1,6 +1,6 @@
 # Language Machine: Model Catalog and Selection
 
-Status: the first configured text-generation catalog is implemented; broader
+Status: configured generation and classification connections are implemented; broader
 operations and schema examples remain design direction unless specified below.
 Research date: 2026-09-25.
 
@@ -13,7 +13,7 @@ selected boundaries, and the remaining format decisions.
 The catalog describes the machine's available model computations across
 providers. It includes operation contracts, input/output modalities, interaction
 modes, accepted settings, limits, and prices. Generation and TypeSafe System One
-Jev classification are the first implementation targets.
+Jev classification are the first implemented operations.
 
 A routine definition puts model selection and invocation settings inside
 `model`. It can name a model and provider explicitly or require capabilities,
@@ -102,9 +102,10 @@ catalogs, Jev appears as `text->decisions` in
 with text modalities. Berry must map these to its classification contract from
 the actual request/result semantics. A modalities field alone is insufficient.
 
-Jev questions and state are operation inputs. Their exact placement in a routine
-definition remains to be specified. They do not become sampling controls or
-belong inside control because a provider calls them request parameters.
+Jev questions and state are operation inputs. Native routines put `questions`
+beside `model` in frontmatter; the instruction and invocation argument form
+`state`, as specified in [Tools](TOOLS.md#10-classification-routine-contract). They do
+not become sampling controls or enter Control.
 
 ## 5. Settings are validated data
 
@@ -327,10 +328,12 @@ require their own evaluations; metadata and mock tests cannot establish them.
 ## 9. Initial implemented catalog
 
 [ModelCatalog](../machine/models/catalog.ts) holds an immutable configured set of
-generation connections. Each descriptor records its connection ID and deployment
-version, provider and model ID, operation, modalities, interaction, tool and
-structured-output support, context and output limits, settings schema, defaults,
-pricing, source, and observation date. A model call's binding version includes
+generation and classification connections. Each descriptor records its connection
+ID and deployment version, provider and model ID, operation, modalities,
+interaction, context limit, settings schema, defaults, pricing, source, and
+observation date. Generation additionally declares tool and structured-output
+support and its output-token limit; classification rejects those fields rather
+than declaring fictitious generation capabilities. A model call's binding version includes
 the descriptor. The deployment version must change when its account or adapter
 behavior changes. Descriptors do not contain credentials.
 
@@ -347,7 +350,7 @@ configured availability, not automatic discovery or proof of account access.
 Frontmatter supports either provider plus model ID, or `select` requirements.
 The implemented requirement fields are operation, input and output modalities,
 supported parameters, and minimum context length, as illustrated above. Only
-generation is executable in this slice. Requirements and supplied settings must
+generation and classification are executable in this slice. Requirements and supplied settings must
 hold together; unsupported explicit choices fail. Multiple matches require a
 declared connection preference. Descriptor defaults are overridden by explicit
 routine settings, with omissions distinct from zero, false, or null.
@@ -363,10 +366,10 @@ Pricing is a list of decimal-string rates with quantity, unit, and currency;
 null means unknown. The descriptor's source and observation date cover the rates.
 The supplied [connection declarations](../assemblies/models.yaml) record the
 reviewed base input/output rates for direct Anthropic Haiku and OpenRouter
-Haiku/Sonnet connections.
+Haiku/Sonnet connections, and OpenRouter Jev.
 It enables no caching, batch, or regional pricing options. These are dated list
 rates, not account-specific charges or a monetary reservation. Conditional rates,
-cost calculation, monetary limits, discovery refresh, and Jev remain future work.
+cost calculation, monetary limits, and discovery refresh remain future work.
 
 The [generation boundary](../machine/models/generation.ts) adds pure request
 preparation to the common Tool interface. Its prepared value enters the ordinary
@@ -396,3 +399,33 @@ an SDK transport test separately checks preservation of image content parts.
 name `name`, `description`, and `input_schema`;
 [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs)
 name `output_config.format`. These are adapter fields, not new frontmatter fields.
+
+## 10. Implemented classification connection
+
+The `openrouter-jev` declaration selects `typesafe/jev-1.13` with operation
+`classification`, text input, decisions output, and finite request interaction.
+The public catalog inspected on 2026-09-25 reports a 32,000-token context and
+USD 0.042 per million input tokens, with zero output-token price. A zero output
+price does not mean zero output usage. The initial settings schema accepts an
+empty object; questions and state are call inputs, not model settings.
+[OpenRouter catalog](https://openrouter.ai/api/v1/models?output_modalities=all)
+
+The [classification adapter](../adapters/openrouter/classification.ts) uses the
+official `@typesafe-ai/sdk` with `https://openrouter.ai/api` and its native
+`/v1/systemone` route. OpenRouter documents this SDK connection explicitly.
+The OpenAI SDK remains the generation transport; the OpenRouter SDK is not used.
+[TypeSafe integration](https://openrouter.ai/docs/guides/community/typesafe-sdk),
+[official SDK](https://github.com/typesafe-ai/typesafe-sdk-js)
+
+Preparation retains the exact state, questions, and model ID before dispatch.
+The adapter disables SDK retries, bounds each attempt to ten seconds, and
+propagates caller cancellation. It validates supported question limits and
+complete answers, retaining provider usage and reported identity in the common
+result. Classification never invents a conversational continuation or text stop
+reason. [Tools](TOOLS.md#10-classification-routine-contract) defines the native routine
+contract and its checks.
+
+`npm run test:live` exercises configured connections against real providers;
+its report distinguishes passed, failed, and unavailable cases. Passing these
+small integration cases is not evidence of calibrated probabilities or task
+quality across applications.

@@ -7,7 +7,7 @@ import type { ModelDescriptor } from '../machine/models/catalog.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const send: typeof fetch = async () => { throw new Error('Catalog loading must not perform network IO') }
-const needs = { tools: false, structured_output: false }
+const needs = { operation: 'generation' as const, tools: false, structured_output: false }
 const select = { select: { operation: 'generation' as const, input_modalities: ['text'] } }
 
 test('YAML owns connections, settings, price metadata and preference without changing code', () => {

@@ -3,7 +3,7 @@ import { immutable, encode, type Json } from '../../machine/history/value.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
-import type { ModelDescriptor } from '../../machine/models/catalog.ts'
+import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { inputText, toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
@@ -11,10 +11,10 @@ type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly
 export class AnthropicGeneration implements Generation {
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
-  readonly #descriptor: ModelDescriptor
+  readonly #descriptor: GenerationDescriptor
   readonly #client: Anthropic
 
-  constructor(descriptor: ModelDescriptor, key: string, send: typeof fetch) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch) {
     if (!key) throw new Error('Anthropic API key is required')
     if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'text') {

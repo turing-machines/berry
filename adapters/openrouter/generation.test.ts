@@ -6,7 +6,7 @@ import { readGeneration, type GenerationInput } from '../../machine/models/gener
 import type { Json } from '../../machine/history/value.ts'
 
 const selection = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5', effort: 'low', max_output_tokens: 2048 }
-const needs = { tools: true, structured_output: false }
+const needs = { operation: 'generation' as const, tools: true, structured_output: false }
 const call = { id: 'local-call', signal: new AbortController().signal }
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
 const input: GenerationInput = { instructions: 'Use the tool.', input: 'some text', tools: [{ name: 'echo', description: 'Echo text' }], turns: [] }

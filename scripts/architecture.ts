@@ -21,7 +21,7 @@ function allowed(from: string, to: string): boolean {
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
-    || from.startsWith('adapters/openrouter/') && to === 'openai'
+    || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('bundles/')) return to.startsWith('bundles/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',

@@ -118,6 +118,11 @@ User decision (2026-09-25): store the configured model catalog in YAML files.
 Code loads and validates those declarations; do not embed the model catalog in
 TypeScript. Credentials remain outside catalog files and tracked source.
 
+Credential discovery: check the root `.env` as well as the process environment
+before reporting a provider key unavailable. Never print its contents or key
+values. `npm start` loads an optional root `.env` using Node's built-in support;
+the machine still receives credentials only through explicitly composed adapters.
+
 Apply the user's OOP and procedural direction as follows:
 
 1. Objects own meaningful state, invariants, behavior, and lifecycle. Make each
@@ -198,10 +203,10 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `PRODUCT_HYPOTHESIS.md` | Product direction, competitive frame, and validation hypotheses. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `machine/` | Machine facade, Control, execution contracts, History, and model catalog/operation contracts. |
-| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK and OpenRouter via OpenAI SDK. |
-| `routines/` | YAML frontmatter parsing and durable native text-routine execution. |
+| `adapters/` | SQLite/memory storage, system clock, Anthropic SDK, OpenRouter generation via OpenAI SDK and classification via TypeSafe SDK. |
+| `routines/` | YAML frontmatter parsing and durable native generation/classification routine execution. |
 | `assemblies/models.yaml` | Configured model connections, settings, dated prices, and preference. |
-| `bundles/text/` | Code and native-routine examples with their word-count Tool. |
+| `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `composition/` | Explicit construction of the initial machine and its bindings. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |

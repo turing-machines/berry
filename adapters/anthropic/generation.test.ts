@@ -23,7 +23,7 @@ test('Anthropic adapter records credential-free requests and preserves opaque co
     sent = JSON.parse(String(init?.body)) as Record<string, Json>
     return Response.json({ content: native, stop_reason: 'tool_use', usage: { input_tokens: 12, output_tokens: 3 } })
   }
-  const connection = models(declaration, { anthropic: 'fixture-key' }, send).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { tools: true, structured_output: false })
+  const connection = models(declaration, { anthropic: 'fixture-key' }, send).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: true, structured_output: false })
   const prepared = connection.generation.prepare(input, connection.settings)
   assert.equal(JSON.stringify(prepared).includes('fixture-key'), false)
   const result = readGeneration((await connection.generation.execute(prepared, call)).content)
@@ -43,22 +43,22 @@ test('Anthropic adapter separates successful output, refusal, truncation, HTTP e
     { content: [{ type: 'text', text: 'declined' }], stop_reason: 'refusal' },
   ]
   for (const [index, body] of bodies.entries()) {
-    const selected = models(declaration, { anthropic: 'fixture-key' }, async () => Response.json(body)).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { tools: false, structured_output: false })
+    const selected = models(declaration, { anthropic: 'fixture-key' }, async () => Response.json(body)).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
     const result = readGeneration((await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)).content)
     assert.equal(result.status, ['completed', 'incomplete', 'refused'][index])
   }
   const errors = models(declaration, { anthropic: 'fixture-key' }, async () => new Response('fixture-key must not enter history', { status: 429 }))
-    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { tools: false, structured_output: false })
+    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
   assert.deepEqual(await errors.generation.execute(errors.generation.prepare(input, errors.settings), call),
     { isError: true, content: 'Anthropic request failed with HTTP 429' })
   const uncertain = models(declaration, { anthropic: 'fixture-key' }, async () => { throw new Error('network failure') })
-    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { tools: false, structured_output: false })
+    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
   await assert.rejects(uncertain.generation.execute(uncertain.generation.prepare(input, uncertain.settings), call))
 })
 
 test('explicit output has reversible JSON wrapping, while absent and empty input remain distinct', async () => {
   const selected = models(declaration, { anthropic: 'fixture-key' }, async () => Response.json({ content: [{ type: 'text', text: '{"result":4}' }], stop_reason: 'end_turn' }))
-    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { tools: false, structured_output: true })
+    .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: true })
   const prepared = selected.generation.prepare({ instructions: 'Return four.', output: { type: 'integer' }, tools: [], turns: [] }, selected.settings)
   assert.equal(readGeneration((await selected.generation.execute(prepared, call)).content).text, '4')
   const empty = selected.generation.prepare({ instructions: 'Return four.', input: '', tools: [], turns: [] }, selected.settings)

@@ -2,8 +2,9 @@ import { address, immutable, type Json } from '../machine/history/value.ts'
 import { targetOf, type Binding, type Step, type StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
 import type { Outcome, Target } from '../machine/control/call.ts'
-import { ModelCatalog } from '../machine/models/catalog.ts'
+import { ModelCatalog, type ModelConnection } from '../machine/models/catalog.ts'
 import { readGeneration, type GenerationInput } from '../machine/models/generation.ts'
+import { readClassification } from '../machine/models/classification.ts'
 import type { RoutineDefinition } from './parse.ts'
 
 type State = Readonly<{ phase: 'generation' | 'tools'; context: GenerationInput; source: RoutineDefinition; model: Json; settings: Json }>
@@ -12,7 +13,7 @@ export class Routine {
   readonly binding: Binding
   readonly permissions: readonly string[]
   readonly #source: RoutineDefinition
-  readonly #model: ReturnType<ModelCatalog['resolve']>
+  readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Target>
 
   constructor(source: RoutineDefinition, catalog: ModelCatalog, bindings: readonly Binding[]) {
@@ -25,7 +26,9 @@ export class Routine {
     })
     this.#tools = new Map(selected.map(target => [target.definition.name, target]))
     if (this.#tools.size !== selected.length) throw new Error('Offered tool names are ambiguous')
-    this.#model = catalog.resolve(source.model, { tools: selected.length > 0, structured_output: source.definition.output !== undefined })
+    this.#model = source.questions === undefined
+      ? catalog.resolve(source.model, { operation: 'generation', tools: selected.length > 0, structured_output: source.definition.output !== undefined })
+      : catalog.resolve(source.model, { operation: 'classification' })
     const descriptor = this.#model.descriptor
     this.permissions = Object.freeze([descriptor.connection, ...source.tools])
     this.binding = Object.freeze({ id: source.definition.name,
@@ -34,11 +37,30 @@ export class Routine {
   }
 
   #request(state: State, consume: readonly string[]): Step {
+    if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     return { state: { ...state, phase: 'generation' }, consume,
       calls: [{ target: this.#model.descriptor.connection, args: this.#model.generation.prepare(state.context, this.#model.settings) }] }
   }
 
   #step({ state, input, results }: StepInput): Step {
+    if ('classification' in this.#model) {
+      const source = this.#source
+      if (state === null) return { state: { source, model: this.#model.descriptor, settings: this.#model.settings }, consume: [],
+        calls: [{ target: this.#model.descriptor.connection, args: this.#model.classification.prepare({
+          state: { instructions: source.instructions, ...(input === undefined ? {} : { input }) }, questions: source.questions!,
+        }, this.#model.settings) }] }
+      if (results.length !== 1) throw new Error('Routine expects one pending classification')
+      const received = results[0]!
+      let outcome = received.outcome
+      if (outcome.status === 'completed') {
+        try {
+          const content = readClassification(outcome.content, source.questions!).answers
+          validateOutput(source.definition, content)
+          outcome = { status: 'completed', content }
+        } catch { outcome = { status: 'failed', content: 'Classification does not satisfy the routine output contract' } }
+      }
+      return { state, consume: [received.id], calls: [], result: outcome }
+    }
     if (state === null) {
       const source = this.#source
       return this.#request({ phase: 'generation', source, model: this.#model.descriptor, settings: this.#model.settings,
