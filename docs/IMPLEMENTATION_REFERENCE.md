@@ -380,6 +380,13 @@ task-quality acceptance remain outstanding in stage 3. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 
+The selected intermediate step before a production harness is now implemented:
+[Ports](PORTS.md) provides bounded text/JSON messages, progress, input waiting,
+cursor reads and duplicate handling. A controlled HTTP executor and separate
+machine processes verify clarification, cancellation and recovery uncertainty.
+Computer, stdio and a production harness adapter are not needed for this common
+mechanism and remain separate implementation work.
+
 Close subsequent stages' decisions in their owning documents before implementing
 their behavior; illustrative trees and sketches do not replace those contracts.
 
@@ -401,7 +408,7 @@ composition explicit and supplied with the machine. Its packaging can be small;
 it does not require a distribution format, marketplace, or third-party sandbox
 before the first working machine.
 
-Later work includes streaming and duplex lifecycle, untrusted extension
+Later work includes provider/media streams and resumable external sessions, untrusted extension
 isolation, detached work, dynamic installation/reconciliation, automatic catalog
 synchronization, cost optimization, branching, machine import/export, partial
 exports, retention, and persisted indexes. Scaling across hosts and machine

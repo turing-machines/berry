@@ -9,11 +9,13 @@ This document gives the responsibilities in the
 The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
-Implemented: `machine/{machine.ts,control/,history/,models/,context/}`, storage and clock
+Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, `routines/`,
 `assemblies/models.yaml`, `bundles/{text,support,decisions}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines. Media ports, server, and external harness adapters remain planned.
+Bounded text/JSON input, output and progress ports now accompany executions and
+Tools. Cursor paging is the current observation API; see [Ports](PORTS.md).
 The working commands are in the root [README](../README.md).
 
 ## Design rule
@@ -67,6 +69,7 @@ berry/
 │   ├── HISTORY.md       selected history model and recording guarantees
 │   ├── CONTEXT.md       explicit context selection and provider compilation
 │   ├── COMPOSITIONS.md  finite routing, verification, and dynamic search examples
+│   ├── PORTS.md         running input, output, progress, ordering and recovery
 │   └── HISTORY_REVIEW.md legacy evidence and measurements
 │
 ├── AGENTS.md
@@ -108,7 +111,7 @@ machine/
 │   └── classification.ts classification contract
 │
 ├── ports/
-│   └── port.ts          information-exchange contracts
+│   └── port.ts          message contracts, limits, ordered admission and consumption
 │
 └── context/
     └── context.ts       completed exchanges, validated selection, input compilation
@@ -156,6 +159,12 @@ calling boundary concerns computations and effects exposed to programs.
 The public machine object receives routine execution support and external
 harness bindings through contracts rather than constructing a particular agent
 or requiring Berry's native authoring format internally.
+
+The [port contract](PORTS.md) adds running input and intermediate output through
+that same execution boundary. Execution owns the recorded port projection;
+procedures in `machine/ports` enforce message shape, bounds and FIFO consumption.
+Control commits changes and owns disposable Tool receive waiters. No provider,
+transport or application question-handling logic enters that mechanism.
 
 ### Context and provider compilation
 

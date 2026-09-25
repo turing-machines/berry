@@ -145,7 +145,7 @@ export interface Tool {
 
   execute(
     args: unknown,
-    call: Readonly<{ id: string; signal: AbortSignal }>,
+    call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>,
   ): Promise<ToolResult>
 }
 ```
@@ -154,7 +154,10 @@ The source interface is [Tool](../machine/control/tool.ts). `ToolResult` is
 `Readonly<{ isError: boolean; content: Json }>`. Successful content satisfies
 the output schema; error content is explicit operation evidence. Control adds
 authoritative call correlation and terminal state. The first boundary supports
-finite JSON values, not streaming or media-specific content blocks.
+finite JSON results. An explicitly declared [port](PORTS.md) additionally exposes
+durable intermediate messages/progress and input through `emit/receive`. It is
+scoped to this call, not a machine-wide service locator. Media-specific content
+blocks and provider stream integration are not implemented.
 
 The boundary has these rules:
 
@@ -304,10 +307,10 @@ finished or cannot be cancelled.
 Progress and streamed partial output do not complete the call. MCP separates
 progress notifications from request results.
 [MCP progress](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/progress)
-The initial Tool sketch covers finite completion. Add explicit streaming ports
-when implemented; information that authorizes actions or affects continuation
+The implemented [message ports](PORTS.md) preserve finite completion while
+allowing bounded intermediate IO. Information that authorizes actions or affects continuation
 must enter the recording boundary, even if display-only deltas are transient.
-Bidirectional session lifecycle is a separate design requirement.
+Resumable external sessions and media streaming need additional contracts.
 These port contracts must apply to any participating component. Jev examples
 may reveal a need for progress or new input during execution; they do not define
 a Jev-specific machine port. Operation preparation stays in model contracts and
@@ -386,7 +389,8 @@ interface. Both are callable through the same admitted call path. Starting a
 root selects a step binding; calling one starts an attached child. A Tool call
 does not allocate a child.
 
-The recorded target pins `id`, `version`, `kind`, and the copied definition.
+The recorded target pins `id`, `version`, `kind`, the copied definition, and any
+declared `port` directions and limits from [Ports](PORTS.md).
 Missing or changed bindings fail before further computation or dispatch.
 Version is an assembly author's explicit code/connection version, not a proof
 or automatic hash of executable code. A deployment must change it when behavior,
@@ -395,12 +399,18 @@ account, or connection identity changes. Arbitrary code upgrades are not replaye
 ### Continuations and authority
 
 A step receives frozen recorded `state`, original `input`, and available call
-`results`. It returns `state`, explicit `consume` IDs, outgoing `calls`, and an
+`results`, plus pending port `messages`. It returns `state`, explicit `consume` IDs, outgoing `calls`, and an
 optional terminal `result`. Each call names a configured target and optional
 `args`; child `permissions` may narrow the caller's binding IDs. A state may
 encode an application's current phase or aggregation without exposing it to
 Control. Time and IO must be requested through configured Tools when a program
 needs them; a pure step must not read ambient clocks, randomness, or services.
+
+An execution with a declared port may also return `consumeMessages` (a FIFO
+prefix of input IDs), `updates` (message/progress output), and `wait` (explicit
+input readiness). Message consumption, output and continuation share the step's
+commit. Waiting input occupies no Tool slot. Original invocation input remains
+unchanged; receiving a message does not implicitly edit a model conversation.
 
 Control checks the history revision after computing a proposal. It validates
 consumption, arguments, authority, reservations, and completion before recording.
@@ -418,7 +428,7 @@ concurrency capacity. Waiting parents consume no Tool slot. Child authority can
 only narrow; parent cancellation closes the attached subtree in one commit.
 
 This version does not expose revocation, separate child quotas, detachment,
-retries, monetary reservations, arbitrary new input to a running execution, or
+retries, monetary reservations, resumable external Tool sessions, or
 untrusted code isolation. In-process steps must terminate cooperatively; a
 deadline cannot preempt synchronous code that blocks the JavaScript thread.
 
@@ -431,7 +441,9 @@ addresses refer to values recorded atomically with the events:
 | Type | Recorded meaning |
 |---|---|
 | `execution.started` | Pinned target, input address or absence, parent call or root, root ID, permissions, limits. |
-| `execution.stepped` | New state address, consumed result IDs, new calls with their IDs, targets, argument addresses, and optional child IDs. |
+| `execution.stepped` | New state address, consumed result IDs, new calls with their IDs, targets, argument addresses, optional child IDs, optional `consumeMessages` and input `wait`. |
+| `port.message` | Endpoint ID and sequenced input/output message or progress, with an addressed payload. |
+| `port.consumed` | Tool input delivery recorded before resolving its receive; native input consumption belongs to its step. |
 | `call.dispatched` | A durable attempt marker recorded immediately before invoking an ordinary Tool. |
 | `call.completed` | One accepted outcome address and whether a live Tool completion was observed. |
 | `call.observed` | Late Tool evidence, or confirmation a deadline prevented sending, without reopening or redelivering the terminal call. |

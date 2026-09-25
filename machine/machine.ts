@@ -1,6 +1,7 @@
 import { Control } from './control/control.ts'
 import type { Json } from './history/value.ts'
 import type { Limits } from './control/limits.ts'
+import type { Message } from './ports/port.ts'
 
 export class Machine {
   readonly #control: Control
@@ -13,6 +14,8 @@ export class Machine {
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): void { this.#control.cancel(id) }
+  send(id: string, message: Message): number { return this.#control.send(id, message) }
+  read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }
   inspect(id: string, revision?: number) { return this.#control.view(id, revision) }
   value(ref: string): Json { return this.#control.value(ref) }
   close(): void { this.#control.close() }

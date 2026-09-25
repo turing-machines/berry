@@ -2,6 +2,9 @@ import { immutable, type Json } from '../history/value.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Event } from './events.ts'
 import type { Limits } from './limits.ts'
+import { appendMessage, consumeMessages, validatePort, type PortState } from '../ports/port.ts'
+
+const emptyPort = (): PortState => ({ records: [], pending: [], bytes: 0 })
 
 export type ExecutionView = Readonly<{
   id: string
@@ -16,21 +19,26 @@ export type ExecutionView = Readonly<{
   inbox: readonly string[]
   steps: number
   outcome: Outcome | null
+  ports: Readonly<Record<string, PortState>>
+  waitingInput: boolean
 }>
 
 export class Execution {
   #view: ExecutionView
 
   constructor(start: Extract<Event, { type: 'execution.started' }> | ExecutionView) {
+    if (start.target.port) validatePort(start.target.port)
     this.#view = immutable('type' in start ? {
       id: start.executionId, target: start.target, rootId: start.rootId, parentCallId: start.parentCallId,
       input: start.input, state: null, permissions: start.permissions, limits: start.limits,
       calls: [], inbox: [], steps: 0, outcome: null,
+      ports: start.target.port ? { [start.executionId]: emptyPort() } : {}, waitingInput: false,
     } : start)
   }
 
   get view(): ExecutionView { return this.#view }
-  get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.inbox.length > 0) }
+  get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.inbox.length > 0
+    || this.#view.waitingInput && (this.#view.ports[this.#view.id]?.pending.length ?? 0) > 0) }
 
   apply(event: Event, value: (ref: string) => Json): void {
     const current = this.#view
@@ -40,6 +48,21 @@ export class Execution {
       if (!current.calls.some(call => call.id === event.callId && call.outcome)) throw new Error('Observation requires a terminal call')
       return
     }
+    if (event.type === 'port.message' || event.type === 'port.consumed') {
+      if (current.outcome) throw new Error('Execution is terminal')
+      const call = event.portId === current.id ? undefined : current.calls.find(call => call.id === event.portId && !call.childId)
+      const target = event.portId === current.id ? current.target : call?.target
+      const port = Object.hasOwn(current.ports, event.portId) ? current.ports[event.portId] : undefined
+      if (!target?.port || !port || call?.outcome || event.at >= current.limits.deadline) throw new Error('Port is not open')
+      if (event.type === 'port.consumed' && (!call?.dispatched || !event.messages.length)
+        || event.type === 'port.message' && call && event.message.direction === 'output' && !call.dispatched) {
+        throw new Error('Tool port requires a dispatched call')
+      }
+      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, value(event.message.content))
+        : consumeMessages(port, event.messages)
+      this.#view = immutable({ ...current, ports: { ...current.ports, [event.portId]: next } })
+      return
+    }
     if (event.type === 'execution.stepped') {
       if (current.outcome) throw new Error('Execution is terminal')
       value(event.state)
@@ -47,16 +70,29 @@ export class Execution {
         throw new Error('Result was not available for consumption')
       }
       const ids = new Set(current.calls.map(call => call.id))
+      const ports = { ...current.ports }
+      if (event.wait !== undefined && typeof event.wait !== 'boolean') throw new Error('Invalid input wait')
+      if (event.wait && !current.target.port?.input) throw new Error('Execution has no input port')
+      if (event.consumeMessages !== undefined) {
+        const port = ports[current.id]
+        if (!port) throw new Error('Execution has no message port')
+        ports[current.id] = consumeMessages(port, event.consumeMessages)
+      }
       for (const call of event.calls) {
         if (ids.has(call.id) || call.dispatched || call.outcome) throw new Error('Invalid new call')
         ids.add(call.id)
         if (call.args !== null) value(call.args)
+        if (call.target?.port && !call.childId) {
+          validatePort(call.target.port)
+          ports[call.id] = emptyPort()
+        }
       }
       this.#view = immutable({ ...current, state: event.state, calls: [...current.calls, ...event.calls],
-        inbox: current.inbox.filter(id => !event.consume.includes(id)), steps: current.steps + 1 })
+        inbox: current.inbox.filter(id => !event.consume.includes(id)), steps: current.steps + 1,
+        ports, waitingInput: event.wait ?? false })
     } else if (event.type === 'execution.completed') {
       if (current.outcome || current.calls.some(call => !call.outcome)) throw new Error('Execution cannot complete with open calls')
-      this.#view = immutable({ ...current, outcome: event.outcome })
+      this.#view = immutable({ ...current, outcome: event.outcome, waitingInput: false })
     } else {
       const index = current.calls.findIndex(call => call.id === event.callId)
       const call = current.calls[index]

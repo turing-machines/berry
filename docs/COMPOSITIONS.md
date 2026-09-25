@@ -8,7 +8,9 @@ These examples exercise existing Classification, Generation, Tool and Step
 contracts. They introduce no machine interaction protocol or fixed Control
 sequence. Machine ports must serve models, tools, people and external harnesses
 according to their interaction lifecycle, independently of Jev or any provider.
-Streaming and bidirectional input remain separate future work.
+The separate [port contract](PORTS.md) now implements bounded text/JSON input
+and intermediate output. These examples remain finite compositions; provider
+streams and resumable external sessions need their own integrations.
 
 ## Vocabulary and ownership
 
@@ -115,3 +117,13 @@ quality on a real corpus, calibrated judgments, streaming, external harness
 integration, or portability to every model/provider. The native Markdown loader
 continues to accept native routines and ordinary host Tools; code Step bindings
 are assembled directly, as shown in the live runner.
+
+The subsequent port-regression run on 2026-09-25 passed five of six cases with
+11 requests. `cascade-strong` received HTTP 200 for all three requests but Jev
+assessed the generated answer at 0.77, below the program's 0.8 threshold; the
+composition therefore failed its task check. No threshold was relaxed and the
+case was not retried. Routing and generation requests matched the earlier run
+exactly. Independent SQLite inspection confirmed one dispatch, accepted result
+and consumption per call in all six cases. This is a failed live task evaluation,
+not a passing result. Artifacts: `/tmp/berry-compositions-live-JuoCUi/`, including
+`report.json` and `independent-journal-check.json`.

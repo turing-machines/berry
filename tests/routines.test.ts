@@ -173,7 +173,7 @@ test('routine pins offered definitions instead of reading later mutations', () =
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [binding], ['test-model', 'echo'])[0]!
   definition.description = 'changed'
   assert.ok('step' in routine.binding)
-  const step = routine.binding.step({ state: null, input: undefined, results: [] })
+  const step = routine.binding.step({ state: null, input: undefined, results: [], messages: [] })
   const input = (step.calls[0]!.args as { input: GenerationInput }).input
   assert.equal(input.tools[0]!.description, 'original')
   assert.equal(address(input), address(immutable(input)))

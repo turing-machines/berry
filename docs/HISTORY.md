@@ -304,6 +304,14 @@ without reducing journal or live-state size; it is not a storage compactor.
 The [legacy review](HISTORY_REVIEW.md) records the evidence behind this choice.
 A performance advantage over the legacy system has not been verified.
 
+Bounded [message ports](PORTS.md) use this same recording boundary. Message
+payloads are addressed values; endpoint sequence, identity and direction belong
+to `port.message` events. Native consumption and updates share the continuation's
+commit. Tool delivery has a separate `port.consumed` event before live code sees
+the input. It establishes a delivery attempt, not external processing. Per-port
+records, pending IDs and byte usage are derived execution projections with
+declared bounds. No separate queue store or second authoritative log is added.
+
 ## 7. Implemented initial format
 
 The current sources are [History](../machine/history/history.ts),

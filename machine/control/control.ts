@@ -8,6 +8,7 @@ import { validateLimits, type Limits } from './limits.ts'
 import { targetOf, type Binding, type Step } from './step.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult } from './tool.ts'
+import { appendMessage, consumeMessages, validateMessage, validatePort, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
@@ -21,6 +22,7 @@ export class Control {
   readonly #usage = new Map<string, { calls: number; steps: number }>()
   readonly #inFlight = new Map<string, AbortController>()
   readonly #unresolved = new Set<string>()
+  readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
   readonly #capacity: number
   #closed = false
   #fault: unknown = null
@@ -34,6 +36,7 @@ export class Control {
       if (!binding.id || !binding.version || this.#bindings.has(binding.id)) throw new Error('Invalid or duplicate binding')
       const target = immutable(targetOf(binding))
       validateDefinition(target.definition)
+      if (target.port) validatePort(target.port)
       this.#bindings.set(binding.id, { target, implementation: binding })
     }
     const available = new Set<string>()
@@ -72,6 +75,21 @@ export class Control {
     return execution.view
   }
   value(ref: string): Json { return this.#history.value(ref) }
+
+  send(id: string, message: Message): number {
+    const sequence = this.#message(id, message, 'input')
+    this.#deliverInput(id)
+    return sequence
+  }
+
+  read(id: string, after = 0, limit = 64) {
+    const { execution, call, port } = this.#endpoint(id)
+    if (!Number.isSafeInteger(after) || after < 0 || after > port.records.length
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error('Invalid port page')
+    const records = port.records.slice(after, after + limit).map(record => ({ ...record, content: this.value(record.content) }))
+    const cursor = records.at(-1)?.sequence ?? after
+    return immutable({ records, cursor, more: cursor < port.records.length, outcome: call ? call.outcome : execution.outcome })
+  }
 
   start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits): string {
     this.#available()
@@ -156,16 +174,41 @@ export class Control {
     }
     const expected = this.revision
     let step: Step
+    const updates: PortRecord[] = []
     try {
       step = immutable(configured.implementation.step(Object.freeze({
         state: execution.state === null ? null : this.value(execution.state),
         input: execution.input === null ? undefined : this.value(execution.input),
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
+        messages: immutable((execution.ports[execution.id]?.pending ?? []).map(id => {
+          const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
+          return { id, content: this.value(record.content) }
+        })),
       })))
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
-      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result'].includes(key))
+      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait'].includes(key))
         || new Set(step.consume).size !== step.consume.length || step.consume.some(id => !execution.inbox.includes(id))) {
         throw new Error('Invalid result consumption')
+      }
+      let port = execution.ports[execution.id]
+      if (step.wait !== undefined && typeof step.wait !== 'boolean' || step.wait && !execution.target.port?.input) throw new Error('Invalid input wait')
+      if (step.consumeMessages !== undefined) {
+        if (!port) throw new Error('Execution has no input port')
+        port = consumeMessages(port, step.consumeMessages)
+      }
+      if (step.wait && (execution.ports[execution.id]?.pending.length ?? 0) > 0 && !step.consumeMessages?.length) {
+        throw new Error('Input wait must consume available input')
+      }
+      if (step.updates !== undefined) {
+        if (!Array.isArray(step.updates) || !port || !execution.target.port?.output) throw new Error('Execution has no output port')
+        for (const [slot, update] of step.updates.entries()) {
+          if (!update || Object.keys(update).sort().join() !== 'content,kind') throw new Error('Invalid output update')
+          const message = { id: `${execution.id}/message/${expected}/${slot}`, ...update }
+          validateMessage(message, true)
+          const record: PortRecord = { sequence: port.records.length + 1, id: message.id, direction: 'output', kind: update.kind, content: address(update.content) }
+          port = appendMessage(port, execution.target.port, record, update.content)
+          updates.push(record)
+        }
       }
       for (const request of step.calls) {
         if (!request || typeof request.target !== 'string'
@@ -176,9 +219,9 @@ export class Control {
       if (usage.calls + step.calls.length > execution.limits.calls) throw new Error('Shared call allowance exhausted')
       if (step.result) {
         this.#validateOutcome(step.result)
-        if (step.calls.length > 0 || execution.calls.some(call => !call.outcome)) throw new Error('Cannot return with open calls')
+        if (step.wait || step.calls.length > 0 || execution.calls.some(call => !call.outcome)) throw new Error('Cannot return with open calls or input wait')
         if (step.result.status === 'completed') validateOutput(execution.target.definition, step.result.content)
-      } else if (step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
+      } else if (!step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
         throw new Error('Step has no continuation or pending call')
       }
     } catch {
@@ -194,7 +237,7 @@ export class Control {
     const at = this.#clock.now()
     const calls: Call[] = []
     const followups: Event[] = []
-    const values: Json[] = [step.state]
+    const values: Json[] = [step.state, ...(step.updates ?? []).map(update => update.content)]
     for (const [slot, request] of step.calls.entries()) {
       const id = `${this.machineId}/call/${expected}/${slot}`
       const target = this.#bindings.get(request.target)?.target ?? null
@@ -215,7 +258,10 @@ export class Control {
       if (childId && target) followups.push({ type: 'execution.started', executionId: childId, at, target,
         input: call.args, rootId: execution.rootId, parentCallId: id, permissions, limits: execution.limits })
     }
-    const events: Event[] = [{ type: 'execution.stepped', executionId: execution.id, at, state: address(step.state), consume: step.consume, calls }, ...followups]
+    const events: Event[] = [{ type: 'execution.stepped', executionId: execution.id, at, state: address(step.state), consume: step.consume, calls,
+      ...(step.consumeMessages === undefined ? {} : { consumeMessages: step.consumeMessages }),
+      ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
+    ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
     if (step.result) this.#completionEvents(execution, step.result, events, at)
     this.#commit(events, values, expected)
   }
@@ -239,7 +285,8 @@ export class Control {
     this.#inFlight.set(call.id, controller)
     let work: Promise<ToolResult>
     try {
-      work = binding.implementation.tool.execute(call.args === null ? undefined : this.value(call.args), { id: call.id, signal: controller.signal })
+      work = binding.implementation.tool.execute(call.args === null ? undefined : this.value(call.args), { id: call.id, signal: controller.signal,
+        ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
     } catch { work = Promise.reject(new Error('Tool failed')) }
     void Promise.resolve(work).then(result => {
       const copy = immutable(result)
@@ -249,8 +296,89 @@ export class Control {
     }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
       if (!this.#closed && this.#fault === null) this.#settle(call.id, outcome, true)
     }).catch(error => { this.#fault = error }).finally(() => {
+      if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
     })
+  }
+
+  #endpoint(id: string) {
+    const execution = this.view(this.#executions.has(id) ? id : this.#callOwners.get(id) ?? '')
+    const call = id === execution.id ? undefined : execution.calls.find(call => call.id === id && !call.childId)
+    const definition = id === execution.id ? execution.target.port : call?.target?.port
+    const port = Object.hasOwn(execution.ports, id) ? execution.ports[id] : undefined
+    if (!definition || !port) throw new Error('Endpoint has no declared port')
+    return { execution, call, definition, port }
+  }
+
+  #portOpen(id: string) {
+    this.#available()
+    const endpoint = this.#endpoint(id)
+    if (endpoint.execution.outcome || endpoint.call?.outcome) throw new Error('Port is closed')
+    if (endpoint.execution.limits.deadline <= this.#clock.now()) {
+      this.#finishTree(endpoint.execution.id, { status: 'deadline', content: 'Execution deadline reached during port IO' })
+      throw new Error('Port deadline reached')
+    }
+    return endpoint
+  }
+
+  #message(id: string, message: Message | (Message & Update), direction: 'input' | 'output'): number {
+    this.#available()
+    const copy = immutable(message)
+    validateMessage(copy, direction === 'output')
+    const kind = 'kind' in copy ? copy.kind : 'message'
+    const ref = address(copy.content)
+    const prior = this.#endpoint(id).port.records.find(record => record.direction === direction && record.id === copy.id)
+    if (prior) {
+      if (prior.kind !== kind || prior.content !== ref) throw new Error('Conflicting port message identity')
+      return prior.sequence
+    }
+    const { execution, definition, port } = this.#portOpen(id)
+    const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref }
+    appendMessage(port, definition, record, copy.content)
+    this.#commit([{ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record }], [copy.content])
+    return record.sequence
+  }
+
+  #port(id: string, signal: AbortSignal): Port {
+    signal.addEventListener('abort', () => {
+      this.#receivers.get(id)?.reject(new Error('Port receiver closed'))
+      this.#receivers.delete(id)
+    }, { once: true })
+    return Object.freeze({
+      emit: (message: Message & Update) => this.#message(id, message, 'output'),
+      receive: (): Promise<Message> => {
+        try {
+          const { definition } = this.#portOpen(id)
+          if (!definition.input || signal.aborted) throw new Error('Port input is closed')
+          if (this.#receivers.has(id)) throw new Error('Only one pending port receive is allowed')
+          const message = this.#takeInput(id)
+          if (message) return Promise.resolve(message)
+          return new Promise((resolve, reject) => { this.#receivers.set(id, { resolve, reject }) })
+        } catch (error) { return Promise.reject(error) }
+      },
+    })
+  }
+
+  #takeInput(id: string): Message | null {
+    const { execution, call, port } = this.#portOpen(id)
+    if (!call?.dispatched) throw new Error('Input delivery requires a dispatched Tool')
+    const next = port.pending[0]
+    if (next === undefined) return null
+    const record = port.records.find(record => record.direction === 'input' && record.id === next)!
+    this.#commit([{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
+    this.#portOpen(id)
+    return Object.freeze({ id: next, content: this.value(record.content) })
+  }
+
+  #deliverInput(id: string): void {
+    const receiver = this.#receivers.get(id)
+    if (!receiver || !this.#endpoint(id).port.pending.length) return
+    this.#receivers.delete(id)
+    try {
+      const message = this.#takeInput(id)
+      if (!message) throw new Error('Port receiver woke without input')
+      receiver.resolve(message)
+    } catch (error) { receiver.reject(error instanceof Error ? error : new Error('Port input delivery failed')) }
   }
 
   #settle(callId: string, outcome: Outcome, observed: boolean): void {

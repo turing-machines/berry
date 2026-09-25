@@ -4,7 +4,8 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter. External harnesses, streaming, and the server are subsequent stages.
+OpenRouter, and bounded text/JSON message ports. Production harnesses,
+provider/media streams, and the server are subsequent stages.
 
 ## Run the first program
 
@@ -90,6 +91,11 @@ The startup entry is required for a directory containing several routines.
 - Granted binding IDs, shared call/step allowances, concurrency, deadlines,
   cancellation, and one accepted terminal outcome per call.
 - Dispatch recorded before effects. Uncertain external calls are not retried.
+- Declared input/output ports for running executions and Tools: durable messages,
+  progress, FIFO consumption, duplicate receipts, cursor paging and bounded buffers.
+  Native code can wait for input and recover that continuation; an interrupted
+  external Tool remains unknown. Markdown routines do not automatically gain
+  conversational input or provider streaming.
 - Explicit composition, strict TypeScript, dependency/cycle checks, and bounded
   test concurrency. YAML frontmatter and model declarations use the pinned
   `yaml` parser. Anthropic uses its official SDK; OpenRouter uses the official
@@ -117,6 +123,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
+- [Ports](docs/PORTS.md): running input, intermediate output, progress and reconnect limits.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
 - [Compositions](docs/COMPOSITIONS.md): classifier-led cascade and dynamic evidence selection.
 - [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.
@@ -194,10 +201,26 @@ npm run test:compositions -- openrouter-jev openrouter-haiku openrouter-sonnet
 All six cases passed on 2026-09-25: 11 provider requests, including five storage
 reopenings without repeated inference. Retrieval uses an explicit local corpus
 fixture. Escalation, malformed responses, permissions and changed dependencies
-have deterministic witnesses; broader task quality and streaming remain open.
+have deterministic witnesses; broader task quality and provider/media streaming remain open.
 See [the composition reference](docs/COMPOSITIONS.md) for exact coverage,
 limits and artifacts. These code bindings are assembled through the existing
 Step contract, not the Markdown directory loader.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.
+
+The port witnesses run with
+`npm test -- tests/ports.test.ts tests/ports-http.test.ts`. They exercise a real
+local HTTP connection to a controlled executor, a text question and JSON answer,
+separate process reopening, and SIGKILL after accepted external progress.
+The SQLite records are checked independently. Local failure witnesses include
+lost acknowledgements, duplicate replies while another receive waits, quotas,
+FIFO order, cancellation and expiry during input delivery. These verify machine
+lifecycle behavior, not a production harness or model's interactive quality.
+
+After the port changes, `npm run check` passed all 96 tests. The paid composition
+regression passed five of six task checks: Jev scored the complex Sonnet answer
+at 0.77 against the unchanged 0.8 threshold, so that program correctly retained
+a failed verification outcome. All 11 provider requests completed with one
+recorded result per call. See [Compositions](docs/COMPOSITIONS.md) for the failed
+case and artifacts; it was not retried to obtain a passing report.

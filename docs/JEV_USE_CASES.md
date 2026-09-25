@@ -10,6 +10,10 @@ Implementation follow-up: [finite compositions](COMPOSITIONS.md) now verify the
 classifier-led cascade and dynamic candidate-selection witnesses. The review
 below remains scoped to the commit named above; the follow-up distinguishes
 newly implemented behavior and live results from the remaining gaps.
+The later [port slice](PORTS.md) adds running input and intermediate text/JSON
+output with lifecycle witnesses; the historical gap table below is not a claim
+that those mechanisms are still absent. Production harness/media integrations
+remain outside that slice.
 
 ## Scope and evidence
 

@@ -1,0 +1,60 @@
+import { encode, immutable, type Json } from '../history/value.ts'
+
+export type PortDefinition = Readonly<{
+  input: boolean
+  output: boolean
+  limits: Readonly<{ messages: number; bytes: number; pending: number }>
+}>
+export type Message = Readonly<{ id: string; content: Json }>
+export type Update = Readonly<{ kind: 'message' | 'progress'; content: Json }>
+export type PortRecord = Readonly<{
+  sequence: number
+  id: string
+  direction: 'input' | 'output'
+  kind: Update['kind']
+  content: string
+}>
+export type PortState = Readonly<{ records: readonly PortRecord[]; pending: readonly string[]; bytes: number }>
+
+// A Tool receives only the port of its own call, not a machine-wide IO handle.
+export interface Port {
+  emit(message: Message & Update): number
+  receive(): Promise<Message>
+}
+
+export function validatePort(definition: PortDefinition): void {
+  if (!definition || Object.keys(definition).sort().join() !== 'input,limits,output'
+    || typeof definition.input !== 'boolean' || typeof definition.output !== 'boolean'
+    || !(definition.input || definition.output) || !definition.limits
+    || Object.keys(definition.limits).sort().join() !== 'bytes,messages,pending'
+    || Object.values(definition.limits).some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error('Invalid port declaration')
+}
+
+export function validateMessage(message: Message | (Message & Update), output: boolean): void {
+  encode(message)
+  if (!message || Object.keys(message).sort().join() !== (output ? 'content,id,kind' : 'content,id')
+    || typeof message.id !== 'string' || !message.id || message.id.length > 256
+    || output && (!('kind' in message) || !['message', 'progress'].includes(message.kind))) throw new Error('Invalid port message')
+}
+
+export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, content: Json): PortState {
+  validatePort(definition)
+  if (!record || Object.keys(record).sort().join() !== 'content,direction,id,kind,sequence'
+    || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind)
+    || record.direction === 'input' && record.kind !== 'message' || !definition[record.direction]
+    || typeof record.id !== 'string' || !record.id || record.id.length > 256 || typeof record.content !== 'string'
+    || record.sequence !== state.records.length + 1
+    || state.records.some(prior => prior.direction === record.direction && prior.id === record.id)) throw new Error('Invalid port record or sequence')
+  const bytes = state.bytes + new TextEncoder().encode(encode({ ...record, content })).length
+  if (state.records.length >= definition.limits.messages || bytes > definition.limits.bytes
+    || record.direction === 'input' && state.pending.length >= definition.limits.pending) throw new Error('Port allowance exceeded')
+  return immutable({ records: [...state.records, record], bytes,
+    pending: record.direction === 'input' ? [...state.pending, record.id] : state.pending })
+}
+
+export function consumeMessages(state: PortState, ids: readonly string[]): PortState {
+  if (!Array.isArray(ids) || ids.length > state.pending.length || ids.some((id, i) => id !== state.pending[i])) {
+    throw new Error('Port input consumption must be an available prefix')
+  }
+  return immutable({ ...state, pending: state.pending.slice(ids.length) })
+}
