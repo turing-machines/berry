@@ -145,6 +145,8 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   external Tool remains unknown. Native generation routines can declare an input
   port and apply queued text/JSON at the next model request. A complete tool batch
   finishes first. A pending correction continues past an otherwise final answer.
+  With output enabled, assistant commentary accompanying tool calls is published
+  once per batch on the routine port; its final answer remains the Outcome.
   Native routines do not mirror child streaming output or wait for a new chat turn.
 - Explicit composition, strict TypeScript, dependency/cycle checks, and bounded
   test concurrency. YAML frontmatter and model declarations use the pinned
@@ -238,7 +240,7 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native state now uses composition version `routine-v5`; unfinished
+witness fail. Native execution now uses composition version `routine-v6`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
 
@@ -252,8 +254,14 @@ size. See [Context](docs/CONTEXT.md) for the policy and acceptance results.
 `npm run test:live -- openrouter-haiku --case routine-input` checks a queued
 correction across storage reopening: the first answer remains recorded, and one
 continuation applies the new destination. The host uses `Machine.send` with the
-routine execution ID; the workspace routine declares a bounded input port.
+routine execution ID; the workspace routine declares a bounded input/output port.
 See [Ports](docs/PORTS.md) for consumption and completion rules.
+
+`npm run test:live -- openrouter-haiku --case routine-output` checks commentary
+before a tool call, subscription reconnect from its cursor and final completion
+without copying the final answer into messages. It uses the routine execution ID
+with `Machine.subscribe`. This is whole-message output between model steps;
+the model-call port remains the endpoint for live token fragments.
 
 Two code compositions in `bundles/decisions/` exercise classifier-led routing
 with bounded verification, and retrieval → dynamic classification → grounded

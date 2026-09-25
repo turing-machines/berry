@@ -392,10 +392,12 @@ first [workspace adapter](WORKSPACE.md) now supplies versioned text files and
 finite POSIX commands with streamed output. Interactive stdin, terminal sessions
 and production harness adapters remain separate implementation work.
 
-Native generation routines can now declare bounded input ports. Queued messages
+Native generation routines can now declare bounded input/output ports. Queued messages
 are consumed with the next prepared request after a complete tool batch, including
 across reopening. A pending correction continues past a model's otherwise final
-answer. Idle conversation waiting and native output forwarding remain separate.
+answer. Output publishes nonblank assistant commentary once per tool batch,
+using the existing step and port commit. Final answers remain Outcomes.
+Idle conversation waiting and forwarding token fragments remain separate.
 
 The user postponed external harness work on 2026-09-25. Assembly loading, startup
 and the first workspace adapter are implemented intervening steps; the harness

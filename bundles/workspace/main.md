@@ -11,7 +11,7 @@ tools: [list_directory, read_text_file, write_file, edit_file, exec]
 context: {max_tokens: 120000, keep_turns: 2, summary: summarize}
 port:
   input: true
-  output: false
+  output: true
   limits: {messages: 128, bytes: 1048576, pending: 16}
 ---
 Complete the user's task in the workspace. Inspect relevant files before changing

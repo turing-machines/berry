@@ -11,6 +11,7 @@ import { WordCount } from '../bundles/text/word-count.ts'
 import { models } from '../composition/models.ts'
 import { loadRoutines } from '../composition/load.ts'
 import { Control } from '../machine/control/control.ts'
+import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/history/value.ts'
@@ -280,6 +281,41 @@ for (const descriptor of selected) {
     assert.deepEqual(result.executions.find(e => e.target.id === 'answer')!.permissions, [descriptor.connection])
     assert.equal(requests.length, 5, 'Support composition must use exactly five provider requests')
     return { outcome: result.outcome, usage: result.usage, path: result.path }
+  })
+  await check(descriptor, 'routine-output', async () => {
+    const composition = routine(descriptor,
+      'Before calling word-count, write one short status sentence in the same response as the tool call. Call word-count exactly once with the supplied input. After its result, return only the numeric count.',
+      { tools: ['word-count'], port: { input: false, output: true, limits: { messages: 8, bytes: 4096, pending: 1 } } })
+    const path = join(directory, `${results.length}.sqlite`)
+    const machine = new Machine(open(path, composition))
+    const id = machine.start(composition.entry.binding.id, 'one two three', composition.entry.permissions,
+      { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 45_000 })
+    const signal = AbortSignal.timeout(45_000)
+    let running: ReturnType<Machine['run']> | undefined
+    try {
+      const first = machine.subscribe(id, { signal }).getReader()
+      assert.equal((await first.read()).value!.cursor, 0)
+      running = machine.run(id, signal)
+      const page = (await first.read()).value!
+      assert.equal(page.records.length, 1, 'One commentary message must precede completion')
+      assert.equal(page.records[0]!.kind, 'message')
+      assert.ok(typeof page.records[0]!.content === 'string' && page.records[0]!.content.trim(), 'The model must supply nonblank commentary')
+      await first.cancel()
+      const tail = machine.subscribe(id, { signal, after: page.cursor })
+      const remaining: Json[] = []
+      let terminal: Json | null = null
+      for await (const update of tail) {
+        remaining.push(...update.records)
+        terminal = update.outcome
+      }
+      const outcome = await running
+      assert.deepEqual(remaining, [], 'Reconnect must not repeat commentary or copy the final answer')
+      assert.deepEqual(terminal, outcome)
+      assert.deepEqual(outcome, { status: 'completed', content: '3' })
+      assert.equal(requests.length, 2, 'Commentary does not require another inference')
+      assert.equal(machine.inspect(id).calls.filter(call => call.target?.id === 'word-count').length, 1)
+      return { path, outcome, commentary: page.records[0]!.content, cursor: page.cursor, providerRequests: requests.length }
+    } finally { machine.close(); await running?.catch(() => {}) }
   })
   await check(descriptor, 'routine-input', async () => {
     const composition = routine(descriptor, 'Return only the latest destination named by the user, with no explanation.',

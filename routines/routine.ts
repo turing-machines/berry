@@ -129,7 +129,8 @@ export class Routine {
       if (response.calls.some(call => !this.#tools.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
       const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response, results: [],
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
-      return this.#call(next, consume)
+      return { ...this.#call(next, consume),
+        ...(this.#source.port?.output && response.text.trim() ? { updates: [{ kind: 'message', content: response.text }] } : {}) }
     }
     const last = saved.pending!
     const call = last.response.calls[last.results.length]!

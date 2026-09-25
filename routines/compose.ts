@@ -60,7 +60,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
   const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...dependencies(node.source)]))
-  const composition = immutable({ implementation: 'routine-v5',
+  const composition = immutable({ implementation: 'routine-v6',
     routines: nodes.map(({ source, model }) => ({ source, model: model.descriptor, settings: model.settings,
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),

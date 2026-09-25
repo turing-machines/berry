@@ -39,7 +39,7 @@ export function parseRoutine(source: string): RoutineDefinition {
   if (window && parsed) throw new Error('Generation context options cannot be used for classification')
   if (port !== undefined) {
     validatePort(port as PortDefinition)
-    if (parsed || !(port as PortDefinition).input || (port as PortDefinition).output) throw new Error('Native routines support generation input ports only')
+    if (parsed) throw new Error('Native routine ports require generation')
   }
   const operation = (model as ModelSelection).select?.operation
   if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object' || operation === 'generation'

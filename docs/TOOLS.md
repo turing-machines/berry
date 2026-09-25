@@ -490,18 +490,21 @@ lists configured callable binding IDs. Unknown fields, duplicate keys, aliases,
 unsupported tags, and duplicate tool IDs are rejected. The body is retained as
 written. The `yaml` dependency implements this authoring format; the machine's
 recording format and Control do not depend on YAML. Optional generation `port`
-declares the existing input directions and limits; this initial integration
-requires `input: true` and `output: false`. For example:
+declares the existing input/output directions and limits, with at least one
+direction enabled. For example:
 
 ```yaml
 port:
   input: true
-  output: false
+  output: true
   limits: {messages: 128, bytes: 1048576, pending: 16}
 ```
 
-Messages are separate from the invocation's `input` schema. They become user
-content at the next primary model request under the rules in [Ports](PORTS.md).
+Incoming messages are separate from the invocation's `input` schema. They become
+user content at the next primary model request. With output enabled, nonblank
+assistant text accompanying accepted tool calls is published as one port message
+per batch. Final answers remain the existing Outcome; port commentary does not
+use the routine's terminal `output` schema. See [Ports](PORTS.md).
 The declaration is pinned both in the routine snapshot and in child targets.
 
 The [routine](../routines/routine.ts) derives one ToolDefinition and one step

@@ -67,9 +67,10 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v5`. Older unfinished
+The native composition implementation is now `routine-v6`. Older unfinished
 routine bindings are not migrated or interpreted by a fallback reader. Their
-history remains inspectable; starting a new execution uses the new state shape.
+history remains inspectable; starting a new execution uses the current routine
+semantics and state shape.
 
 For example, after an application has obtained an authoritative answer from a
 child, its policy can select `start: context.turns.length` and supply that answer

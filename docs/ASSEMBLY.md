@@ -70,8 +70,8 @@ The assembly does not duplicate port definitions. Selecting a component installs
 its declared port directions and bounds through the existing Binding and Target.
 For example, selecting the streaming generation connection installs its
 output-only port. Runtime endpoint IDs remain execution/call IDs. Native generation
-routines can declare their own input port in frontmatter; they do not mirror
-child output. Connecting
+routines can declare their own input/output port in frontmatter. Their output
+publishes commentary between steps; it does not mirror child streams. Connecting
 terminal or network transports is a separate host responsibility; this version
 does not introduce port aliases or a routing language.
 

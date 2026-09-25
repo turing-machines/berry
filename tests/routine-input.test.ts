@@ -172,7 +172,7 @@ test('native ports are explicit and pinned; unsupported ports and interactive su
   const f = fixture()
   assert.equal(source('finite').port, undefined)
   assert.equal(f.main.binding.port?.input, true)
-  for (const invalid of [port.replace('input: true', 'input: false'), port.replace('output: false', 'output: true'),
+  for (const invalid of [port.replace('input: true', 'input: false'),
     port.replace('pending: 4', 'pending: 0')]) assert.throws(() => source('invalid', invalid))
   assert.throws(() => composeRoutines([source('main', port + 'context: {max_tokens: 100, keep_turns: 0, summary: summarize}\n'),
     source('summarize', port)], f.catalog, [], ['model', 'summarize']), /Summary must/)

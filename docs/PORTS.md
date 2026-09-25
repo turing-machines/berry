@@ -96,7 +96,7 @@ Programs opt into input waiting explicitly. Pending input wakes a waiting Step;
 it does not interrupt or reenter a synchronous step.
 
 Native generation routines can declare the same `port` in frontmatter with
-`input: true`, `output: false`, and explicit limits. They consume accepted
+either or both directions enabled and explicit limits. With `input: true` they consume accepted
 messages in FIFO order when preparing their next primary generation. Message
 consumption and the prepared request share one commit. Original invocation input,
 system instructions and permissions remain unchanged. Input is text or JSON;
@@ -111,8 +111,29 @@ Failures still terminate normally; cancellation or failure may leave accepted
 messages unconsumed. New input after terminal completion is rejected.
 
 This does not add an idle conversation loop. Classification and summary routines
-remain finite calls without native input ports. Routine output ports and input
-waiting are outside this first native integration.
+remain finite calls without native ports. Input waiting is outside this native
+integration.
+
+With `output: true`, a generation routine publishes the nonblank `text` of an
+accepted `tool_calls` response as one `kind: message` update on its own execution
+port. It preserves the text exactly. The update, generation-result consumption,
+pending tool batch and first tool-call intent commit atomically. A multi-tool
+response emits once, not once per tool. This is assistant commentary about work;
+publication does not establish that the requested tools succeeded.
+
+Final answers remain the execution Outcome and are not copied into port messages.
+An answer superseded by queued input stays in context without publication.
+Blank text, failed/refused/incomplete responses, unoffered tool requests, opaque
+reasoning, tool results and child/summary output are not published by this policy.
+Undeclared or input-only ports retain their previous behavior. Output allowances
+use the existing shared port bounds: if an update cannot be admitted, the step
+fails before its outgoing tool call is committed or dispatched.
+
+Read or subscribe using the routine execution ID. Reconnecting from a returned
+cursor skips previously read records; storage reopening recovers the committed
+update without regenerating it. This publishes whole messages between model
+steps. Token fragments remain on the model-call port until forwarding is
+explicitly implemented.
 
 ## Live subscriptions and recording granularity
 
@@ -251,6 +272,21 @@ transports, external session resumption, and Computer remain outside these
 lifecycle guarantees.
 
 ## Verified scope
+
+Native routine output was verified on 2026-09-25. `npm run check` passed 176
+tests and dependency checks across 45 source files. The witnesses in
+[routine-output.test.ts](../tests/routine-output.test.ts) cover one publication
+per batch before effects, cursor reconnection, failure before commit and lost
+acknowledgement, cancellation, output bounds, private summary execution, blank
+or invalid responses and separation from terminal structured output.
+
+The paid `routine-output` case passed on OpenRouter Haiku with two requests.
+The routine published one commentary message before word-count, the subscriber
+reconnected from cursor 1, and completion returned `3` without another message.
+Independent SQLite inspection confirmed that publication and the tool-call
+intent shared a commit before dispatch, with one terminal result. Artifacts:
+`/tmp/berry-models-live-7Ji1uX/`. This verifies whole-message output and observer
+reconnection, not forwarding of live token fragments.
 
 Native routine input was verified on 2026-09-25. `npm run check` passed 169 tests
 and dependency checks across 45 source files. The witnesses in
