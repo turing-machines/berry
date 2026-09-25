@@ -21,7 +21,7 @@ test('Anthropic adapter records credential-free requests and preserves opaque co
     assert.equal(new Headers(init?.headers).get('x-api-key'), 'fixture-key')
     assert.equal(init?.redirect, 'error')
     sent = JSON.parse(String(init?.body)) as Record<string, Json>
-    return Response.json({ content: native, stop_reason: 'tool_use', usage: { input_tokens: 12, output_tokens: 3 } })
+    return Response.json({ content: native, stop_reason: 'tool_use', usage: { input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 20 } })
   }
   const connection = models(declaration, { anthropic: 'fixture-key' }, send).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: true, structured_output: false })
   const prepared = connection.generation.prepare(input, connection.settings)
@@ -29,6 +29,7 @@ test('Anthropic adapter records credential-free requests and preserves opaque co
   const result = readGeneration((await connection.generation.execute(prepared, call)).content)
   assert.deepEqual(result.calls, [{ id: 'native-id', name: 'count', args: 'one two' }])
   assert.deepEqual(result.continuation, native)
+  assert.deepEqual(result.usage, { input_tokens: 12, output_tokens: 3, cache_read_input_tokens: 20, total_tokens: 35 })
   assert.deepEqual(sent?.messages, [{ role: 'user', content: 'one two' }])
   const next = connection.generation.prepare({ ...input, turns: [{ response: result, results: [{ id: 'native-id', outcome: { status: 'completed', content: '2' } }] }] }, connection.settings)
   const messages = (next as { body: { messages: Json[] } }).body.messages

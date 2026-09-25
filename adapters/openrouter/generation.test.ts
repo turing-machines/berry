@@ -33,6 +33,7 @@ test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared
   const prepared = selected.generation.prepare(input, selected.settings)
   assert.equal(JSON.stringify(prepared).includes('fixture-key'), false)
   const result = readGeneration((await selected.generation.execute(prepared, call)).content)
+  assert.deepEqual(result.usage, { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, cost: 0.00002 })
   assert.deepEqual(result.calls, [{ id: 'remote-call', name: 'echo', args: 'some text' }])
   assert.deepEqual(result.metadata, { id: 'response-id', model: 'served-model', provider: 'served-provider' })
   assert.deepEqual(result.continuation, message)

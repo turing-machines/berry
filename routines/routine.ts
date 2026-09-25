@@ -7,10 +7,12 @@ import { readGeneration } from '../machine/models/generation.ts'
 import { readClassification } from '../machine/models/classification.ts'
 import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
 import type { RoutineDefinition } from './parse.ts'
+import { compactUntil, summaryInput } from './context.ts'
 
 export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
 
-type State = Readonly<{ phase: 'generation' | 'tools'; context: ContextState; pending: ContextTurn | null; composition: Json }>
+type State = Readonly<{ phase: 'generation' | 'tools' | 'summary'; context: ContextState;
+  pending: ContextTurn | null; composition: Json; summaryUntil: number | null }>
 type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
 
 export class Routine {
@@ -21,15 +23,17 @@ export class Routine {
   readonly #tools: ReadonlyMap<string, Dependency>
   readonly #composition: Json
   readonly #context: ContextPolicy | undefined
+  readonly #summary: Dependency | undefined
 
   constructor(source: RoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
-    composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy) {
+    composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency) {
     this.#source = immutable(source)
     this.#tools = new Map(tools.map(dependency => [dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
     this.#model = model
     this.#composition = immutable(composition)
     this.#context = context === undefined ? undefined : Object.freeze({ version: context.version, select: context.select })
+    this.#summary = summary === undefined ? undefined : immutable(summary)
     this.permissions = Object.freeze([...permissions])
     this.binding = Object.freeze({ id: source.definition.name,
       version: address(this.#composition),
@@ -40,13 +44,28 @@ export class Routine {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const before = new Context(state.context)
-    const context = this.#context ? before.select(this.#context.select(before)) : before
-    const changed = context.selection.start !== before.selection.start || context.selection.summary !== before.selection.summary
+    let context = this.#context ? before.select(this.#context.select(before)) : before
+    if (this.#source.context) {
+      const end = compactUntil(context, this.#source.context)
+      if (end > context.selection.start) {
+        if (this.#summary) return { state: { ...state, phase: 'summary', summaryUntil: end }, consume,
+          calls: [{ target: this.#summary.target.id, permissions: this.#summary.permissions,
+            args: summaryInput(context, end, this.#source.instructions, input) }] }
+        context = context.select({ start: end })
+      }
+    }
+    return this.#generate(state, consume, input, context)
+  }
+
+  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context): Step {
+    if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
+    const before = state.context.selection
+    const changed = context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const prepared = context.compile({ instructions: source.instructions, ...(input === undefined ? {} : { input }),
       tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
-    return { state: { ...state, phase: 'generation', context: { turns: context.turns, selection: context.selection } }, consume,
+    return { state: { ...state, phase: 'generation', summaryUntil: null, context: { turns: context.turns, selection: context.selection } }, consume,
       calls: [{ target: this.#model.descriptor.connection,
         args: this.#model.generation.prepare(prepared, this.#model.settings, changed), permissions: [] }] }
   }
@@ -71,7 +90,7 @@ export class Routine {
       return { state, consume: [received.id], calls: [], result: outcome }
     }
     if (state === null) {
-      return this.#request({ phase: 'generation', composition: this.#composition, pending: null,
+      return this.#request({ phase: 'generation', composition: this.#composition, pending: null, summaryUntil: null,
         context: { turns: [], selection: { start: 0 } } }, [], input)
     }
     const saved = state as State
@@ -79,6 +98,13 @@ export class Routine {
     const received = results[0]!
     const consume = [received.id]
     const finish = (outcome: Outcome): Step => ({ state, consume, calls: [], result: outcome })
+    if (saved.phase === 'summary') {
+      if (received.outcome.status !== 'completed') return finish(received.outcome)
+      const summary = received.outcome.content
+      if (typeof summary !== 'string' || !summary.trim()) return finish({ status: 'failed', content: 'Summary must be nonempty text' })
+      const context = new Context(saved.context).select({ start: saved.summaryUntil!, summary })
+      return this.#generate(saved, consume, input, context)
+    }
     if (saved.phase === 'generation') {
       if (received.outcome.status !== 'completed') return finish(received.outcome)
       const response = readGeneration(received.outcome.content)

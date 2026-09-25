@@ -375,10 +375,10 @@ resolves mutual references, pins a complete snapshot, and narrows child grants;
 its flow remains in the routines or code programs. Control contains no
 model-specific flow. [YAML assemblies](ASSEMBLY.md) now select installed code,
 catalog connections, native sources, startup, grants and execution limits. The
-host supplies state storage and credentials. Explicit context-window selection and supplied summaries
-are implemented through program-composed policies outside Control; see
-[Context](CONTEXT.md). Automatic summarization and representative
-task-quality acceptance remain outstanding in stage 3. Exact
+host supplies state storage and credentials. Explicit context-window selection,
+supplied summaries and usage-triggered summary routines are implemented outside
+Control; see [Context](CONTEXT.md). Representative task-quality acceptance
+remains outstanding in stage 3. Exact
 implemented limits and witnesses are in [History](HISTORY.md#7-implemented-initial-format)
 and [Tools](TOOLS.md#8-implemented-finite-execution-contract).
 

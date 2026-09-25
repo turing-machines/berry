@@ -8,7 +8,7 @@ preference:
   - openrouter-jev
 models:
   - connection: openrouter-haiku-stream
-    version: openai-chat-stream-sdk-v1-account-default
+    version: openai-chat-stream-sdk-v2-account-default
     provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
@@ -53,7 +53,7 @@ models:
     source: https://openrouter.ai/api/v1/models?output_modalities=all
     observed_at: '2026-09-25'
   - connection: anthropic-haiku
-    version: messages-sdk-v1-account-default
+    version: messages-sdk-v2-account-default
     provider: anthropic
     id: claude-haiku-4-5-20251001
     operation: generation
@@ -78,7 +78,7 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     observed_at: '2026-09-25'
   - connection: openrouter-haiku
-    version: openai-chat-sdk-v1-account-default
+    version: openai-chat-sdk-v2-account-default
     provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
@@ -103,7 +103,7 @@ models:
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'
   - connection: openrouter-sonnet
-    version: openai-chat-sdk-v1-account-default
+    version: openai-chat-sdk-v2-account-default
     provider: openrouter
     id: anthropic/claude-sonnet-5
     operation: generation

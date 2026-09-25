@@ -1,5 +1,6 @@
 import OpenAI from 'openai'
 import { immutable, encode, type Json } from '../../machine/history/value.ts'
+import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
@@ -120,7 +121,8 @@ export class OpenRouterGeneration implements Generation {
       try { text = outputText(text, request.output) }
       catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
     }
-    return { isError: false, content: { status, text, calls, continuation: message, usage: body.usage ?? null,
+    return { isError: false, content: { status, text, calls, continuation: message,
+      usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null } } }
   }
 }

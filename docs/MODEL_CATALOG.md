@@ -362,7 +362,11 @@ checks the output allowance against the descriptor; the adapter checks its own
 supported values and combinations. Arbitrary provider-option passthrough is not
 implemented. Context length is an eligibility filter; this first adapter relies
 on the provider to reject an oversized encoded request and does not silently
-truncate it. Local token counting and context-window editing remain future work.
+truncate it. Native routines can declare usage-triggered context compaction;
+see [Context](CONTEXT.md). Generation adapters retain provider usage fields and
+normalize `total_tokens` from observed input/output counters, including separate
+Anthropic cache buckets. Missing counters remain unknown. This observation
+does not predict the next request's size; local token counting remains future work.
 
 Pricing is a list of decimal-string rates with quantity, unit, and currency;
 null means unknown. The descriptor's source and observation date cover the rates.

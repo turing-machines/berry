@@ -16,6 +16,8 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
   const policies = new Map(context)
+  const dependencies = (source: RoutineDefinition) => source.context?.summary
+    ? [...source.tools, source.context.summary] : source.tools
   for (const [name, policy] of policies) {
     if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
       throw new Error('Invalid routine context policy')
@@ -25,6 +27,12 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
   if (grants.size !== permissions.length || permissions.some(id => !targets.has(id) && !names.has(id))) throw new Error('Invalid composition permissions')
   const nodes = sources.map(source => {
     if (source.questions !== undefined && policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
+    if (source.context && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
+    if (source.context?.summary) {
+      const summary = sources.find(candidate => candidate.definition.name === source.context!.summary)
+      if (!summary || summary.questions || summary.tools.length || summary.context || summary.definition.input || summary.definition.output
+        || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
+    }
     for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
     const model = source.questions === undefined
       ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined })
@@ -43,7 +51,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
       visited.add(name)
       const current = byName.get(name)!
       needed.add(current.model.descriptor.connection)
-      for (const id of current.source.tools) {
+      for (const id of dependencies(current.source)) {
         needed.add(id)
         if (byName.has(id)) pending.push(id)
       }
@@ -51,8 +59,8 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     for (const id of needed) if (!grants.has(id)) throw new Error(`Routine dependency is not granted: ${id}`)
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
-  const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...node.source.tools]))
-  const composition = immutable({ implementation: 'routine-v3',
+  const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...dependencies(node.source)]))
+  const composition = immutable({ implementation: 'routine-v4',
     routines: nodes.map(({ source, model }) => ({ source, model: model.descriptor, settings: model.settings,
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
@@ -63,5 +71,6 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     version, kind: 'step', definition: source.definition } satisfies Target))
   return Object.freeze(nodes.map(({ source, model }) => new Routine(source, model, composition,
     source.tools.map(id => ({ target: targets.get(id)!, permissions: required.get(id) ?? [] })),
-    required.get(source.definition.name)!, policies.get(source.definition.name))))
+    required.get(source.definition.name)!, policies.get(source.definition.name), source.context?.summary
+      ? { target: targets.get(source.context.summary)!, permissions: required.get(source.context.summary)! } : undefined)))
 }

@@ -156,8 +156,9 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
 - Historical execution inspection at a committed revision. Explicit context
   selection keeps a completed suffix, with an optional supplied summary, while
   preserving original history and pending work. Code composition supplies the
-  versioned policy; Markdown alone keeps all context. Automatic summarization,
-  hot instruction changes, and media are not yet implemented.
+  versioned policy; Markdown can declare a usage threshold, recent exchanges to
+  retain and a summary routine. With neither policy it keeps all context.
+  Hot instruction changes and native media context are not yet implemented.
 
 This version runs trusted code. It cannot preempt synchronous JavaScript or
 prove that a remote action stopped. Unresolved attempts after a process crash
@@ -235,9 +236,16 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native state now uses composition version `routine-v3`; unfinished
+witness fail. Native state now uses composition version `routine-v4`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
+
+`npm run test:context` runs a paid workspace task with automatic compaction and
+an actual process restart after an accepted summary. It retains two recent
+exchanges, verifies the repaired file independently and checks that completed
+resume issues no provider requests. The routine policy reads the last recorded
+`usage.total_tokens`; this is a soft trigger, not a prediction of the next input
+size. See [Context](docs/CONTEXT.md) for the policy and acceptance results.
 
 Two code compositions in `bundles/decisions/` exercise classifier-led routing
 with bounded verification, and retrieval → dynamic classification → grounded

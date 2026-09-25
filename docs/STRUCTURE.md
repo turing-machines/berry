@@ -12,7 +12,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files and finite POSIX commands, `routines/`,
-`assemblies/*.yaml`, `bundles/{text,support,decisions,workspace}/`, `composition/`, `apps/cli/main.ts`,
+`assemblies/*.yaml`, `bundles/{text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus OpenRouter generation with streamed text output.
 Media ports, server, and external harness adapters remain planned.
@@ -196,12 +196,20 @@ suffix and optional summary. The provider adapter checks opaque continuation
 compatibility when that prefix changes. Context selection does not delete
 original history and has no access to Control or its pending calls.
 
+Native frontmatter can instead declare a usage threshold, a retained suffix and
+a summary routine. `routines/context.ts` evaluates that policy from completed
+exchanges; `Routine` calls the summary through ordinary child execution.
+`bundles/context/summarize.md` provides one such routine. Generation adapters
+share usage normalization in `adapters/models/usage.ts`; Control and the context
+value do not count tokens or invoke models.
+
 ## Routines and agent compositions
 
 ```text
 routines/
 ├── parse.ts             frontmatter and body parsing
 ├── compose.ts           dependency resolution, snapshots, and delegated permissions
+├── context.ts           usage trigger and inputs for the declared summary routine
 └── routine.ts           native routine execution support
 
 bundles/

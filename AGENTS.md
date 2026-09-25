@@ -130,6 +130,11 @@ User decision (2026-09-25): store the configured model catalog in YAML files.
 Code loads and validates those declarations; do not embed the model catalog in
 TypeScript. Credentials remain outside catalog files and tracked source.
 
+User direction (2026-09-25): keep the foundation simple and extend it from
+demonstrated needs. Initial automatic compaction uses usage already returned
+by the provider; do not add a token-count Tool or preliminary counting requests
+for this policy.
+
 User decision (2026-09-25): postpone external harness integration and implement
 declarative machine assembly next. [Assembly](docs/ASSEMBLY.md) governs component
 selection, startup, grants, limits and active-binding compatibility. Assembly is
@@ -228,6 +233,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
+| `bundles/context/` | A plain text summary routine used by declared context policies. |
 | `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction and active-binding preflight. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |

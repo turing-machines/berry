@@ -51,7 +51,7 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v3`. Older unfinished
+The native composition implementation is now `routine-v4`. Older unfinished
 routine bindings are not migrated or interpreted by a fallback reader. Their
 history remains inspectable; starting a new execution uses the new state shape.
 
@@ -60,9 +60,9 @@ child, its policy can select `start: context.turns.length` and supply that answe
 as a summary. A program that needs exact recent evidence can retain a suffix.
 The policy receives only this execution's completed exchanges and prior
 selection. It cannot grant rights or consume pending results. No policy is
-installed by default; native Markdown alone keeps all context. The first host
-API also accepts these explicitly composed policies. This is not a new
-frontmatter workflow language.
+installed by default. Native Markdown can declare the usage-triggered policy
+below; otherwise it keeps all context. The host API accepts code-supplied
+selectors too.
 
 Selection runs before generation, initially and after every requested tool in
 the current exchange has a committed result. It never runs in the middle of a
@@ -102,11 +102,93 @@ prefix. Clearing the entire completed window avoids replaying those blocks.
 These are conservative adapter limits, not claims that every model rejects
 every such edit. No silent stripping or provider retry is used.
 
+## Usage-triggered compaction
+
+The first automatic policy uses the last recorded model response's `usage`.
+There is no token-count Tool, preliminary API request or local tokenizer.
+OpenRouter names the counters `prompt_tokens`, `completion_tokens` and
+`total_tokens`. [Usage accounting](https://openrouter.ai/docs/cookbook/administration/usage-accounting)
+Anthropic separates `input_tokens`, `output_tokens`, `cache_creation_input_tokens`
+and `cache_read_input_tokens`. The cached buckets are part of the full input.
+[Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+These primary sources were checked on 2026-09-25.
+
+Each generation adapter supplies `usage.total_tokens` as the sum of the relevant
+input and output counters and preserves other usage fields. Anthropic includes
+its separate cache buckets; OpenRouter's prompt count already includes them.
+Missing or invalid counters yield an unknown total, not zero. Provider details
+remain in adapters; routines read only the common total.
+
+```yaml
+context:
+  max_tokens: 120000
+  keep_turns: 2
+  summary: summarize
+```
+
+This is program policy in a routine's frontmatter. It cannot coexist with a
+code-supplied context selector. Without it, the existing selection contract
+continues. It applies only to generation. `summary` names a separately declared
+generation routine accepting and returning default text, without tools or its
+own context policy. That routine chooses its own model and settings.
+Omitting `summary` explicitly selects omission with the existing omission notice.
+
+After a whole tool exchange completes, a last-response total at or above
+`max_tokens` triggers reduction of the prefix before the last `keep_turns`
+complete exchanges. It uses the last request's total, not cumulative spending.
+With no usage or no removable prefix, normal generation continues. A final model
+answer completes immediately and does not trigger an unnecessary summary.
+
+The threshold is a program policy, not a hard context limit or an estimate of
+the next request. Choose headroom below the model window. The first prompt and
+new tool results have not been counted by this observation; a large file can
+still exceed the provider limit. This first version does not predict additions,
+silently truncate data, or retry a rejected generation after the fact.
+
+When configured, the summary routine receives the original task/instructions,
+the prior summary and only the newly excluded completed exchanges, with call
+identities and results. Its normal child return supplies the new summary. The
+parent commits the selection together with the next prepared model request.
+A failed, empty or cancelled summary stops the parent. There is at most one
+summary call between primary generations; no hidden retries or recursive chunk
+summarization. A summary request must itself fit its selected model.
+
+Original exchanges stay in History. Summary provenance is the recorded child
+call, its arguments and its result, not a new authority source. Summary permission
+and its model permission are explicit composition dependencies; the summary is
+not offered to the main model as a tool unless separately listed there.
+Reopening an accepted summary consumes it once. A committed continuation uses
+its saved request. An interrupted summary inference stays uncertain under
+ordinary call rules; it is never repeated to guess its result.
+
+## Verification
+
+On 2026-09-25, `npm run check` passed all 160 tests and the dependency checks.
+The compaction witnesses cover incremental summaries, retained exchanges,
+pending tool batches, unknown usage, permissions, empty or failed summaries,
+cancellation and reopening before continuation dispatch. In an isolated copy,
+changing summary input to include already summarized exchanges made the
+incremental-summary witness fail. Its output is retained at
+`/tmp/berry-context-mutation-e0vhxufl/mutation.txt`.
+
+The paid Haiku workspace case passed with `keep_turns: 2`: nine provider
+requests, three summaries, process exit after an accepted summary, observed
+failing and passing project tests, and an independent final file check.
+Completed resume left history unchanged and made no provider request. Artifacts:
+`/tmp/berry-context-live-jGhyCP/`.
+
+An earlier test using `keep_turns: 0` failed: despite summaries describing the
+read files and next steps, Haiku repeatedly reread the files until the request
+allowance stopped it. That result is retained at
+`/tmp/berry-context-live-0fNRgP/`. Retaining recent exchanges is the supplied
+workspace policy; the successful case does not establish general summary
+quality or reliable task completion with a summary alone.
+
 ## Remaining scope
 
-Automatic summarization, token counting and fit guarantees, arbitrary fragment
-selection, parent-context inheritance, and native media/stream context are
-later work. Semantic quality of a supplied summary needs application evals.
+Exact local tokenization for every provider, fit guarantees, arbitrary fragment
+selection, parent-context inheritance, and native media context remain later
+work. Semantic quality of a supplied or generated summary needs application evals.
 This mechanism cannot prevent a model from proposing an already completed
 action after relevant evidence was omitted; recorded call identity and current
 admission still govern each new proposal.

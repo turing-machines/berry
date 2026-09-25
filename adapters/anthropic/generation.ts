@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { immutable, encode, type Json } from '../../machine/history/value.ts'
+import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
@@ -103,7 +104,8 @@ export class AnthropicGeneration implements Generation {
       try { text = outputText(text, request.output) }
       catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
     }
-    return { isError: false, content: { status, text, calls, continuation: body.content, usage: body.usage ?? null,
+    return { isError: false, content: { status, text, calls, continuation: body.content,
+      usage: normalizeUsage(body.usage ?? null, ['input_tokens', 'output_tokens'], ['cache_creation_input_tokens', 'cache_read_input_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: 'anthropic' } } }
   }
 }
