@@ -68,10 +68,17 @@ export class Routine {
       ...(messages.length ? { messages } : {}),
       tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
+    let args: Json
+    try { args = this.#model.generation.prepare(prepared, this.#model.settings, changed) }
+    catch (error) {
+      return { state, consume, calls: [], result: { status: 'failed',
+        content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
+    }
     return { state: { ...state, phase: 'generation', summaryUntil: null, messages, context: { turns: context.turns, selection: context.selection } }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: this.#model.descriptor.connection,
-        args: this.#model.generation.prepare(prepared, this.#model.settings, changed), permissions: [] }] }
+        ...(source.port?.output && this.#model.descriptor.interaction === 'stream' ? { output: true } : {}),
+        args, permissions: [] }] }
   }
 
   #step({ state, input, results, messages }: StepInput): Step {
@@ -130,7 +137,8 @@ export class Routine {
       const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response, results: [],
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
       return { ...this.#call(next, consume),
-        ...(this.#source.port?.output && response.text.trim() ? { updates: [{ kind: 'message', content: response.text }] } : {}) }
+        ...(this.#source.port?.output && this.#model.descriptor.interaction !== 'stream' && response.text.trim()
+          ? { updates: [{ kind: 'message', content: response.text }] } : {}) }
     }
     const last = saved.pending!
     const call = last.response.calls[last.results.length]!

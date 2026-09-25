@@ -157,8 +157,9 @@ authoritative call correlation and terminal state. The first boundary supports
 finite JSON results. An explicitly declared [port](PORTS.md) additionally exposes
 durable intermediate messages/progress and input through `emit/emitBatch/receive`. It is
 scoped to this call, not a machine-wide service locator. OpenRouter streaming
-generation publishes text fragments through this port; media-specific content
-blocks remain unimplemented.
+generation publishes text fragments through this port. Native media input uses
+the [content-parts convention](MEDIA.md); tool arguments and results retain
+their declared JSON schemas.
 
 The boundary has these rules:
 
@@ -545,11 +546,12 @@ before invocation. Explicit output is similarly wrapped and locally validated.
 Absent and empty logical inputs remain distinct; the adapter records a start
 message describing either case when a nonempty initial message is required.
 
-Input is finite text or JSON in this slice. Generation receives the full
+Input is finite text or JSON, including [media content parts](MEDIA.md).
+Generation receives the full
 conversation by default. An explicitly composed context policy can select a
 completed suffix and supply a summary; pending work remains separate. The exact
 contract and provider continuation limits are in [Context](CONTEXT.md).
-Parent-context inheritance, replacing system instructions mid-execution and media remain
+Parent-context inheritance and replacing system instructions mid-execution remain
 future work. A routine can select a streaming generation connection as described
 in [Model Catalog](MODEL_CATALOG.md#streaming-generation). Its continuation still
 advances on a complete model result; observing text does not dispatch tools.

@@ -5,7 +5,8 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { inputText, toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+import { toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+import { userContent } from './content.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
 
@@ -18,8 +19,9 @@ export class AnthropicGeneration implements Generation {
   constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch) {
     if (!key) throw new Error('Anthropic API key is required')
     if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
-      || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'text') {
-      throw new Error('This Anthropic adapter implements finite text generation only')
+      || descriptor.input_modalities.some(modality => !['text', 'image', 'file'].includes(modality))
+      || descriptor.output_modalities.join() !== 'text') {
+      throw new Error('Unsupported Anthropic generation modalities')
     }
     this.#descriptor = immutable(descriptor)
     this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: 'https://api.anthropic.com',
@@ -37,10 +39,11 @@ export class AnthropicGeneration implements Generation {
       throw new Error('Invalid temperature')
     }
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
-    const messages: Json[] = [{ role: 'user', content: inputText(input.input) }]
+    const content = (value: Json | undefined) => userContent(value, this.#descriptor.input_modalities)
+    const messages: Json[] = [{ role: 'user', content: content(input.input) }]
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
-      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
+      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
@@ -52,7 +55,7 @@ export class AnthropicGeneration implements Generation {
           ? typeof result.outcome.content === 'string' ? result.outcome.content : encode(result.outcome.content)
           : encode(result.outcome) })) })
     }
-    for (const message of input.messages ?? []) messages.push({ role: 'user', content: inputText(message.content) })
+    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
     const output_config: Record<string, Json> = {}
     if (settings.effort !== undefined) output_config.effort = settings.effort
     if (input.output) output_config.format = { type: 'json_schema', schema: outputSchema(input.output) }

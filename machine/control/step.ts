@@ -4,7 +4,7 @@ import type { Tool } from './tool.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
 
-export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[] }>
+export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean }>
 export type StepInput = Readonly<{
   state: Json
   input: Json | undefined

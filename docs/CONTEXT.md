@@ -43,6 +43,13 @@ Compaction includes those earlier messages with the exchanges it summarizes.
 Current unconsumed input stays in the port during compaction and is admitted
 to the next primary request, so it cannot disappear into an earlier summary.
 
+[Media parts](MEDIA.md) retain their place in initial input and external user
+messages. Built-in text compaction stops before a media-bearing exchange rather
+than replacing its evidence with a text summary. Original media input remains
+attached to primary requests; the summary prompt includes its MIME notice and
+text parts, not base64 bytes. A custom selection policy remains an explicit
+program decision and can omit media like other evidence.
+
 Selection is `{ start, summary? }`:
 
 - `start` is an integer from zero through the completed turn count. It excludes
@@ -67,7 +74,7 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v6`. Older unfinished
+The native composition implementation is now `routine-v7`. Older unfinished
 routine bindings are not migrated or interpreted by a fallback reader. Their
 history remains inspectable; starting a new execution uses the current routine
 semantics and state shape.
@@ -205,7 +212,7 @@ quality or reliable task completion with a summary alone.
 ## Remaining scope
 
 Exact local tokenization for every provider, fit guarantees, arbitrary fragment
-selection, parent-context inheritance, and native media context remain later
+selection and parent-context inheritance remain later
 work. Semantic quality of a supplied or generated summary needs application evals.
 This mechanism cannot prevent a model from proposing an already completed
 action after relevant evidence was omitted; recorded call identity and current

@@ -22,4 +22,5 @@ export type Call = Readonly<{
   childId: string | null
   dispatched: boolean
   outcome: Outcome | null
+  output?: boolean
 }>

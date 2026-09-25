@@ -53,6 +53,12 @@ requirements, not Jev-specific ports. Keep operation-specific preparation in
 model contracts and wire formats in adapters; general input, output, progress,
 cancellation and streaming lifecycles must serve other components too.
 
+Native input clarification (2026-09-25): support text and media generally, not
+only images. The machine records and passes content; the selected model
+interprets supported modalities. Provider formats belong in adapters. The
+implemented content convention and current connection limits are in
+[Media](docs/MEDIA.md).
+
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the

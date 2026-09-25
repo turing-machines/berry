@@ -1,8 +1,9 @@
 # Machine ports
 
 Status: bounded text/JSON ports, atomic message batches and live subscriptions
-implemented. OpenRouter text generation uses these ports; production harness and
-media integrations remain open.
+implemented, including explicit call-output forwarding. Native model input can
+carry [media](MEDIA.md); production harness and continuous media integrations
+remain open.
 Date: 2026-09-25.
 
 A port exchanges information with a running computation. Its semantics do not
@@ -99,8 +100,9 @@ Native generation routines can declare the same `port` in frontmatter with
 either or both directions enabled and explicit limits. With `input: true` they consume accepted
 messages in FIFO order when preparing their next primary generation. Message
 consumption and the prepared request share one commit. Original invocation input,
-system instructions and permissions remain unchanged. Input is text or JSON;
-adapters encode it as user content, separately from tool results.
+system instructions and permissions remain unchanged. Input is text, JSON or
+[media content](MEDIA.md); adapters encode it as user content, separately from
+tool results.
 
 Input does not interrupt a model, a child, or a tool batch. A complete tool batch
 finishes before the messages are applied. Messages arriving during compaction
@@ -114,14 +116,14 @@ This does not add an idle conversation loop. Classification and summary routines
 remain finite calls without native ports. Input waiting is outside this native
 integration.
 
-With `output: true`, a generation routine publishes the nonblank `text` of an
+With `output: true` and a request-mode model, a routine publishes the nonblank `text` of an
 accepted `tool_calls` response as one `kind: message` update on its own execution
 port. It preserves the text exactly. The update, generation-result consumption,
 pending tool batch and first tool-call intent commit atomically. A multi-tool
 response emits once, not once per tool. This is assistant commentary about work;
 publication does not establish that the requested tools succeeded.
 
-Final answers remain the execution Outcome and are not copied into port messages.
+In request mode, final answers remain the execution Outcome and are not copied into port messages.
 An answer superseded by queued input stays in context without publication.
 Blank text, failed/refused/incomplete responses, unoffered tool requests, opaque
 reasoning, tool results and child/summary output are not published by this policy.
@@ -131,9 +133,42 @@ fails before its outgoing tool call is committed or dispatched.
 
 Read or subscribe using the routine execution ID. Reconnecting from a returned
 cursor skips previously read records; storage reopening recovers the committed
-update without regenerating it. This publishes whole messages between model
-steps. Token fragments remain on the model-call port until forwarding is
-explicitly implemented.
+update without regenerating it.
+
+### Explicit call-output forwarding
+
+A Step can request `output: true` on a call. Both the caller and target must
+declare output ports. The connection is pinned on that call, not inferred from
+component type or parentage. Output from an ordinary Tool or an attached child
+is copied into the caller's output port in the same commit, retaining kind and
+content. A forwarded ID derives from the source endpoint and sequence. Duplicate
+source submissions retain the existing receipt; no extra forwarding occurs.
+Connections compose through attached children; unconnected calls stay private.
+
+Every destination has its own sequence and lifetime quotas. Admission failure
+rejects the whole publication, including the source. Cancellation and deadlines
+close the existing endpoints. There is no second relay, retry loop or delivery
+queue; recovery reads accepted records without repeating the producer. `output`
+reuses the established machine port vocabulary; the routing rule is Berry's
+contract, not a claim of wire compatibility with a provider.
+
+A native routine using a streaming generation connection enables this on its
+primary model calls when its own output port is enabled. It does not forward
+summary or tool output automatically. Model text arrives before generation
+completes, including final-answer fragments. The routine does not republish the
+assembled commentary after a tool response. Partial text is provisional: it can
+precede refusal, schema failure, cancellation or an answer superseded by queued
+input. Structured output fragments can be incomplete JSON. Consumers use the
+execution Outcome as the authoritative result and do not append it to the
+stream as another fragment. Tool arguments and opaque reasoning are not output
+fragments; tools still wait for the complete accepted generation.
+
+[Forwarding witnesses](../tests/port-forwarding.test.ts) cover composed children,
+isolation, quotas and lost acknowledgements. The
+[SDK stream witnesses](../tests/generation-stream.test.ts) check native output
+before completion, cursor reconnection, cancellation, partial-output recovery
+and absence of duplicate commentary. Paid whole-assembly results are in
+[Media](MEDIA.md#verification).
 
 ## Live subscriptions and recording granularity
 

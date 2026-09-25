@@ -398,8 +398,10 @@ HTTP errors produce bounded diagnostics without copying provider error bodies;
 transport loss remains uncertain under the common Tool contract. OpenRouter
 requires parameter support and disables provider fallback; naming the gateway
 does not pin an upstream provider. The recorded result includes reported serving
-metadata and opaque continuation. Native media construction is not implemented;
-an SDK transport test separately checks preservation of image content parts.
+metadata and opaque continuation. [Native media input](MEDIA.md) compiles text
+and MIME-typed content parts for each selected connection without stringifying
+media as JSON prose. The YAML catalog includes image/file generation connections
+and Gemini for audio/video input.
 
 [Tool definitions](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
 name `name`, `description`, and `input_schema`;
@@ -461,15 +463,18 @@ connection's port byte allowance, in addition to the ordinary recorded message
 and byte bounds. This accounting includes reasoning and tool arguments that are
 not displayed. It is not a bound on SDK/network framing buffers or a monetary cap.
 
-Consumers subscribe to the model **call ID**, using the shared port API. A parent
-routine does not automatically mirror child output. For structured generation,
+Consumers may subscribe to the model **call ID**. An output-enabled native routine
+explicitly forwards its primary model call's fragments to its own **execution ID**
+through the shared [port contract](PORTS.md#explicit-call-output-forwarding).
+Other child output remains private unless explicitly connected. For structured generation,
 fragments are the model's raw JSON text, while the final result is validated and
 may reverse the provider's scalar wrapper. Partial text is not a validated final
 answer. Reasoning and partial tool arguments are not display messages. Tool
 arguments and ordered `reasoning_details` are accumulated before returning a
 result; offered tool schemas are checked before the routine can dispatch tools.
 Unsupported content-bearing extensions fail rather than silently disappearing
-from the next request. Model media and bidirectional sessions remain future work.
+from the next request. Media generation output and bidirectional sessions remain
+future work; native media input is described in [Media](MEDIA.md).
 
 Errors, cancellation, deadline and failed port publication abort the SDK stream.
 No automatic retry or model fallback is added. Accepted fragments remain in

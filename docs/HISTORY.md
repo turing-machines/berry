@@ -330,8 +330,10 @@ Negative zero normalizes to zero. Undefined properties, accessors, cycles,
 non-JSON objects, and nesting beyond 128 levels are rejected. This is Berry's
 specified encoding, not a claim to implement an external canonical-JSON standard.
 An address is `sha256:` followed by the lowercase SHA-256 hex digest of those
-UTF-8 bytes. Accepted values are copied and deeply frozen. Binary/media storage
-contracts remain future work; JSON support does not establish multimodal IO.
+UTF-8 bytes. Accepted values are copied and deeply frozen. [Media](MEDIA.md) stores
+inline bytes as base64 inside content parts under this same JSON contract.
+URL parts retain references, not fetched snapshots. Dedicated large-object
+storage and binary streaming remain future work.
 
 **Commits.** A Store record is canonical JSON `{ commit, hash }`, where `hash`
 addresses the encoded commit. A commit has exactly these fields:
@@ -404,5 +406,5 @@ An independent mutation check removed the dispatch commit in an isolated copy;
 the lost-dispatch-acknowledgement witness failed as expected. The working source
 retains that commit.
 They do not simulate failing hardware or prove durability on every filesystem.
-There are no recovery snapshots, retention rules, media ports, or export tools
-in this first implementation.
+Recovery snapshots, retention rules, continuous binary media transport, and
+export tools remain later work.

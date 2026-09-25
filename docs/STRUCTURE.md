@@ -14,8 +14,9 @@ adapters, Anthropic and OpenRouter generation, OpenRouter classification, worksp
 files and finite POSIX commands, `routines/`,
 `assemblies/*.yaml`, `bundles/{text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
 `scripts/`, and `tests/`. Model execution supports finite text generation and
-classification routines, plus OpenRouter generation with streamed text output.
-Media ports, server, and external harness adapters remain planned.
+classification routines, plus native media input and OpenRouter generation with
+streamed text forwarded through routine ports. Continuous media transport,
+server, and external harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
 Tools. Atomic fragment batches, cursor paging and pull-based live subscriptions
 share their recording contract; see [Ports](PORTS.md).
@@ -73,6 +74,7 @@ berry/
 │   ├── CONTEXT.md       explicit context selection and provider compilation
 │   ├── COMPOSITIONS.md  finite routing, verification, and dynamic search examples
 │   ├── PORTS.md         running input, output, progress, ordering and recovery
+│   ├── MEDIA.md         native content parts and provider media compilation
 │   ├── WORKSPACE.md     local file versions and bounded command lifecycle
 │   └── HISTORY_REVIEW.md legacy evidence and measurements
 │

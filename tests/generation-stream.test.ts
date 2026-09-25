@@ -11,19 +11,21 @@ import type { GenerationDescriptor, ModelDescriptor } from '../machine/models/ca
 import type { Binding } from '../machine/control/step.ts'
 import type { Schema } from '../machine/control/tool-definition.ts'
 import type { Json } from '../machine/history/value.ts'
+import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const selection = { select: { operation: 'generation' as const, interaction: 'stream' as const } }
 const needs = { operation: 'generation' as const, tools: true, structured_output: true }
+const outputPort = { input: false, output: true, limits: { messages: 32, bytes: 8192, pending: 1 } }
 const chunk = (delta: Json, finish: string | null = null, extra: Record<string, Json> = {}) => ({
   id: 'generation-1', model: 'served-model', provider: 'served-provider', created: 1, object: 'chat.completion.chunk',
   choices: [{ index: 0, delta, finish_reason: finish }], ...extra,
 })
 type Request = { body: Record<string, any>; response: ServerResponse }
 
-async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSource = source, output?: Schema) {
+async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSource = source, output?: Schema, port?: PortDefinition) {
   const pending: Request[] = []
   const receivers: ((request: Request) => void)[] = []
   const requests: Request[] = []
@@ -42,7 +44,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
   const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send)
   const selected = catalog.resolve(selection, needs)
-  const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}---\nAnswer using the supplied tools when needed.\n`)
+  const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
   const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test'))
   const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
   const c = setup(bindings)
@@ -61,6 +63,40 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   return { ...c, id, callId, bindings, selected, requests, request, event, end,
     reader: () => c.control.subscribe(callId, { signal: t.signal }).getReader() }
 }
+
+test('native output streams before model completion, reconnects and never republishes a tool response', { timeout: 5000 }, async t => {
+  const echo: Binding = { id: 'echo', version: '1', tool: { definition: { name: 'echo', description: 'Echo' },
+    async execute() { return { isError: false, content: 'checked' } } } }
+  const c = await fixture(t, [echo], source, undefined, outputPort)
+  const first = await c.request()
+  const reader = c.control.subscribe(c.id, { signal: t.signal }).getReader()
+  await reader.read()
+  const pending = reader.read()
+  c.event(first.response, chunk({ role: 'assistant', content: 'Checking.' }))
+  const page = (await pending).value!
+  assert.equal(page.outcome, null)
+  assert.equal(c.control.view(c.id).calls[0]!.outcome, null)
+  assert.deepEqual(page.records.map(r => r.content), ['Checking.'])
+  await reader.cancel()
+  const resumed = c.control.subscribe(c.id, { signal: t.signal, after: page.cursor }).getReader()
+  assert.equal((await resumed.read()).value!.records.length, 0)
+  c.event(first.response, chunk({ tool_calls: [{ index: 0, id: 'echo-1', type: 'function', function: { name: 'echo', arguments: '{}' } }] }, 'tool_calls'))
+  c.end(first.response)
+  const running = c.control.run(c.id)
+  const second = await c.request()
+  c.event(second.response, chunk({ role: 'assistant', content: 'Done.' }, 'stop'))
+  c.end(second.response)
+  assert.deepEqual(await running, { status: 'completed', content: 'Done.' })
+  assert.deepEqual(c.control.read(c.id).records.map(r => r.content), ['Checking.', 'Done.'])
+  const completed = (await resumed.read()).value!
+  assert.equal(completed.outcome?.status, 'completed')
+  assert.deepEqual(completed.records.map(r => r.content), ['Done.'])
+  assert.equal((await resumed.read()).done, true)
+  for (const commit of c.history.commits) {
+    const output = commit.events.filter(e => (e as { type: string }).type === 'port.message')
+    if (output.length) assert.equal(output.length, 2, 'Source and caller publication are atomic')
+  }
+})
 
 test('OpenRouter SDK streams recorded text before completion, flushes short fragments and retains final accounting', { timeout: 5000 }, async t => {
   const c = await fixture(t)
@@ -128,7 +164,7 @@ test('streamed tool arguments wait for complete validation; reasoning fragments 
 })
 
 test('cancelling generation closes the SDK connection and preserves partial output without resuming work', { timeout: 5000 }, async t => {
-  const c = await fixture(t)
+  const c = await fixture(t, [], source, undefined, outputPort)
   const { response } = await c.request()
   const closed = new Promise<void>(resolve => response.on('close', resolve))
   const reader = c.reader()
@@ -142,13 +178,14 @@ test('cancelling generation closes the SDK connection and preserves partial outp
   await closed
   await flush()
   assert.equal(c.control.read(c.callId).records.length, 1)
+  assert.equal(c.control.read(c.id).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
   const reopened = setup(c.bindings, new MemoryStore([...c.store.read()]))
   try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { reopened.control.close() }
 })
 
 test('provider interruption after progress remains unknown across reopening and never restarts inference', { timeout: 5000 }, async t => {
-  const c = await fixture(t)
+  const c = await fixture(t, [], source, undefined, outputPort)
   const { response } = await c.request()
   const reader = c.reader()
   await reader.read()
@@ -161,6 +198,7 @@ test('provider interruption after progress remains unknown across reopening and 
   t.after(() => second.control.close())
   assert.equal((await second.control.run(c.id)).status, 'unknown')
   assert.equal(second.control.read(c.callId).records[0]!.content, 'Partial')
+  assert.equal(second.control.read(c.id).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
 })
 

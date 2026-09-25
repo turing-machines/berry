@@ -13,6 +13,7 @@
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
     "test:workspace": "node --env-file-if-exists=.env scripts/workspace-live.ts",
     "test:context": "node --env-file-if-exists=.env scripts/context-live.ts",
+    "test:assembly": "node --env-file-if-exists=.env scripts/assembly-live.ts",
     "check": "tsc --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

@@ -1,0 +1,116 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { models } from '../composition/models.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { readContent } from '../machine/ports/content.ts'
+import { userContent as openrouter } from '../adapters/openrouter/content.ts'
+import { userContent as anthropic } from '../adapters/anthropic/content.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import type { Json } from '../machine/history/value.ts'
+import { setup, limits } from './helpers.ts'
+import { compactUntil, summaryInput } from '../routines/context.ts'
+import { Context } from '../machine/context/context.ts'
+
+const source = readFileSync('assemblies/models.yaml', 'utf8')
+const image = { parts: [{ text: 'Read this chart.' }, { mediaType: 'image/png', raw: 'AAAA' }] }
+const audio = { parts: [{ mediaType: 'audio/wav', raw: 'AAAA' }] }
+
+test('content accepts open MIME types and rejects malformed, ambiguous or credential-bearing media', () => {
+  assert.deepEqual(readContent({ parts: [{ mediaType: 'application/vnd.example.data', raw: 'AAAA' }] })?.parts.length, 1)
+  assert.equal(readContent({ amount: 12 }), undefined)
+  assert.ok(readContent({ parts: [{ mediaType: 'video/mp4', raw: 'AAAA'.repeat(200000) }] }))
+  for (const input of [
+    { parts: [] }, { parts: [{ raw: 'AAAA' }] }, { parts: [{ mediaType: 'image/png', raw: 'invalid' }] },
+    { parts: [{ mediaType: 'image/png', raw: 'AB==' }] },
+    { parts: [{ text: 'a', raw: 'AAAA' }] }, { parts: [{ mediaType: 'image/png', raw: 'AAAA', url: 'https://example.com/a' }] },
+    { parts: [{ mediaType: 'image/png', url: 'file:///tmp/a' }] },
+    { parts: [{ mediaType: 'image/png', url: 'https://secret@example.com/a' }] },
+  ]) assert.throws(() => readContent(input))
+})
+
+test('text compaction retains media exchanges and never gives the summary model base64 as prose', () => {
+  const context = new Context({ selection: { start: 0 }, turns: [0, 1, 2].map(index => ({ id: `turn-${index}`,
+    response: { status: 'completed' as const, text: 'Observed', calls: [], continuation: null, metadata: null, usage: { total_tokens: 500 } },
+    results: [], ...(index === 1 ? { messages: [{ id: 'media', content: image }] } : {}) })) })
+  assert.equal(compactUntil(context, { max_tokens: 100, keep_turns: 0 }), 1)
+  const summary = summaryInput(context, 1, 'Review input', image)
+  assert.equal(summary.includes('AAAA'), false)
+  assert.ok(summary.includes('image/png'))
+  assert.deepEqual(context.turns[1]!.messages![0]!.content, image)
+})
+
+test('provider compilers encode media without describing, fetching or dropping it', () => {
+  const content = { parts: [...image.parts, ...audio.parts, { mediaType: 'video/mp4', raw: 'AAAA' },
+    { mediaType: 'application/pdf', raw: 'AAAA', filename: 'invoice.pdf' }] }
+  assert.deepEqual(openrouter(content, ['text', 'image', 'audio', 'video', 'file']), [
+    { type: 'text', text: 'Read this chart.' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+    { type: 'input_audio', input_audio: { data: 'AAAA', format: 'wav' } },
+    { type: 'video_url', video_url: { url: 'data:video/mp4;base64,AAAA' } },
+    { type: 'file', file: { filename: 'invoice.pdf', file_data: 'data:application/pdf;base64,AAAA' } },
+  ])
+  assert.deepEqual(anthropic(image, ['text', 'image']), [{ type: 'text', text: 'Read this chart.' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }])
+  assert.deepEqual(anthropic({ parts: [{ mediaType: 'application/pdf', url: 'https://example.com/a.pdf' }] }, ['file']),
+    [{ type: 'document', source: { type: 'url', url: 'https://example.com/a.pdf' } }])
+  assert.throws(() => openrouter(image, ['text']), /does not accept image/)
+  assert.throws(() => anthropic(audio, ['audio']), /does not implement/)
+  assert.throws(() => openrouter({ parts: [{ mediaType: 'audio/wav', url: 'https://example.com/a.wav' }] }, ['audio']), /inline bytes/)
+  assert.throws(() => openrouter({ parts: [{ mediaType: 'application/x-unknown', raw: 'AAAA' }] }, ['file']), /does not implement/)
+  assert.equal(openrouter({ amount: 12 }, ['text']), '{"amount":12}')
+})
+
+test('native initial media and queued media compile through the SDK, survive reopening and remain distinct from tool arguments', async () => {
+  for (const connection of ['openrouter-gemini', 'anthropic-haiku']) {
+    const requests: Record<string, any>[] = []
+    const catalog = models(source, { openrouter: 'fixture', anthropic: 'fixture' }, async (_, init) => {
+      requests.push(JSON.parse(String(init!.body)))
+      return Response.json(connection.startsWith('openrouter') ? {
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'observed' } }],
+      } : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'observed' }] })
+    }, [connection])
+    const definition = parseRoutine(`---\nname: main\ndescription: Media task\ninput: {type: object}\nmodel:\n  select: {operation: generation, input_modalities: [image]}\nport: {input: true, output: true, limits: {messages: 8, bytes: 8192, pending: 4}}\n---\nDescribe supplied media.\n`)
+    const routine = composeRoutines([definition], catalog, [], [connection])[0]!
+    const bindings = [...catalog.bindings, routine.binding]
+    const first = setup(bindings)
+    const id = first.control.start('main', image, routine.permissions, limits)
+    const additional = connection.startsWith('openrouter') ? audio : image
+    first.control.send(id, { id: 'media-1', content: additional })
+    const journal = [...first.store.read()]
+    first.control.close()
+    const restored = setup(bindings, new MemoryStore(journal))
+    try {
+      assert.equal(restored.control.send(id, { id: 'media-1', content: additional }), 1)
+      assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'observed' })
+      assert.equal(requests.length, 1)
+      const user = requests[0]!.messages.filter((m: { role: string }) => m.role === 'user')
+      const compile = connection.startsWith('openrouter') ? openrouter : anthropic
+      assert.deepEqual(user.map((m: { content: Json }) => m.content), [compile(image, ['text', 'image']), compile(additional, ['text', 'image', 'audio'])])
+      assert.equal(restored.control.view(id).ports[id]!.pending.length, 0)
+      assert.deepEqual(restored.control.value(restored.control.view(id).input!), image)
+      const requestCommit = restored.history.commits.find(c => c.events.some(e => (e as { consumeMessages?: string[] }).consumeMessages?.includes('media-1')))!
+      assert.ok(requestCommit.events.some(e => (e as { calls?: unknown[] }).calls?.length === 1))
+    } finally { restored.control.close() }
+  }
+})
+
+test('unsupported native modality fails before inference and catalog selection honors audio and video needs', async () => {
+  let requests = 0
+  const catalog = models(source, { openrouter: 'fixture' }, async () => {
+    requests++
+    throw new Error('Must not dispatch')
+  })
+  const selected = catalog.resolve({ select: { operation: 'generation', input_modalities: ['audio', 'video'] } },
+    { operation: 'generation', tools: false, structured_output: false })
+  assert.equal(selected.descriptor.connection, 'openrouter-gemini')
+  const definition = parseRoutine(`---\nname: main\ndescription: Unsupported audio\ninput: {type: object}\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nTranscribe input.\n`)
+  const routine = composeRoutines([definition], catalog, [], catalog.bindings.map(b => b.id))[0]!
+  const { control } = setup([...catalog.bindings, routine.binding])
+  try {
+    const id = control.start('main', audio, routine.permissions, limits)
+    assert.equal((await control.run(id)).status, 'failed')
+    assert.equal(requests, 0)
+    assert.equal(control.view(id).calls.length, 0)
+  } finally { control.close() }
+})

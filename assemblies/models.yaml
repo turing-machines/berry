@@ -1,4 +1,4 @@
-# Configured connections for the initial text adapter; rates are dated list prices.
+# Configured generation and classification connections; rates are dated list prices.
 # Credentials are supplied by the host. A listed model does not establish account access.
 preference:
   - openrouter-haiku
@@ -6,13 +6,14 @@ preference:
   - openrouter-sonnet
   - openrouter-haiku-stream
   - openrouter-jev
+  - openrouter-gemini
 models:
   - connection: openrouter-haiku-stream
-    version: openai-chat-stream-sdk-v3-account-default
+    version: openai-chat-stream-sdk-v4-media
     provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
-    input_modalities: [text]
+    input_modalities: [text, image, file]
     output_modalities: [text]
     interaction: stream
     port:
@@ -53,11 +54,11 @@ models:
     source: https://openrouter.ai/api/v1/models?output_modalities=all
     observed_at: '2026-09-25'
   - connection: anthropic-haiku
-    version: messages-sdk-v3-account-default
+    version: messages-sdk-v4-media
     provider: anthropic
     id: claude-haiku-4-5-20251001
     operation: generation
-    input_modalities: [text]
+    input_modalities: [text, image, file]
     output_modalities: [text]
     interaction: request
     tools: true
@@ -78,11 +79,11 @@ models:
     source: https://platform.claude.com/docs/en/about-claude/pricing
     observed_at: '2026-09-25'
   - connection: openrouter-haiku
-    version: openai-chat-sdk-v3-account-default
+    version: openai-chat-sdk-v4-media
     provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
-    input_modalities: [text]
+    input_modalities: [text, image, file]
     output_modalities: [text]
     interaction: request
     tools: true
@@ -103,11 +104,11 @@ models:
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'
   - connection: openrouter-sonnet
-    version: openai-chat-sdk-v3-account-default
+    version: openai-chat-sdk-v4-media
     provider: openrouter
     id: anthropic/claude-sonnet-5
     operation: generation
-    input_modalities: [text]
+    input_modalities: [text, image, file]
     output_modalities: [text]
     interaction: request
     tools: true
@@ -125,5 +126,31 @@ models:
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '10'}
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-25'
+  - connection: openrouter-gemini
+    version: openai-chat-sdk-v4-media
+    provider: openrouter
+    id: google/gemini-2.5-flash-lite
+    operation: generation
+    input_modalities: [text, image, file, audio, video]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 65535
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 65535}
+        temperature: {type: number, minimum: 0, maximum: 2}
+      required: [max_output_tokens]
+      additionalProperties: false
+    defaults: {max_output_tokens: 1024}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.1'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.4'}
+      - {quantity: input_audio_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'

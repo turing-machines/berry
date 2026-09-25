@@ -5,7 +5,8 @@ common execution guarantees. The current implementation includes durable history
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
 OpenRouter, YAML machine assemblies, and bounded text/JSON ports with live subscriptions. OpenRouter text
-generation and finite workspace commands can stream through those ports. Local
+generation streams through output-enabled native routines; media input accepts
+text and MIME-typed parts, compiled separately by provider adapters. Local
 files support version-checked mutations. Production harnesses, media streams,
 and the server are subsequent stages.
 
@@ -240,7 +241,7 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native execution now uses composition version `routine-v6`; unfinished
+witness fail. Native execution now uses composition version `routine-v7`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
 
@@ -260,8 +261,18 @@ See [Ports](docs/PORTS.md) for consumption and completion rules.
 `npm run test:live -- openrouter-haiku --case routine-output` checks commentary
 before a tool call, subscription reconnect from its cursor and final completion
 without copying the final answer into messages. It uses the routine execution ID
-with `Machine.subscribe`. This is whole-message output between model steps;
-the model-call port remains the endpoint for live token fragments.
+with `Machine.subscribe`. This case uses whole-message output between model
+steps. Streaming-model routines with output enabled forward live fragments
+through that same execution port.
+
+`npm run test:assembly` runs five bounded paid tasks: a workspace repair with
+streamed commentary, image analysis, audio analysis, video analysis and PDF
+reading. It requires local ffmpeg for media fixtures, retains reports and SQLite,
+and verifies results and completed reopening independently. Select a subset with
+`npm run test:assembly -- image video`. All five passed in one run on 2026-09-25;
+see [native media and acceptance](docs/MEDIA.md).
+The resulting full check passes 186 tests and checks 48 source files for inward
+dependencies and cycles.
 
 Two code compositions in `bundles/decisions/` exercise classifier-led routing
 with bounded verification, and retrieval → dynamic classification → grounded
@@ -291,8 +302,8 @@ The question and subsequent completion arrive through live subscriptions, with
 cursor-based reconnection. Stream witnesses check slow readers, cancellation,
 deadline waits and atomic batches across storage failures. The public
 `Machine.subscribe` returns a standard ReadableStream of recorded pages;
-OpenRouter's text streaming is connected through that API; raw media remains a
-subsequent integration. The CLI currently prints final results rather than live
+OpenRouter's text streaming is connected through that API; continuous binary
+media transport remains a subsequent integration. The CLI prints final results rather than live
 fragments.
 The common subscription extension passed 106 tests. An isolated mutation that
 enabled prefetch made the slow-reader witness fail; the source retains zero
@@ -311,8 +322,9 @@ case and artifacts; it was not retried to obtain a passing report.
 
 The catalog also contains `openrouter-haiku-stream`. Require
 `model.select.interaction: stream` with `operation: generation` in a routine to
-select it. Subscribe to the model call's port for intermediate text; the parent
-routine continues on the validated final result. Existing request-mode model
+select it. Enable the routine's output port and subscribe using its execution ID
+for intermediate text; the routine continues on the validated final model result.
+The model call's own port also remains readable. Existing request-mode model
 selection remains unchanged. See [streaming generation](docs/MODEL_CATALOG.md#streaming-generation).
 
 `npm run test:live -- openrouter-haiku-stream` passed three real checks: streamed
@@ -329,5 +341,5 @@ passed, including reopening without new calls or history changes. See
 artifacts.
 The assembly stage passed 141 tests and checked 40 source files. Workspace
 verification extends those checks with actual filesystem and process witnesses.
-The full check now passes 152 tests across 43 checked source files. Disabling
+At that stage the full check passed 152 tests across 43 checked source files. Disabling
 stale-version checks in an isolated copy made two file witnesses fail.

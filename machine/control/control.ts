@@ -247,7 +247,8 @@ export class Control {
       }
       for (const request of step.calls) {
         if (!request || typeof request.target !== 'string'
-          || Object.keys(request).some(key => !['target', 'args', 'permissions'].includes(key))
+          || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output'].includes(key))
+          || request.output !== undefined && typeof request.output !== 'boolean'
           || (request.permissions !== undefined && (!Array.isArray(request.permissions)
             || request.permissions.some((id: unknown) => typeof id !== 'string')))) throw new Error('Invalid call request')
       }
@@ -284,9 +285,11 @@ export class Control {
           throw new Error('Child permissions exceed the caller')
         }
         validateInput(target.definition, request.args)
+        if (request.output && (!target.port?.output || !execution.target.port?.output)) throw new Error('Output forwarding requires both output ports')
       } catch { rejection = 'Call was rejected before dispatch' }
       const childId = rejection === null && target?.kind === 'step' ? `${id}/execution` : null
-      const call: Call = { id, target, args: request.args === undefined ? null : address(request.args), childId, dispatched: false, outcome: null }
+      const call: Call = { id, target, args: request.args === undefined ? null : address(request.args), childId, dispatched: false, outcome: null,
+        ...(rejection === null && request.output ? { output: true } : {}) }
       calls.push(call)
       if (request.args !== undefined) values.push(request.args)
       if (rejection) followups.push({ type: 'call.completed', executionId: execution.id, callId: id, at, outcome: failure(rejection), observed: false })
@@ -298,7 +301,11 @@ export class Control {
       ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
     ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
     if (step.result) this.#completionEvents(execution, step.result, events, at)
-    this.#commit(events, values, expected)
+    try { this.#commit(events, values, expected) }
+    catch (error) {
+      if (this.#fault !== null) throw error
+      this.#finishTree(execution.id, failure('Program output could not be admitted'))
+    }
   }
 
   #dispatch(execution: ExecutionView, call: Call): void {
@@ -470,10 +477,10 @@ export class Control {
 
   #commit(events: readonly Event[], values: readonly Json[] = [], expected = this.revision): void {
     this.#available()
-    const frozen = immutable(events)
-    const payloads: Json[] = [...values, ...frozen.flatMap(event => 'outcome' in event ? [event.outcome as Json] : [])]
+    const payloads: Json[] = [...values, ...events.flatMap(event => 'outcome' in event ? [event.outcome as Json] : [])]
     const added = new Map(payloads.map(value => [address(value), immutable(value)]))
     const read = (ref: string): Json => added.has(ref) ? added.get(ref)! : this.value(ref)
+    const frozen = immutable(this.#forward(events))
     const projections = this.#prepare(frozen, read)
     try { this.#history.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
@@ -482,6 +489,35 @@ export class Control {
       throw error
     }
     this.#publish(frozen, projections)
+  }
+
+  // Forward only explicitly connected output. Source and destinations commit
+  // together; no observer, background relay or independently writable cursor.
+  #forward(events: readonly Event[]): readonly Event[] {
+    const expanded: Event[] = []
+    const sequences = new Map<string, number>()
+    for (const event of events) {
+      expanded.push(event)
+      if (event.type !== 'port.message' || event.message.direction !== 'output') continue
+      sequences.set(event.portId, event.message.sequence)
+      let source = event
+      for (;;) {
+        const execution = this.view(source.executionId)
+        const callId = source.portId === execution.id ? execution.parentCallId : source.portId
+        if (!callId) break
+        const owner = this.view(this.#callOwners.get(callId)!)
+        const call = owner.calls.find(call => call.id === callId)!
+        if (!call.output) break
+        const port = owner.ports[owner.id]!
+        const message: PortRecord = { ...source.message, id: `${source.portId}/output/${source.message.sequence}`,
+          sequence: (sequences.get(owner.id) ?? port.records.length) + 1 }
+        // Full quota validation follows in #prepare, before any append.
+        sequences.set(owner.id, message.sequence)
+        source = { type: 'port.message', executionId: owner.id, portId: owner.id, at: event.at, message }
+        expanded.push(source)
+      }
+    }
+    return expanded
   }
 
   #apply(events: readonly Event[], read: (ref: string) => Json): void {

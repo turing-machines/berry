@@ -80,6 +80,9 @@ export class Execution {
       }
       for (const call of event.calls) {
         if (ids.has(call.id) || call.dispatched || call.outcome) throw new Error('Invalid new call')
+        if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
+          throw new Error('Invalid output forwarding')
+        }
         ids.add(call.id)
         if (call.args !== null) value(call.args)
         if (call.target?.port && !call.childId) {
