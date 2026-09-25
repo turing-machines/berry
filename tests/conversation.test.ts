@@ -1,0 +1,213 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { models } from '../composition/models.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import type { Json } from '../machine/history/value.ts'
+import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
+
+const port = 'port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}\n'
+const source = (extra = '', conversation = true) => `---\nname: main\ndescription: Conversation witness\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\ntools: [echo]\n${conversation ? 'conversation: true\n' : ''}${port}${extra}---\nAssist the user.\n`
+const reply = (text: string, call = false) => ({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: {
+  role: 'assistant', content: text, ...(call ? { tool_calls: [{ id: 'echo-call', type: 'function', function: { name: 'echo', arguments: '{}' } }] } : {}),
+} }], usage: { prompt_tokens: 30, completion_tokens: 5 } })
+
+function fixture(responses: Json[], extra = '') {
+  const requests: any[] = []
+  let effects = 0
+  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
+    requests.push(JSON.parse(init!.body as string))
+    const response = responses[requests.length - 1]
+    assert.ok(response, 'Unexpected model request')
+    return Response.json(response)
+  }, ['openrouter-haiku'])
+  const echo = tool(async () => {
+    effects++
+    return { isError: false, content: 'Tool evidence' }
+  })
+  const definitions = [parseRoutine(source(extra))]
+  if (extra.includes('summary:')) definitions.push(parseRoutine('---\nname: summarize\ndescription: Summarize\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize only.\n'))
+  const routines = composeRoutines(definitions, catalog, [echo], ['openrouter-haiku', 'echo', ...definitions.slice(1).map(source => source.definition.name)])
+  const main = routines.find(routine => routine.binding.id === 'main')!
+  return { main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
+}
+
+async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
+  for (let pass = 0; pass < 100; pass++) {
+    if (condition()) return
+    control.pump()
+    await flush()
+  }
+  throw new Error('Conversation witness did not reach its boundary')
+}
+function answers(control: ReturnType<typeof setup>['control'], id: string) {
+  return control.read(id).records.filter(record => record.direction === 'output' && typeof record.content === 'object'
+    && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
+}
+
+test('conversation frontmatter requires explicit generation IO; omitted policy preserves finite routines', async () => {
+  for (const invalid of [source().replace('conversation: true', 'conversation: false'), source().replace(port, ''),
+    source().replace('output: true', 'output: false'), source().replace('input: true', 'input: false')]) {
+    assert.throws(() => parseRoutine(invalid), /Conversation/)
+  }
+  const finite = parseRoutine(source('', false))
+  assert.equal(finite.conversation, undefined)
+  assert.equal(parseRoutine(source()).conversation, true)
+})
+
+test('idle conversations retain context across text, media, a Tool call and another complete answer', async () => {
+  const f = fixture([reply('First answer'), reply('Checking evidence', true), reply('Second answer')])
+  const { control, history } = setup(f.bindings)
+  const id = control.start('main', undefined, f.main.permissions, limits)
+  try {
+    control.pump()
+    const waiting = control.revision
+    for (let i = 0; i < 4; i++) control.pump()
+    assert.equal(control.revision, waiting)
+    assert.equal(f.requests.length, 0)
+    assert.equal(control.view(id).waitingInput, true)
+    const first = { id: 'first', content: 'Remember blue.' }
+    control.send(id, first)
+    await until(control, () => answers(control, id).length === 1)
+    assert.equal(control.view(id).outcome, null)
+    assert.equal(control.view(id).waitingInput, true)
+    const revision = control.revision
+    assert.equal(control.send(id, first), 1)
+    control.pump()
+    assert.equal(control.revision, revision)
+    const media = { parts: [{ text: 'Use the picture and inspect the evidence.' }, { mediaType: 'image/png', raw: 'YWJj' }] }
+    control.send(id, { id: 'second', content: media })
+    await until(control, () => answers(control, id).length === 2)
+    assert.equal(f.effects(), 1)
+    assert.equal(f.requests.length, 3)
+    assert.equal(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'First answer'), true)
+    assert.equal(f.requests[1].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
+    assert.equal(f.requests[2].messages.at(-1).content, 'Tool evidence')
+    assert.deepEqual(control.view(id).limits, limits)
+    const completion = answers(control, id).at(-1)!
+    assert.deepEqual(completion.content, { type: 'response.completed', response: { id: control.view(id).calls.at(-1)!.id, content: 'Second answer' } })
+    const committed = history.commits.find(commit => commit.events.some((event: any) => event.type === 'port.message' && event.message.id === completion.id))!
+    const step = committed.events.find((event: any) => event.type === 'execution.stepped') as any
+    assert.equal(step.wait, true)
+    assert.equal(step.consume.length, 1)
+    assert.deepEqual(step.calls, [])
+  } finally { control.close() }
+})
+
+test('answer publication and waiting survive failed append and lost acknowledgement without another inference', async () => {
+  for (const after of [false, true]) {
+    const f = fixture([reply('Accepted answer'), reply('Follow-up answer')])
+    const store = new FaultStore(), first = setup(f.bindings, store)
+    const id = first.control.start('main', 'First question', f.main.permissions, limits)
+    await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
+    store.failAt = first.control.revision
+    store.after = after
+    assert.throws(() => first.control.pump(), /Injected/)
+    first.control.close()
+    const restored = setup(f.bindings, new MemoryStore([...store.read()]))
+    try {
+      await until(restored.control, () => restored.control.view(id).waitingInput)
+      assert.equal(answers(restored.control, id).length, 1)
+      assert.equal(f.requests.length, 1)
+      const revision = restored.control.revision
+      restored.control.pump()
+      assert.equal(restored.control.revision, revision)
+      restored.control.send(id, { id: 'follow-up', content: 'Continue' })
+      const records = [...restored.store.read()]
+      restored.control.close()
+      const next = setup(f.bindings, new MemoryStore(records))
+      try {
+        next.control.send(id, { id: 'follow-up', content: 'Continue' })
+        await until(next.control, () => answers(next.control, id).length === 2)
+        assert.equal(f.requests.length, 2)
+        assert.equal(next.control.read(id).records.filter(record => record.direction === 'input').length, 1)
+      } finally { next.control.close() }
+    } finally { restored.control.close() }
+  }
+})
+
+test('idle conversations remain bounded by deadline, cancellation and shared call allowance', async () => {
+  for (const mode of ['deadline', 'cancel', 'budget']) {
+    const f = fixture([reply('One answer')])
+    const { control, clock } = setup(f.bindings)
+    const id = control.start('main', 'First question', f.main.permissions, { ...limits, calls: 1 })
+    try {
+      await until(control, () => control.view(id).waitingInput)
+      if (mode === 'deadline') clock.time = limits.deadline
+      else if (mode === 'cancel') control.cancel(id)
+      else control.send(id, { id: 'next', content: 'Second question' })
+      control.pump()
+      assert.equal(control.view(id).outcome?.status, mode === 'budget' ? 'failed' : mode === 'cancel' ? 'cancelled' : 'deadline')
+      assert.equal(f.requests.length, 1)
+      assert.throws(() => control.send(id, { id: 'late', content: 'Resume' }))
+    } finally { control.close() }
+  }
+})
+
+test('answer schemas and output bounds fail before publishing a complete answer', async () => {
+  for (const extra of ['output: {type: integer}\n', '']) {
+    const f = fixture([reply('invalid integer')], extra)
+    const bindings = extra ? f.bindings : f.bindings.map(binding => binding.id === 'main'
+      ? { ...binding, port: { ...binding.port!, limits: { ...binding.port!.limits, bytes: 1 } } } : binding)
+    const { control } = setup(bindings)
+    const id = control.start('main', 'Question', f.main.permissions, limits)
+    try {
+      assert.equal((await control.run(id)).status, 'failed')
+      assert.deepEqual(answers(control, id), [])
+    } finally { control.close() }
+  }
+})
+
+test('compaction between conversation answers waits for new input and consumes it after the summary', async () => {
+  const f = fixture([reply('First answer'), reply('Summary of the first exchange'), reply('Second answer')],
+    'context: {max_tokens: 1, keep_turns: 0, summary: summarize}\n')
+  const { control } = setup(f.bindings)
+  const id = control.start('main', undefined, f.main.permissions, limits)
+  try {
+    control.send(id, { id: 'first', content: 'Remember the first detail' })
+    await until(control, () => answers(control, id).length === 1)
+    control.pump()
+    assert.equal(f.requests.length, 1)
+    control.send(id, { id: 'second', content: 'Use the second detail' })
+    await until(control, () => answers(control, id).length === 2)
+    assert.equal(f.requests.length, 3)
+    assert.match(f.requests[1].messages[0].content, /Summarize/)
+    assert.ok(JSON.stringify(f.requests[1]).includes('Remember the first detail'))
+    assert.ok(!JSON.stringify(f.requests[1]).includes('Use the second detail'))
+    assert.equal(f.requests[2].messages.at(-1).content, 'Use the second detail')
+    assert.ok(JSON.stringify(f.requests[2]).includes('Summary of the first exchange'))
+  } finally { control.close() }
+})
+
+test('queued follow-up supersedes an unpublished answer and produces one completion message', async () => {
+  const f = fixture([reply('Earlier draft'), reply('Answer after correction')])
+  const { control } = setup(f.bindings)
+  const id = control.start('main', 'Question', f.main.permissions, limits)
+  try {
+    await until(control, () => control.view(id).calls[0]?.outcome?.status === 'completed')
+    control.send(id, { id: 'correction', content: 'Use the revised requirement' })
+    await until(control, () => control.view(id).waitingInput)
+    const completed = answers(control, id)
+    assert.equal(completed.length, 1)
+    assert.equal((completed[0]!.content as any).response.content, 'Answer after correction')
+    assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Earlier draft'))
+    assert.equal(f.requests[1].messages.at(-1).content, 'Use the revised requirement')
+    assert.equal(f.requests.length, 2)
+  } finally { control.close() }
+})
+
+test('conversation completion publishes a validated structured value while retaining raw model continuation', async () => {
+  const f = fixture([reply('{"result":{"result":3}}'), reply('{"result":{"result":4}}')], 'output: {type: object, properties: {result: {type: integer}}, required: [result], additionalProperties: false}\n')
+  const { control } = setup(f.bindings)
+  const id = control.start('main', 'First question', f.main.permissions, limits)
+  try {
+    await until(control, () => answers(control, id).length === 1)
+    assert.deepEqual((answers(control, id)[0]!.content as any).response.content, { result: 3 })
+    control.send(id, { id: 'next', content: 'Add one' })
+    await until(control, () => answers(control, id).length === 2)
+    assert.deepEqual((answers(control, id)[1]!.content as any).response.content, { result: 4 })
+    assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === '{"result":{"result":3}}'))
+  } finally { control.close() }
+})

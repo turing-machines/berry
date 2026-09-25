@@ -51,7 +51,7 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `GET /machine` | — | Machine ID and current revision. |
+| `GET /machine` | — | Machine ID, current revision and optional startup execution ID supplied by composition. |
 | `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
 | `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
 | `POST /executions/{id}/cancel` | `{}` | The resulting execution view. |
@@ -105,8 +105,12 @@ This guarantees one local start, not exactly-once external execution or billing.
 Composition loads the assembly and checks every active binding before listening
 or running work. One background task drives existing `Machine.run` reconciliation;
 it is independent of client requests and observers. All accepted roots progress
-through the same Control. Opening the server resumes accepted unfinished work
-without creating a new startup execution. New roots require explicit POSTs.
+through the same Control. The server itself resumes accepted unfinished work.
+Host composition applies an assembly's explicit `startup: true` policy before
+listening: reuse an unfinished unexpired startup execution or create a fresh
+root. The default is the [personal assistant](ASSISTANT.md). Its execution ID is
+supplied to the server and exposed in `GET /machine`. Additional roots require
+explicit POSTs; direct Machine/history inspection never boots an entry.
 
 Shutdown stops network admission, releases observers, closes the machine and
 then lets the host dispose its resources. Closing the server does not cancel

@@ -504,8 +504,11 @@ port:
 Incoming messages are separate from the invocation's `input` schema. They become
 user content at the next primary model request. With output enabled, nonblank
 assistant text accompanying accepted tool calls is published as one port message
-per batch. Final answers remain the existing Outcome; port commentary does not
-use the routine's terminal `output` schema. See [Ports](PORTS.md).
+per batch. Finite routines return final answers as the existing Outcome; port
+commentary does not use the routine's terminal `output` schema. With
+`conversation: true`, a final answer is schema-validated and published before
+waiting for more input with saved context. This policy requires generation and
+both port directions. See [Assistant](ASSISTANT.md) and [Ports](PORTS.md).
 The declaration is pinned both in the routine snapshot and in child targets.
 
 The [routine](../routines/routine.ts) derives one ToolDefinition and one step
@@ -529,10 +532,11 @@ children's dependencies. Composition validates them against host grants and
 delegates only the child's required set, as specified in section 11. Calling a
 child does not manufacture grants for its model or tools.
 
-Natural completion returns text by default. With explicit output, the response
+Natural completion yields text by default. With explicit output, the response
 must decode to JSON and satisfy that schema. Refusal, truncation, malformed
 output, unoffered tools, or duplicate model call IDs cannot become successful
-completion. Model-call failures retain their recorded outcome. Tool failures
+completion. A conversation publishes that validated value with its generation
+call ID and waits; a finite routine returns it. Model-call failures retain their recorded outcome. Tool failures
 are reported to the model as failures; a new proposed call still passes normal
 admission and consumes the remaining allowance.
 

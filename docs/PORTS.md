@@ -113,9 +113,12 @@ continues with the new input instead of completing with an obsolete answer.
 Failures still terminate normally; cancellation or failure may leave accepted
 messages unconsumed. New input after terminal completion is rejected.
 
-This does not add an idle conversation loop. Classification and summary routines
-remain finite calls without native ports. Input waiting is outside this native
-integration.
+Native generation can opt into `conversation: true` with both port directions
+enabled. With no initial argument it waits before its first model call. A completed
+answer publishes `response.completed` content and commits its context together
+with input waiting. The next message resumes that context under the same lifetime
+limits. See [Assistant](ASSISTANT.md) for the content contract and recovery rules.
+Classification and summary routines remain finite calls without native ports.
 
 With `output: true` and a request-mode model, a routine publishes the nonblank `text` of an
 accepted `tool_calls` response as one `kind: message` update on its own execution
@@ -124,7 +127,8 @@ pending tool batch and first tool-call intent commit atomically. A multi-tool
 response emits once, not once per tool. This is assistant commentary about work;
 publication does not establish that the requested tools succeeded.
 
-In request mode, final answers remain the execution Outcome and are not copied into port messages.
+For finite routines, final answers remain the execution Outcome. Conversation
+answers are ordinary output messages and do not terminate the execution.
 An answer superseded by queued input stays in context without publication.
 Blank text, failed/refused/incomplete responses, unoffered tool requests, opaque
 reasoning, tool results and child/summary output are not published by this policy.

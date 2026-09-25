@@ -11,6 +11,7 @@ type Configuration = Readonly<{
   entry: Readonly<{ target: string; permissions: readonly string[] }>
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   token: string
+  executionId?: string
 }>
 
 class HTTPError extends Error {
@@ -63,6 +64,9 @@ export class Server {
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
+    if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry.target) {
+      throw new Error('Startup execution does not match the configured entry')
+    }
     this.#machine = machine
     this.#clock = clock
     this.#configuration = immutable(configuration)
@@ -162,7 +166,8 @@ export class Server {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
-        json({ machineId: this.#machine.id, revision: this.#machine.revision })
+        json({ machineId: this.#machine.id, revision: this.#machine.revision,
+          ...(this.#configuration.executionId === undefined ? {} : { executionId: this.#configuration.executionId }) })
       } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
         const value = object(await body(request), ['requestId', 'input'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')

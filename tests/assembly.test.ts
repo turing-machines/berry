@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
-import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
+import { loadAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
 import { components } from '../composition/components.ts'
 import { compose } from '../composition/compose.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -77,6 +77,8 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
     { ...base, limits: { ...base.limits, extra: 1 } },
     { ...base, import: './arbitrary-code.ts' },
     { ...base, ports: { injected: true } },
+    { ...base, startup: false },
+    { ...base, startup: true },
     { ...base, models: { catalog: 'unused', connections: [] } },
   ]
   for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, () => {
@@ -90,6 +92,33 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
   assert.throws(() => f.load(), /Invalid assembly YAML/)
   writeFileSync(f.path, stringify(base).replace('permissions:\n  - word-count', 'permissions: &grant [word-count]') + 'routines: *grant\n')
   assert.throws(() => f.load(), /alias/i)
+})
+
+test('startup reuses recorded unfinished work without renewing limits and creates a new execution after termination', t => {
+  const f = fixture(t)
+  const startup: Binding = { id: 'startup', version: '1', definition: { name: 'startup', description: 'Idle startup' },
+    port: { input: true, output: false, limits: { messages: 2, bytes: 1024, pending: 1 } },
+    step: () => ({ state: 'waiting', consume: [], calls: [], wait: true }) }
+  f.write({ components: ['startup'], entry: 'startup', startup: true, permissions: [], limits: base.limits })
+  const assembly = f.load([startup])
+  const machine = compose(f.state, assembly.bindings, 2)
+  const now = Date.now(), id = startAssembly(machine, assembly, now)!
+  const original = machine.inspect(id), revision = machine.revision
+  assert.equal(startAssembly(machine, { ...assembly, limits: { ...assembly.limits, timeout: 10, calls: 1 } }, now + 1), id)
+  assert.equal(machine.revision, revision)
+  assert.deepEqual(machine.inspect(id), original)
+  machine.close()
+  const reopened = compose(f.state, assembly.bindings, 2)
+  t.after(() => reopened.close())
+  assert.equal(startAssembly(reopened, assembly, now + 2), id)
+  reopened.cancel(id)
+  const next = startAssembly(reopened, assembly, now + 3)!
+  assert.notEqual(next, id)
+  assert.equal(reopened.inspect(id).outcome?.status, 'cancelled')
+  assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
+  const expired = startAssembly(reopened, assembly, now + 4 + assembly.limits.timeout)!
+  assert.notEqual(expired, next)
+  assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
 })
 
 test('assembly paths are relative to their file; selected connections retain ports and do not expand with credentials', t => {

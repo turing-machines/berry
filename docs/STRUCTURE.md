@@ -12,7 +12,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files and finite POSIX commands, `routines/`,
-`assemblies/*.yaml`, `bundles/{text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
+`assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `apps/cli/main.ts`,
 `server/http.ts`, `scripts/`, and `tests/`. Model execution supports finite text generation and
 classification routines, plus native media input and OpenRouter generation with
 streamed text forwarded through routine ports. The local HTTP server exposes
@@ -20,7 +20,9 @@ the public machine API with bearer access, JSON input and SSE output. Its proces
 entrypoint is `composition/serve.ts`. Continuous media transport and external
 harness adapters remain planned.
 Bounded text/JSON input, output and progress ports now accompany executions and
-Tools. Atomic fragment batches, cursor paging and pull-based live subscriptions
+Tools. The default personal assistant is a native conversation composition with
+workspace resources; its answers and idle waiting are routine policy. Atomic
+fragment batches, cursor paging and pull-based live subscriptions
 share their recording contract; see [Ports](PORTS.md).
 The working commands are in the root [README](../README.md).
 
@@ -215,6 +217,9 @@ with no new Control flow or history event. Nonblank assistant text accompanying
 tool calls becomes a Step update on the routine's port. The same commit records
 that message and the first call of the batch. Subscription, cursor recovery and
 limits remain owned by the existing machine port implementation.
+With `conversation: true`, a complete validated answer, saved context and input
+waiting share that same step commit. The next message resumes the routine;
+there is no assistant loop inside Control.
 
 ## Routines and agent compositions
 
@@ -332,6 +337,7 @@ internal actions or resource control the integration cannot enforce.
 ```text
 assemblies/
 ├── models.yaml          model connections, settings, prices, preference
+├── assistant.yaml       default personal assistant, workspace resources and startup
 ├── text.yaml            code report, explicit components and permissions
 ├── report.yaml          native word-count routine and finite generation
 ├── stream.yaml          same routine with a streaming model connection
@@ -341,6 +347,7 @@ assemblies/
 
 composition/
 ├── assembly.ts          load resources, resolve entry and check active bindings
+├── serve.ts             compose the HTTP host and apply declared entry startup
 ├── components.ts        installed host resources, bindings and asynchronous cleanup
 ├── compose.ts           storage, clock and Control construction
 ├── load.ts              shallow native source loading
@@ -392,7 +399,9 @@ The implemented [server contract](SERVER.md) uses Node HTTP and SSE on loopback.
 task drives existing Machine reconciliation independently of observers. Execution
 and message receipts remain in machine history. `composition/serve.ts` loads
 host configuration, checks active assembly compatibility, constructs these owners
-and joins resource cleanup. A separate `apps/server` wrapper is unnecessary.
+and joins resource cleanup. It applies explicit assembly startup and exposes the
+selected execution ID. `npm start` launches this composition; `npm run cli`
+provides finite execution and maintenance. A separate `apps/server` wrapper is unnecessary.
 
 The directory layout does not prescribe deployment units. Start with one host
 process; remote components already fit behind adapters. Future scaling or

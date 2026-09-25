@@ -400,15 +400,19 @@ answer. Request-mode output publishes nonblank assistant commentary once per too
 batch. Streaming model calls forward fragments to the routine port in their
 source commit. Initial and queued input can carry text and MIME-typed media;
 provider compilation handles the selected connection's supported formats.
-Final answers remain Outcomes. Idle conversation waiting and continuous media
-transport remain separate work.
+Finite routines return final answers as Outcomes. Native `conversation: true`
+publishes completed answers and waits for new input while retaining context and
+the same lifetime limits. The [personal assistant](ASSISTANT.md) is the default
+startup composition, with workspace tools and streamed replies. Continuous media
+transport remains separate work.
 
 The [local server](SERVER.md) exposes the same machine through HTTP and SSE.
 Machine-scoped start receipts prevent duplicate local executions across lost
 acknowledgements and restarts. Cursor reconnect, cancellation and server closure
 retain the existing port and recovery contracts. `server/` owns the network
 boundary; `composition/serve.ts` owns host startup. The initial listener is
-loopback-only with trusted-owner bearer access.
+loopback-only with trusted-owner bearer access. Assemblies opt into automatic
+entry startup explicitly; the host reuses an unfinished conversation on restart.
 
 The user postponed external harness work on 2026-09-25. Assembly loading, startup
 and the first workspace adapter are implemented intervening steps; the harness

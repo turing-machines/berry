@@ -14,6 +14,7 @@ export type RoutineDefinition = Readonly<{
   questions?: Questions
   context?: ContextOptions
   port?: PortDefinition
+  conversation?: true
 }>
 
 export function parseRoutine(source: string): RoutineDefinition {
@@ -23,10 +24,10 @@ export function parseRoutine(source: string): RoutineDefinition {
   if (document.errors.length || document.warnings.length) throw new Error('Invalid routine YAML')
   const raw = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
   if (!raw || Array.isArray(raw) || typeof raw !== 'object'
-    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port'].includes(k))) {
+    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation'].includes(k))) {
     throw new Error('Unsupported routine field')
   }
-  const { model, tools = [], questions, context, port, ...definition } = raw
+  const { model, tools = [], questions, context, port, conversation, ...definition } = raw
   validateDefinition(definition as ToolDefinition)
   validateSelection(model as ModelSelection)
   if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
@@ -41,10 +42,12 @@ export function parseRoutine(source: string): RoutineDefinition {
     validatePort(port as PortDefinition)
     if (parsed) throw new Error('Native routine ports require generation')
   }
+  if (conversation !== undefined && (conversation !== true || parsed || !(port as PortDefinition | undefined)?.input
+    || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   const operation = (model as ModelSelection).select?.operation
   if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object' || operation === 'generation'
     : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
     ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { context: window }),
-    ...(port === undefined ? {} : { port: port as PortDefinition }) })
+    ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }

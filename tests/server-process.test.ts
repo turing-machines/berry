@@ -1,7 +1,8 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -20,7 +21,7 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     await exited
   })
   child.stderr.on('data', data => { err += data })
-  const ready = new Promise<{ url: string; machineId: string }>((resolve, reject) => {
+  const ready = new Promise<{ url: string; machineId: string; executionId?: string }>((resolve, reject) => {
     child.stdout.on('data', data => {
       out += data
       if (out.includes('\n')) {
@@ -41,13 +42,14 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     assert.ok(response.ok, `HTTP ${response.status}: ${await (!response.ok ? response.text() : Promise.resolve(''))}`)
     return response.json() as Promise<any>
   }
-  const observe = async (id: string, until: (page: any) => boolean) => {
-    const response = await fetch(`${address.url}/ports/${encodeURIComponent(id)}/events`, {
+  const observe = async (id: string, until: (page: any) => boolean, after = 0) => {
+    const response = await fetch(`${address.url}/ports/${encodeURIComponent(id)}/events?after=${after}`, {
       headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
     })
     let buffer = ''
+    const decoder = new TextDecoder()
     for await (const chunk of response.body!) {
-      buffer += new TextDecoder().decode(chunk)
+      buffer += decoder.decode(chunk, { stream: true })
       let index: number
       while ((index = buffer.indexOf('\n\n')) >= 0) {
         const block = buffer.slice(0, index)
@@ -157,4 +159,107 @@ test('server startup refuses changed active grants before listening or advancing
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0',
   }), /permission is no longer granted/)
   assert.deepEqual(w.recorded(), before)
+})
+
+test('the default server boots the personal assistant and reopens its idle conversation without inference', async t => {
+  const w = workspace(t)
+  const environment = { BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: 'fixture-not-used' }
+  const first = await launch(t, ['composition/serve.ts', w.state], environment)
+  assert.ok(first.executionId)
+  const metadata = await first.request('/machine')
+  assert.equal(metadata.executionId, first.executionId)
+  const view = await first.request('/executions/' + encodeURIComponent(first.executionId))
+  assert.equal(view.target.id, 'assistant')
+  assert.equal(view.waitingInput, true)
+  assert.deepEqual(view.calls, [])
+  first.child.kill('SIGKILL')
+  await first.exited
+  const second = await launch(t, ['composition/serve.ts', w.state], environment)
+  assert.equal(second.executionId, first.executionId)
+  const restored = await second.request('/executions/' + encodeURIComponent(second.executionId!))
+  assert.deepEqual(restored.limits, view.limits)
+  assert.deepEqual(restored.calls, [])
+  second.child.kill('SIGTERM')
+  await second.exited
+  assert.equal(w.recorded().filter(event => event.type === 'execution.started').length, 1)
+})
+
+test('the personal assistant continues after SIGKILL with retained context, media, a real file Tool and one second answer', async t => {
+  const w = workspace(t), project = join(w.directory, 'project')
+  mkdirSync(project)
+  writeFileSync(join(project, 'note.txt'), 'Project evidence: blue\n')
+  const requests: any[] = [], failures: unknown[] = []
+  const model = createServer(async (request, response) => {
+    try {
+      const chunks: Buffer[] = []
+      for await (const chunk of request) chunks.push(chunk as Buffer)
+      const body = JSON.parse(Buffer.concat(chunks).toString())
+      requests.push(body)
+      assert.equal(body.stream, true)
+      const count = requests.length
+      assert.ok(count <= 3, 'No repeated inference')
+      let delta: object, reason = 'stop'
+      if (count === 1) delta = { role: 'assistant', content: 'I will remember Project Cedar.' }
+      else if (count === 2) {
+        assert.equal(body.messages.some((message: any) => message.role === 'assistant' && message.content.includes('Project Cedar')), true)
+        assert.equal(body.messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
+        delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
+          function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
+        reason = 'tool_calls'
+      } else {
+        assert.equal(body.messages.at(-1).role, 'tool')
+        assert.match(body.messages.at(-1).content, /Project evidence: blue/)
+        delta = { role: 'assistant', content: 'Project Cedar uses blue; the note confirms it.' }
+      }
+      response.setHeader('content-type', 'text/event-stream')
+      response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`
+        + `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: reason }], usage: { prompt_tokens: 30, completion_tokens: 10 } })}\n\n`
+        + 'data: [DONE]\n\n')
+    } catch (error) {
+      failures.push(error)
+      response.writeHead(500).end()
+    }
+  })
+  await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
+  t.after(() => {
+    model.closeAllConnections()
+    model.close()
+  })
+  const endpoint = `http://127.0.0.1:${(model.address() as { port: number }).port}`
+  const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint]
+  const first = await launch(t, args), id = first.executionId!, encoded = encodeURIComponent(id)
+  assert.equal(requests.length, 0)
+  await first.request(`/ports/${encoded}/messages`, { messages: [{ id: 'first', content: 'Remember Project Cedar.' }] })
+  const completed = (page: any) => page.records.some((record: any) => record.content?.type === 'response.completed')
+  const initial = await first.observe(id, completed)
+  assert.equal(initial.outcome, null)
+  assert.equal(requests.length, 1)
+  const initialView = await first.request(`/executions/${encoded}`)
+  first.child.kill('SIGKILL')
+  await first.exited
+  const second = await launch(t, args)
+  assert.equal(second.executionId, id)
+  assert.equal(requests.length, 1)
+  const input = { messages: [{ id: 'follow-up', content: { parts: [
+    { text: 'Read note.txt and interpret this chart for the project we discussed.' }, { mediaType: 'image/png', raw: 'YWJj' },
+  ] } }] }
+  const accepted = await second.request(`/ports/${encoded}/messages`, input)
+  assert.deepEqual(await second.request(`/ports/${encoded}/messages`, input), accepted)
+  const final = await second.observe(id, completed, initial.cursor)
+  const answer = final.records.find((record: any) => record.content?.type === 'response.completed')
+  assert.equal(answer.content.response.content, 'Project Cedar uses blue; the note confirms it.')
+  const view = await second.request(`/executions/${encoded}`)
+  assert.equal(view.waitingInput, true)
+  assert.equal(view.outcome, null)
+  assert.deepEqual(view.limits, initialView.limits)
+  assert.equal(view.calls.filter((call: any) => call.target.id === 'read_text_file').length, 1)
+  assert.equal(requests.length, 3)
+  assert.deepEqual(failures, [])
+  await second.request(`/executions/${encoded}/cancel`, {})
+  second.child.kill('SIGTERM')
+  await second.exited
+  const events = w.recorded()
+  assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
+  assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 4)
 })

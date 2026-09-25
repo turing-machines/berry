@@ -1,0 +1,115 @@
+# Personal assistant and continuing conversations
+
+Status: implemented and verified with controlled failure/restart witnesses and
+one bounded paid assistant conversation. Date: 2026-09-25.
+
+The personal assistant is the default startup composition for the local server.
+Its behavior lives in `bundles/assistant/`, its native execution policy in
+`routines/`, and resource selection in `assemblies/assistant.yaml`. Control and
+the server know no assistant-specific model sequence or prompt.
+
+## Native conversation policy
+
+OpenAI names the concept "conversation" and the completion event
+"response.completed" ([conversation state](https://developers.openai.com/api/docs/guides/conversation-state),
+[Responses reference](https://developers.openai.com/api/reference/typescript/resources/beta/subresources/responses/methods/create)).
+These primary sources were checked on 2026-09-25. Berry uses those names with
+its own content and recording contract; this is not Responses wire compatibility.
+
+`conversation: true` explicitly enables continuing generation in native
+frontmatter. It requires both input and output ports. Omission preserves finite
+routine completion; `false` is not a second spelling for omission. Classification
+and summary routines remain finite. The input schema still governs only the
+initial argument. Port messages carry subsequent text, JSON or media.
+
+A conversation without an initial argument waits for input before its first
+generation. It holds no Tool slot and issues no inference while idle. Each
+complete answer is validated against the routine's output schema and published
+as an ordinary output message with this content:
+
+```json
+{"type":"response.completed","response":{"id":"<generation-call-id>","content":"The answer"}}
+```
+
+Clients recognize these messages by their output direction as well as content
+type; user-provided JSON does not become an assistant response.
+The ID is the existing machine call ID, not a new identity allocator. Publication,
+result consumption, saved context and the transition to input waiting share one
+commit. In streaming mode, string fragments remain provisional output; the
+completion message is the authoritative full answer, not another text fragment
+to append. It can also carry validated structured output. No new Control event
+or port kind is added.
+
+Queued messages continue after the complete tool batch. A final answer superseded
+by already queued input is retained in context but not published as a completed
+answer; generation continues with that input. New input after a published answer
+continues the retained context. A failed, refused, incomplete or invalid response
+terminates the execution; it does not become an answer or restart automatically.
+Cancellation, deadlines and shared allowances retain their existing meaning.
+
+The execution stays finite under its original lifetime budget and deadline.
+Receiving another message never refreshes either. Context reduction runs before
+the next generation, not during idle waiting. Reopening a committed wait does not
+repeat the model or the answer. Ambiguous external inference still becomes
+`unknown`; native continuation does not make an external call resumable.
+
+## Assembly startup and hosting
+
+An assembly may declare `startup: true`. Its entry must accept absent initial
+input. Composition checks active bindings before starting anything. It reuses an
+unexpired unfinished startup execution, or records a new root with a host request
+ID `startup:<revision>`. Startup identity lives in the existing root receipt;
+there is no separately stored pointer. Restarting after termination creates a
+new execution with fresh context, not an extension of the old deadline or budget.
+Opening history for inspection never boots a program.
+
+The server entrypoint defaults to `assemblies/assistant.yaml`, installs existing
+workspace resources at the supplied path (current directory by default), and
+exposes the startup execution ID in its startup output and `GET /machine`.
+Other assemblies opt into startup explicitly. The core server receives an
+execution ID supplied by composition; it does not interpret native frontmatter.
+`npm start -- <state-file> [assembly.yaml] [workspace]` starts this host.
+`npm run cli` retains finite execution and history maintenance commands.
+
+The first assistant uses the configured OpenRouter streaming generation model,
+versioned file Tools and finite command execution. Its summary is another finite
+native routine. The prompt describes assistance, evidence, consent-sensitive
+actions and resource limits without claiming access to email, calendars, the web
+or personal data that has not been supplied. Provider choice stays in the catalog.
+The host retains the existing trusted-code/workspace limits; this is not an OS
+sandbox. Storage remains outside the workspace.
+
+## Acceptance
+
+Verify idle startup without inference; first question and answer; a follow-up
+with media; a real Tool call; another answer retaining earlier context; duplicate
+input receipts; cancellation and unchanged budgets. Kill and reopen after a
+committed answer and after accepted input. Check that no answer, input consumption
+or accepted Tool effect repeats. Exercise lost commit acknowledgements around
+answer publication. Run controlled lifecycle witnesses and a separate bounded
+paid assistant conversation, with independent history and workspace inspection.
+
+[Conversation witnesses](../tests/conversation.test.ts) exercise idle waiting,
+text/media continuation, atomic answer publication, lost storage acknowledgements,
+accepted-input recovery, schema and port bounds, compaction, deadlines and
+cancellation. [Startup witnesses](../tests/assembly.test.ts) verify retained limits,
+new roots after termination and strict startup declarations. The
+[server process witnesses](../tests/server-process.test.ts) boot the actual default
+entrypoint without inference and kill/reopen an assistant around a first answer,
+then pass media and invoke a real file Tool through the SDK and a controlled
+HTTP model endpoint. They inspect SQLite independently after shutdown.
+
+`npm run test:assistant` passed on 2026-09-25 using the supplied assistant prompt
+and model selection. The first answer retained the project name Cedar. After
+closing and reopening the machine, a media follow-up identified the tallest blue
+bar, replaced `note.txt` with `Cedar: blue`, and reread it to verify the result.
+Five provider requests returned HTTP 200. There were two completed answers, 18
+output records, one file write and two reads. Duplicate input was consumed once;
+reopening repeated no inference or answer and retained the original limits.
+Artifacts are at `/tmp/berry-assistant-live-nucg3z/`. This is acceptance for one
+bounded task, not a claim of general personal-assistant quality.
+
+At completion, `npm run check` passed 211 tests and the dependency/type checks.
+A separate `npm start` smoke run booted the assistant, exposed its execution ID
+through HTTP, and verified zero model calls while idle through both the API and
+SQLite. Its report is at `/tmp/berry-assistant-startup-smoke-x_wmgx9i/`.

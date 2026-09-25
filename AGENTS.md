@@ -59,6 +59,12 @@ interprets supported modalities. Provider formats belong in adapters. The
 implemented content convention and current connection limits are in
 [Media](docs/MEDIA.md).
 
+User direction (2026-09-25): build a personal assistant as the startup composition
+and develop the machine through that working application. Native conversations
+can wait after answers, preserve context, accept text/media follow-ups and resume
+after restart. This policy belongs in routines and the assistant bundle, not in
+Control or provider-specific server flow. The contract is [Assistant](docs/ASSISTANT.md).
+
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
@@ -240,11 +246,12 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
+| `bundles/assistant/` | Default personal assistant instructions, continuing conversation and existing workspace Tool composition. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
-| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction, active-binding preflight and server process startup. |
+| `composition/` | Assembly/source loading, installed host resources and cleanup, explicit machine construction, active-binding preflight, declared entry startup and server process startup. |
 | `apps/cli/` | CLI startup, inspection, resume, and cancellation. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |

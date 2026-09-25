@@ -4,7 +4,7 @@ import { parseDocument } from 'yaml'
 import { address, immutable } from '../machine/history/value.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
-import { validateDefinition } from '../machine/control/tool-definition.ts'
+import { validateDefinition, validateInput } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { validatePort } from '../machine/ports/port.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -19,6 +19,7 @@ type Declaration = Readonly<{
   components?: readonly string[]
   routines?: readonly string[]
   entry: string
+  startup?: true
   permissions: readonly string[]
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
 }>
@@ -26,6 +27,7 @@ type Declaration = Readonly<{
 export type Assembly = Readonly<{
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[] }>
+  startup?: true
   permissions: readonly string[]
   limits: Declaration['limits']
 }>
@@ -37,8 +39,9 @@ export function loadAssembly(path: string, installed: readonly Binding[], keys: 
   const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
     && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
   if (!data || typeof data !== 'object' || Array.isArray(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'permissions', 'limits'].includes(key))
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || typeof data.entry !== 'string' || !data.entry.trim() || !strings(data.permissions)
+    || data.startup !== undefined && data.startup !== true
     || data.components !== undefined && !strings(data.components)
     || data.routines !== undefined && !strings(data.routines)
     || !data.limits || Object.keys(data.limits).sort().join() !== 'calls,concurrency,steps,timeout') throw new Error('Invalid assembly declaration')
@@ -73,9 +76,23 @@ export function loadAssembly(path: string, installed: readonly Binding[], keys: 
   }
   if (data.permissions.some(id => !targets.has(id))) throw new Error('Assembly permission names an unavailable binding')
   if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
+  if (data.startup) validateInput(targets.get(data.entry)!.definition, undefined)
   return Object.freeze({ bindings: Object.freeze(bindings),
     entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions }),
-    permissions: data.permissions, limits: data.limits })
+    permissions: data.permissions, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
+}
+
+// Startup is host composition policy; its identity and continuation stay in History.
+export function startAssembly(machine: Machine, assembly: Assembly, now: number): string | undefined {
+  checkAssembly(machine, assembly)
+  if (!assembly.startup) return undefined
+  const existing = machine.executions.findLast(execution => execution.parentCallId === null
+    && execution.requestId?.startsWith('startup:') && execution.target.id === assembly.entry.target
+    && !execution.outcome && execution.limits.deadline > now)
+  if (existing) return existing.id
+  const { timeout, ...limits } = assembly.limits
+  return machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+    { ...limits, deadline: now + timeout }, `startup:${machine.revision}`)
 }
 
 // Check before the first reconciliation pass. Refusal must leave history intact.

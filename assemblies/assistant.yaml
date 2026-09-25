@@ -1,0 +1,9 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku-stream, openrouter-haiku]
+components: [list_directory, read_text_file, write_file, edit_file, exec]
+routines: [../bundles/assistant/main.md, ../bundles/context/summarize.md]
+entry: assistant
+startup: true
+permissions: [openrouter-haiku-stream, openrouter-haiku, list_directory, read_text_file, write_file, edit_file, exec, summarize]
+limits: {calls: 256, steps: 768, concurrency: 2, timeout: 86400000}

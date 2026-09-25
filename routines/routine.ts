@@ -12,7 +12,7 @@ import type { Message } from '../machine/ports/port.ts'
 
 export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
 
-type State = Readonly<{ phase: 'generation' | 'tools' | 'summary'; context: ContextState;
+type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; context: ContextState;
   pending: ContextTurn | null; composition: Json; summaryUntil: number | null; messages: readonly Message[] }>
 type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
 
@@ -101,10 +101,16 @@ export class Routine {
       return { state, consume: [received.id], calls: [], result: outcome }
     }
     if (state === null) {
-      return this.#request({ phase: 'generation', composition: this.#composition, pending: null, summaryUntil: null,
-        messages: [], context: { turns: [], selection: { start: 0 } } }, [], input, messages)
+      const initial: State = { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
+        messages: [], context: { turns: [], selection: { start: 0 } } }
+      if (this.#source.conversation && input === undefined && !messages.length) return { state: initial, consume: [], calls: [], wait: true }
+      return this.#request(initial, [], input, messages)
     }
     const saved = state as State
+    if (saved.phase === 'waiting') {
+      if (results.length || !messages.length) throw new Error('Waiting conversation requires new input')
+      return this.#request(saved, [], input, messages)
+    }
     if (results.length !== 1) throw new Error('Routine expects one pending call')
     const received = results[0]!
     const consume = [received.id]
@@ -131,6 +137,13 @@ export class Routine {
           if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
           validateOutput(this.#source.definition, value)
         } catch { return finish({ status: 'failed', content: 'Model result does not satisfy the routine output schema' }) }
+        if (this.#source.conversation) {
+          const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.messages.length ? { messages: saved.messages } : {}) })
+          return { state: { ...saved, phase: 'waiting', messages: [], context: { turns: context.turns, selection: context.selection } },
+            consume, calls: [], wait: true, updates: [{ kind: 'message',
+              content: { type: 'response.completed', response: { id: received.id, content: value } } }] }
+        }
         return finish({ status: 'completed', content: value })
       }
       if (response.calls.some(call => !this.#tools.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })

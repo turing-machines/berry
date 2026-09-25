@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import { Server } from '../server/http.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+import { components } from '../composition/components.ts'
+import { loadAssembly, startAssembly } from '../composition/assembly.ts'
+import { compose } from '../composition/compose.ts'
+
+// Two paid conversation turns, one reopen, at most eight provider requests.
+// Failures remain artifacts; there is no retry-until-pass behavior.
+if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
+const directory = mkdtempSync(join(tmpdir(), 'berry-assistant-live-'))
+console.log(`Assistant acceptance artifacts: ${directory}`)
+const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
+mkdirSync(workspace)
+writeFileSync(join(workspace, 'note.txt'), 'pending\n')
+const installed = components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+const token = randomBytes(32).toString('hex'), requests: { status: number }[] = [], pages: any[] = []
+let attempts = 0, server: Server | undefined
+let report: Record<string, unknown> = { status: 'failed' }
+try {
+  const image = join(directory, 'chart.png')
+  const fixture = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
+    '-f', 'lavfi', '-i', 'color=white:s=320x240', '-vf',
+    'drawbox=x=30:y=130:w=60:h=80:color=red:t=fill,drawbox=x=130:y=30:w=60:h=180:color=blue:t=fill,drawbox=x=230:y=90:w=60:h=120:color=green:t=fill',
+    '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
+  assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
+  const loaded = loadAssembly('assemblies/assistant.yaml', installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+    if (++attempts > 8) throw new Error('Provider request allowance exceeded')
+    const response = await fetch(url, init)
+    requests.push({ status: response.status })
+    return response
+  })
+  const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
+  let machine = compose(state, assembly.bindings, 2)
+  const id = startAssembly(machine, assembly, Date.now())!, encoded = encodeURIComponent(id)
+  server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  let base = await server.listen()
+  const request = async (path: string, body?: unknown) => {
+    const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(125000),
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    assert.ok(response.ok, `HTTP ${response.status}`)
+    return response
+  }
+  const answer = async (after: number) => {
+    const response = await request(`/ports/${encoded}/events?after=${after}&limit=1`)
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for await (const bytes of response.body!) {
+      buffer += decoder.decode(bytes, { stream: true })
+      let end: number
+      while ((end = buffer.indexOf('\n\n')) >= 0) {
+        const event = buffer.slice(0, end)
+        buffer = buffer.slice(end + 2)
+        const page = JSON.parse(event.split('\n').find(line => line.startsWith('data: '))!.slice(6))
+        pages.push(page)
+        assert.equal(page.outcome, null, 'The conversation must remain open')
+        const completed = page.records.find((record: any) => record.direction === 'output' && record.content?.type === 'response.completed')
+        if (completed) return { cursor: page.cursor, response: completed.content.response }
+      }
+    }
+    throw new Error('SSE closed before an assistant answer')
+  }
+  assert.equal(attempts, 0)
+  assert.equal(machine.inspect(id).waitingInput, true)
+  const initialLimits = machine.inspect(id).limits
+  await (await request(`/ports/${encoded}/messages`, { messages: [{ id: 'first',
+    content: 'For this conversation, our project is named Cedar. Reply with the project name; do not use tools yet.' }] })).json()
+  const first = await answer(0)
+  assert.match(first.response.content, /Cedar/i)
+  const firstAttempts = attempts, firstRevision = machine.revision
+  await server.close()
+  machine = compose(state, assembly.bindings, 2)
+  assert.equal(startAssembly(machine, assembly, Date.now()), id)
+  server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  base = await server.listen()
+  assert.equal(machine.revision, firstRevision)
+  assert.equal(attempts, firstAttempts)
+  const followUp = { messages: [{ id: 'follow-up', content: { parts: [
+    { text: 'Identify the tallest bar in this chart. Read note.txt, replace its contents with one line "<project name>: <bar color>" using the name from earlier in our conversation, then read the file again to verify the change. Report what you observed.' },
+    { mediaType: 'image/png', raw: readFileSync(image).toString('base64') },
+  ] } }] }
+  const receipt = await (await request(`/ports/${encoded}/messages`, followUp)).json()
+  assert.deepEqual(await (await request(`/ports/${encoded}/messages`, followUp)).json(), receipt)
+  const second = await answer(first.cursor)
+  report = { ...report, executionId: id, first: first.response, second: second.response }
+  assert.match(second.response.content, /Cedar/i)
+  assert.match(second.response.content, /blue/i)
+  assert.equal(readFileSync(join(workspace, 'note.txt'), 'utf8').trim().toLowerCase(), 'cedar: blue')
+  const view = machine.inspect(id)
+  assert.deepEqual(view.limits, initialLimits)
+  assert.equal(view.waitingInput, true)
+  const writes = view.calls.filter(call => ['write_file', 'edit_file'].includes(call.target?.id ?? '') && call.outcome?.status === 'completed')
+  assert.equal(writes.length, 1)
+  const reads = view.calls.filter(call => call.target?.id === 'read_text_file' && call.outcome?.status === 'completed')
+  assert.ok(reads.length >= 2)
+  assert.ok(pages.some(page => page.records.some((record: any) => record.direction === 'output' && typeof record.content === 'string')))
+  await (await request(`/executions/${encoded}/cancel`, {})).json()
+  await server.close()
+  const db = new DatabaseSync(state, { readOnly: true })
+  let events: any[], values: Record<string, any>
+  try {
+    const commits = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => JSON.parse(String(row.record)).commit)
+    events = commits.flatMap(commit => commit.events)
+    values = Object.assign({}, ...commits.map(commit => commit.values))
+  } finally { db.close() }
+  const outputs = events.filter(event => event.type === 'port.message' && event.portId === id && event.message.direction === 'output')
+  assert.equal(outputs.filter(event => values[event.message.content]?.type === 'response.completed').length, 2)
+  assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
+  assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
+  report = { ...report, status: 'passed', outputRecords: outputs.length, writes: writes.length, reads: reads.length,
+    restart: 'same execution, context, limits and cursor; no repeated inference or answer' }
+} catch (error) {
+  report = { ...report, status: 'failed', detail: error instanceof Error ? error.message : 'Acceptance failed' }
+  process.exitCode = 1
+} finally {
+  await server?.close()
+  await installed.close()
+  report = { ...report, attempts, requests }
+  writeFileSync(join(directory, 'report.json'), JSON.stringify(report, null, 2) + '\n')
+  writeFileSync(join(directory, 'pages.json'), JSON.stringify(pages, null, 2) + '\n')
+  console.log(JSON.stringify(report))
+}

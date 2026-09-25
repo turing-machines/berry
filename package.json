@@ -7,8 +7,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env apps/cli/main.ts",
-    "serve": "node --env-file-if-exists=.env composition/serve.ts",
+    "start": "node --env-file-if-exists=.env composition/serve.ts",
+    "cli": "node --env-file-if-exists=.env apps/cli/main.ts",
     "test": "node scripts/test.ts",
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
@@ -16,6 +16,7 @@
     "test:context": "node --env-file-if-exists=.env scripts/context-live.ts",
     "test:assembly": "node --env-file-if-exists=.env scripts/assembly-live.ts",
     "test:server": "node --env-file-if-exists=.env scripts/server-live.ts",
+    "test:assistant": "node --env-file-if-exists=.env scripts/assistant-live.ts",
     "check": "tsc --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

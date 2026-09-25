@@ -11,26 +11,78 @@ files support version-checked mutations. A local HTTP server exposes the same
 machine with JSON input and SSE output. Production harnesses and continuous
 media streams are subsequent stages.
 
-## Run the first program
+## Start the personal assistant
+
+Use Node 24 or later. Set `OPENROUTER_API_KEY` and a random 32–256 character
+`BERRY_SERVER_TOKEN` in the host environment or untracked root `.env`.
+
+```sh
+npm ci
+npm start -- /tmp/berry-assistant.sqlite
+```
+
+The default [assistant assembly](assemblies/assistant.yaml) boots a personal
+assistant with file and command Tools, streaming responses and continuing
+conversation. It waits for input without inference. The workspace defaults to
+the current directory; supply another directory explicitly with:
+
+```sh
+npm start -- /tmp/berry-assistant.sqlite assemblies/assistant.yaml /path/to/workspace
+```
+
+The server prints its URL, machine ID and startup execution ID; `GET /machine`
+returns that ID too. Send messages to `/ports/{encoded-execution-id}/messages`
+and observe `/ports/{encoded-execution-id}/events`. Encode the complete execution
+ID as one URL segment. For example, with the same token exported in the client
+shell and `BERRY_EXECUTION` set to that encoded ID:
+
+```sh
+curl "http://127.0.0.1:8080/ports/$BERRY_EXECUTION/messages" \
+  -H "Authorization: Bearer $BERRY_SERVER_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"messages":[{"id":"question-1","content":"Help me organize my project notes."}]}'
+curl -N "http://127.0.0.1:8080/ports/$BERRY_EXECUTION/events" \
+  -H "Authorization: Bearer $BERRY_SERVER_TOKEN"
+```
+
+Each answer publishes an output message with `type: response.completed`; the
+conversation then waits for the next input. Streaming strings are provisional
+fragments; use the completion message as the authoritative full answer. Follow-ups
+can include [media](docs/MEDIA.md). Reopening retains an unfinished conversation's
+context and limits. The supplied limits are 256 calls, 768 steps and 24 hours;
+they apply to the whole execution and never refresh on another message. Restarting
+after termination boots a fresh conversation. See [Assistant](docs/ASSISTANT.md).
+
+`npm run test:assistant` runs a separate paid two-turn conversation with a restart,
+image interpretation, a verified file edit, duplicate input and cancellation.
+It permits at most eight provider requests and a 120-second execution. Reports
+and history stay in a fresh temporary directory; failures are not retried until
+they pass. One successful run is recorded in the assistant contract.
+
+The server currently has no graphical chat client. Storage must be outside the
+workspace; use a persistent host location for actual conversations. `/tmp` is a
+disposable example. Stop the server before opening its state with the CLI.
+
+## Run a finite code program
 
 Use Node 24 or later. TypeScript runs through Node's native type stripping.
 
 ```sh
 npm ci
 npm run check
-npm start -- run /tmp/berry-machine.sqlite "A language machine runs programs"
-npm start -- inspect /tmp/berry-machine.sqlite
+npm run cli -- run /tmp/berry-machine.sqlite "A language machine runs programs"
+npm run cli -- inspect /tmp/berry-machine.sqlite
 ```
 
 The supplied code program calls a real word-count Tool and returns its report.
 Its resources, permissions, entry and limits come from
-[assemblies/text.yaml](assemblies/text.yaml), the default assembly.
+[assemblies/text.yaml](assemblies/text.yaml), the CLI's default assembly.
 `run` creates a new root execution. `inspect` prints the recorded machine identity
 and execution state. To resume an existing execution or cancel its attached tree:
 
 ```sh
-npm start -- resume /tmp/berry-machine.sqlite <execution-id>
-npm start -- cancel /tmp/berry-machine.sqlite <execution-id>
+npm run cli -- resume /tmp/berry-machine.sqlite <execution-id>
+npm run cli -- cancel /tmp/berry-machine.sqlite <execution-id>
 ```
 
 One process owns a storage file at a time, so close the running process before
@@ -41,13 +93,13 @@ source. `/tmp` is only a disposable example, not a durable storage recommendatio
 ## Run a language routine
 
 Set `OPENROUTER_API_KEY` in the process environment or the
-root `.env`. `npm start` loads that optional file without overriding existing
+root `.env`. `npm run cli` loads that optional file without overriding existing
 environment variables. Then run:
 
 ```sh
-npm start -- run /tmp/berry-language.sqlite "A language machine runs programs" --assembly assemblies/report.yaml
-npm start -- inspect /tmp/berry-language.sqlite
-npm start -- resume /tmp/berry-language.sqlite <execution-id> --assembly assemblies/report.yaml
+npm run cli -- run /tmp/berry-language.sqlite "A language machine runs programs" --assembly assemblies/report.yaml
+npm run cli -- inspect /tmp/berry-language.sqlite
+npm run cli -- resume /tmp/berry-language.sqlite <execution-id> --assembly assemblies/report.yaml
 ```
 
 The supplied routine chooses a configured text model, requests the word-count
@@ -69,14 +121,14 @@ The classification example uses Jev's native `noul`, `choice`, and `score`
 questions and returns structured answers directly:
 
 ```sh
-npm start -- run /tmp/berry-classification.sqlite "My payment failed today" --assembly assemblies/classify.yaml
+npm run cli -- run /tmp/berry-classification.sqlite "My payment failed today" --assembly assemblies/classify.yaml
 ```
 
 The support assembly loads a routine directory and selects its entry by name:
 
 ```sh
-npm start -- run /tmp/berry-support.sqlite "My payment failed today" --assembly assemblies/support.yaml
-npm start -- resume /tmp/berry-support.sqlite <execution-id> --assembly assemblies/support.yaml
+npm run cli -- run /tmp/berry-support.sqlite "My payment failed today" --assembly assemblies/support.yaml
+npm run cli -- resume /tmp/berry-support.sqlite <execution-id> --assembly assemblies/support.yaml
 ```
 
 The loader reads immediate Markdown files only. Each file defines a routine;
@@ -98,7 +150,7 @@ importing code. Ports remain part of each selected component's contract. The
 streaming report assembly selects the same routine with a streaming connection:
 
 ```sh
-npm start -- run /tmp/berry-stream.sqlite "One two three four" --assembly assemblies/stream.yaml
+npm run cli -- run /tmp/berry-stream.sqlite "One two three four" --assembly assemblies/stream.yaml
 ```
 
 The CLI still prints the final result. Streamed fragments remain accessible
@@ -113,7 +165,7 @@ Set `BERRY_SERVER_TOKEN` to a random 32–256 character visible-ASCII token in t
 host environment or untracked `.env`, then run:
 
 ```sh
-npm run serve -- /tmp/berry-server.sqlite assemblies/text.yaml
+npm start -- /tmp/berry-server.sqlite assemblies/text.yaml
 ```
 
 The listener binds to `127.0.0.1:8080`; `BERRY_SERVER_PORT` selects another port
@@ -147,7 +199,7 @@ it retains reports in a fresh temporary directory and does not retry failed task
 Supply an existing directory separately from the machine state:
 
 ```sh
-npm start -- run /tmp/berry-project.sqlite "Inspect the project, fix the failing test and verify it" --assembly assemblies/workspace.yaml --workspace /path/to/project
+npm run cli -- run /tmp/berry-project.sqlite "Inspect the project, fix the failing test and verify it" --assembly assemblies/workspace.yaml --workspace /path/to/project
 ```
 
 This assembly provides `list_directory`, `read_text_file`, `write_file`,
@@ -185,7 +237,8 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   With output enabled, assistant commentary accompanying tool calls is published
   once per batch on the routine port; its final answer remains the Outcome.
   Streaming primary model calls forward fragments to the routine's output port.
-  Native routines do not wait for a new chat turn after completion.
+  With `conversation: true`, a validated answer is published and the routine
+  waits for new input with its context. Finite routines still return an Outcome.
 - A loopback HTTP server with owner bearer access, durable start receipts,
   execution inspection/cancellation, text/media input and SSE cursor reconnect.
   Client disconnection does not cancel work; shutdown preserves accepted tasks.
@@ -216,6 +269,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.
+- [Assistant](docs/ASSISTANT.md): the default composition and continuing conversations.
 - [Server](docs/SERVER.md): local HTTP endpoints, access, SSE and start receipts.
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
@@ -283,7 +337,7 @@ recovery across separate processes,
 selection committed before a failed dispatch, pending batches and children,
 restoration of omitted evidence, and adapter rejection of incompatible reasoning
 replay. An isolated mutation that ignored the selected start made the context
-witness fail. Native execution now uses composition version `routine-v7`; unfinished
+witness fail. Native execution now uses composition version `routine-v8`; unfinished
 older routine versions fail the binding check instead of being silently migrated.
 Their recorded histories remain intact and inspectable.
 

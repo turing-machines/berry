@@ -74,7 +74,7 @@ returning a selection. Its version is pinned in the composition snapshot.
 Changing behavior or captured configuration requires changing that version,
 just as a code Tool requires a new binding version.
 
-The native composition implementation is now `routine-v7`. Older unfinished
+The native composition implementation is now `routine-v8`. Older unfinished
 routine bindings are not migrated or interpreted by a fallback reader. Their
 history remains inspectable; starting a new execution uses the current routine
 semantics and state shape.
@@ -162,7 +162,9 @@ After a whole tool exchange completes, a last-response total at or above
 `max_tokens` triggers reduction of the prefix before the last `keep_turns`
 complete exchanges. It uses the last request's total, not cumulative spending.
 With no usage or no removable prefix, normal generation continues. A final model
-answer completes immediately and does not trigger an unnecessary summary.
+answer publishes or completes immediately and does not trigger an unnecessary
+summary. A conversation's next input can trigger compaction before its next
+generation; idle waiting makes no model request.
 
 The threshold is a program policy, not a hard context limit or an estimate of
 the next request. Choose headroom below the model window. The first prompt and

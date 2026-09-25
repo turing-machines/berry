@@ -60,6 +60,11 @@ limits:
   recorded deadline only when starting a new execution. Concurrency bounds both
   the machine's external work and each new root. Call and step allowances are
   shared within each root tree, not cumulative machine-lifetime budgets.
+- `startup: true` opts into host startup of the declared entry with absent input;
+  the entry must accept that input. Omit the field for explicit starts only.
+  Composition reuses an unexpired unfinished startup root with its recorded
+  limits. When none remains, host startup creates a fresh execution. Its receipt
+  uses `startup:<revision>` in the existing history, with no separate state pointer.
 
 Relative catalog and routine paths resolve against the assembly file, independent
 of the working directory. Unknown fields, duplicate keys or IDs, YAML aliases,
@@ -88,8 +93,9 @@ does not introduce port aliases or a routing language.
    are still available and granted.
 5. `run` starts a new root with the entry, argument and current limits. `resume`
    continues a named recorded execution without creating another root or resetting
-   its deadline, consumed budget or permissions. Merely opening a machine does
-   not boot another agent.
+   its deadline, consumed budget or permissions. The server calls `startAssembly`
+   after preflight for declarations with `startup: true`; inspection and ordinary
+   history opening never boot a program.
 
 Completed executions remain inspectable without their original implementations
 or provider credentials. Inspection and cancellation need only the state file.
@@ -103,8 +109,10 @@ Machine identity continues to come from its history, not the assembly name or
 file path. The YAML declaration itself is not a new history record. Accepted
 execution targets, grants and limits keep the existing recording contract.
 The [local server](SERVER.md) uses this same assembly and active-binding preflight.
-Its entrypoint is `composition/serve.ts`; opening resumes accepted roots, while
-HTTP starts require explicit request IDs. Persistent full configuration revisions,
+Its entrypoint is `composition/serve.ts`, launched by `npm start`; the default
+assembly is the [personal assistant](ASSISTANT.md). It exposes the startup
+execution ID and resumes accepted roots. Additional HTTP starts require explicit
+request IDs. Persistent full configuration revisions,
 hot reconfiguration, installation, remote hosting and federation are later work.
 
 ## CLI and acceptance

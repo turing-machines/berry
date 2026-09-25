@@ -20,7 +20,7 @@ try {
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
   if (!path || !['run', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: npm start -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--assembly <yaml-path>] [--workspace <directory>]')
+    throw new Error('Usage: npm run cli -- run <file> [text] | inspect <file> | resume <file> <execution-id> | cancel <file> <execution-id> [--assembly <yaml-path>] [--workspace <directory>]')
   }
   if (command !== 'run' && args.length !== (command === 'inspect' ? 0 : 1)) throw new Error('Unexpected or missing command argument')
   if ((assemblyPath || workspace) && ['inspect', 'cancel'].includes(command!)) throw new Error('Inspection and cancellation use history without an assembly or workspace')
