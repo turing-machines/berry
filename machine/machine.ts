@@ -15,6 +15,7 @@ export class Machine {
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): void { this.#control.cancel(id) }
+  resume(id: string, limits: Limits): string { return this.#control.resume(id, limits) }
   send(id: string, message: Message): number { return this.#control.send(id, message) }
   sendBatch(id: string, messages: readonly Message[]): readonly number[] { return this.#control.sendBatch(id, messages) }
   read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }

@@ -39,7 +39,32 @@ export class Routine {
     this.binding = Object.freeze({ id: source.definition.name,
       version: address(this.#composition),
       ...(source.port === undefined ? {} : { port: this.#source.port! }),
+      ...(source.conversation ? { resume: (input: StepInput & { outcome: Outcome }) => this.#resume(input) } : {}),
       definition: this.#source.definition, step: (input: StepInput) => this.#step(input) })
+  }
+
+  #resume({ state, results, messages, outcome }: StepInput & { outcome: Outcome }): State {
+    const saved = state as State | null
+    let context = new Context(saved?.context)
+    if (saved?.pending) {
+      const pending = saved.pending
+      const completed = [...pending.results]
+      for (const call of pending.response.calls.slice(completed.length)) {
+        const observed = completed.length === pending.results.length ? results[0]?.outcome : undefined
+        completed.push({ id: call.id, outcome: observed ?? { status: 'cancelled', content: 'This tool was not issued before interruption.' } })
+      }
+      context = context.append({ ...pending, results: completed })
+    }
+    const interrupted = [...(saved?.messages ?? []), ...messages]
+    if (interrupted.length || saved && saved.phase !== 'waiting') {
+      // Retain the interruption as input evidence, never as a fabricated model
+      // answer or provider continuation. Only the next user message starts work.
+      interrupted.push({ id: `interruption:${context.turns.length}:${interrupted.length}`, content: {
+        outcome, notice: 'Previous work stopped. External effects may remain unresolved. Verify their state before acting; do not automatically repeat the interrupted request.',
+      } })
+    }
+    return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
+      messages: interrupted, context: { turns: context.turns, selection: context.selection } }
   }
 
   #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[]): Step {
@@ -64,8 +89,9 @@ export class Routine {
     const before = state.context.selection
     const changed = context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
+    const retained = [...state.messages, ...messages]
     const prepared = context.compile({ instructions: source.instructions, ...(input === undefined ? {} : { input }),
-      ...(messages.length ? { messages } : {}),
+      ...(retained.length ? { messages: retained } : {}),
       tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
     let args: Json
@@ -74,7 +100,7 @@ export class Routine {
       return { state, consume, calls: [], result: { status: 'failed',
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
-    return { state: { ...state, phase: 'generation', summaryUntil: null, messages, context: { turns: context.turns, selection: context.selection } }, consume,
+    return { state: { ...state, phase: 'generation', summaryUntil: null, messages: retained, context: { turns: context.turns, selection: context.selection } }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: this.#model.descriptor.connection,
         ...(source.port?.output && this.#model.descriptor.interaction === 'stream' ? { output: true } : {}),

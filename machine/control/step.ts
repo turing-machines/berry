@@ -25,7 +25,7 @@ export type Step = Readonly<{
 export type StepHandler = (input: StepInput) => Step
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
-  | Readonly<{ definition: ToolDefinition; step: StepHandler }>
+  | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json }>
 )
 
 export function targetOf(binding: Binding): Target {

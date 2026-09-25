@@ -53,10 +53,13 @@ export class Api {
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
     return value as { machineId: string; executionId?: string }
   }
-  async start(requestId: string, signal: AbortSignal): Promise<string> {
-    const value = await this.#json('/executions', signal, { requestId }) as { executionId?: unknown }
-    if (typeof value.executionId !== 'string') throw new Error('Invalid start receipt')
+  async resume(id: string, signal: AbortSignal): Promise<string> {
+    const value = await this.#json(`/executions/${encodeURIComponent(id)}/resume`, signal, {}) as { executionId?: unknown }
+    if (typeof value.executionId !== 'string') throw new Error('Invalid continuation receipt')
     return value.executionId
+  }
+  async read(id: string, after: number, signal: AbortSignal): Promise<Page> {
+    return await this.#json(`/ports/${encodeURIComponent(id)}?after=${after}&limit=128`, signal) as Page
   }
   async inspect(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}`, signal) as Execution

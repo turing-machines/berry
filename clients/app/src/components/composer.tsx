@@ -14,9 +14,9 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const [error, setError] = useState('')
   const pickingRef = useRef(false)
   const ended = !!state.execution?.outcome
-  const busy = !!state.execution && !ended && !state.execution.waitingInput
-  const editable = state.status === 'connected' && !!state.executionId && !ended
-  const canSend = editable && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
+  const busy = !ended && !!state.execution?.calls.some(call => !call.outcome)
+  const editable = !!state.machineId && state.status !== 'closed'
+  const canSend = editable && state.status === 'connected' && !!state.executionId && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
     pickingRef.current = true; setPicking(true); setError('')
@@ -45,7 +45,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
           }} placeholder="Message berry" placeholderTextColor={color.faint}
           style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
-        {busy && <Button label="End conversation" icon="stop" compact onPress={() => { void conversation.cancel() }} />}
+        {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.cancel() }} />}
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 11, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}

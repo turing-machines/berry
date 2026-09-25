@@ -60,6 +60,7 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 | `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
 | `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
 | `POST /executions/{id}/cancel` | `{}` | The resulting execution view. |
+| `POST /executions/{id}/resume` | `{}` | HTTP 202 with the single recorded successor `{machineId, executionId}`. |
 | `GET /values/{address}` | — | One addressed JSON value. |
 | `POST /ports/{id}/messages` | `{messages: [{id, content}, ...]}` | Accepted `sequences`, in submission order. |
 | `GET /ports/{id}?after=0&limit=64` | — | The existing bounded port page. |
@@ -85,6 +86,14 @@ unsupported content type 415, and a stopping/faulted server 503. Provider
 failures remain execution Outcomes, not fabricated HTTP success results.
 
 ## Start receipts
+
+Resume is available only for the configured entry with a binding-supplied state
+continuation procedure and still-permitted grants. The host supplies fresh
+limits, while the machine preserves the predecessor's target and permissions.
+Retries converge on one successor; no external effect repeats as part of resume.
+`GET /machine` follows recorded continuation links to the current execution.
+Clients replay that chain as one transcript. This does not resume an external
+Tool session or reset the predecessor's terminal outcome.
 
 `Machine.start` accepts an optional `requestId`, recorded atomically in the root
 `execution.started` event. HTTP requires it. It is machine-scoped, uses one to
@@ -112,8 +121,10 @@ or running work. One background task drives existing `Machine.run` reconciliatio
 it is independent of client requests and observers. All accepted roots progress
 through the same Control. The server itself resumes accepted unfinished work.
 Host composition applies an assembly's explicit `startup: true` policy before
-listening: reuse an unfinished unexpired startup execution or create a fresh
-root. The default is the [personal assistant](ASSISTANT.md). Its execution ID is
+listening. Continuing conversations retain their latest execution even after
+termination, awaiting an explicit send before resuming. Finite entries reuse an
+unfinished unexpired startup execution or create a fresh root. The default is
+the [personal assistant](ASSISTANT.md). Its execution ID is
 supplied to the server and exposed in `GET /machine`. Additional roots require
 explicit POSTs; direct Machine/history inspection never boots an entry.
 

@@ -8,7 +8,7 @@ export interface Storage {
 }
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
-type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; startId?: string | undefined }>
+type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
 export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json }>
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
@@ -81,14 +81,11 @@ export class Conversation {
       const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
       if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
         || saved.executionId !== undefined && typeof saved.executionId !== 'string'
-        || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content'))
-        || saved.startId !== undefined && typeof saved.startId !== 'string') throw new Error('Saved conversation could not be read')
+        || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content'))) throw new Error('Saved conversation could not be read')
       lifetime.signal.throwIfAborted()
       this.#key = key
       this.#saved = saved
-      if (saved.startId) this.#saved = { ...saved, executionId: await this.#api.start(saved.startId, lifetime.signal), startId: undefined }
-      lifetime.signal.throwIfAborted()
-      const id = this.#saved.executionId ?? info.executionId
+      const id = info.executionId ?? this.#saved.executionId
       this.#saved = { ...this.#saved, ...(id ? { executionId: id } : {}) }
       this.#cursor = 0
       this.#publish({ machineId: info.machineId, executionId: id, execution: undefined, messages: [], preview: '',
@@ -97,6 +94,14 @@ export class Conversation {
       lifetime.signal.throwIfAborted()
       if (id) {
         const execution = await this.#api.inspect(id, lifetime.signal)
+        await this.#history(execution, lifetime.signal)
+        for (;;) {
+          const page = await this.#api.read(id, this.#cursor, lifetime.signal)
+          lifetime.signal.throwIfAborted()
+          if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
+          this.#apply(page)
+          if (!page.more) break
+        }
         lifetime.signal.throwIfAborted()
         this.#publish({ execution })
       }
@@ -114,8 +119,8 @@ export class Conversation {
   }
 
   async send(): Promise<void> {
-    const id = this.#snapshot.executionId
-    if (!id || this.#snapshot.sending || this.#snapshot.execution?.outcome) return
+    let id = this.#snapshot.executionId
+    if (!id || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
     const signal = this.#lifetime.signal
     try {
       let pending = this.#saved.pending
@@ -131,6 +136,24 @@ export class Conversation {
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
       signal.throwIfAborted()
+      let execution = await this.#api.inspect(id, signal)
+      const seen = new Set<string>()
+      while (execution.outcome) {
+        if (seen.has(id)) throw new Error('Conversation continuation did not advance')
+        seen.add(id)
+        id = await this.#api.resume(id, signal)
+        signal.throwIfAborted()
+        execution = await this.#api.inspect(id, signal)
+      }
+      if (id !== this.#snapshot.executionId) {
+        this.#stream?.abort()
+        this.#saved = { ...this.#saved, executionId: id }
+        await this.#save()
+        signal.throwIfAborted()
+        this.#cursor = 0
+        this.#publish({ executionId: id, execution, preview: '' })
+        this.#observe(id, signal)
+      }
       await this.#api.send(id, pending, signal)
       signal.throwIfAborted()
       this.#saved = { ...this.#saved, pending: undefined }
@@ -152,27 +175,26 @@ export class Conversation {
     } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
   }
 
-  async start(): Promise<void> {
-    if (!this.#key || this.#snapshot.sending || this.#saved.pending) return
-    const signal = this.#lifetime.signal
-    this.#publish({ sending: true, error: undefined })
-    try {
-      this.#saved = { ...this.#saved, startId: this.#saved.startId ?? this.#identity() }
-      await this.#save()
-      signal.throwIfAborted()
-      const id = await this.#api.start(this.#saved.startId!, signal)
-      signal.throwIfAborted()
-      this.#stream?.abort()
-      this.#saved = { ...this.#saved, executionId: id, startId: undefined }
-      await this.#save()
-      signal.throwIfAborted()
-      const execution = await this.#api.inspect(id, signal)
-      signal.throwIfAborted()
+  async #history(execution: Execution, signal: AbortSignal): Promise<void> {
+    const previous: string[] = [], seen = new Set([execution.id])
+    while (execution.previousExecutionId) {
+      const id = execution.previousExecutionId
+      if (seen.has(id)) throw new Error('Conversation history contains a cycle')
+      seen.add(id); previous.push(id)
+      execution = await this.#api.inspect(id, signal)
+    }
+    for (const id of previous.reverse()) {
       this.#cursor = 0
-      this.#publish({ executionId: id, execution, messages: [], preview: '' })
-      this.#observe(id, signal)
-    } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
-    finally { if (!signal.aborted) this.#publish({ sending: false }) }
+      for (;;) {
+        const page = await this.#api.read(id, this.#cursor, signal)
+        signal.throwIfAborted()
+        if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
+        this.#apply({ ...page, outcome: null })
+        if (!page.more) break
+      }
+    }
+    this.#cursor = 0
+    this.#publish({ preview: '' })
   }
 
   #apply(page: Page): void {
@@ -196,8 +218,8 @@ export class Conversation {
       this.#cursor = record.sequence
     }
     // Once the terminal history is complete, absence proves this message was
-    // never accepted. Preserve it for a new conversation instead of trapping it.
-    if (page.outcome && !page.more && this.#saved.pending) {
+    // never accepted. Preserve it for the next send instead of trapping it.
+    if (page.outcome && !page.more && this.#saved.pending && !this.#snapshot.sending) {
       const content = this.#saved.pending.content
       const parts = readContent(content)?.parts ?? [{ text: typeof content === 'string' ? content : JSON.stringify(content) }]
       const draft = this.#saved.draft

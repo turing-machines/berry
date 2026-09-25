@@ -142,6 +142,12 @@ test('idle conversations remain bounded by deadline, cancellation and shared cal
       assert.equal(control.view(id).outcome?.status, mode === 'budget' ? 'failed' : mode === 'cancel' ? 'cancelled' : 'deadline')
       assert.equal(f.requests.length, 1)
       assert.throws(() => control.send(id, { id: 'late', content: 'Resume' }))
+      const next = control.resume(id, { ...limits, deadline: clock.now() + 10_000 })
+      control.pump()
+      assert.equal(control.view(next).waitingInput, true)
+      assert.equal(control.view(next).previousExecutionId, id)
+      assert.equal(control.view(id).limits.calls, 1)
+      assert.equal(f.requests.length, 1)
     } finally { control.close() }
   }
 })
@@ -210,4 +216,82 @@ test('conversation completion publishes a validated structured value while retai
     assert.deepEqual((answers(control, id)[1]!.content as any).response.content, { result: 4 })
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === '{"result":{"result":3}}'))
   } finally { control.close() }
+})
+
+test('a stopped conversation continues with retained context, one successor and no idle inference after reopening', async () => {
+  const f = fixture([reply('Remembered Cedar'), reply('Still Cedar')])
+  const first = setup(f.bindings)
+  const id = first.control.start('main', undefined, f.main.permissions, limits)
+  first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
+  await until(first.control, () => answers(first.control, id).length === 1)
+  first.control.cancel(id)
+  const next = first.control.resume(id, limits)
+  const revision = first.control.revision
+  assert.equal(first.control.resume(id, limits), next)
+  assert.equal(first.control.revision, revision)
+  assert.equal(first.control.view(next).previousExecutionId, id)
+  assert.equal(first.control.view(next).waitingInput, true)
+  assert.equal(first.control.view(id).outcome?.status, 'cancelled')
+  assert.throws(() => first.control.resume(next, limits), /continuation/)
+  const records = [...first.store.read()]
+  first.control.close()
+  const reopened = setup(f.bindings, new MemoryStore(records))
+  try {
+    reopened.control.pump()
+    assert.equal(f.requests.length, 1)
+    assert.equal(reopened.control.resume(id, limits), next)
+    reopened.control.send(next, { id: 'follow-up', content: 'What is the project name?' })
+    await until(reopened.control, () => answers(reopened.control, next).length === 1)
+    assert.ok(JSON.stringify(f.requests[1]).includes('Our project is Cedar'))
+    assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Remembered Cedar'))
+    assert.equal(f.requests.length, 2)
+  } finally { reopened.control.close() }
+})
+
+test('continuation preserves observed Tool evidence and marks unissued tools without repeating an effect', async () => {
+  const proposed = reply('Inspecting evidence', true)
+  const calls = proposed.choices[0]!.message.tool_calls!
+  calls.push({ ...calls[0]!, id: 'unissued-call' })
+  const f = fixture([proposed, reply('Continued after interruption')])
+  const { control } = setup(f.bindings)
+  const id = control.start('main', undefined, f.main.permissions, limits)
+  control.send(id, { id: 'inspect', content: 'Inspect twice' })
+  try {
+    await until(control, () => control.view(id).calls[1]?.outcome?.status === 'completed')
+    control.cancel(id)
+    const next = control.resume(id, limits)
+    control.pump()
+    assert.equal(f.effects(), 1)
+    control.send(next, { id: 'follow-up', content: 'Report what happened without more tools' })
+    await until(control, () => answers(control, next).length === 1 || !!control.view(next).outcome)
+    assert.equal(control.view(next).outcome, null, JSON.stringify(control.view(next).outcome))
+    const request = JSON.stringify(f.requests[1])
+    assert.match(request, /Tool evidence/)
+    assert.match(request, /not issued before interruption/)
+    assert.match(request, /External effects may remain unresolved/)
+    assert.equal(f.effects(), 1)
+    assert.equal(f.requests.length, 2)
+  } finally { control.close() }
+})
+
+test('continuation commit and retained state survive failed append and lost acknowledgement as one successor', () => {
+  for (const after of [false, true]) {
+    const f = fixture([]), store = new FaultStore(), first = setup(f.bindings, store)
+    const id = first.control.start('main', undefined, f.main.permissions, limits)
+    first.control.pump()
+    first.control.cancel(id)
+    store.failAt = first.control.revision
+    store.after = after
+    assert.throws(() => first.control.resume(id, limits), /Injected/)
+    first.control.close()
+    const reopened = setup(f.bindings, new MemoryStore([...store.read()]))
+    try {
+      const next = reopened.control.resume(id, limits)
+      assert.equal(reopened.control.resume(id, limits), next)
+      assert.equal(reopened.control.executions.filter(execution => execution.previousExecutionId === id).length, 1)
+      assert.equal(reopened.control.view(next).waitingInput, true)
+      reopened.control.pump()
+      assert.equal(f.requests.length, 0)
+    } finally { reopened.control.close() }
+  }
 })

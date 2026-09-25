@@ -63,13 +63,19 @@ provider SDK. Desktop invokes a separate host using packaged Node.
 The client attaches to the startup execution and sends canonical text/media.
 Provisional text is replaced by the authoritative `response.completed` answer.
 User-provided JSON never becomes an assistant answer. Activity shows recorded
-calls; cancellation ends the execution. New conversation is explicit. Switching
-to settings retains the subscription and draft.
+calls. There is one continuing chat, without a New conversation action.
+Stop response cancels work, not the chat. The composer remains editable while
+offline or after cancellation; dispatch still requires a connection. Sending
+after a terminal execution requests its recorded continuation and retains the
+earlier transcript and model context. Switching to settings retains the
+subscription and draft.
 
 Pending input identity is persisted before dispatch. An uncertain receipt is
-retried with that identity. Reconnecting never starts a conversation implicitly.
-Output is disposable and refetched from zero after client reopen; cursors are
-not persisted without their view. Drafts and pending submissions are scoped by
+retried with that identity. Reconnecting never starts work implicitly.
+The machine supplies the current execution at the end of the continuation chain;
+an old locally saved execution cannot pin the UI to a cancelled predecessor.
+Output is disposable and refetched from the recorded chain after client reopen;
+cursors are not persisted without their view. Drafts and pending submissions are scoped by
 endpoint and machine identity. Complete terminal replay returns an unaccepted
 pending message to the draft. Automatic stream reconnect stops after three
 failures or caller cancellation.
@@ -185,3 +191,17 @@ found in `C:\Berry`.
 checks. The Windows distribution replaced the previous `C:\Berry` contents.
 macOS/Linux builds and mobile runtime behavior are not verified. Android testing
 is postponed; iOS builds and simulators are not run.
+
+The single-chat correction passed 224 tests and both TypeScript/dependency
+checks. The new UI witness types through keyboard events, stops an execution,
+types and sends again, and reloads both answers without duplicates. It asserts
+that the composer is editable, rather than merely enabled: a read-only textarea
+can report enabled. Web artifacts: `/tmp/berry-client-ui-KYv1ck/`.
+
+Installed Windows acceptance also passed keyboard typing, cancellation and a
+follow-up with the retained project name, image understanding and native tools.
+Both answers survived application restart without repeated inference. Artifacts:
+`%LOCALAPPDATA%\Temp\berry-desktop-live-ByNy1Q\`. The original default profile
+that exposed the read-only bug passed a separate keyboard check; its draft was
+restored and no message was sent. Installed app archive and host source hashes
+matched the staged package.

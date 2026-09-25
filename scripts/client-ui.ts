@@ -32,9 +32,10 @@ writeFileSync(file('document.pdf'), pdf)
 const clock = new SystemClock(), token = randomBytes(32).toString('hex')
 const chat: Binding = {
   id: 'chat', version: '1', definition: { name: 'chat', description: 'Controlled UI acceptance' },
+  resume: () => null,
   port: { input: true, output: true, limits: { messages: 64, bytes: 8_388_608, pending: 4 } },
   step: ({ messages }) => ({ state: null, consume: [], calls: [], wait: true, consumeMessages: messages.map(message => message.id),
-    updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: 'Attachments received.' } } })),
+    updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : 'Attachments received.' } } })),
   }),
 }
 const machine = new Machine(new Control(new History(new MemoryStore(), () => 'client-ui'), [chat], clock, 2))
@@ -59,6 +60,9 @@ try {
   const status = await new Promise<number | null>((done, fail) => { child.once('error', fail); child.once('exit', done) })
   assert.equal(status, 0)
   assert.equal(machine.read(id).records.filter(record => record.direction === 'input').length, 1)
+  const successor = machine.executions.find(execution => execution.previousExecutionId === id)!
+  assert.ok(successor)
+  assert.equal(machine.read(successor.id).records.filter(record => record.direction === 'input').length, 1)
   assert.deepEqual(readFileSync(file('downloaded.png')), readFileSync(file('chart.png')))
-  console.log('Client UI passed: upload, media preview, download, themes, drafts, replay and one accepted input')
+  console.log('Client UI passed: keyboard input, stop/continue in one chat, upload, media preview, download, themes, drafts and replay')
 } finally { await server.close(); await assets?.close() }

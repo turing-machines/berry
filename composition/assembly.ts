@@ -87,9 +87,12 @@ export function startAssembly(machine: Machine, assembly: Assembly, now: number)
   checkAssembly(machine, assembly)
   if (!assembly.startup) return undefined
   const existing = machine.executions.findLast(execution => execution.parentCallId === null
-    && execution.requestId?.startsWith('startup:') && execution.target.id === assembly.entry.target
-    && !execution.outcome && execution.limits.deadline > now)
-  if (existing) return existing.id
+    && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId) && execution.target.id === assembly.entry.target)
+  const resumable = assembly.bindings.some(binding => binding.id === assembly.entry.target && 'step' in binding && binding.resume)
+  // Continuing conversations retain their terminal tip until the next user
+  // message requests fresh work. Opening an app never renews a work budget.
+  if (existing && resumable) return existing.id
+  if (existing && !existing.outcome && existing.limits.deadline > now) return existing.id
   const { timeout, ...limits } = assembly.limits
   return machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
     { ...limits, deadline: now + timeout }, `startup:${machine.revision}`)

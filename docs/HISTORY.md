@@ -233,6 +233,16 @@ from historical state requires a new execution identity and an explicit link to
 its source state; it must not accidentally reuse identities for newly intended
 external actions. Full branching and export formats are not initial features.
 
+The implemented continuation is a single chain, not arbitrary branching.
+`execution.started.previousExecutionId` references a terminal root with the same
+pinned target, initial input and permissions. A predecessor has at most one
+successor. Creation and its first waiting step, containing state selected by the
+binding's pure `resume` procedure, commit atomically. Retrying returns the same
+successor even after an uncertain acknowledgement. Previous outcomes and calls
+remain unchanged. Fresh execution limits are explicit host policy; reading
+history or opening a client does not renew them. Control does not interpret
+the retained state or automatically reissue previous calls.
+
 Partial exports must define their required values and how they represent causal
 references outside their scope. Whole-machine snapshots likewise need an
 explicit boundary. Retention is a separate decision: immutability during

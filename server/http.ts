@@ -194,8 +194,12 @@ export class Server {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
+        let executionId = this.#configuration.executionId
+        for (const execution of this.#machine.executions) {
+          if (executionId && execution.previousExecutionId === executionId) executionId = execution.id
+        }
         json({ machineId: this.#machine.id, revision: this.#machine.revision,
-          ...(this.#configuration.executionId === undefined ? {} : { executionId: this.#configuration.executionId }) })
+          ...(executionId === undefined ? {} : { executionId }) })
       } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
         const value = object(await body(request), ['requestId', 'input'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')
@@ -203,6 +207,16 @@ export class Server {
         const { entry, limits: { timeout, ...limits } } = this.#configuration
         const executionId = this.#machine.start(entry.target, value.input, entry.permissions,
           { ...limits, deadline: this.#clock.now() + timeout }, value.requestId)
+        json({ machineId: this.#machine.id, executionId }, 202)
+        this.#drive()
+      } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
+        object(await body(request), [])
+        lifetime.signal.throwIfAborted()
+        const previous = this.#machine.inspect(id)
+        if (previous.target.id !== this.#configuration.entry.target
+          || previous.permissions.some(permission => !this.#configuration.entry.permissions.includes(permission))) throw new HTTPError(403, 'Continuation is outside the configured entry')
+        const { timeout, ...limits } = this.#configuration.limits
+        const executionId = this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout })
         json({ machineId: this.#machine.id, executionId }, 202)
         this.#drive()
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {

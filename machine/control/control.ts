@@ -157,6 +157,35 @@ export class Control {
     return id
   }
 
+  // The binding selects retained state. A terminal execution is never reopened,
+  // and its effects are never dispatched again. One predecessor has one successor.
+  resume(id: string, limits: Limits): string {
+    this.#available()
+    const previous = this.view(id)
+    const existing = this.executions.find(execution => execution.previousExecutionId === id)
+    if (existing) return existing.id
+    const binding = this.#bindings.get(previous.target.id)
+    if (!previous.outcome || previous.parentCallId !== null || !binding || 'tool' in binding.implementation
+      || !binding.implementation.resume || !previous.target.port?.input
+      || address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
+    const at = this.#clock.now()
+    validateLimits(limits, at)
+    const state = binding.implementation.resume({ state: previous.state === null ? null : this.value(previous.state),
+      input: previous.input === null ? undefined : this.value(previous.input), outcome: previous.outcome,
+      results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
+      messages: previous.ports[id]!.pending.map(id => {
+        const record = previous.ports[previous.id]!.records.find(record => record.id === id)!
+        return { id, content: this.value(record.content) }
+      }) })
+    const next = `${this.machineId}/execution/${this.revision}`
+    this.#commit([
+      { type: 'execution.started', executionId: next, at, target: previous.target, input: previous.input,
+        rootId: next, parentCallId: null, previousExecutionId: id, permissions: previous.permissions, limits },
+      { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
+    ], [state])
+    return next
+  }
+
   // One bounded reconciliation pass; accepted continuation lives in history.
   pump(): void {
     this.#available()
@@ -547,6 +576,16 @@ export class Control {
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
+        if (event.previousExecutionId !== undefined) {
+          const previous = this.#executions.get(event.previousExecutionId)?.view
+          if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
+            || event.rootId !== event.executionId || event.requestId !== undefined
+            || address(previous.target) !== address(event.target) || previous.input !== event.input
+            || address(previous.permissions) !== address(event.permissions)
+            || [...this.#executions.values(), ...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
+            throw new Error('Invalid execution continuation')
+          }
+        }
         if (event.requestId !== undefined && (typeof event.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.requestId)
           || event.parentCallId !== null || event.rootId !== event.executionId || this.#requests.has(event.requestId)
           || [...changed.values()].some(execution => execution.view.requestId === event.requestId))) throw new Error('Invalid or duplicate start receipt')

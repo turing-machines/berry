@@ -14,6 +14,7 @@ import type { Binding } from '../machine/control/step.ts'
 const token = 'client-test-token-at-least-32-characters'
 const chat: Binding = {
   id: 'chat', version: '1', definition: { name: 'chat', description: 'Controlled conversation transport' },
+  resume: () => null,
   port: { input: true, output: true, limits: { messages: 64, bytes: 100_000, pending: 8 } },
   step: ({ messages }) => ({ state: null, consume: [], calls: [], wait: true,
     consumeMessages: messages.map(message => message.id),
@@ -69,10 +70,18 @@ test('client replays media and complete answers after reconnect without duplicat
   assert.equal(f.machine.executions.length, 1)
   await reopened.cancel()
   await until(() => reopened.snapshot().execution?.outcome?.status === 'cancelled')
-  await reopened.start()
+  await reopened.send()
   assert.notEqual(reopened.snapshot().executionId, f.id)
-  assert.deepEqual(reopened.snapshot().messages, [])
-  assert.equal(reopened.snapshot().draft.text, 'Keep this draft')
+  await until(() => reopened.snapshot().messages.length === 4)
+  assert.deepEqual(reopened.snapshot().messages.slice(0, 2), messages)
+  const resumed = reopened.snapshot().executionId!
+  assert.equal(f.machine.inspect(resumed).previousExecutionId, f.id)
+  reopened.close()
+  const again = f.create()
+  await again.connect()
+  await until(() => again.snapshot().messages.length === 4)
+  assert.equal(again.snapshot().executionId, resumed)
+  assert.equal(f.machine.executions.length, 2)
 })
 
 test('lost input acknowledgement keeps one identity across retry and authoritative replay clears pending delivery', async t => {
@@ -103,7 +112,7 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
   assert.equal(f.machine.read(f.id).records.filter(record => record.direction === 'input').length, 1)
 })
 
-test('terminal replay returns an unaccepted message to the draft and permits a new conversation', async t => {
+test('terminal replay returns an unaccepted message to the draft and next send continues the same history', async t => {
   const f = await fixture(t)
   f.machine.cancel(f.id)
   f.values.set(`${f.url}/${f.machine.id}`, JSON.stringify({ executionId: f.id, draft: { text: 'New draft', attachments: [] },
@@ -112,8 +121,10 @@ test('terminal replay returns an unaccepted message to the draft and permits a n
   await client.connect()
   await until(() => client.snapshot().pending === undefined)
   assert.equal(client.snapshot().draft.text, 'Unsent message\nNew draft')
-  await client.start()
+  await client.send()
   assert.notEqual(client.snapshot().executionId, f.id)
+  await until(() => client.snapshot().messages.length === 2)
+  assert.equal(client.snapshot().messages[0]!.content, 'Unsent message\nNew draft')
 })
 
 test('closing a client during storage prevents the delayed send from reaching the machine', async t => {

@@ -53,15 +53,36 @@ the next generation, not during idle waiting. Reopening a committed wait does no
 repeat the model or the answer. Ambiguous external inference still becomes
 `unknown`; native continuation does not make an external call resumable.
 
+## One chat across bounded executions
+
+The personal assistant presents one continuing chat. Its transcript outlives an
+individual execution. Cancellation stops that execution and its effects; it does
+not erase the conversation or disable the composer. The next explicit user
+message can request a successor with fresh host-defined work limits.
+
+The native binding's pure `resume` procedure selects retained state. Completed
+model exchanges and compaction selection survive. A partially completed Tool
+batch retains recorded results; unissued calls are marked as such. Unanswered
+input and an interruption notice remain context evidence. No interrupted call
+is automatically dispatched again. The successor starts waiting for new input.
+Finite routines and external Tools do not implicitly acquire this capability.
+
+Claude uses "resume" for returning to a recorded conversation
+([primary reference](https://platform.claude.com/cookbook/claude-agent-sdk-05-building-a-session-browser),
+checked 2026-09-25). Berry retains its established execution identity and uses
+`previousExecutionId` for the explicit causal link, rather than adopting an
+external SDK's session representation.
+
 ## Assembly startup and hosting
 
 An assembly may declare `startup: true`. Its entry must accept absent initial
-input. Composition checks active bindings before starting anything. It reuses an
-unexpired unfinished startup execution, or records a new root with a host request
-ID `startup:<revision>`. Startup identity lives in the existing root receipt;
-there is no separately stored pointer. Restarting after termination creates a
-new execution with fresh context, not an extension of the old deadline or budget.
-Opening history for inspection never boots a program.
+input. Composition checks active bindings before starting anything. Continuing
+native conversations reuse the latest startup/continuation execution, including
+its terminal status. Opening the app never refreshes its budget or issues
+inference; the next send requests continuation. Other startup programs reuse an
+unexpired unfinished execution or record a new root with request ID
+`startup:<revision>`. Startup identity and continuation links live in history;
+there is no separately stored pointer. Opening history never boots a program.
 
 The server entrypoint defaults to `assemblies/assistant.yaml`, installs existing
 workspace resources at the supplied path (current directory by default), and
@@ -113,3 +134,9 @@ At completion, `npm run check` passed 211 tests and the dependency/type checks.
 A separate `npm start` smoke run booted the assistant, exposed its execution ID
 through HTTP, and verified zero model calls while idle through both the API and
 SQLite. Its report is at `/tmp/berry-assistant-startup-smoke-x_wmgx9i/`.
+
+Continuation witnesses additionally cover retained model context after stopping,
+one successor across replay and lost commit acknowledgement, and interruption
+inside a Tool batch without a repeated effect. Deadline and allowance exhaustion
+remain terminal for the original execution; explicit continuation starts idle
+under new limits. Client witnesses replay both executions as one chat.

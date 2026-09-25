@@ -80,6 +80,11 @@ of all its previous legacy distribution contents on 2026-09-25. User machine
 state belongs in OS application data, outside that delivery directory.
 The graphical layout and verification boundaries are in [Clients](docs/CLIENTS.md).
 
+User clarification (2026-09-25): the personal assistant has one continuing chat.
+Do not expose a New conversation action. Stopping work must preserve the chat,
+its context and an editable composer. Finite execution limits remain in force;
+the next explicit user message can continue retained state in a new execution.
+
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) for the product hypothesis.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the

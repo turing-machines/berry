@@ -21,7 +21,7 @@ export function Workspace({ conversation, environment, disconnect }: { conversat
   const following = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
   const ended = !!state.execution?.outcome
-  const working = !!state.execution && !ended && !state.execution.waitingInput
+  const working = !ended && !!state.execution?.calls.some(call => !call.outcome)
   const isDock = panel && (panel.type === 'activity' || panel.dock) && width >= 800
   const onOpen = (parts: readonly MediaPart[], index: number) => setPanel({ type: 'attachment', parts, index, dock: false })
   const activity = <View style={{ flex: 1, backgroundColor: color.surface }}>
@@ -58,8 +58,8 @@ export function Workspace({ conversation, environment, disconnect }: { conversat
         </View>}
         {!!state.preview && <Message value={state.preview} mine={false} provisional onOpen={onOpen} />}
         {working && !state.preview && <View style={{ alignSelf: 'flex-start', padding: 15, borderRadius: 18, backgroundColor: color.bubbleIn }}><ActivityIndicator accessibilityLabel="Working" size="small" color={color.accent} /></View>}
-        {ended && <View style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}><Text style={{ color: color.noticeInk, fontSize: 13 }}>Conversation ended · {state.execution!.outcome!.status}</Text>
-          <Text selectable style={{ color: color.noticeInk, fontSize: 12 }}>{typeof state.execution!.outcome!.content === 'string' ? state.execution!.outcome!.content : JSON.stringify(state.execution!.outcome!.content)}</Text>
+        {ended && <View style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}><Text style={{ color: color.noticeInk, fontSize: 13 }}>Response stopped. You can continue here.</Text>
+          {state.execution!.outcome!.status !== 'cancelled' && <Text selectable style={{ color: color.noticeInk, fontSize: 12 }}>{typeof state.execution!.outcome!.content === 'string' ? state.execution!.outcome!.content : JSON.stringify(state.execution!.outcome!.content)}</Text>}
         </View>}
         {!!state.error && <View accessibilityRole="alert" style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}>
           <Text selectable style={{ color: color.noticeInk, fontSize: 13 }}>{state.error}</Text>
@@ -68,9 +68,8 @@ export function Workspace({ conversation, environment, disconnect }: { conversat
         </View>}
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
-        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' ? working ? 'Working' : ended ? 'Ended' : 'Personal assistant' : state.status}</Text></View>
-        <View style={{ flexDirection: 'row', gap: 4 }}><Button label="New conversation" icon="create-outline" compact disabled={state.status !== 'connected' || state.sending || !!state.pending} onPress={() => { void conversation.start() }} />
-          <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} /></View>
+        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' ? working ? 'Working' : 'Personal assistant' : state.status}</Text></View>
+        <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />
       </View>
       {!atBottom && <View style={{ position: 'absolute', bottom: composerHeight + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22 }}><Button label="Latest messages" icon="arrow-down" compact onPress={() => { following.current = true; setAtBottom(true); scroll.current?.scrollToEnd({ animated: true }) }} /></View>}
       <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />

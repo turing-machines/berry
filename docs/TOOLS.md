@@ -416,6 +416,15 @@ input readiness). Message consumption, output and continuation share the step's
 commit. Waiting input occupies no Tool slot. Original invocation input remains
 unchanged; receiving a message does not implicitly edit a model conversation.
 
+A step binding with input may additionally provide a pure `resume` procedure.
+It receives the terminal execution's recorded state, original input, unconsumed
+results, pending messages and outcome, and returns state for a new waiting root.
+This is explicit continuation after termination, distinct from recovery of an
+unfinished execution. Control preserves the pinned target and grants, records
+one successor and its waiting state atomically, and performs no calls during
+resume. The host supplies fresh limits. Native conversations use this to keep
+one chat across bounded work; Tool adapters do not inherit resumability.
+
 Control checks the history revision after computing a proposal. It validates
 consumption, arguments, authority, reservations, and completion before recording.
 It records state, consumed results, call intents, and child starts atomically.
@@ -444,7 +453,7 @@ addresses refer to values recorded atomically with the events:
 
 | Type | Recorded meaning |
 |---|---|
-| `execution.started` | Pinned target, input address or absence, parent call or root, root ID, permissions, limits. |
+| `execution.started` | Pinned target, input address or absence, parent call or root, root ID, permissions, limits; optional start receipt or `previousExecutionId` continuation link. |
 | `execution.stepped` | New state address, consumed result IDs, new calls with their IDs, targets, argument addresses, optional child IDs, optional `consumeMessages` and input `wait`. |
 | `port.message` | Endpoint ID and sequenced input/output message or progress, with an addressed payload. |
 | `port.consumed` | Tool input delivery recorded before resolving its receive; native input consumption belongs to its step. |
