@@ -1,3 +1,4 @@
+import { compare } from '../utils/string.ts'
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bundleLimits } from '../machine/memory/bundle.ts'
@@ -14,7 +15,7 @@ export function loadSources(path: string): readonly Source[] {
       if (bytes > bundleLimits.bytes || sources.length >= bundleLimits.values) throw new Error('Source limit exceeded')
       sources.push({ path: current, content: readFileSync(current, 'utf8') })
     } else if (stat.isDirectory()) {
-      for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => compare(a.name, b.name))) {
         if (entry.isSymbolicLink()) throw new Error('Source entries must be regular files or directories')
         if (entry.isDirectory() || entry.name.endsWith('.md')) visit(join(current, entry.name), depth + 1)
       }

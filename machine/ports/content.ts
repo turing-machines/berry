@@ -1,3 +1,4 @@
+import { hasKeys, isObject } from '../../utils/object.ts'
 import type { Json } from '../memory/value.ts'
 
 // A2A Part vocabulary, with explicit MIME types for binary content. This is
@@ -8,13 +9,13 @@ export type Part = Readonly<{ text: string }>
 export type Content = Readonly<{ parts: readonly Part[] }>
 
 export function readContent(value: Json | undefined): Content | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !Object.hasOwn(value, 'parts')) return undefined
+  if (!isObject(value) || !Object.hasOwn(value, 'parts')) return undefined
   const parts = (value as Record<string, Json>).parts
-  if (Object.keys(value).join() !== 'parts' || !Array.isArray(parts) || !parts.length) throw new Error('Invalid content parts')
+  if (!hasKeys(value, ['parts']) || !Array.isArray(parts) || !parts.length) throw new Error('Invalid content parts')
   for (const part of parts) {
-    if (!part || typeof part !== 'object' || Array.isArray(part)) throw new Error('Invalid content part')
+    if (!isObject(part)) throw new Error('Invalid content part')
     if ('text' in part) {
-      if (Object.keys(part).join() !== 'text' || typeof part.text !== 'string') throw new Error('Invalid text part')
+      if (!hasKeys(part, ['text']) || typeof part.text !== 'string') throw new Error('Invalid text part')
       continue
     }
     if (typeof part.mediaType !== 'string' || !/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(part.mediaType)

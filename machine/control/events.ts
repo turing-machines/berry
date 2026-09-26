@@ -1,3 +1,4 @@
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, type Json } from '../memory/value.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Limits } from './limits.ts'
@@ -21,7 +22,7 @@ export function eventJson(event: Event): Json {
 }
 
 export function readEvent(value: Json, read: (ref: string) => Json): Event {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid execution event')
+  if (!isObject(value)) throw new Error('Invalid execution event')
   const event = value as unknown as Event
   if (typeof event.executionId !== 'string' || !Number.isSafeInteger(event.at)
     || !['execution.started', 'execution.stepped', 'call.dispatched', 'call.completed', 'call.observed', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
@@ -37,7 +38,7 @@ export function readEvent(value: Json, read: (ref: string) => Json): Event {
     'call.completed': ['callId', 'outcome', 'observed'],
     'call.observed': ['callId', 'outcome'],
   }
-  if (Object.keys(value).sort().join() !== ['type', 'executionId', 'at', ...fields[event.type]].sort().join()) {
+  if (!hasKeys(value, ['type', 'executionId', 'at', ...fields[event.type]])) {
     throw new Error('Invalid execution event fields')
   }
   if ('outcome' in event) {

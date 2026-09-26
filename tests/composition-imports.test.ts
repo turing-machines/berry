@@ -1,10 +1,10 @@
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
-import { javascript } from '../adapters/code/javascript.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { buildAssembly, loadBundle, checkAssembly } from '../composition/assembly.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
@@ -17,6 +17,9 @@ import { developmentTools } from '../routines/development.ts'
 import type { Source } from '../routines/compile.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { tool } from './helpers.ts'
+
+const javascript = new JavaScript()
+after(() => javascript.close())
 
 const catalog = new ModelCatalog([])
 const budget = () => ({ calls: 24, steps: 30, concurrency: 4, deadline: Date.now() + 20000 })
@@ -161,7 +164,8 @@ test('startup loads the same imported code closure after all original source and
     limits: { calls: 12, steps: 20, concurrency: 2, timeout: 20000 } }))
   const bytes = buildAssembly(join(path, 'machine.yaml'))
   for (const name of ['main.md', 'library.bundle', 'machine.yaml']) rmSync(join(path, name))
-  const assembly = loadBundle(bytes, [], {}, async () => { throw new Error('Unexpected network') })
+  assert.throws(() => loadBundle(bytes, [], {}, async () => { throw new Error('Unexpected network') }), /runtime is unavailable/)
+  const assembly = loadBundle(bytes, [], {}, async () => { throw new Error('Unexpected network') }, javascript)
   const machine = await compose(join(path, 'state.sqlite'), assembly.bindings, 2, { load: assembly.load })
   try {
     checkAssembly(machine, assembly)

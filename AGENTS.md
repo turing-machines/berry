@@ -390,6 +390,13 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 
 ## Repository map
 
+User direction (2026-09-26): keep reusable utility operations in `utils/`, one
+file per concern. Pure operations use functions; objects own actual state and
+lifecycle. Do not move domain rules into utilities: canonical memory encoding,
+routine name resolution, grants and execution rules retain their component
+owners. Utilities may not import Berry components or provide ambient services.
+Changes to their allowed dependencies belong in `scripts/architecture.ts`.
+
 | Path | Responsibility |
 |---|---|
 | `AGENTS.md` | Persistent user decisions and contributor instructions. |
@@ -423,6 +430,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
+| `utils/` | Object shape checks, deterministic string ordering and strict YAML parsing; no machine state or domain policy. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
 | `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |
 

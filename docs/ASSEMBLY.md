@@ -221,7 +221,10 @@ process environment are host resources, separate from the assembly's behavior.
 Missing installation fails loading before opening state. State storage stays
 outside the workspace. Changed physical resources change binding versions.
 
-Installed components expose bindings and async cleanup. The CLI closes the
+Installed components expose bindings, an owned JavaScript runtime and async
+cleanup. Hosts explicitly pass that runtime to `loadAssembly` or `loadBundle`;
+loading never constructs a hidden runtime. The development loader uses the
+same supplied runtime. Model-only hosts may omit it. The CLI closes the
 machine, then joins adapter cleanup, including process groups. Commands use an
 explicit minimal environment and common output ports; their limits and failure
 semantics are in [Workspace](WORKSPACE.md). Inspection and cancellation still

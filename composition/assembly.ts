@@ -1,20 +1,21 @@
+import { hasKeys, isObject } from '../utils/object.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { parseDocument } from 'yaml'
+import { parseYaml } from '../utils/yaml.ts'
 import { address, immutable } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import type { Target } from '../machine/control/call.ts'
-import { validateDefinition, validateInput } from '../machine/control/tool-definition.ts'
+import { validateInput } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
-import { validatePort } from '../machine/ports/port.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { buildComposition, readComposition } from '../routines/build.ts'
 import { compositionLoader, loadComposition } from '../routines/load.ts'
 import type { CompositionLoader } from '../machine/installations.ts'
-import { javascript } from '../adapters/code/javascript.ts'
+import type { CodeRuntime } from '../routines/code.ts'
 import { loadSources } from './load.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 
@@ -33,6 +34,7 @@ type Declaration = Readonly<{
 export type Assembly = Readonly<{
   bundle: Uint8Array
   catalog: ModelCatalog
+  code?: CodeRuntime
   load: CompositionLoader
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
@@ -58,26 +60,24 @@ const strings = (value: unknown): value is readonly string[] => Array.isArray(va
 function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits'>): void {
   if (typeof data.entry !== 'string' || !data.entry.trim() || !strings(data.permissions)
     || data.startup !== undefined && data.startup !== true
-    || !data.limits || Object.keys(data.limits).sort().join() !== 'calls,concurrency,steps,timeout') throw new Error('Invalid assembly declaration')
+    || !data.limits || !hasKeys(data.limits, ['calls', 'concurrency', 'steps', 'timeout'])) throw new Error('Invalid assembly declaration')
   const { timeout, ...limits } = data.limits
   validateLimits({ ...limits, deadline: timeout }, 0)
 }
 
 export function buildAssembly(path: string): Uint8Array {
-  const document = parseDocument(readFileSync(path, 'utf8'), { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
-  if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
-  const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
-  if (!data || typeof data !== 'object' || Array.isArray(data)
+  const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
+  if (!isObject(data)
     || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'imports', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.components !== undefined && !strings(data.components)
     || data.routines !== undefined && !strings(data.routines)
     || data.exports !== undefined && !strings(data.exports)) throw new Error('Invalid assembly declaration')
   validateConfiguration(data)
   if (data.imports !== undefined && (!Array.isArray(data.imports) || data.imports.some(item => !item
-    || Object.keys(item).sort().join() !== 'bundle,export,name' || [item.name, item.bundle, item.export].some(value => typeof value !== 'string' || !value)))) {
+    || !hasKeys(item, ['bundle', 'export', 'name']) || [item.name, item.bundle, item.export].some(value => typeof value !== 'string' || !value)))) {
     throw new Error('Invalid assembly imports')
   }
-  if (data.models !== undefined && (!data.models || Object.keys(data.models).sort().join() !== 'catalog,connections'
+  if (data.models !== undefined && (!data.models || !hasKeys(data.models, ['catalog', 'connections'])
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
     || !strings(data.models.connections) || !data.models.connections.length)) throw new Error('Invalid assembly model selection')
 
@@ -96,14 +96,14 @@ export function buildAssembly(path: string): Uint8Array {
   return exportBundle(memory, root)
 }
 
-export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
-  return loadBundle(buildAssembly(path), installed, keys, send)
+export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
+  return loadBundle(buildAssembly(path), installed, keys, send, runtime)
 }
 
-export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch): Assembly {
+export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
   const { memory, root } = importBundle(bytes)
   const data = memory.get(root) as AssemblyDefinition
-  if (!data || typeof data !== 'object' || Array.isArray(data) || data.implementation !== 'assembly-v1'
+  if (!isObject(data) || data.implementation !== 'assembly-v1'
     || Object.keys(data).some(key => !['implementation', 'models', 'components', 'composition', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || !strings(data.components) || !isReference(data.composition)
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
@@ -121,20 +121,15 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const native = loadComposition(ref => memory.get(ref), data.composition.$ref, catalog, code.filter(binding => 'tool' in binding),
-    data.permissions.filter(id => !steps.has(id)), javascript, false)
+    data.permissions.filter(id => !steps.has(id)), runtime, false)
   const bindings = [...code, ...catalog.bindings, ...native.bindings.filter(binding => !('tool' in binding))]
-  const targets = new Map<string, Target>()
-  for (const binding of bindings) {
-    if (!binding.id || !binding.version || targets.has(binding.id)) throw new Error('Invalid or duplicate assembly binding')
-    const target = immutable(targetOf(binding))
-    validateDefinition(target.definition)
-    if (target.port) validatePort(target.port)
-    targets.set(binding.id, target)
-  }
-  if (data.permissions.some(id => !targets.has(id))) throw new Error('Assembly permission names an unavailable binding')
-  if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
-  if (data.startup) validateInput(targets.get(data.entry)!.definition, undefined)
-  return Object.freeze({ bundle: bytes.slice(), catalog, load: compositionLoader(catalog, data.permissions, javascript), bindings: Object.freeze(bindings),
+  const configured = new Bindings(bindings)
+  if (data.permissions.some(id => !configured.has(id))) throw new Error('Assembly permission names an unavailable binding')
+  const entry = configured.get(data.entry)?.target
+  if (entry?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
+  if (data.startup) validateInput(entry.definition, undefined)
+  return Object.freeze({ bundle: bytes.slice(), catalog, ...(runtime ? { code: runtime } : {}),
+    load: compositionLoader(catalog, data.permissions, runtime), bindings: Object.freeze(bindings),
     entry: immutable({ target: data.entry, permissions: native.exports.find(entry => entry.target === data.entry)?.permissions ?? data.permissions,
       ...(definitions.some(source => source.definition.name === data.entry && 'conversation' in source && source.conversation) ? { conversation: true as const } : {}) }),
     permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],

@@ -1,3 +1,5 @@
+import { compare } from '../utils/string.ts'
+import { hasKeys } from '../utils/object.ts'
 import { History } from './history/history.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
@@ -23,21 +25,21 @@ function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
   const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
     && value.every(id => typeof id === 'string' && id.length > 0) && new Set(value).size === value.length
-  if (!data || Object.keys(data).sort().join() !== 'bindings,composition,exports,implementation,permissions'
+  if (!data || !hasKeys(data, ['bindings', 'composition', 'exports', 'implementation', 'permissions'])
     || data.implementation !== 'installation-v1' || !isReference(data.composition)
     || !strings(data.permissions) || !Array.isArray(data.bindings) || !Array.isArray(data.exports)) throw new Error('Invalid installation')
   const targets = new Map<string, Target>()
   for (const target of data.bindings) {
     if (!target || typeof target.id !== 'string' || !target.id || typeof target.version !== 'string' || !target.version
       || !['tool', 'step'].includes(target.kind) || targets.has(target.id)
-      || Object.keys(target).sort().join() !== ['definition', 'id', 'kind', 'version', ...('port' in target ? ['port'] : [])].sort().join()) throw new Error('Invalid installed target')
+      || !hasKeys(target, ['definition', 'id', 'kind', 'version', ...('port' in target ? ['port'] : [])])) throw new Error('Invalid installed target')
     targets.set(target.id, target)
     validateDefinition(target.definition)
     if (target.port) validatePort(target.port)
   }
   if (new Set(data.exports.map(entry => entry.name)).size !== data.exports.length) throw new Error('Duplicate installation export')
   for (const entry of data.exports) {
-    if (!entry || Object.keys(entry).sort().join() !== ['name', 'permissions', 'target', ...('conversation' in entry ? ['conversation'] : [])].sort().join()
+    if (!entry || !hasKeys(entry, ['name', 'permissions', 'target', ...('conversation' in entry ? ['conversation'] : [])])
       || typeof entry.name !== 'string' || !entry.name || targets.get(entry.target)?.kind !== 'step'
       || entry.conversation !== undefined && (entry.conversation !== true || !targets.get(entry.target)?.port?.input || !targets.get(entry.target)?.port?.output)
       || !strings(entry.permissions) || entry.permissions.some((id: string) => !targets.has(id))) throw new Error('Invalid installed export')
@@ -47,8 +49,8 @@ function readInstallation(value: Json): Installation {
 
 function description(root: string, permissions: readonly string[], bound: BoundComposition): Installation {
   return readInstallation({ implementation: 'installation-v1', composition: reference(root),
-    permissions: [...permissions].sort(), bindings: bound.bindings.map(targetOf).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    exports: [...bound.exports].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) } as Json)
+    permissions: [...permissions].sort(), bindings: bound.bindings.map(targetOf).sort((a, b) => compare(a.id, b.id)),
+    exports: [...bound.exports].sort((a, b) => compare(a.name, b.name)) } as Json)
 }
 
 // This is a projection of admitted roots, not a second installation store.

@@ -1,4 +1,6 @@
-import { parseDocument } from 'yaml'
+import { hasKeys, isObject } from '../utils/object.ts'
+import { parseYaml } from '../utils/yaml.ts'
+import { codeBytes } from './code.ts'
 import { parse } from 'acorn'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
@@ -35,14 +37,14 @@ export function isCallable(source: SourceDefinition): source is CallableDefiniti
 
 export function readCode(value: Json): CodeDefinition {
   const raw = immutable(value) as CodeDefinition
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+  if (!isObject(raw)
     || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port'].includes(key))
     || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()
     || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
     || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
   validateDefinition(raw.definition)
   if (raw.port !== undefined) validatePort(raw.port)
-  if (new TextEncoder().encode(raw.code).length > 1024 * 1024) throw new Error('JavaScript source limit exceeded')
+  if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
   const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
   if (program.body.some(node => node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
     || node.type === 'ExportNamedDeclaration' && node.source)) throw new Error('JavaScript modules use routine imports, not host imports')
@@ -62,10 +64,8 @@ export function parseRoutine(source: string): RoutineDefinition {
 export function parseSource(source: string): SourceDefinition {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
   if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
-  const document = parseDocument(match[1]!, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
-  if (document.errors.length || document.warnings.length) throw new Error('Invalid routine YAML')
-  const raw = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
-  if (!raw || Array.isArray(raw) || typeof raw !== 'object'
+  const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
+  if (!isObject(raw)
     || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation', 'language'].includes(k))) {
     throw new Error('Unsupported routine field')
   }
@@ -84,9 +84,9 @@ export function parseSource(source: string): SourceDefinition {
 
 export function readInstructions(value: Json): Instructions {
   const data = immutable(value) as Instructions
-  if (!data || typeof data !== 'object' || Array.isArray(data)
-    || Object.keys(data).sort().join() !== 'definition,instructions'
-    || !data.definition || Object.keys(data.definition).sort().join() !== 'description,name'
+  if (!isObject(data)
+    || !hasKeys(data, ['definition', 'instructions'])
+    || !data.definition || !hasKeys(data.definition, ['description', 'name'])
     || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
   validateDefinition(data.definition)
   return data
@@ -94,7 +94,7 @@ export function readInstructions(value: Json): Instructions {
 
 export function readRoutine(value: Json): RoutineDefinition {
   const raw = immutable(value) as RoutineDefinition
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+  if (!isObject(raw)
     || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'questions', 'context', 'port', 'conversation'].includes(key))) {
     throw new Error('Unsupported routine field')
   }

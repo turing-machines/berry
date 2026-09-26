@@ -1,3 +1,4 @@
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { validateInput, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 
@@ -11,7 +12,7 @@ export function toolSchema(tool: ToolDefinition): Schema {
 export function toolArgs(tool: ToolDefinition, value: Json | undefined): Json | undefined {
   let args = value
   if (tool.input?.type !== 'object') {
-    if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'input')) throw new Error('Invalid tool argument envelope')
+    if (!isObject(args) || Object.keys(args).some(k => k !== 'input')) throw new Error('Invalid tool argument envelope')
     args = (args as Record<string, Json>).input
   }
   validateInput(tool, args)
@@ -24,7 +25,7 @@ export function outputSchema(schema: Schema): Schema {
 
 export function outputText(text: string, schema: Schema): string {
   const wrapped = JSON.parse(text) as Record<string, Json>
-  if (!wrapped || Object.keys(wrapped).join() !== 'result') throw new Error('Invalid output envelope')
+  if (!wrapped || !hasKeys(wrapped, ['result'])) throw new Error('Invalid output envelope')
   validateValue(wrapped.result, schema)
   return encode(wrapped.result)
 }

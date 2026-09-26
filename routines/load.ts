@@ -2,7 +2,8 @@ import { readComposition, exportedRoutine } from './build.ts'
 import { composeRoutines, type ImportedRoutine } from './compose.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import type { BoundComposition, CompositionLoader } from '../machine/installations.ts'
-import { targetOf, type Binding, type CodeRuntime } from '../machine/control/step.ts'
+import { targetOf, type Binding } from '../machine/control/step.ts'
+import type { CodeRuntime } from './code.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 export function compositionLoader(catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime): CompositionLoader {

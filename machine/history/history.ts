@@ -1,3 +1,4 @@
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, encode, immutable, type Json } from '../memory/value.ts'
 import type { Store } from './store.ts'
 import { Memory, reference, isReference, type Reference } from '../memory/memory.ts'
@@ -23,7 +24,7 @@ export type Transaction = Readonly<{
 // or authority semantics; interpreters own the accepted root's meaning.
 export function contentRoot(event: Json): string | undefined {
   if (!event || typeof event !== 'object' || !('type' in event) || event.type !== 'content.added') return undefined
-  if (Object.keys(event).sort().join() !== 'root,type' || !('root' in event) || !isReference(event.root!)) throw new Error('Invalid content admission event')
+  if (!hasKeys(event, ['root', 'type']) || !('root' in event) || !isReference(event.root!)) throw new Error('Invalid content admission event')
   return event.root.$ref
 }
 
@@ -212,18 +213,18 @@ export class History {
 
   #restore(record: string): void {
     const parsed = JSON.parse(record) as RecordValue
-    if (encode(parsed) !== record || !parsed || Object.keys(parsed).sort().join() !== 'commit,hash,values') {
+    if (encode(parsed) !== record || !parsed || !hasKeys(parsed, ['commit', 'hash', 'values'])) {
       throw new Error('Invalid history envelope')
     }
     const { commit, hash, values } = parsed
-    if (!commit || Object.keys(commit).sort().join() !== 'events,machineId,previous,sequence,values,version'
+    if (!commit || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
       || this.#commits.length > 0 && commit.sequence !== this.revision
       || (commit.previous === null ? this.#hash !== null : !isReference(commit.previous) || commit.previous.$ref !== this.#hash)
       || typeof commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(commit.machineId)
       || (this.#commits.length > 0 && commit.machineId !== this.machineId)
       || !Array.isArray(commit.events) || !Array.isArray(commit.values) || commit.values.some(ref => !isReference(ref))
-      || !values || Array.isArray(values) || typeof values !== 'object' || address(commit) !== hash
+      || !isObject(values) || address(commit) !== hash
       || encode(commit.values) !== encode(Object.keys(values).sort().map(reference))) {
       throw new Error('Corrupt or unsupported history commit')
     }

@@ -1,8 +1,12 @@
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluator as javascript } from '../adapters/code/evaluate.ts'
-import { javascript as worker } from '../adapters/code/javascript.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
 import { parseSource } from '../routines/parse.ts'
+import { components } from '../composition/components.ts'
+
+const worker = new JavaScript()
+after(() => worker.close())
 
 const input = { state: null, input: 'hello', calls: [], results: [], messages: [] }
 const completed = (expression: string) => `export function step(input) {
@@ -49,4 +53,22 @@ test('authored computation runs outside the server event loop and a failed worke
   assert.equal(observed, 'responsive')
   await failed
   assert.equal((await worker.compile(completed('"still available"'))(input)).result?.content, 'still available')
+})
+
+test('each host owns its runtime; closing one rejects pending work without affecting another', async () => {
+  const first = await components(), second = await components()
+  try {
+    assert.notEqual(first.code, second.code)
+    assert.equal(first.code.version, second.code.version)
+    const closedStep = first.code.compile(completed('"first"'))
+    const pending = assert.rejects(first.code.compile('export function step() { while (true) {} }')(input), /closed/)
+    const survivor = second.code.compile(completed('"second"'))(input)
+    await first.close()
+    await pending
+    assert.equal((await survivor).result?.content, 'second')
+    assert.throws(() => closedStep(input), /closed/)
+    assert.throws(() => first.code.compile(completed('"late"')), /closed/)
+    await first.close()
+    assert.equal((await second.code.compile(completed('"still available"'))(input)).result?.content, 'still available')
+  } finally { await first.close(); await second.close() }
 })

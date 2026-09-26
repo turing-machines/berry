@@ -1,3 +1,4 @@
+import { compare } from '../../utils/string.ts'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, mkdtemp, link, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -59,7 +60,7 @@ export class Workspace {
       }
       entries.push({ name: entry.name, type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : entry.isSymbolicLink() ? 'symlink' : 'special' })
     }
-    entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    entries.sort((a, b) => compare(a.name, b.name))
     return { path, entries, truncated }
   }
 

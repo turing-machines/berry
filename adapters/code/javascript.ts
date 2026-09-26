@@ -1,22 +1,27 @@
 import { Worker } from 'node:worker_threads'
-import { evaluator, limits } from './evaluate.ts'
+import { limits, version } from './limits.ts'
 import { address, encode } from '../../machine/memory/value.ts'
-import type { CodeRuntime, Step, StepInput } from '../../machine/control/step.ts'
+import type { Step, StepInput } from '../../machine/control/step.ts'
+import type { CodeRuntime } from '../../routines/code.ts'
 
 const capacity = 32, timeout = 2000, idle = 1000
 
 // The adapter owns bounded compute transport, not call scheduling. Control
 // accepts the resulting proposal; the worker cannot dispatch machine effects.
-class JavaScript implements CodeRuntime {
-  readonly version = address({ runtime: evaluator.version, capacity, timeout })
+export class JavaScript implements CodeRuntime {
+  readonly version = address({ runtime: version, capacity, timeout })
   #worker: Worker | undefined
+  #closed = false
+  readonly #terminating = new Set<Promise<number>>()
   #idle: ReturnType<typeof setTimeout> | undefined
   #sequence = 0
   readonly #pending = new Map<number, { resolve: (step: Step) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
   compile(source: string) {
+    if (this.#closed) throw new Error('JavaScript runtime is closed')
     if (Buffer.byteLength(source) > limits.bytes) throw new Error('JavaScript source limit exceeded')
     return (input: StepInput): Promise<Step> => {
+      if (this.#closed) throw new Error('JavaScript runtime is closed')
       const { input: value, ...recorded } = input
       const encoded = encode({ ...recorded, ...(value === undefined ? {} : { input: value }) })
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
@@ -33,6 +38,12 @@ class JavaScript implements CodeRuntime {
         catch { this.#fail(worker, new Error('JavaScript worker is unavailable')) }
       })
     }
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    if (this.#worker) this.#fail(this.#worker, new Error('JavaScript runtime is closed'))
+    await Promise.all(this.#terminating)
   }
 
   #open(): Worker {
@@ -68,8 +79,8 @@ class JavaScript implements CodeRuntime {
     clearTimeout(this.#idle)
     for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
     this.#pending.clear()
-    void worker.terminate()
+    const stopped = worker.terminate()
+    this.#terminating.add(stopped)
+    void stopped.then(() => this.#terminating.delete(stopped))
   }
 }
-
-export const javascript: CodeRuntime = new JavaScript()

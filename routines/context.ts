@@ -1,3 +1,4 @@
+import { isObject } from '../utils/object.ts'
 import { encode, immutable, type Json } from '../machine/memory/value.ts'
 import { Context } from '../machine/context/context.ts'
 import { readContent } from '../machine/ports/content.ts'
@@ -6,7 +7,7 @@ export type ContextOptions = Readonly<{ max_tokens: number; keep_turns: number; 
 
 export function readContextOptions(value: unknown): ContextOptions {
   const options = immutable(value) as ContextOptions
-  if (!options || typeof options !== 'object' || Array.isArray(options)
+  if (!isObject(options)
     || Object.keys(options).some(key => !['max_tokens', 'keep_turns', 'summary'].includes(key))
     || !Number.isSafeInteger(options.max_tokens) || options.max_tokens < 1
     || !Number.isSafeInteger(options.keep_turns) || options.keep_turns < 0
@@ -16,7 +17,7 @@ export function readContextOptions(value: unknown): ContextOptions {
 
 export function compactUntil(context: Context, options: ContextOptions): number {
   const usage = context.turns.at(-1)?.response.usage
-  const total = usage && typeof usage === 'object' && !Array.isArray(usage) ? (usage as Record<string, Json>).total_tokens : undefined
+  const total = isObject(usage) ? (usage as Record<string, Json>).total_tokens : undefined
   // The built-in summarizer reads text. Keep media-bearing exchanges until a
   // program supplies an explicit policy capable of summarizing their evidence.
   const media = context.turns.findIndex((turn, index) => index >= context.selection.start

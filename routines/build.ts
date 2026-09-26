@@ -1,3 +1,5 @@
+import { compare } from '../utils/string.ts'
+import { hasKeys } from '../utils/object.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
@@ -27,7 +29,7 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
     if (!exportedRoutine(composition, item.export)) throw new Error(`Import is not a callable export: ${item.export}`)
     memory.prepare(imported.memory.closure(imported.root).map(ref => imported.memory.get(ref))).publish()
     return { name: item.name, composition: reference(imported.root), export: item.export }
-  }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  }).sort((a, b) => compare(a.name, b.name))
   if (new Set(dependencies.map(item => item.name)).size !== dependencies.length) throw new Error('Duplicate import name')
   const names = new Set(dependencies.map(item => item.name))
   const compiled = new Compiler(sources).compile(entry, exports, [...requirements, ...names])
@@ -51,8 +53,8 @@ export function exportedRoutine(composition: Composition, name: string): Callabl
 
 export function readComposition(read: (ref: string) => Json, root: string): Composition {
   const definition = immutable(read(root)) as CompositionDefinition
-  if (!definition || Object.keys(definition).sort().join() !== ['entry', 'exports', 'implementation', 'requirements', 'routines',
-    ...(definition.imports === undefined ? [] : ['imports'])].sort().join()
+  if (!definition || !hasKeys(definition, ['entry', 'exports', 'implementation', 'requirements', 'routines',
+    ...(definition.imports === undefined ? [] : ['imports'])])
     || definition.implementation !== 'composition-v1'
     || definition.entry !== null && (typeof definition.entry !== 'string' || !definition.entry)
     || !Array.isArray(definition.routines) || !Array.isArray(definition.exports)
@@ -62,7 +64,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     || new Set(definition.requirements).size !== definition.requirements.length) throw new Error('Invalid composition root')
   if (definition.imports !== undefined && (!Array.isArray(definition.imports) || !definition.imports.length
     || new Set(definition.imports.map(item => item?.name)).size !== definition.imports.length
-    || definition.imports.some(item => !item || Object.keys(item).sort().join() !== 'composition,export,name'
+    || definition.imports.some(item => !item || !hasKeys(item, ['composition', 'export', 'name'])
       || typeof item.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(item.name)
       || typeof item.export !== 'string' || !item.export || !isReference(item.composition)))) throw new Error('Invalid composition imports')
   const routines = definition.routines.map(ref => {

@@ -46,9 +46,9 @@ async function main(): Promise<void> {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
   }
-  const assembly = executes ? (bundlePath ? loadBundle(readFileSync(bundlePath), installed!.bindings, keys, fetch)
+  const assembly = executes ? (bundlePath ? loadBundle(readFileSync(bundlePath), installed!.bindings, keys, fetch, installed!.code)
     : loadAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'develop' || command === 'run-installed'
-      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url)), installed!.bindings, keys, fetch)) : undefined
+      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url)), installed!.bindings, keys, fetch, installed!.code)) : undefined
   if (command === 'export') statSync(path)
   const development = command === 'develop' || command === 'run-installed' ? (await develop(path, assembly!)) : undefined
   const machine = development?.machine ?? (await compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1,

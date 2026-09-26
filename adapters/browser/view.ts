@@ -1,3 +1,4 @@
+import { isObject } from '../../utils/object.ts'
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Page } from 'playwright-core'
 import type { Json } from '../../machine/memory/value.ts'
@@ -5,7 +6,6 @@ import type { Json } from '../../machine/memory/value.ts'
 type Tab = { id: string; page: Page; title: string }
 type Invoke = (name: string, args: Json, signal: AbortSignal) => Promise<void>
 type Act = (action: () => Promise<void>, signal: AbortSignal) => Promise<void>
-const object = (value: Json): value is { readonly [key: string]: Json } => !!value && typeof value === 'object' && !Array.isArray(value)
 
 // One view of the adapter's existing pages. Frames are transient, never History.
 export class BrowserView {
@@ -63,13 +63,13 @@ export class BrowserView {
   prepare(name: string, args: Json): void {
     // MCP selects a new tab before navigating it. A navigation error must not
     // leave the human viewing a different tab from the model's selected page.
-    this.#selectNewPage = name === 'browser_tabs' && object(args) && args.action === 'new'
+    this.#selectNewPage = name === 'browser_tabs' && isObject(args) && args.action === 'new'
   }
 
   async completed(name: string, args: Json): Promise<void> {
     // These are the selected MCP tools' tab transitions. Popups do not select
     // themselves; closing the current tab selects its adjacent survivor.
-    if (name === 'browser_tabs' && object(args)) {
+    if (name === 'browser_tabs' && isObject(args)) {
       if (args.action === 'select' && typeof args.index === 'number') this.#active = this.#tabs[args.index]
     }
     await this.refresh()
@@ -89,7 +89,7 @@ export class BrowserView {
   async read(signal: AbortSignal): Promise<Json> { signal.throwIfAborted(); return this.#state() }
   #publish(): void { this.#emit(this.#state()) }
   #emit(value: Json): void {
-    if (object(value) && value.type === 'frame') this.#frame = value
+    if (isObject(value) && value.type === 'frame') this.#frame = value
     for (const listener of this.#listeners) listener(value)
   }
 
@@ -127,7 +127,7 @@ export class BrowserView {
     if (this.#closed || this.#listeners.size >= 4) throw new Error('Browser view is unavailable')
     let state: Json | undefined = this.#state(), frame = this.#frame, wake: (() => void) | undefined
     const listener = (value: Json) => {
-      if (object(value) && value.type === 'frame') frame = value
+      if (isObject(value) && value.type === 'frame') frame = value
       else state = value
       wake?.()
     }
@@ -151,7 +151,7 @@ export class BrowserView {
 
   async send(value: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
-    if (this.#closed || !object(value)) throw new Error('Invalid browser input')
+    if (this.#closed || !isObject(value)) throw new Error('Invalid browser input')
     const { action } = value
     const fields: Record<string, readonly string[]> = {
       navigate: ['url'], new: [], select: ['pageId'], close: ['pageId'], back: ['pageId'], forward: ['pageId'], reload: ['pageId'],

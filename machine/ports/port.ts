@@ -1,3 +1,4 @@
+import { hasKeys } from '../../utils/object.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 
 export type PortDefinition = Readonly<{
@@ -24,23 +25,23 @@ export interface Port {
 }
 
 export function validatePort(definition: PortDefinition): void {
-  if (!definition || Object.keys(definition).sort().join() !== 'input,limits,output'
+  if (!definition || !hasKeys(definition, ['input', 'limits', 'output'])
     || typeof definition.input !== 'boolean' || typeof definition.output !== 'boolean'
     || !(definition.input || definition.output) || !definition.limits
-    || Object.keys(definition.limits).sort().join() !== 'bytes,messages,pending'
+    || !hasKeys(definition.limits, ['bytes', 'messages', 'pending'])
     || Object.values(definition.limits).some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error('Invalid port declaration')
 }
 
 export function validateMessage(message: Message | (Message & Update), output: boolean): void {
   encode(message)
-  if (!message || Object.keys(message).sort().join() !== (output ? 'content,id,kind' : 'content,id')
+  if (!message || !hasKeys(message, output ? ['content', 'id', 'kind'] : ['content', 'id'])
     || typeof message.id !== 'string' || !message.id || message.id.length > 256
     || output && (!('kind' in message) || !['message', 'progress'].includes(message.kind))) throw new Error('Invalid port message')
 }
 
 export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, content: Json): PortState {
   validatePort(definition)
-  if (!record || Object.keys(record).sort().join() !== 'content,direction,id,kind,sequence'
+  if (!record || !hasKeys(record, ['content', 'direction', 'id', 'kind', 'sequence'])
     || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind)
     || record.direction === 'input' && record.kind !== 'message' || !definition[record.direction]
     || typeof record.id !== 'string' || !record.id || record.id.length > 256 || typeof record.content !== 'string'

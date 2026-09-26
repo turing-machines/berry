@@ -1,4 +1,4 @@
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +20,10 @@ import { buildComposition, readComposition } from '../routines/build.ts'
 import { compositionLoader } from '../routines/load.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
-import { javascript } from '../adapters/code/javascript.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
+
+const javascript = new JavaScript()
+after(() => javascript.close())
 
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'controlled', id: 'generation', operation: 'generation',

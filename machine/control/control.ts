@@ -1,3 +1,4 @@
+import { hasKeys } from '../../utils/object.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import type { Call, Outcome } from './call.ts'
@@ -341,7 +342,7 @@ export class Control {
       if (step.updates !== undefined) {
         if (!Array.isArray(step.updates) || !port || !execution.target.port?.output) throw new Error('Execution has no output port')
         for (const [slot, update] of step.updates.entries()) {
-          if (!update || Object.keys(update).sort().join() !== 'content,kind') throw new Error('Invalid output update')
+          if (!update || !hasKeys(update, ['content', 'kind'])) throw new Error('Invalid output update')
           const message = { id: `${execution.id}/message/${expected}/${slot}`, ...update }
           validateMessage(message, true)
           const record: PortRecord = { sequence: port.records.length + 1, id: message.id, direction: 'output', kind: update.kind, content: address(update.content) }
@@ -437,7 +438,7 @@ export class Control {
     } catch { work = Promise.reject(new Error('Tool failed')) }
     void Promise.resolve(work).then(result => {
       const copy = immutable(result)
-      if (typeof copy.isError !== 'boolean' || Object.keys(copy).sort().join() !== 'content,isError') throw new Error('Invalid tool result')
+      if (typeof copy.isError !== 'boolean' || !hasKeys(copy, ['content', 'isError'])) throw new Error('Invalid tool result')
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
@@ -714,7 +715,7 @@ export class Control {
   #validateOutcome(outcome: Outcome): void {
     immutable(outcome)
     if (!outcome || !['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(outcome.status)
-      || Object.keys(outcome).sort().join() !== 'content,status') throw new Error('Invalid outcome')
+      || !hasKeys(outcome, ['content', 'status'])) throw new Error('Invalid outcome')
   }
 
   #available(): void {

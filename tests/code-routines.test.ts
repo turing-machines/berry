@@ -1,18 +1,21 @@
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { javascript } from '../adapters/code/javascript.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { ModelCatalog, type ClassificationConnection, type GenerationConnection } from '../machine/models/catalog.ts'
 import type { ClassificationInput } from '../machine/models/classification.ts'
 import type { GenerationInput } from '../machine/models/generation.ts'
-import type { CodeRuntime } from '../machine/control/step.ts'
+import type { CodeRuntime } from '../routines/code.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { buildComposition } from '../routines/build.ts'
 import { compositionLoader } from '../routines/load.ts'
 import { parseSource } from '../routines/parse.ts'
+
+const javascript = new JavaScript()
+after(() => javascript.close())
 
 const sources = ['main', 'generator', 'classify', 'prepare_revision'].map(name => ({ path: `${name}.md`,
   content: readFileSync(new URL(`../bundles/revision/${name}.md`, import.meta.url), 'utf8') }))

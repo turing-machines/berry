@@ -461,7 +461,8 @@ the native continuing-conversation policy; model routines still own that policy.
 The source reader uses Acorn for syntax and entry validation without evaluating
 module initialization. Imported host modules are rejected. The runtime is
 explicitly injected into composition; generic memory and Control do not import
-a JavaScript engine. Hosts without it reject code-containing compositions.
+a JavaScript engine. The contract lives in [routines/code.ts](../routines/code.ts).
+Hosts without it reject code-containing compositions.
 Existing v1 markers and ordinary model-only composition identities remain intact.
 
 The supplied adapter uses QuickJS in WebAssembly inside a Node worker. Every
@@ -487,7 +488,12 @@ compute allowance. These are runtime limits, not total host-process memory or
 an instruction-count promise. A bounded worker transport admits at most 32
 requests and terminates the worker after a two-second request deadline, including
 queue/startup time. Idle workers terminate after one second. Failure rejects
-pending computations; subsequent work can create another worker. Runtime and
+pending computations; subsequent work can create another worker. Each host
+creates its own `JavaScript` instance through `components()`, injects it into
+assembly and installed-composition loading, and awaits `close()` after closing
+its machine. Closing rejects pending requests, joins worker termination, and
+prevents further computation on that instance. No process-global queue or
+QuickJS initialization is shared by the supplied hosts. Runtime and
 limit identity participate in the accepted composition's version.
 
 The worker returns data only. A late proposal after cancellation or input cannot

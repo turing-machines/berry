@@ -11,8 +11,8 @@ is listed here; unlisted capabilities in those trees remain planned.
 
 Implemented: `machine/{machine.ts,installations.ts,memory/,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
-files, finite native commands and Playwright MCP browser tools, `routines/`,
-`assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
+files, finite native commands, bounded JavaScript evaluation and Playwright MCP browser tools, `routines/`,
+`assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,revision,workspace,context}/`, `composition/`, `utils/`, `clients/cli/main.ts`,
 `server/{http.ts,resource.ts}`, `scripts/`, and `tests/`. The browser adapter supplies
 a shared browser resource in the client's right-hand dock. Desktop embeds native
 Electron guest views; the remote server supplies a screencast surface.
@@ -77,6 +77,7 @@ berry/
 ├── bundles/             agent and library compositions with associated resources
 ├── assemblies/          declarations of particular machines
 ├── composition/         construction and wiring of concrete objects
+├── utils/               component-independent operations, one concern per file
 ├── clients/             CLI and shared graphical client with platform packaging
 │
 ├── tests/               cross-component and failure scenarios
@@ -110,6 +111,26 @@ need to edit the control unit to introduce an agent using existing call contract
 
 Keep existing repository configuration and protected data in place. The tree
 above assigns architectural responsibilities; it is not an exhaustive listing.
+
+## Utility boundary
+
+`utils/object.ts` owns object guards and exact field comparison;
+`utils/string.ts` owns deterministic lexical comparison;
+`utils/yaml.ts` owns strict YAML 1.2 parsing shared by native frontmatter,
+assemblies and model catalogs. Their callers validate the domain and admit
+immutable values. Import the concrete file; there is no utility facade.
+
+Utilities cannot import Berry components or access ambient host capabilities.
+Only the authoring layers may use the YAML parser. The dependency checker
+enforces this boundary so an inward import cannot conceal an outward dependency.
+Canonical encoding, hashes and graph traversal stay in `machine/memory/`;
+routine name resolution stays in `routines/names.ts`. They define component
+contracts and are not miscellaneous helpers.
+
+Objects remain appropriate for state and lifecycle. Utility classes containing
+only static functions would add no owner; TypeScript's handbook gives the same
+example as an "Unnecessary \"static\" class" and recommends functions or objects.
+[TypeScript classes](https://www.typescriptlang.org/docs/handbook/2/classes.html#why-no-static-classes)
 
 ## The machine
 
@@ -257,6 +278,8 @@ there is no assistant loop inside Control.
 routines/
 ├── parse.ts             frontmatter and body parsing
 ├── compile.ts           source scopes, inclusion and rendered metadata
+├── names.ts             shared source and authored-call name resolution
+├── code.ts              native code runtime contract and byte allowance
 ├── build.ts             composition root and shared compiler/linker build
 ├── load.ts              native installation binding to catalog and granted Tools
 ├── development.ts       build/install/start/inspect Tools using Machine
@@ -308,9 +331,10 @@ distinct from the machine's resource configuration. The common bundle packages
 native definitions and declared requirements. Native installation now retains
 the graph and binds immutable callable exports. General distribution manifests,
 skill activation, and the external harness protocol remain open. The
-initial native directory format loads instructions only; host code explicitly
-supplies ordinary Tools. Code-driven compositions can use the existing step
-contract rather than an executable configuration language.
+native directory format accepts model instructions, reusable instructions, and
+JavaScript routine bodies. Pinned imports connect public exports from other
+composition closures. The host supplies ordinary Tools and an optional code
+runtime; authored code returns Step proposals under the same Control contract.
 
 The implemented [decision compositions](COMPOSITIONS.md) exercise that boundary:
 classification selects a generation connection in a bounded cascade, or ranks
@@ -322,6 +346,11 @@ an individually recorded call. They do not extend the native Markdown loader.
 
 ```text
 adapters/
+├── code/
+│   ├── javascript.ts    host-owned bounded worker transport and joined cleanup
+│   ├── worker.ts        evaluation request/reply boundary
+│   ├── evaluate.ts      fresh QuickJS heap per proposal, no host IO
+│   └── limits.ts        shared evaluation bounds and runtime identity
 ├── browser/
 │   └── browser.ts       persistent browser context, MCP tool discovery and bounded calls
 ├── workspace/
@@ -363,7 +392,8 @@ logic. A small adapter can remain a single file. Share protocol code when
 multiple connections actually implement the same contract; do not duplicate it
 by provider or generalize it before the common behavior is established.
 
-Adapters implement contracts owned by the machine. They own external connection
+Adapters implement contracts owned by the component requiring them: machine
+operations or, for code evaluation, `routines/code.ts`. They own external connection
 state and protocol details, not the machine's authoritative execution state.
 Connection buffers, caches, and provider session handles must have an explicit
 lifecycle without becoming a second execution history.
@@ -393,7 +423,7 @@ composition/
 ├── reset.ts             confirmed reset of the dedicated desktop history/workspace
 ├── components.ts        installed host resources, bindings and asynchronous cleanup
 ├── compose.ts           storage, clock, Control and validated history restoration
-├── load.ts              shallow native source loading
+├── load.ts              recursive native Markdown source loading
 └── models.ts            validate model declarations and connect selected adapters
 
 clients/
@@ -476,6 +506,7 @@ The intended import graph is acyclic, not a single linear chain:
 | `clients/` | CLI and desktop host startup may use composition; client interaction uses the public machine API or its network contract. Shared graphical code does not import host construction. |
 | `server/` | Public Machine API, value/port/limit contracts and Node HTTP facilities; injected machine, clock and access configuration; no execution-internal mutation or separate agent loop. |
 | `bundles/` | Definition formats and public capabilities; no dependency on internal execution classes. |
+| `utils/` | No Berry component imports; only the YAML module imports its parser dependency. Core callers can use only the pure object and string modules. |
 
 No part of `machine/` imports `adapters/`, `routines/`, application bundles, or
 particular assemblies. Shared types remain with the contract that owns them;

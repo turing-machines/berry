@@ -1,10 +1,12 @@
+import { compare } from '../utils/string.ts'
 import { address, immutable } from '../machine/memory/value.ts'
-import { targetOf, type Binding, type CodeRuntime } from '../machine/control/step.ts'
+import { targetOf, type Binding } from '../machine/control/step.ts'
+import type { CodeRuntime } from './code.ts'
 import type { Target } from '../machine/control/call.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import type { CallableDefinition } from './parse.ts'
 import { Routine, type ContextPolicy } from './routine.ts'
-import { resolveName } from './compile.ts'
+import { resolveName } from './names.ts'
 
 export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedRoutine = CompiledRoutine & Readonly<{ source: CallableDefinition }>
@@ -21,7 +23,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     if (targets.has(name) || 'tool' in imported.binding) throw new Error('Invalid imported routine')
     targets.set(name, immutable(targetOf(imported.binding)))
   }
-  const sources = [...definitions].map(immutable).sort((a, b) => a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0)
+  const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
   const policies = new Map(context)
@@ -82,9 +84,9 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
     tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
-      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      .sort((a, b) => compare(a.id, b.id)),
     ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: targetOf(item.binding), permissions: item.permissions }))
-      .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) } : {}),
+      .sort((a, b) => compare(a.name, b.name)) } : {}),
   })
   const version = address(composition)
   const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : name)

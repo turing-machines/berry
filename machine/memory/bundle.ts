@@ -1,3 +1,4 @@
+import { hasKeys } from '../../utils/object.ts'
 import { Memory, reference } from './memory.ts'
 import { address, encode, type Json } from './value.ts'
 
@@ -29,7 +30,7 @@ export function importBundle(bytes: Uint8Array, allowance: BundleLimits = bundle
   if (!bytes.byteLength || bytes.byteLength > allowance.bytes) throw new Error('Bundle byte limit exceeded')
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
   const value = JSON.parse(text) as { version: number; root: string; values: Json[] }
-  if (!value || Object.keys(value).sort().join() !== 'root,values,version'
+  if (!value || !hasKeys(value, ['root', 'values', 'version'])
     || value.version !== 1 || typeof value.root !== 'string' || !Array.isArray(value.values)
     || !value.values.length || value.values.length > allowance.values) throw new Error('Invalid canonical bundle')
   reference(value.root)

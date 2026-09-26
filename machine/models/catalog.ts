@@ -1,3 +1,4 @@
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { validateSchema, validateValue, type Schema } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
@@ -109,7 +110,7 @@ export class ModelCatalog {
 
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor
-  if (!d || typeof d !== 'object' || Array.isArray(d)
+  if (!isObject(d)
     || !['generation', 'classification'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'context_length', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
@@ -139,7 +140,7 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
 }
 
 export function validateSelection(value: ModelSelection): void {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid model selection')
+  if (!isObject(value)) throw new Error('Invalid model selection')
   if (value.select !== undefined) {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined || !s || !['generation', 'classification'].includes(s.operation)
@@ -150,7 +151,7 @@ export function validateSelection(value: ModelSelection): void {
     for (const list of [s.input_modalities, s.output_modalities, s.supported_parameters]) {
       if (list !== undefined && (!Array.isArray(list) || list.some(v => typeof v !== 'string'))) throw new Error('Invalid model requirement')
     }
-    if (s.context_length !== undefined && (!s.context_length || Object.keys(s.context_length).join() !== 'minimum'
+    if (s.context_length !== undefined && (!s.context_length || !hasKeys(s.context_length, ['minimum'])
       || !Number.isSafeInteger(s.context_length.minimum) || s.context_length.minimum < 1)) throw new Error('Invalid context requirement')
   } else if (typeof value.provider !== 'string' || !value.provider || typeof value.id !== 'string' || !value.id) {
     throw new Error('Model requires provider and id, or select requirements')

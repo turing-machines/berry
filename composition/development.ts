@@ -6,7 +6,6 @@ import { compositionLoader } from '../routines/load.ts'
 import { buildComposition } from '../routines/build.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { javascript } from '../adapters/code/javascript.ts'
 
 // The host explicitly enables development authority. Created agents receive
 // the assembly's external grants, without the developer's ability to start work.
@@ -15,7 +14,7 @@ export async function develop(path: string, assembly: Assembly) {
   const permissions = assembly.permissions.filter(id => tools.has(id))
   const grants = [...permissions, ...developmentNames]
   const machine = await compose(path, assembly.bindings, assembly.limits.concurrency, {
-    load: compositionLoader(assembly.catalog, grants, javascript),
+    load: compositionLoader(assembly.catalog, grants, assembly.code),
     tools: machine => developmentTools(machine, permissions, assembly.limits, new SystemClock()),
   })
   try {

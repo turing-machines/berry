@@ -1,3 +1,5 @@
+import { resolveName } from './names.ts'
+import { hasKeys, isObject } from '../utils/object.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import type { PendingValue } from '../machine/memory/link.ts'
@@ -8,23 +10,10 @@ export type Source = Readonly<{ path: string; content: string }>
 export type CompiledSource = Readonly<{ source: SourceDefinition; references: readonly Reference[] }>
 type Part = string | Readonly<{ name: string }>
 
-// Source declarations and authored calls resolve the same names. Code bodies
-// remain literal, so a local call keeps working after its tools are qualified.
-export function resolveName(name: string, names: ReadonlySet<string>, from?: string, external: readonly string[] = []): string {
-  if (!name.includes('.') && from?.includes('.')) {
-    const local = from.slice(0, from.lastIndexOf('.') + 1) + name
-    if (names.has(local)) return local
-  }
-  if (names.has(name) || external.includes(name)) return name
-  const found = name.includes('.') ? [] : [...names].filter(id => id.split('.').at(-1) === name)
-  if (found.length === 1) return found[0]!
-  throw new Error(found.length ? `Ambiguous source reference: ${name}; use ${found.sort().join(' or ')}` : `Unresolved source reference: ${name}`)
-}
-
 export function readCompiledSource(value: Json): CompiledSource {
   const data = immutable(value) as CompiledSource
-  if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).sort().join() !== 'references,source'
-    || !data.source || typeof data.source !== 'object' || Array.isArray(data.source)
+  if (!isObject(data) || !hasKeys(data, ['references', 'source'])
+    || !isObject(data.source)
     || !Array.isArray(data.references) || data.references.some(ref => !isReference(ref))
     || new Set(data.references.map(ref => ref.$ref)).size !== data.references.length) throw new Error('Invalid compiled source')
   return immutable({ source: 'model' in data.source ? readRoutine(data.source)

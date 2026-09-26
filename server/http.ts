@@ -1,3 +1,4 @@
+import { isObject } from '../utils/object.ts'
 import { createServer, type IncomingMessage, type ServerResponse, type Server as HTTPServer } from 'node:http'
 import { once } from 'node:events'
 import { timingSafeEqual } from 'node:crypto'
@@ -25,7 +26,7 @@ class HTTPError extends Error {
 }
 
 function object(value: unknown, keys: readonly string[]): Record<string, Json> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) {
+  if (!isObject(value) || Object.keys(value).some(key => !keys.includes(key))) {
     throw new HTTPError(400, 'Invalid request fields')
   }
   return value as Record<string, Json>

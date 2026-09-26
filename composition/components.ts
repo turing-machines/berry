@@ -6,6 +6,7 @@ import { fileTools } from '../adapters/workspace/files.ts'
 import { Exec } from '../adapters/workspace/exec.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
 
@@ -38,7 +39,10 @@ export async function components(options?: Readonly<{ workspace: string; environ
       bindings.push(...browser.tools.map(tool => ({ id: tool.definition.name, version: browser!.version, tool })))
     } catch (error) { await exec.close(); await workspace.close(); throw error }
   }
-  return { bindings: bindings as readonly Binding[], resources: browser ? [browser.view] : [], async close(): Promise<void> {
-    try { await browser?.close() } finally { try { await exec?.close() } finally { await workspace?.close() } }
+  const code = new JavaScript()
+  return { bindings: bindings as readonly Binding[], code, resources: browser ? [browser.view] : [], async close(): Promise<void> {
+    try { await code.close() } finally {
+      try { await browser?.close() } finally { try { await exec?.close() } finally { await workspace?.close() } }
+    }
   } }
 }

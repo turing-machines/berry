@@ -1,4 +1,5 @@
-import { parseDocument } from 'yaml'
+import { isObject } from '../utils/object.ts'
+import { parseYaml } from '../utils/yaml.ts'
 import { AnthropicGeneration } from '../adapters/anthropic/generation.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { OpenRouterClassification } from '../adapters/openrouter/classification.ts'
@@ -10,14 +11,12 @@ type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; prefere
 type Keys = Readonly<{ anthropic?: string; openrouter?: string }>
 
 export function parseModelCatalog(source: string, selected?: readonly string[]): CatalogDeclaration {
-  const document = parseDocument(source, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
-  if (document.errors.length || document.warnings.length) throw new Error('Invalid model catalog YAML')
-  return readModelCatalog(document.toJS({ maxAliasCount: 0 }), selected)
+  return readModelCatalog(parseYaml(source, 'Invalid model catalog YAML'), selected)
 }
 
-export function readModelCatalog(value: Json, selected?: readonly string[]): CatalogDeclaration {
+export function readModelCatalog(value: unknown, selected?: readonly string[]): CatalogDeclaration {
   const data = immutable(value) as Record<string, Json>
-  if (!data || typeof data !== 'object' || Array.isArray(data)
+  if (!isObject(data)
     || Object.keys(data).some(k => !['models', 'preference'].includes(k))
     || !Array.isArray(data.models) || !Array.isArray(data.preference)) throw new Error('Invalid model catalog declaration')
   const descriptors = data.models.map(readModelDescriptor)

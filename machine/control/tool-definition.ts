@@ -1,3 +1,4 @@
+import { isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../memory/value.ts'
 
 export type Schema = Readonly<{
@@ -32,7 +33,7 @@ export function validateDefinition(definition: ToolDefinition): void {
 }
 
 export function validateSchema(schema: Schema): void {
-  if (!schema || typeof schema !== 'object' || Array.isArray(schema)
+  if (!isObject(schema)
     || !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
     throw new Error('Unsupported schema type')
   }
@@ -52,7 +53,7 @@ export function validateSchema(schema: Schema): void {
     if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
       throw new Error('Invalid additionalProperties')
     }
-    if (schema.properties !== undefined && (!schema.properties || typeof schema.properties !== 'object' || Array.isArray(schema.properties))) {
+    if (schema.properties !== undefined && (!isObject(schema.properties))) {
       throw new Error('Invalid schema properties')
     }
     for (const child of Object.values(schema.properties ?? {})) validateSchema(child)
@@ -65,7 +66,7 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
   if (schema.enum && !schema.enum.some(candidate => encode(candidate) === encode(value))) throw new Error(`${path}: invalid enum value`)
   const valid = schema.type === 'null' ? value === null
     : schema.type === 'array' ? Array.isArray(value)
-    : schema.type === 'object' ? value !== null && typeof value === 'object' && !Array.isArray(value)
+    : schema.type === 'object' ? isObject(value)
     : schema.type === 'integer' ? typeof value === 'number' && Number.isSafeInteger(value)
     : schema.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
     : typeof value === schema.type

@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["machine/**/*.ts", "server/**/*.ts", "adapters/**/*.ts", "routines/**/*.ts", "bundles/**/*.ts", "composition/**/*.ts", "clients/cli/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
+  "include": ["machine/**/*.ts", "server/**/*.ts", "adapters/**/*.ts", "routines/**/*.ts", "bundles/**/*.ts", "composition/**/*.ts", "utils/**/*.ts", "clients/cli/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 }

@@ -1,14 +1,14 @@
 import { getQuickJS, Scope, type QuickJSContext } from 'quickjs-emscripten'
-import { address, encode } from '../../machine/memory/value.ts'
-import type { CodeRuntime } from '../../machine/control/step.ts'
+import { encode } from '../../machine/memory/value.ts'
+import type { CodeRuntime } from '../../routines/code.ts'
+import { limits, version } from './limits.ts'
 
 const engine = await getQuickJS()
-export const limits = Object.freeze({ bytes: 1024 * 1024, memory: 16 * 1024 * 1024, stack: 512 * 1024, interrupts: 256 })
 
 // Each proposal uses a fresh heap. No host objects, modules, callbacks, clock or
 // random source enter guest code; all retained state crosses the JSON boundary.
 export const evaluator = Object.freeze({
-  version: address({ implementation: 'javascript-v1', engine: 'quickjs-emscripten@0.32.0', limits }),
+  version,
   compile(source: string) {
     if (Buffer.byteLength(source) > limits.bytes) throw new Error('JavaScript source limit exceeded')
     return input => {

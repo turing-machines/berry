@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'clients/cli']
+const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'utils', 'clients/cli']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
@@ -14,6 +14,9 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
+  if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
+  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts'].includes(to)
+    || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
     if (['machine/machine.ts', 'machine/memory/value.ts', 'machine/ports/content.ts'].includes(to)) return true
@@ -34,10 +37,10 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
     || ['machine/machine.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
-  if (from.startsWith('routines/')) return to === 'yaml' || from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
+  if (from.startsWith('routines/')) return from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
-    || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
+    || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'routines/code.ts'].includes(to)
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
@@ -49,7 +52,7 @@ function allowed(from: string, to: string): boolean {
     'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
-  return from.startsWith('composition/') && (to === 'yaml' || to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/')))
+  return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/')))
 }
 
 const api = new API({ cwd: root })
@@ -78,11 +81,11 @@ try {
         if (text.startsWith('.')) dependencies.push(target)
       }
       if (ts.isIdentifier(node) && ['require', 'eval'].includes(node.text)) throw new Error(`${file}: dynamic loading is not permitted`)
-      if ((file.startsWith('machine/') || file.startsWith('routines/')) && ts.isIdentifier(node)
+      if ((file.startsWith('machine/') || file.startsWith('routines/') || file.startsWith('utils/')) && ts.isIdentifier(node)
         && ['process', 'Date', 'fetch', 'setTimeout', 'setInterval', 'globalThis'].includes(node.text)) {
         throw new Error(`${file}: host capability must be injected: ${node.text}`)
       }
-      if ((file.startsWith('machine/') || file.startsWith('routines/')) && ts.isPropertyAccessExpression(node)
+      if ((file.startsWith('machine/') || file.startsWith('routines/') || file.startsWith('utils/')) && ts.isPropertyAccessExpression(node)
         && ts.isIdentifier(node.expression) && node.expression.text === 'Math' && node.name.text === 'random') {
         throw new Error(`${file}: randomness must be injected`)
       }
