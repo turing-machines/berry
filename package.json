@@ -12,6 +12,7 @@
     "client": "npm --prefix clients/app run web",
     "client:build": "npm --prefix clients/app run export:web",
     "test:client": "node scripts/client-ui.ts",
+    "test:agents:ui": "node scripts/agents-ui.ts",
     "desktop": "node scripts/desktop.ts",
     "desktop:build": "node scripts/desktop-build.ts",
     "desktop:runtime": "node scripts/desktop-runtime.ts",
@@ -26,6 +27,7 @@
     "test:assembly": "node --env-file-if-exists=.env scripts/assembly-live.ts",
     "test:server": "node --env-file-if-exists=.env scripts/server-live.ts",
     "test:assistant": "node --env-file-if-exists=.env scripts/assistant-live.ts",
+    "test:storage:stress": "node scripts/storage-stress.ts",
     "check": "tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

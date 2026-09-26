@@ -10,8 +10,8 @@ if (!state || !workspace || !endpoint) throw new Error('Missing assistant witnes
 const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
 const assembly = loadAssembly('assemblies/assistant.yaml', installed.bindings, { openrouter: 'fixture' },
   (_url, init) => fetch(endpoint, init))
-const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
-const executionId = startAssembly(machine, assembly, Date.now())!
+const machine = await compose(state, assembly.bindings, assembly.limits.concurrency)
+const executionId = (await startAssembly(machine, assembly, Date.now()))!
 const server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })
 try {

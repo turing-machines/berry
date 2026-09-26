@@ -34,7 +34,7 @@ export type Assembly = Readonly<{
   catalog: ModelCatalog
   load: CompositionLoader
   bindings: readonly Binding[]
-  entry: Readonly<{ target: string; permissions: readonly string[] }>
+  entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
   startup?: true
   permissions: readonly string[]
   limits: Declaration['limits']
@@ -129,12 +129,13 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
   if (data.startup) validateInput(targets.get(data.entry)!.definition, undefined)
   return Object.freeze({ bundle: bytes.slice(), catalog, load: compositionLoader(catalog, data.permissions), bindings: Object.freeze(bindings),
-    entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions }),
+    entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions,
+      ...(definitions.find(source => source.definition.name === data.entry)?.conversation ? { conversation: true as const } : {}) }),
     permissions: data.permissions, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.
-export function startAssembly(machine: Machine, assembly: Assembly, now: number, updateEntry = false): string | undefined {
+export async function startAssembly(machine: Machine, assembly: Assembly, now: number, updateEntry = false): Promise<string | undefined> {
   // A desktop application update may retire its old startup composition. Keep
   // the terminal chat tip; only a subsequent user message requests continuation.
   const entry = assembly.bindings.find(binding => binding.id === assembly.entry.target)
@@ -142,11 +143,11 @@ export function startAssembly(machine: Machine, assembly: Assembly, now: number,
     for (const execution of machine.executions) {
       if (!execution.outcome && execution.parentCallId === null && execution.target.id === entry.id
         && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId)
-        && address(execution.target) !== address(targetOf(entry))) machine.cancel(execution.id)
+        && address(execution.target) !== address(targetOf(entry))) await machine.cancel(execution.id)
     }
   }
   checkAssembly(machine, assembly)
-  machine.admit(assembly.bundle)
+  await machine.admit(assembly.bundle)
   if (!assembly.startup) return undefined
   const existing = machine.executions.findLast(execution => execution.parentCallId === null
     && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId) && execution.target.id === assembly.entry.target)
@@ -156,7 +157,7 @@ export function startAssembly(machine: Machine, assembly: Assembly, now: number,
   if (existing && resumable) return existing.id
   if (existing && !existing.outcome && existing.limits.deadline > now) return existing.id
   const { timeout, ...limits } = assembly.limits
-  return machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+  return await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
     { ...limits, deadline: now + timeout }, `startup:${machine.revision}`)
 }
 

@@ -48,7 +48,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
   mkdirSync(workspace, { recursive: true })
   let report: Record<string, unknown> = { name, status: 'failed' }
   let installed: Awaited<ReturnType<typeof components>> | undefined
-  let machine: ReturnType<typeof compose> | undefined
+  let machine: Awaited<ReturnType<typeof compose>> | undefined
   let running: Promise<Outcome> | undefined
   let observe: Promise<void> | undefined
   const requests: { status: number }[] = []
@@ -119,8 +119,8 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       requests.push({ status: response.status })
       return response
     })
-    machine = compose(state, assembly.bindings, 2)
-    const id = machine.start(assembly.entry.target, input, assembly.entry.permissions,
+    machine = (await compose(state, assembly.bindings, 2))
+    const id = await machine.start(assembly.entry.target, input, assembly.entry.permissions,
       { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 120000 })
     const observer = new AbortController()
     const stream = machine.subscribe(id, { signal: observer.signal, limit: 8 })
@@ -154,7 +154,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       assert.ok(edits.length)
     } else assert.equal(String(outcome.content).trim().toLowerCase().replace(/,\s+/g, ','), expected)
     const page = machine.read(id)
-    machine.close()
+    await machine.close()
     machine = undefined
     const db = new DatabaseSync(state, { readOnly: true })
     let records: { commit: { events: Record<string, any>[] } }[]
@@ -166,7 +166,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       assert.ok(streaming.length)
       for (const record of streaming) assert.ok(record.commit.events.some(e => e.type === 'port.message' && e.portId !== id), 'Forwarded output must share its source commit')
     }
-    machine = compose(state, assembly.bindings, 2)
+    machine = (await compose(state, assembly.bindings, 2))
     checkAssembly(machine, assembly)
     const before = attempts
     assert.deepEqual(machine.read(id), page)
@@ -177,7 +177,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     report = { ...report, status: 'failed', requests, attempts, detail: error instanceof Error ? error.message : 'Acceptance failed' }
     process.exitCode = 1
   } finally {
-    machine?.close()
+    await machine?.close()
     await running?.catch(() => {})
     await observe?.catch(() => {})
     await installed?.close()

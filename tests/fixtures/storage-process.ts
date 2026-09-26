@@ -1,12 +1,29 @@
 import { writeSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { FileStore } from '../../adapters/stores/file.ts'
+import { SqliteStore } from '../../adapters/stores/sqlite.ts'
 import { History } from '../../machine/history/history.ts'
 
 const [mode, path] = process.argv.slice(2)
 if (!path) throw new Error('Missing storage path')
-const history = new History(new FileStore(path), () => 'storage-process')
-if (mode === 'open') history.close()
+// Exercise the exact worker-owned SQLite implementation in a disposable process
+// so interruption can occur inside a transaction, before it acknowledges.
+const sqlite = new SqliteStore(path)
+const history = await History.open({
+  async *read() {
+    let after = -1
+    for (;;) {
+      const records = sqlite.page(after)
+      if (!records.length) return
+      yield* records
+      after = (JSON.parse(records.at(-1)!) as { commit: { sequence: number } }).commit.sequence
+    }
+  },
+  async initialize(records) { sqlite.initialize(records) },
+  async append(sequence, record) { sqlite.append(sequence, record) },
+  async reset(sequence, record) { sqlite.reset(sequence, record) },
+  async close() { sqlite.close() },
+}, () => 'storage-process')
+if (mode === 'open') await history.close()
 else {
   const original = DatabaseSync.prototype.exec
   DatabaseSync.prototype.exec = function(sql: string): void {
@@ -22,6 +39,6 @@ else {
     if (sql === 'BEGIN EXCLUSIVE') original.call(this, 'PRAGMA cache_size=-64')
     if (mode === 'after' && sql === 'COMMIT') pause()
   }
-  history.commit(history.revision, [{ type: 'crash-test' }], ['owned payload'.repeat(100_000)])
-  history.close()
+  await history.commit(history.revision, [{ type: 'crash-test' }], ['owned payload'.repeat(100_000)])
+  await history.close()
 }

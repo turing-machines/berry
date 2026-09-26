@@ -71,7 +71,7 @@ to implement every operating-system capability before building an agent.
 | Concept | What lasts |
 | --- | --- |
 | Agent definition | Reusable behavior, dependencies, and supported interaction forms. |
-| Installed agent | The configured capability associated with owned data and permitted resources. Its durable representation remains to be specified. |
+| Installed agent | The configured capability associated with owned data and permitted resources. Native installations are projected from accepted History roots; their contract is in [Bundles](BUNDLES.md#build-stages-and-installed-compositions). |
 | Execution | One bounded instance of accepted work, potentially with many calls and waits. |
 | Conversation | A retained interaction context that can span bounded executions. |
 | Visual interface | A way to view data and issue actions; opening or closing it has an explicitly selected effect on work. |
@@ -116,6 +116,14 @@ lifecycle. Inputs, results, or observations used for an agent's recorded decisio
 must enter the appropriate recorded boundary. High-rate media and strict timing
 need explicit capacity and timing contracts; generic message IO alone does not
 establish their performance.
+
+Before adding separate scheduling for interactive media and longer work,
+establish a concrete workload's latency, capacity, cancellation, and interference
+requirements. The existence of both kinds of work does not by itself require
+two schedulers. Use host mechanisms and add machine guarantees only where a
+measured need justifies them, following [Direction](DIRECTION.md#engineering-priorities).
+This requirement does not advance resource-lifecycle work ahead of the current
+memory, bundle, and loading priority.
 
 Domain data, execution history, and diagnostic observations have different
 owners and uses, as specified in [History](HISTORY.md#2-distinguish-the-responsibilities).
@@ -195,11 +203,13 @@ As of 2026-09-26, the current foundation has concrete, narrower contracts:
   cleanup. [Server resources](../server/resource.ts) expose disposable observations;
   that narrow interface is not a general durable resource registry.
 - [Assembly](ASSEMBLY.md) selects installed bindings and a startup entry.
-  [Bundles](BUNDLES.md#legacy-evidence-and-the-current-gap) records the separate
-  build, installation, and activation gap.
+  [Bundles](BUNDLES.md#legacy-evidence-and-current-boundaries) distinguishes
+  implemented native build and durable installation from remaining activation
+  and extension work.
 
-Managed hosting, durable installation, general recurring triggers, participant
-authorization, arbitrary agent interfaces, continuous binary streams, and
-distributed execution need explicit contracts before implementation. Their
-mention here does not expand current call lifetimes or host authority. Preserve
-the single-process starting point and postponed external-harness integration.
+Managed hosting, installation removal and automatic updates, general recurring
+triggers, participant authorization, arbitrary agent interfaces, continuous
+binary streams, and distributed execution need explicit contracts before
+implementation. Their mention here does not expand current call lifetimes or
+host authority. Preserve the single-process starting point and postponed
+external-harness integration.

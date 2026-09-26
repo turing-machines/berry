@@ -11,7 +11,7 @@ export interface Environment {
   onResume(listener: () => void): () => void
   pick(): Promise<readonly Part[]>
   download(part: Exclude<Part, { text: string }>): Promise<void>
-  local?: Readonly<{ configure(key: string): Promise<Connection> }>
+  local?: Readonly<{ connection(): Promise<Connection | null>; configure(key: string): Promise<Connection> }>
 }
 
 declare global {
@@ -22,7 +22,7 @@ declare global {
 
 const MAXIMUM = 3 * 1024 * 1024
 export const environment: Environment = {
-  ...(window.berry ? { local: { configure: (key: string) => window.berry!.configure(key) } } : {}),
+  ...(window.berry ? { local: { connection: () => window.berry!.connection(), configure: (key: string) => window.berry!.configure(key) } } : {}),
   request: (url, init) => fetch(url, init),
   identity: () => crypto.randomUUID(),
   onResume: listener => {
@@ -43,7 +43,6 @@ export const environment: Environment = {
     write: async (key, value) => { localStorage.setItem(`berry:${key}`, value) },
   },
   connection: async () => {
-    if (window.berry) return window.berry.connection()
     const value = sessionStorage.getItem('berry:connection')
     return value === null ? null : JSON.parse(value) as Connection
   },

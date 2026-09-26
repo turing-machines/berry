@@ -37,7 +37,7 @@ for (const summary of [false, true]) test(`native routine resumes in a new proce
     } catch (error) { failures.push(error); response.writeHead(500).end() }
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  t.after(async () => { server.closeAllConnections(); await server.close() })
   const port = (server.address() as { port: number }).port
   const path = join(directory, 'machine.sqlite')
   const run = (...args: string[]) => new Promise<Record<string, any>>((resolve, reject) => {

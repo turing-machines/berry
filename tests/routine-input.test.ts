@@ -39,16 +39,16 @@ function fixture(extra = '', echo = tool(async () => ({ isError: false, content:
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
-async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
+async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let i = 0; i < 60; i++) {
     if (condition()) return
-    control.pump()
+    await control.pump()
     await flush()
   }
   throw new Error('Native input witness did not reach its boundary')
 }
-function consumed(store: MemoryStore | FaultStore): string[] {
-  return [...store.read()].flatMap(record => JSON.parse(record).commit.events)
+async function consumed(store: MemoryStore | FaultStore): Promise<string[]> {
+  return (await Array.fromAsync(store.read())).flatMap(record => JSON.parse(record).commit.events)
     .flatMap(event => event.type === 'execution.stepped' ? event.consumeMessages ?? [] : [])
 }
 
@@ -57,23 +57,23 @@ test('native input waits for the complete tool batch and consumes ordered messag
   const f = fixture('', tool(async () => new Promise(resolve => { finish.push(resolve) })))
   f.model.respond = input => input.turns.length ? answer('done')
     : { ...ask(), calls: [{ id: 'a', name: 'echo' }, { id: 'b', name: 'echo' }] }
-  const store = new MemoryStore(), { control } = setup(f.bindings, store)
-  const id = control.start('main', 'Original invocation', f.main.permissions, limits)
+  const store = new MemoryStore(), { control } = await setup(f.bindings, store)
+  const id = await control.start('main', 'Original invocation', f.main.permissions, limits)
   const first = { id: 'm1', content: 'Keep the public interface.' }
   const second = { id: 'm2', content: { constraint: 'Do not edit tests.' } }
   try {
     await until(control, () => finish.length === 2)
-    const receipt = control.send(id, first), revision = control.revision
-    assert.equal(control.send(id, first), receipt)
+    const receipt = await control.send(id, first), revision = control.revision
+    assert.equal(await control.send(id, first), receipt)
     assert.equal(control.revision, revision)
-    control.send(id, second)
-    control.pump()
+    await control.send(id, second)
+    await control.pump()
     assert.equal(f.model.inputs.length, 1)
-    assert.deepEqual(consumed(store), [])
+    assert.deepEqual(await consumed(store), [])
     finish[1]!({ isError: false, content: 'second result' })
     await flush()
-    control.pump()
-    assert.deepEqual(consumed(store), [])
+    await control.pump()
+    assert.deepEqual(await consumed(store), [])
     assert.equal(f.model.inputs.length, 1)
     finish[0]!({ isError: false, content: 'first result' })
     assert.equal((await control.run(id)).status, 'completed')
@@ -81,27 +81,27 @@ test('native input waits for the complete tool batch and consumes ordered messag
     assert.equal(f.model.inputs[1]!.input, 'Original invocation')
     assert.equal(f.model.inputs[1]!.instructions.trim(), 'main')
     assert.deepEqual(f.model.inputs[1]!.turns[0]!.results.map(result => result.outcome.content), ['first result', 'second result'])
-    assert.deepEqual(consumed(store), ['m1', 'm2'])
+    assert.deepEqual(await consumed(store), ['m1', 'm2'])
     assert.deepEqual(control.view(id).permissions, f.main.permissions)
-    assert.throws(() => control.send(id, { id: 'late', content: 'Too late' }))
-  } finally { control.close() }
+    await assert.rejects(async () => await control.send(id, { id: 'late', content: 'Too late' }))
+  } finally { await control.close() }
 })
 
 test('input arriving during a final generation continues with its answer and preserves prior message positions', async () => {
   const f = fixture()
   const finish: ((value: GenerationResult) => void)[] = []
   f.model.respond = async () => new Promise(resolve => { finish.push(resolve) })
-  const store = new MemoryStore(), { control } = setup(f.bindings, store)
-  const id = control.start('main', undefined, f.main.permissions, limits)
+  const store = new MemoryStore(), { control } = await setup(f.bindings, store)
+  const id = await control.start('main', undefined, f.main.permissions, limits)
   const messages = [0, 1, 2].map(i => ({ id: `m${i}`, content: `Revision ${i}` }))
   try {
-    control.send(id, messages[0]!)
+    await control.send(id, messages[0]!)
     await until(control, () => finish.length === 1)
-    control.send(id, messages[1]!)
+    await control.send(id, messages[1]!)
     finish[0]!(answer('obsolete answer'))
     await until(control, () => finish.length === 2)
     assert.equal(control.view(id).outcome, null)
-    control.send(id, messages[2]!)
+    await control.send(id, messages[2]!)
     finish[1]!(answer('second answer'))
     await until(control, () => finish.length === 3)
     assert.deepEqual(f.model.inputs[2]!.turns.map(turn => turn.messages), [[messages[0]], [messages[1]]])
@@ -109,36 +109,36 @@ test('input arriving during a final generation continues with its answer and pre
     assert.deepEqual(f.model.inputs[2]!.turns.map(turn => turn.response.text), ['obsolete answer', 'second answer'])
     finish[2]!(answer('current answer'))
     assert.deepEqual(await control.run(id), { status: 'completed', content: 'current answer' })
-    assert.deepEqual(consumed(store), ['m0', 'm1', 'm2'])
-  } finally { control.close() }
+    assert.deepEqual(await consumed(store), ['m0', 'm1', 'm2'])
+  } finally { await control.close() }
 })
 
 test('queued input and committed input requests recover with one consumption and unchanged prepared bytes', async () => {
   for (const prepared of [false, true]) {
-    const f = fixture(), store = new FaultStore(), first = setup(f.bindings, store)
+    const f = fixture(), store = new FaultStore(), first = await setup(f.bindings, store)
     f.model.respond = input => answer(input.messages ? 'updated' : 'old')
-    const id = first.control.start('main', 'Original', f.main.permissions, limits)
+    const id = await first.control.start('main', 'Original', f.main.permissions, limits)
     await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
     const message = { id: 'correction', content: 'Updated request' }
-    const receipt = first.control.send(id, message)
+    const receipt = await first.control.send(id, message)
     let request: Json | undefined
     if (prepared) {
       store.failAt = first.control.revision + 1
-      assert.throws(() => first.control.pump(), /Injected/)
+      await assert.rejects(async () => await first.control.pump(), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
       request = first.control.value(call.args!)
-      assert.deepEqual(consumed(store), ['correction'])
+      assert.deepEqual(await consumed(store), ['correction'])
     }
-    first.control.close()
-    const restoredStore = new MemoryStore([...store.read()]), restored = setup(f.bindings, restoredStore)
+    await first.control.close()
+    const restoredStore = new MemoryStore((await Array.fromAsync(store.read()))), restored = await setup(f.bindings, restoredStore)
     try {
-      assert.equal(restored.control.send(id, message), receipt)
+      assert.equal(await restored.control.send(id, message), receipt)
       assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'updated' })
-      assert.deepEqual(consumed(restoredStore), ['correction'])
+      assert.deepEqual(await consumed(restoredStore), ['correction'])
       assert.equal(f.model.inputs.length, 2)
       if (request) assert.deepEqual(f.model.inputs[1], request)
-    } finally { restored.control.close() }
+    } finally { await restored.control.close() }
   }
 })
 
@@ -147,27 +147,27 @@ test('compaction includes earlier input while new messages wait outside the summ
   let finish!: (value: GenerationResult) => void
   f.model.respond = input => input.instructions.trim() === 'summarize' ? new Promise(resolve => { finish = resolve })
     : input.summary ? answer('done') : ask()
-  const store = new MemoryStore(), first = setup(f.bindings, store)
-  const id = first.control.start('main', 'Task', f.main.permissions, limits)
+  const store = new MemoryStore(), first = await setup(f.bindings, store)
+  const id = await first.control.start('main', 'Task', f.main.permissions, limits)
   const early = { id: 'early', content: 'Keep this constraint.' }, later = { id: 'later', content: 'New constraint.' }
   try {
-    first.control.send(id, early)
+    await first.control.send(id, early)
     await until(first.control, () => !!finish)
-    first.control.send(id, later)
+    await first.control.send(id, later)
     const summaryInput = JSON.parse(String(f.model.inputs[1]!.input))
     assert.deepEqual(summaryInput.exchanges[0].messages, [early])
     assert.equal(JSON.stringify(summaryInput).includes('New constraint.'), false)
-    assert.deepEqual(consumed(store), ['early'])
+    assert.deepEqual(await consumed(store), ['early'])
     finish(answer('Prior task and constraint.'))
     await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed'))
-  } finally { first.control.close() }
-  const restored = setup(f.bindings, new MemoryStore([...store.read()]))
+  } finally { await first.control.close() }
+  const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
   try {
     assert.equal((await restored.control.run(id)).status, 'completed')
     assert.deepEqual(f.model.inputs[2]!.messages, [later])
     assert.equal(f.model.inputs[2]!.summary, 'Prior task and constraint.')
     assert.equal(f.model.inputs[2]!.turns.length, 0)
-  } finally { restored.control.close() }
+  } finally { await restored.control.close() }
 })
 
 test('native ports are explicit and pinned; unsupported ports and interactive summaries are rejected', () => {
@@ -191,21 +191,21 @@ test('an attached routine receives input on its own execution without forwarding
   f.model.respond = input => input.instructions.trim() === 'parent'
     ? input.turns.length ? answer('parent done') : { ...ask(), calls: [{ id: 'child', name: 'main', args: 'Child task' }] }
     : input.messages ? answer('child updated') : new Promise(resolve => { finish = resolve })
-  const { control } = setup([...f.catalog.bindings, ...routines.map(routine => routine.binding)])
-  const id = control.start('parent', 'Parent task', parent.permissions, limits)
+  const { control } = await setup([...f.catalog.bindings, ...routines.map(routine => routine.binding)])
+  const id = await control.start('parent', 'Parent task', parent.permissions, limits)
   try {
     await until(control, () => !!finish)
     const child = control.executions.find(execution => execution.parentCallId)!
     assert.deepEqual(child.permissions, ['model'])
-    assert.throws(() => control.send(id, { id: 'update', content: 'Not an input endpoint' }))
-    control.send(child.id, { id: 'update', content: 'Only for child' })
+    await assert.rejects(async () => await control.send(id, { id: 'update', content: 'Not an input endpoint' }))
+    await control.send(child.id, { id: 'update', content: 'Only for child' })
     finish(answer('old child answer'))
     assert.equal((await control.run(id)).status, 'completed')
     assert.equal(f.model.inputs[2]!.input, 'Child task')
     assert.deepEqual(f.model.inputs[2]!.messages, [{ id: 'update', content: 'Only for child' }])
     assert.equal(f.model.inputs[3]!.messages, undefined)
     assert.equal(f.model.inputs[3]!.turns[0]!.results[0]!.outcome.content, 'child updated')
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('pending input cannot turn generation failure or cancellation into another model call', async () => {
@@ -213,17 +213,17 @@ test('pending input cannot turn generation failure or cancellation into another 
     const f = fixture()
     let finish!: (value: GenerationResult) => void
     f.model.respond = () => new Promise(resolve => { finish = resolve })
-    const store = new MemoryStore(), { control } = setup(f.bindings, store)
-    const id = control.start('main', undefined, f.main.permissions, limits)
+    const store = new MemoryStore(), { control } = await setup(f.bindings, store)
+    const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       await until(control, () => !!finish)
-      control.send(id, { id: 'unread', content: 'More work' })
-      if (cancel) control.cancel(id)
+      await control.send(id, { id: 'unread', content: 'More work' })
+      if (cancel) await control.cancel(id)
       finish({ ...answer('incomplete'), status: 'incomplete' })
       assert.equal((await control.run(id)).status, cancel ? 'cancelled' : 'failed')
       assert.equal(f.model.inputs.length, 1)
-      assert.deepEqual(consumed(store), [])
-    } finally { control.close() }
+      assert.deepEqual(await consumed(store), [])
+    } finally { await control.close() }
   }
 })
 

@@ -66,20 +66,20 @@ test('generic linking rejects a later missing dependency without publishing an e
 test('installation retains the complete graph, is idempotent, survives reopening, and uses the same model catalog', async t => {
   const dir = directory(t), path = join(dir, 'state.sqlite'), m = model()
   const options = { load: compositionLoader(m.catalog, ['model']) }
-  const machine = compose(path, m.catalog.bindings, 1, options)
+  const machine = await compose(path, m.catalog.bindings, 1, options)
   const bytes = buildComposition([source('agent', 'Read [[guide]].'), { path: 'guide.md', content: '---\nname: guide\ndescription: Shared guide\n---\nRetained guidance.' }], 'agent')
-  const original = importBundle(bytes), root = machine.install(bytes, ['model'])
+  const original = importBundle(bytes), root = await machine.install(bytes, ['model'])
   for (const ref of original.memory.closure(original.root)) assert.deepEqual(machine.value(ref), original.memory.get(ref))
   const revision = machine.revision
-  assert.equal(machine.install(bytes, ['model']), root)
+  assert.equal(await machine.install(bytes, ['model']), root)
   assert.equal(machine.revision, revision)
   assert.deepEqual(machine.export(original.root), bytes)
   assert.equal(m.requests.length, 0, 'installation performs no inference')
-  machine.close()
-  const reopened = compose(path, m.catalog.bindings, 1, options)
-  t.after(() => reopened.close())
+  await machine.close()
+  const reopened = await compose(path, m.catalog.bindings, 1, options)
+  t.after(async () => await reopened.close())
   assert.equal(reopened.installations[0]!.root, root)
-  const id = reopened.startInstalled(root, 'agent', 'Input', liveLimits())
+  const id = await reopened.startInstalled(root, 'agent', 'Input', liveLimits())
   assert.equal((await reopened.run(id)).status, 'completed')
   assert.match(m.requests[0]!.instructions, /Retained|Shared guide/)
   assert.deepEqual(reopened.value(original.root), original.memory.get(original.root))
@@ -88,62 +88,62 @@ test('installation retains the complete graph, is idempotent, survives reopening
 test('revised compositions preserve accepted executions and keep recursive call identities scoped', async t => {
   const m = model(input => input.instructions === 'Main' && !input.turns.length ? call('child', 'work')
     : input.instructions === 'Main' ? answer(String(input.turns[0]!.results[0]!.outcome.content)) : answer(input.instructions))
-  const machine = compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
-  t.after(() => machine.close())
+  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
+  t.after(async () => await machine.close())
   const build = (body: string) => buildComposition([source('main', 'Main', 'tools: [child]\n'), source('child', body)], 'main')
-  const first = machine.install(build('First'), ['model'])
-  const earlier = machine.startInstalled(first, 'main', 'input', liveLimits())
-  const second = machine.install(build('Second'), ['model'])
-  const later = machine.startInstalled(second, 'main', 'input', liveLimits())
+  const first = await machine.install(build('First'), ['model'])
+  const earlier = await machine.startInstalled(first, 'main', 'input', liveLimits())
+  const second = await machine.install(build('Second'), ['model'])
+  const later = await machine.startInstalled(second, 'main', 'input', liveLimits())
   assert.notEqual(machine.inspect(earlier).target.id, machine.inspect(later).target.id)
   assert.deepEqual(await machine.run(earlier), { status: 'completed', content: 'First' })
   assert.deepEqual(await machine.run(later), { status: 'completed', content: 'Second' })
   const child = machine.executions.find(execution => execution.rootId === earlier && execution.parentCallId)!
   assert.ok(child.target.id.startsWith(machine.inspect(earlier).target.version + '/'))
   const recursive = buildComposition([source('loop', 'Self recursion is representable.', 'tools: [loop]\n')], 'loop')
-  const installed = machine.install(recursive, ['model'])
+  const installed = await machine.install(recursive, ['model'])
   const entry = machine.installations.find(item => item.root === installed)!.installation.exports[0]!
   assert.ok(entry.permissions.includes(entry.target))
 })
 
-test('denied requirements and invalid exports fail before content or installed bindings are published', t => {
-  const m = model(), machine = compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+test('denied requirements and invalid exports fail before content or installed bindings are published', async t => {
+  const m = model(), machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
     { load: compositionLoader(m.catalog, ['model']) })
-  t.after(() => machine.close())
+  t.after(async () => await machine.close())
   const bytes = buildComposition([source()], 'agent'), root = importBundle(bytes).root
   const revision = machine.revision, targets = machine.targets
-  assert.throws(() => machine.install(bytes, []), /not granted/)
-  assert.throws(() => machine.install(bytes, ['model', 'secret-tool']), /exceed/)
+  await assert.rejects(async () => await machine.install(bytes, []), /not granted/)
+  await assert.rejects(async () => await machine.install(bytes, ['model', 'secret-tool']), /exceed/)
   assert.throws(() => machine.value(root), /Unknown value/)
   assert.equal(machine.revision, revision)
   assert.deepEqual(machine.targets, targets)
   assert.deepEqual(machine.installations, [])
   const broken = importBundle(bytes)
   const invalid = broken.memory.put({ ...(broken.memory.get(root) as Record<string, Json>), entry: 'missing' })
-  assert.throws(() => machine.install(exportBundle(broken.memory, invalid), ['model']), /entry/)
+  await assert.rejects(async () => await machine.install(exportBundle(broken.memory, invalid), ['model']), /entry/)
   assert.equal(machine.revision, revision)
 })
 
-test('failed and uncertain installation commits cannot publish live bindings; reopening reconciles the accepted root', () => {
+test('failed and uncertain installation commits cannot publish live bindings; reopening reconciles the accepted root', async () => {
   for (const after of [false, true]) {
-    const store = new FaultStore(), m = model(), history = new History(store, () => 'installation-fault')
+    const store = new FaultStore(), m = model(), history = await History.open(store, () => 'installation-fault')
     const resources = new Bindings(m.catalog.bindings), installed = new Installations(history, resources)
     installed.bind(compositionLoader(m.catalog, ['model']))
     const control = new Control(history, resources, new TestClock(), 1), machine = new Machine(control, installed)
     store.failAt = history.revision
     store.after = after
-    assert.throws(() => machine.install(buildComposition([source()], 'agent'), ['model']), /Injected/)
+    await assert.rejects(async () => await machine.install(buildComposition([source()], 'agent'), ['model']), /Injected/)
     assert.equal(machine.available, false)
     assert.deepEqual(machine.installations, [])
     assert.equal(resources.targets.length, 1)
-    const records = [...store.read()]
-    machine.close()
-    const restoredHistory = new History(new MemoryStore(records), () => 'unused')
+    const records = await Array.fromAsync(store.read())
+    await machine.close()
+    const restoredHistory = await History.open(new MemoryStore(records), () => 'unused')
     const restoredResources = new Bindings(m.catalog.bindings), restored = new Installations(restoredHistory, restoredResources)
     restored.bind(compositionLoader(m.catalog, ['model']))
     assert.equal(restored.entries.length, after ? 1 : 0)
     assert.equal(restoredResources.targets.length, after ? 2 : 1)
-    restoredHistory.close()
+    await restoredHistory.close()
   }
 })
 
@@ -151,15 +151,15 @@ test('one portable composition binds independently to two catalogs and never imp
   const dir = directory(t), bytes = buildComposition([source()], 'agent'), installations: string[] = []
   for (const [index, name] of ['alpha', 'beta'].entries()) {
     const m = model(() => answer(name), { ...descriptor, connection: name, provider: name, id: name })
-    const machine = compose(join(dir, `${index}.sqlite`), m.catalog.bindings, 1, { load: compositionLoader(m.catalog, [name]) })
+    const machine = await compose(join(dir, `${index}.sqlite`), m.catalog.bindings, 1, { load: compositionLoader(m.catalog, [name]) })
     try {
-      const root = machine.install(bytes, [name])
+      const root = await machine.install(bytes, [name])
       installations.push(root)
       assert.deepEqual(machine.export(importBundle(bytes).root), bytes)
-      const id = machine.startInstalled(root, 'agent', undefined, liveLimits())
+      const id = await machine.startInstalled(root, 'agent', undefined, liveLimits())
       assert.deepEqual(await machine.run(id), { status: 'completed', content: name })
       assert.deepEqual(machine.inspect(id).permissions, [name])
-    } finally { machine.close() }
+    } finally { await machine.close() }
   }
   assert.notEqual(installations[0], installations[1])
 })
@@ -179,10 +179,10 @@ test('a native development agent builds, installs, starts and inspects another n
   const path = join(directory(t), 'state.sqlite'), clock = new TestClock()
   const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]),
     tools: (machine: Machine) => developmentTools(machine, ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock) }
-  const machine = compose(path, m.catalog.bindings, 1, options)
-  const developer = machine.install(buildComposition([{ path: 'developer.md', content: readFileSync('bundles/development/main.md', 'utf8') }],
+  const machine = await compose(path, m.catalog.bindings, 1, options)
+  const developer = await machine.install(buildComposition([{ path: 'developer.md', content: readFileSync('bundles/development/main.md', 'utf8') }],
     'developer', [], developmentNames), ['model', ...developmentNames])
-  const id = machine.startInstalled(developer, 'developer', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
+  const id = await machine.startInstalled(developer, 'developer', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
   // Use the same clock domain as the host for independently started work.
   clock.time = Date.now()
   const outcome = await machine.run(id)
@@ -199,29 +199,29 @@ test('a native development agent builds, installs, starts and inspects another n
   const startCall = machine.inspect(id).calls.find(call => call.target?.id === 'start_agent')!
   await start.tool.execute({ root: created.root, entry: 'created', input: 'Test it.' }, { id: startCall.id, signal: new AbortController().signal })
   assert.equal(machine.revision, before, 'lost start acknowledgement reuses the same receipt')
-  machine.close()
-  const reopened = compose(path, m.catalog.bindings, 1, options)
-  t.after(() => reopened.close())
+  await machine.close()
+  const reopened = await compose(path, m.catalog.bindings, 1, options)
+  t.after(async () => await reopened.close())
   assert.deepEqual(reopened.inspect(id).outcome, outcome)
   assert.equal(reopened.installations.length, 2)
-  const next = reopened.startInstalled(created.root, 'created', 'Again', liveLimits())
+  const next = await reopened.startInstalled(created.root, 'created', 'Again', liveLimits())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Created agent result.' })
 })
 
-test('data admission and history exchange preserve content without treating a root as executable', t => {
-  const path = join(directory(t), 'state.sqlite'), machine = compose(path, [], 1)
+test('data admission and history exchange preserve content without treating a root as executable', async t => {
+  const path = join(directory(t), 'state.sqlite'), machine = await compose(path, [], 1)
   const memory = new Memory(), leaf = memory.put({ raw: 'AP+A', mediaType: 'application/octet-stream' })
   const root = memory.put({ image: reference(leaf) }), bytes = exportBundle(memory, root)
-  assert.equal(machine.admit(bytes), root)
-  assert.equal(machine.admit(bytes), root)
+  assert.equal(await machine.admit(bytes), root)
+  assert.equal(await machine.admit(bytes), root)
   assert.deepEqual(machine.installations, [])
   const snapshot = machine.export()
-  machine.close()
-  const restored = compose(join(directory(t), 'restored.sqlite'), [], 1, { bundle: snapshot })
-  t.after(() => restored.close())
+  await machine.close()
+  const restored = await compose(join(directory(t), 'restored.sqlite'), [], 1, { bundle: snapshot })
+  t.after(async () => await restored.close())
   assert.deepEqual(restored.export(root), bytes)
   assert.equal(restored.value(leaf) && address(restored.value(leaf)), leaf)
-  assert.throws(() => restored.startInstalled(root, 'anything', undefined, liveLimits()), /loader/)
+  await assert.rejects(async () => await restored.startInstalled(root, 'anything', undefined, liveLimits()), /loader/)
   const empty = buildComposition([], null, [])
   assert.equal(readComposition(ref => importBundle(empty).memory.get(ref), importBundle(empty).root).definition.entry, null)
 })

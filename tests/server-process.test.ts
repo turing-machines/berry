@@ -150,10 +150,10 @@ test('server startup refuses changed active grants before listening or advancing
   const w = workspace(t)
   const installed = await components()
   const assembly = loadAssembly('assemblies/text.yaml', installed.bindings, {}, fetch)
-  const machine = compose(w.state, assembly.bindings, 2)
-  machine.start(assembly.entry.target, 'pending', assembly.entry.permissions,
+  const machine = await compose(w.state, assembly.bindings, 2)
+  await machine.start(assembly.entry.target, 'pending', assembly.entry.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
-  machine.close()
+  await machine.close()
   await installed.close()
   const before = w.recorded()
   const changed = join(w.directory, 'changed.yaml')
@@ -171,7 +171,11 @@ test('the default server boots the personal assistant and reopens its idle conve
   assert.ok(first.executionId)
   const metadata = await first.request('/machine')
   assert.equal(metadata.executionId, first.executionId)
-  const view = await first.request('/executions/' + encodeURIComponent(first.executionId))
+  let view = await first.request('/executions/' + encodeURIComponent(first.executionId))
+  for (let attempt = 0; !view.waitingInput && attempt < 100; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    view = await first.request('/executions/' + encodeURIComponent(first.executionId))
+  }
   assert.equal(view.target.id, 'assistant')
   assert.equal(view.waitingInput, true)
   assert.deepEqual(view.calls, [])
@@ -224,9 +228,9 @@ test('the personal assistant continues after SIGKILL with retained context, medi
     }
   })
   await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
-  t.after(() => {
+  t.after(async () => {
     model.closeAllConnections()
-    model.close()
+    await model.close()
   })
   const endpoint = `http://127.0.0.1:${(model.address() as { port: number }).port}`
   const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint]

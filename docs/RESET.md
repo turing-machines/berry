@@ -88,3 +88,13 @@ retained identity/credentials/browser cookie/theme/dock width, closed old tabs,
 fresh browser operation and a stale reset request. Native browser drag and
 keyboard resizing also passed. Artifacts:
 `%LOCALAPPDATA%\Temp\berry-reset-desktop-ZvVGJX\`.
+
+On 2026-09-26, the user authorized a history reset for the ordinary development
+profile, whose earlier journal envelope prevented startup. With the desktop
+stopped, `FileStore.reset` replaced the retained records with a current empty
+origin at the next sequence, preserving machine identity. This operational
+history reset kept the workspace, browser data, credentials and host settings;
+it did not use the whole-machine reset action described above. The current
+`History` reader verified the new origin before startup. Subsequent ordinary
+profile acceptance is recorded in [Clients](CLIENTS.md); its artifacts are in
+`/tmp/berry-default-reset-0ytfU9/`.

@@ -30,7 +30,7 @@ function fixture(t: TestContext) {
   const load = (installed = installedBase.bindings) => loadAssembly(path, installed, {}, noNetwork)
   return { directory, path, state, write, load }
 }
-function records(path: string) {
+async function records(path: string) {
   const db = new DatabaseSync(path, { readOnly: true })
   try { return db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => row.record) }
   finally { db.close() }
@@ -40,24 +40,24 @@ test('two declarations use the same machine with different entries, permissions 
   const f = fixture(t)
   f.write(base)
   const first = f.load()
-  const machine = compose(f.state, first.bindings, first.limits.concurrency)
+  const machine = await compose(f.state, first.bindings, first.limits.concurrency)
   checkAssembly(machine, first)
-  const id = machine.start(first.entry.target, 'One two three', first.entry.permissions,
+  const id = await machine.start(first.entry.target, 'One two three', first.entry.permissions,
     { calls: first.limits.calls, steps: first.limits.steps, concurrency: first.limits.concurrency, deadline: Date.now() + first.limits.timeout })
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Words: 3' })
   const identity = machine.id
-  machine.close()
+  await machine.close()
 
   const echo: Binding = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Return the supplied input' },
     step: ({ input }) => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: input ?? 'No input' } }) }
   f.write({ components: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
   const second = f.load([...installedBase.bindings, echo])
-  const reopened = compose(f.state, second.bindings, second.limits.concurrency)
-  t.after(() => reopened.close())
+  const reopened = await compose(f.state, second.bindings, second.limits.concurrency)
+  t.after(async () => await reopened.close())
   checkAssembly(reopened, second)
   assert.equal(reopened.id, identity)
   assert.deepEqual(reopened.inspect(id).outcome, { status: 'completed', content: 'Words: 3' })
-  const next = reopened.start(second.entry.target, 'Separate application', second.entry.permissions,
+  const next = await reopened.start(second.entry.target, 'Separate application', second.entry.permissions,
     { calls: second.limits.calls, steps: second.limits.steps, concurrency: second.limits.concurrency, deadline: Date.now() + second.limits.timeout })
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Separate application' })
   assert.equal(reopened.inspect(next).limits.calls, 0)
@@ -97,29 +97,29 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
   assert.throws(() => f.load(), /alias/i)
 })
 
-test('startup reuses recorded unfinished work without renewing limits and creates a new execution after termination', t => {
+test('startup reuses recorded unfinished work without renewing limits and creates a new execution after termination', async t => {
   const f = fixture(t)
   const startup: Binding = { id: 'startup', version: '1', definition: { name: 'startup', description: 'Idle startup' },
     port: { input: true, output: false, limits: { messages: 2, bytes: 1024, pending: 1 } },
     step: () => ({ state: 'waiting', consume: [], calls: [], wait: true }) }
   f.write({ components: ['startup'], entry: 'startup', startup: true, permissions: [], limits: base.limits })
   const assembly = f.load([startup])
-  const machine = compose(f.state, assembly.bindings, 2)
-  const now = Date.now(), id = startAssembly(machine, assembly, now)!
+  const machine = await compose(f.state, assembly.bindings, 2)
+  const now = Date.now(), id = (await startAssembly(machine, assembly, now))!
   const original = machine.inspect(id), revision = machine.revision
-  assert.equal(startAssembly(machine, { ...assembly, limits: { ...assembly.limits, timeout: 10, calls: 1 } }, now + 1), id)
+  assert.equal(await startAssembly(machine, { ...assembly, limits: { ...assembly.limits, timeout: 10, calls: 1 } }, now + 1), id)
   assert.equal(machine.revision, revision)
   assert.deepEqual(machine.inspect(id), original)
-  machine.close()
-  const reopened = compose(f.state, assembly.bindings, 2)
-  t.after(() => reopened.close())
-  assert.equal(startAssembly(reopened, assembly, now + 2), id)
-  reopened.cancel(id)
-  const next = startAssembly(reopened, assembly, now + 3)!
+  await machine.close()
+  const reopened = await compose(f.state, assembly.bindings, 2)
+  t.after(async () => await reopened.close())
+  assert.equal(await startAssembly(reopened, assembly, now + 2), id)
+  await reopened.cancel(id)
+  const next = (await startAssembly(reopened, assembly, now + 3))!
   assert.notEqual(next, id)
   assert.equal(reopened.inspect(id).outcome?.status, 'cancelled')
   assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
-  const expired = startAssembly(reopened, assembly, now + 4 + assembly.limits.timeout)!
+  const expired = (await startAssembly(reopened, assembly, now + 4 + assembly.limits.timeout))!
   assert.notEqual(expired, next)
   assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
 })
@@ -161,44 +161,44 @@ test('changed active targets and revoked grants refuse continuation without rewr
   const f = fixture(t)
   f.write(base)
   const assembly = f.load()
-  const machine = compose(f.state, assembly.bindings, assembly.limits.concurrency)
-  const id = machine.start(assembly.entry.target, 'Preserved argument', assembly.entry.permissions,
+  const machine = await compose(f.state, assembly.bindings, assembly.limits.concurrency)
+  const id = await machine.start(assembly.entry.target, 'Preserved argument', assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   const original = machine.inspect(id)
-  machine.close()
-  const before = records(f.state)
+  await machine.close()
+  const before = await records(f.state)
   const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
-  const incompatible = compose(f.state, changed.bindings, changed.limits.concurrency)
+  const incompatible = await compose(f.state, changed.bindings, changed.limits.concurrency)
   assert.throws(() => checkAssembly(incompatible, changed), /Active binding.*changed/)
-  incompatible.close()
-  assert.deepEqual(records(f.state), before)
+  await incompatible.close()
+  assert.deepEqual(await records(f.state), before)
 
   f.write({ ...base, permissions: [] })
   const revoked = f.load()
-  const denied = compose(f.state, revoked.bindings, revoked.limits.concurrency)
+  const denied = await compose(f.state, revoked.bindings, revoked.limits.concurrency)
   assert.throws(() => checkAssembly(denied, revoked), /permission is no longer granted/)
-  denied.close()
-  assert.deepEqual(records(f.state), before)
+  await denied.close()
+  assert.deepEqual(await records(f.state), before)
 
   f.write({ ...base, limits: { calls: 1, steps: 1, concurrency: 1, timeout: 1 } })
   const restored = f.load()
-  const continued = compose(f.state, restored.bindings, restored.limits.concurrency)
-  t.after(() => continued.close())
+  const continued = await compose(f.state, restored.bindings, restored.limits.concurrency)
+  t.after(async () => await continued.close())
   checkAssembly(continued, restored)
   assert.deepEqual(continued.inspect(id), original)
   assert.deepEqual(await continued.run(id), { status: 'completed', content: 'Words: 2' })
   assert.deepEqual(continued.inspect(id).limits, original.limits)
 })
 
-test('startup refuses an assembly that does not match the configured machine before admitting content', t => {
+test('startup refuses an assembly that does not match the configured machine before admitting content', async t => {
   const f = fixture(t)
   f.write(base)
   const original = f.load()
-  const machine = compose(f.state, original.bindings, original.limits.concurrency)
-  t.after(() => machine.close())
+  const machine = await compose(f.state, original.bindings, original.limits.concurrency)
+  t.after(async () => await machine.close())
   const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
   const revision = machine.revision
-  assert.throws(() => startAssembly(machine, changed, Date.now()), /Assembly binding.*changed/)
+  await assert.rejects(async () => await startAssembly(machine, changed, Date.now()), /Assembly binding.*changed/)
   assert.equal(machine.revision, revision)
   assert.equal(machine.executions.length, 0)
 })
@@ -210,31 +210,31 @@ test('desktop entry replacement retires old work but does not renew work or infe
     step: () => ({ state: 'retained', consume: [], calls: [], wait: true }), resume: ({ state }) => state }
   f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
   const original = f.load([chat])
-  const first = compose(f.state, original.bindings, 1)
-  const id = startAssembly(first, original, Date.now())!
+  const first = await compose(f.state, original.bindings, 1)
+  const id = (await startAssembly(first, original, Date.now()))!
   const drive = first.run(id)
-  first.cancel(id)
+  await first.cancel(id)
   await drive
   // Continue once to leave an active, waiting tip under the previous binding.
-  const active = first.resume(id, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 })
-  first.close()
+  const active = await first.resume(id, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 })
+  await first.close()
   const updated = f.load([{ ...chat, version: '2' }])
-  const machine = compose(f.state, updated.bindings, 1)
-  t.after(() => machine.close())
-  assert.throws(() => startAssembly(machine, updated, Date.now()), /Active binding/)
+  const machine = await compose(f.state, updated.bindings, 1)
+  t.after(async () => await machine.close())
+  await assert.rejects(async () => await startAssembly(machine, updated, Date.now()), /Active binding/)
   const count = machine.executions.length
-  assert.equal(startAssembly(machine, updated, Date.now(), true), active)
+  assert.equal(await startAssembly(machine, updated, Date.now(), true), active)
   assert.equal(machine.executions.length, count)
   assert.equal(machine.inspect(active).outcome?.status, 'cancelled')
   assert.equal(machine.inspect(active).target.version, '1')
-  const next = machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
+  const next = await machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
   assert.equal(machine.inspect(next).target.version, '2')
   assert.equal(machine.value(machine.inspect(next).state!), 'retained')
   assert.equal(machine.inspect(next).calls.length, 0)
   assert.equal(machine.inspect(next).waitingInput, true)
 })
 
-test('preflight compares outstanding Tool targets and their ports before recovery or dispatch', t => {
+test('preflight compares outstanding Tool targets and their ports before recovery or dispatch', async t => {
   const f = fixture(t)
   f.write(base)
   let invoked = 0
@@ -247,22 +247,22 @@ test('preflight compares outstanding Tool targets and their ports before recover
     } },
   })
   const assembly = f.load(installed)
-  const control = new Control(new History(new FileStore(f.state), () => 'assembly-test'), new Bindings(assembly.bindings), new SystemClock(), 2)
-  const id = control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
+  const control = new Control((await History.open(new FileStore(f.state), () => 'assembly-test')), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const id = await control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
-  control.pump()
+  await control.pump()
   assert.equal(invoked, 1)
   assert.equal(control.view(id).calls[0]!.outcome, null)
-  control.close()
-  const before = records(f.state)
+  await control.close()
+  const before = await records(f.state)
   const changed = f.load(installed.map(binding => binding.id === 'word-count' ? { ...binding, port: {
     input: false, output: true, limits: { messages: 9, bytes: 10000, pending: 1 },
   } } : binding))
-  const reopened = compose(f.state, changed.bindings, 2)
+  const reopened = await compose(f.state, changed.bindings, 2)
   assert.throws(() => checkAssembly(reopened, changed), /Active binding.*word-count/)
-  reopened.close()
+  await reopened.close()
   assert.equal(invoked, 1)
-  assert.deepEqual(records(f.state), before)
+  assert.deepEqual(await records(f.state), before)
 })
 
 test('selected code ports remain usable through the public machine API', async t => {
@@ -274,14 +274,14 @@ test('selected code ports remain usable through the public machine API', async t
       : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
   f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
   const assembly = f.load([binding])
-  const control = new Control(new History(new FileStore(f.state), () => 'port-test'), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const control = new Control((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2)
   const machine = new Machine(control)
-  t.after(() => machine.close())
+  t.after(async () => await machine.close())
   checkAssembly(machine, assembly)
-  const id = machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+  const id = await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
-  control.pump()
+  await control.pump()
   assert.equal(machine.read(id).records[0]!.content, 'Which format?')
-  machine.send(id, { id: 'answer', content: 'Plain text' })
+  await machine.send(id, { id: 'answer', content: 'Plain text' })
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Plain text' })
 })

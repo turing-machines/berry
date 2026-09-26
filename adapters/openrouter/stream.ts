@@ -18,13 +18,18 @@ export async function streamCompletion(client: OpenAI, body: Readonly<Record<str
   const details: Record<string, Json>[] = []
   const calls = new Map<number, Record<string, Json>>()
   let timer: AbortController | undefined
-  const flush = () => {
+  let publication = Promise.resolve()
+  const flush = async () => {
     timer?.abort()
     timer = undefined
-    if (!buffer) return
-    call.signal.throwIfAborted()
-    call.port.emit({ id: call.id + '/text/' + sequence++, kind: 'message', content: buffer })
+    if (!buffer) return publication
+    const content = buffer, id = call.id + '/text/' + sequence++
     buffer = ''
+    publication = publication.then(async () => {
+      call.signal.throwIfAborted()
+      await call.port.emit({ id, kind: 'message', content })
+    })
+    return publication
   }
   try {
     for await (const value of stream) {
@@ -107,12 +112,12 @@ export async function streamCompletion(client: OpenAI, body: Readonly<Record<str
       }
       if (typeof delta.content === 'string' && delta.content) {
         buffer += delta.content
-        if (sequence === 0 || buffer.length >= 256) flush()
+        if (sequence === 0 || buffer.length >= 256) await flush()
         else if (!timer) {
           timer = new AbortController()
           const timeout = AbortSignal.any([timer.signal, call.signal])
-          void clock.wait(50, timeout).then(() => {
-            if (!timeout.aborted) { try { flush() } catch (error) { failure = error; stream.controller.abort() } }
+          void clock.wait(50, timeout).then(async () => {
+            if (!timeout.aborted) { try { await flush() } catch (error) { failure = error; stream.controller.abort() } }
           }).catch(error => {
             if (!timeout.aborted) { failure = error; stream.controller.abort() }
           })
@@ -124,7 +129,7 @@ export async function streamCompletion(client: OpenAI, body: Readonly<Record<str
     if (failure) throw failure
     stream.controller.signal.throwIfAborted()
     if (finish === null || message.role !== 'assistant') throw new Error('Model stream ended without a complete response')
-    flush()
+    await flush()
     if (details.length) message.reasoning_details = details
     if (calls.size) message.tool_calls = [...calls].sort(([a], [b]) => a - b).map(([index, value], position) => {
       if (index !== position) throw new Error('Missing tool call index')
@@ -134,5 +139,5 @@ export async function streamCompletion(client: OpenAI, body: Readonly<Record<str
   } catch (error) {
     stream.controller.abort()
     throw failure ?? error
-  } finally { timer?.abort() }
+  } finally { timer?.abort(); await publication.catch(() => {}) }
 }

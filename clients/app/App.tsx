@@ -20,7 +20,7 @@ function Client() {
   const [starting, setStarting] = useState(false)
   const current = useRef<Conversation | undefined>(undefined)
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
-  const connect = async (settings: Connection) => {
+  const connect = async (settings: Connection, remember = true) => {
     try {
       setError('')
       const api = new Api(settings, environment.request)
@@ -28,12 +28,15 @@ function Client() {
       setApi(api)
       current.current?.close(); current.current = next; setConversation(next)
       await next.connect()
-      if (next.snapshot().status === 'connected') await environment.saveConnection(settings)
+      if (next.snapshot().status === 'connected') await environment.saveConnection(remember ? settings : null)
     } catch (error) { setError(error instanceof Error ? error.message : 'Connection failed') }
   }
   useEffect(() => {
     let live = true
-    void environment.connection().then(settings => { if (live && settings) { setConnection(settings); void connect(settings) } })
+    void environment.connection().then(async settings => {
+      const selected = settings ?? await environment.local?.connection()
+      if (live && selected) { setRemote(settings !== null); setConnection(selected); void connect(selected, settings !== null) }
+    })
       .catch(error => { if (live) setError(error instanceof Error ? error.message : 'Saved connection could not be opened') }).finally(() => { if (live) setReady(true) })
     return () => { live = false; current.current?.close() }
   }, [])
@@ -46,10 +49,10 @@ function Client() {
     setStarting(true)
     setError('')
     try {
-      const settings = providerKey ? await environment.local.configure(providerKey) : await environment.connection()
+      const settings = providerKey ? await environment.local.configure(providerKey) : await environment.local.connection()
       if (!settings) throw new Error('Enter your OpenRouter API key to start the local machine')
       setProviderKey('')
-      await connect(settings)
+      await connect(settings, false)
     } catch (error) { setError(error instanceof Error ? error.message : 'Local machine could not start') }
     finally { setStarting(false) }
   }

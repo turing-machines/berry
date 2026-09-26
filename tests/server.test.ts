@@ -16,12 +16,12 @@ import type { Json } from '../machine/memory/value.ts'
 import type { Resource } from '../server/resource.ts'
 
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly Resource[] = []) {
-  const history = new History(store ?? new MemoryStore(), () => 'server-test')
+  const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
   const control = new Control(history, new Bindings([ask]), new SystemClock(), 2)
   const machine = new Machine(control)
   const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
   const url = await server.listen()
-  t.after(() => server.close())
+  t.after(async () => await server.close())
   const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
     method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(5000),
     headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
@@ -223,14 +223,14 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
   const response = await w.request('/executions', { requestId: 'lost', input: {} }).catch(() => null)
   if (response) assert.equal(response.status, 503)
   await assert.rejects(w.server.closed, /uncertain/)
-  const events = [...store.read()].flatMap(record => JSON.parse(record).commit.events)
+  const events = (await Array.fromAsync(store.read())).flatMap(record => JSON.parse(record).commit.events)
   assert.equal(events.filter((event: any) => event.type === 'execution.started').length, 1)
   assert.equal(events.filter((event: any) => event.type === 'execution.stepped').length, 0)
 })
 
 test('a stalled socket is disconnected within the write bound without cancelling computation', { timeout: 16000 }, async t => {
   const content = 'x'.repeat(1_048_576)
-  const history = new History(new MemoryStore(), () => 'slow-observer')
+  const history = await History.open(new MemoryStore(), () => 'slow-observer')
   const control = new Control(history, new Bindings([{ ...ask,
     port: { input: true, output: true, limits: { messages: 16, bytes: 16_777_216, pending: 1 } },
     step: () => ({ state: 'done', consume: [], calls: [],
@@ -238,7 +238,7 @@ test('a stalled socket is disconnected within the write bound without cancelling
   }]), new SystemClock(), 2)
   const machine = new Machine(control)
   const server = new Server(machine, configuration, new SystemClock())
-  t.after(() => server.close())
+  t.after(async () => await server.close())
   const url = new URL(await server.listen())
   const started = await fetch(url + 'executions', { method: 'POST', signal: AbortSignal.timeout(3000),
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ requestId: 'large', input: {} }) })

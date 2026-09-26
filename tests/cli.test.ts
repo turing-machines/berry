@@ -68,7 +68,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
     } catch (error) { failures.push(error); response.writeHead(500).end() }
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  t.after(async () => { server.closeAllConnections(); await server.close() })
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const path = join(directory, 'machine.sqlite')
   type Result = { machineId: string; executionId: string; outcome: { status: string; content: string };

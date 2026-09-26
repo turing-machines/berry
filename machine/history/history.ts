@@ -14,6 +14,11 @@ export type Commit = Readonly<{
 
 type RecordValue = Readonly<{ commit: Commit; hash: string; values: Readonly<Record<string, Json>> }>
 
+export type Transaction = Readonly<{
+  commit(expected: number, events: readonly Json[], values?: readonly Json[]): Promise<Commit>
+  admit(bytes: Uint8Array): Promise<string>
+}>
+
 // Content admission shares the journal with execution. It carries no execution
 // or authority semantics; interpreters own the accepted root's meaning.
 export function contentRoot(event: Json): string | undefined {
@@ -30,13 +35,29 @@ export class History {
   #hash: string | null = null
   #closed = false
   #failed = false
+  readonly #capacity: number
+  #pending = 0
+  #tail: Promise<void> = Promise.resolve()
+  #closing: Promise<void> | undefined
 
-  constructor(store: Store, newMachineId: () => string, bundle?: Uint8Array) {
+  private constructor(store: Store, capacity: number) {
     this.#store = store
+    this.#capacity = capacity
+  }
+
+  static async open(store: Store, newMachineId: () => string, bundle?: Uint8Array, capacity = 256): Promise<History> {
+    const history = new History(store, capacity)
+    await history.#open(newMachineId, bundle)
+    return history
+  }
+
+  async #open(newMachineId: () => string, bundle?: Uint8Array): Promise<void> {
+    const store = this.#store
     try {
-      const records = [...store.read()]
+      if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 1) throw new Error('Invalid history admission capacity')
       if (bundle) {
-        if (records.length) throw new Error('History restoration requires empty storage')
+        for await (const _record of store.read()) throw new Error('History restoration requires empty storage')
+        const records: string[] = []
         const imported = importBundle(bundle)
         const chain: { ref: string; commit: Commit }[] = []
         let ref: string | null = imported.root
@@ -54,15 +75,15 @@ export class History {
           this.#restore(record)
           records.push(record)
         }
-        store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
-      } else for (const record of records) this.#restore(record)
+        await store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
+      } else for await (const record of store.read()) this.#restore(record)
       if (this.#commits.length === 0) {
         const machineId = newMachineId()
         if (!/^[a-zA-Z0-9-]{1,128}$/.test(machineId)) throw new Error('Invalid machine identity')
-        this.#append({ version: 1, machineId, sequence: 0, previous: null, events: [], values: [] }, {})
+        await this.#append({ version: 1, machineId, sequence: 0, previous: null, events: [], values: [] }, {})
       }
     } catch (error) {
-      store.close()
+      await store.close().catch(() => {})
       throw error
     }
   }
@@ -73,17 +94,59 @@ export class History {
   get commits(): readonly Commit[] { return this.#commits.slice() }
   get roots(): readonly string[] { return [...this.#roots] }
   get available(): boolean { return !this.#closed && !this.#failed }
+  get pending(): number { return this.#pending }
 
-  admit(bytes: Uint8Array): string {
+  // The owner serializes preparation through durable acknowledgement and local
+  // publication. The callback must not await models, Tools, or nested admission.
+  transaction<T>(apply: (transaction: Transaction) => Promise<T>): Promise<T> {
+    if (this.#closing || !this.available) return Promise.reject(new Error('History is unavailable; reopen to reconcile'))
+    if (this.#pending >= this.#capacity) return Promise.reject(new Error('History admission capacity exceeded'))
+    this.#pending++
+    const operation = this.#tail.then(async () => {
+      this.#available()
+      let active = true
+      let writing: Promise<unknown> | undefined
+      const write = <R>(action: () => Promise<R>): Promise<R> => {
+        if (!active || writing) return Promise.reject(new Error('History transaction is inactive or already writing'))
+        const result = action()
+        writing = result
+        void result.then(() => { writing = undefined }, () => { writing = undefined })
+        return result
+      }
+      const transaction: Transaction = Object.freeze({
+        commit: (expected, events, values = []) => write(() => this.#commit(expected, events, values)),
+        admit: bytes => write(() => this.#admit(bytes)),
+      })
+      try { return await apply(transaction) } finally {
+        active = false
+        // Even a caller that returns early cannot release an outstanding write.
+        await writing
+      }
+    })
+    const settled = operation.finally(() => { this.#pending-- })
+    this.#tail = settled.then(() => {}, () => {})
+    return settled
+  }
+
+  async admit(bytes: Uint8Array): Promise<string> {
+    const snapshot = bytes.slice()
+    return this.transaction(transaction => transaction.admit(snapshot))
+  }
+
+  async #admit(bytes: Uint8Array): Promise<string> {
     this.#available()
     const { memory, root } = importBundle(bytes)
-    if (!this.#roots.has(root)) this.commit(this.revision, [{ type: 'content.added', root: reference(root) }],
+    if (!this.#roots.has(root)) await this.#commit(this.revision, [{ type: 'content.added', root: reference(root) }],
       memory.closure(root).map(ref => memory.get(ref)))
     return root
   }
 
   // The host must stop execution and join resource cleanup before replacing history.
-  reset(generation: number): void {
+  reset(generation: number): Promise<void> {
+    return this.transaction(() => this.#reset(generation))
+  }
+
+  async #reset(generation: number): Promise<void> {
     this.#available()
     if (generation !== this.generation) throw new Error('Machine generation changed')
     const commit = immutable<Commit>({ version: 1, machineId: this.machineId, sequence: this.revision,
@@ -91,7 +154,7 @@ export class History {
     const hash = address(commit)
     const memory = new Memory()
     memory.put(commit)
-    try { this.#store.reset(commit.sequence, encode({ commit, hash, values: {} })) }
+    try { await this.#store.reset(commit.sequence, encode({ commit, hash, values: {} })) }
     catch (error) { this.#failed = true; throw error }
     this.#commits.length = 0
     this.#roots.clear()
@@ -105,7 +168,12 @@ export class History {
     return exportBundle(this.#memory, root ?? this.#hash!)
   }
 
-  commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Commit {
+  async commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Promise<Commit> {
+    const held = immutable({ events, values })
+    return this.transaction(transaction => transaction.commit(expected, held.events, held.values))
+  }
+
+  async #commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Promise<Commit> {
     this.#available()
     if (expected !== this.revision) throw new Error('Stale history revision')
     if (events.length === 0) throw new Error('A commit requires events')
@@ -119,21 +187,23 @@ export class History {
       previous: reference(this.#hash!), events, values: Object.keys(added).sort().map(reference) }, added)
   }
 
-  close(): void {
-    if (this.#closed) return
-    this.#closed = true
-    this.#store.close()
+  close(): Promise<void> {
+    this.#closing ??= this.#tail.then(async () => {
+      this.#closed = true
+      await this.#store.close()
+    })
+    return this.#closing
   }
 
   #available(): void {
     if (this.#closed || this.#failed) throw new Error('History is unavailable; reopen to reconcile')
   }
 
-  #append(proposal: Commit, values: Readonly<Record<string, Json>>): Commit {
+  async #append(proposal: Commit, values: Readonly<Record<string, Json>>): Promise<Commit> {
     const commit = immutable(proposal), held = immutable(values)
     const hash = address(commit)
     const prepared = this.#memory.prepare([...Object.values(held), commit])
-    try { this.#store.append(commit.sequence, encode({ commit, hash, values: held })) }
+    try { await this.#store.append(commit.sequence, encode({ commit, hash, values: held })) }
     catch (error) { this.#failed = true; throw error }
     prepared.publish()
     this.#publish(commit, hash)

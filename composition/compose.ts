@@ -15,7 +15,7 @@ type Options = Readonly<{
   tools?: (machine: Machine) => readonly Binding[]
 }>
 
-export function compose(path: string, bindings: readonly Binding[], capacity: number, options: Options = {}): Machine {
+export async function compose(path: string, bindings: readonly Binding[], capacity: number, options: Options = {}): Promise<Machine> {
   const { bundle } = options
   const assemble = (history: History): Machine => {
     const resources = new Bindings(bindings)
@@ -27,15 +27,15 @@ export function compose(path: string, bindings: readonly Binding[], capacity: nu
   }
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {
-    const candidate = new History(new MemoryStore(), randomUUID, bundle)
-    try { assemble(candidate).close() }
-    finally { candidate.close() }
+    const candidate = await History.open(new MemoryStore(), randomUUID, bundle)
+    try { await assemble(candidate).close() }
+    finally { await candidate.close() }
   }
-  const history = new History(new FileStore(path), randomUUID, bundle)
+  const history = await History.open(new FileStore(path), randomUUID, bundle)
   try {
     return assemble(history)
   } catch (error) {
-    history.close()
+    await history.close()
     throw error
   }
 }

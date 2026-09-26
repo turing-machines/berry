@@ -28,6 +28,14 @@ the selected operation for the concrete API. Control enforces the common call
 lifecycle and granted resources without interpreting model names, prompts,
 effort levels, price tables, or application flows.
 
+The [direction](DIRECTION.md#substitution-with-evidence) requires three separate
+checks for substitution: structural compatibility, required interaction and
+lifecycle guarantees, and evaluated task quality. Evaluate the model together
+with its settings, routine, tools, and representative inputs. Published catalog
+metadata does not establish quality, latency, cost, or required supervision on
+that task. Record the scope and limits of the evidence; this principle does not
+introduce an automatic evaluator, a new catalog schema, or selection by Control.
+
 ## 2. Primary-source findings
 
 The quoted field names below establish the existing vocabulary. The combined

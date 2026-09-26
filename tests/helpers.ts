@@ -29,8 +29,8 @@ export const batch: StepHandler = ({ state, results }) => {
     ...(next.length === 2 ? { result: { status: 'completed' as const, content: next } } : {}) }
 }
 
-export function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
-  const history = new History(store, () => 'test-machine')
+export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
+  const history = await History.open(store, () => 'test-machine')
   const control = new Control(history, new Bindings(bindings), clock, capacity)
   return { store, clock, history, control }
 }
@@ -41,13 +41,13 @@ export class FaultStore implements Store {
   readonly inner = new MemoryStore()
   failAt = Infinity
   after = false
-  read(): Iterable<string> { return this.inner.read() }
-  initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void { this.inner.initialize(records) }
-  append(sequence: number, record: string): void {
+  read(): AsyncIterable<string> { return this.inner.read() }
+  initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> { return this.inner.initialize(records) }
+  async append(sequence: number, record: string): Promise<void> {
     if (sequence === this.failAt && !this.after) throw new Error('Injected persistence failure')
-    this.inner.append(sequence, record)
+    await this.inner.append(sequence, record)
     if (sequence === this.failAt) throw new Error('Injected lost acknowledgement')
   }
-  close(): void { this.inner.close() }
-  reset(sequence: number, record: string): void { this.inner.reset(sequence, record) }
+  async close(): Promise<void> { await this.inner.close() }
+  async reset(sequence: number, record: string): Promise<void> { await this.inner.reset(sequence, record) }
 }

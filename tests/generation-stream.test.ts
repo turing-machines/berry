@@ -39,7 +39,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     else pending.push(accepted)
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  t.after(async () => { server.closeAllConnections(); await server.close() })
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
   const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send)
@@ -47,10 +47,10 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
   const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test'))
   const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
-  const c = setup(bindings)
-  t.after(() => c.control.close())
-  const id = c.control.start('stream-test', 'Hello', routines[0]!.permissions, limits)
-  c.control.pump()
+  const c = await setup(bindings)
+  t.after(async () => await c.control.close())
+  const id = await c.control.start('stream-test', 'Hello', routines[0]!.permissions, limits)
+  await c.control.pump()
   const callId = c.control.view(id).calls[0]!.id
   const request = () => pending.length ? Promise.resolve(pending.shift()!) : new Promise<Request>(resolve => receivers.push(resolve))
   const event = (response: ServerResponse, value: Json) => {
@@ -172,7 +172,7 @@ test('cancelling generation closes the SDK connection and preserves partial outp
   const first = reader.read()
   c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
   await first
-  c.control.cancel(c.id)
+  await c.control.cancel(c.id)
   assert.equal((await reader.read()).value!.outcome!.status, 'cancelled')
   assert.equal((await reader.read()).done, true)
   await closed
@@ -180,8 +180,8 @@ test('cancelling generation closes the SDK connection and preserves partial outp
   assert.equal(c.control.read(c.callId).records.length, 1)
   assert.equal(c.control.read(c.id).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
-  const reopened = setup(c.bindings, new MemoryStore([...c.store.read()]))
-  try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { reopened.control.close() }
+  const reopened = await setup(c.bindings, new MemoryStore((await Array.fromAsync(c.store.read()))))
+  try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { await reopened.control.close() }
 })
 
 test('provider interruption after progress remains unknown across reopening and never restarts inference', { timeout: 5000 }, async t => {
@@ -192,10 +192,10 @@ test('provider interruption after progress remains unknown across reopening and 
   const first = reader.read()
   c.event(response, chunk({ role: 'assistant', content: 'Partial' }))
   await first
-  const records = [...c.store.read()]
-  c.control.close()
-  const second = setup(c.bindings, new MemoryStore(records))
-  t.after(() => second.control.close())
+  const records = await Array.fromAsync(c.store.read())
+  await c.control.close()
+  const second = await setup(c.bindings, new MemoryStore(records))
+  t.after(async () => await second.control.close())
   assert.equal((await second.control.run(c.id)).status, 'unknown')
   assert.equal(second.control.read(c.callId).records[0]!.content, 'Partial')
   assert.equal(second.control.read(c.id).records[0]!.content, 'Partial')

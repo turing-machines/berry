@@ -26,14 +26,14 @@ export function developmentTools(machine: Machine, permissions: readonly string[
     return installed
   }
   function binding(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
-    execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json): Binding {
+    execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
     const definition = immutable({ name, description, input: { type: 'object' as const, properties, required, additionalProperties: false },
       output: { type: 'object' as const } })
     return { id: name, version, tool: { definition, async execute(args, call) {
       call.signal.throwIfAborted()
       try {
         validateInput(definition, args)
-        return { isError: false, content: execute(args as Record<string, Json>, call) }
+        return { isError: false, content: await execute(args as Record<string, Json>, call) }
       } catch (error) {
         return { isError: true, content: { error: error instanceof Error ? error.message : 'Development operation failed' } }
       }
@@ -45,24 +45,24 @@ export function developmentTools(machine: Machine, permissions: readonly string[
         required: ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
       exports: strings, requirements: strings,
-    }, ['sources'], args => ({ root: machine.admit(buildComposition(args.sources as readonly Source[],
+    }, ['sources'], async args => ({ root: await machine.admit(buildComposition(args.sources as readonly Source[],
       args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
       args.requirements as readonly string[] | undefined ?? [])) })),
     binding('install_agent', 'Bind a retained composition to permitted machine resources. Returns an immutable installation and its callable exports.', {
       root: { type: 'string' }, permissions: strings,
-    }, ['root'], args => {
+    }, ['root'], async args => {
       const requested = args.permissions as readonly string[] | undefined ?? defaultGrants
       if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
-      const root = machine.install(machine.export(args.root as string), requested)
+      const root = await machine.install(machine.export(args.root as string), requested)
       return { root, exports: machine.installations.find(item => item.root === root)!.installation.exports }
     }),
     binding('start_agent', 'Start an installed export as separate bounded work. Returns immediately; inspect its execution to obtain the result.', {
       root: { type: 'string' }, entry: { type: 'string' },
       input: { type: 'string', description: 'Optional text input for the exported routine.' },
-    }, ['root', 'entry'], (args, call) => {
+    }, ['root', 'entry'], async (args, call) => {
       authorized(args.root as string)
       const { timeout, ...budget } = limits
-      const executionId = machine.startInstalled(args.root as string, args.entry as string, args.input,
+      const executionId = await machine.startInstalled(args.root as string, args.entry as string, args.input,
         { ...budget, deadline: clock.now() + timeout }, `agent:${address(call.id).slice(7)}`)
       return { executionId }
     }),

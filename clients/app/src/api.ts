@@ -5,6 +5,8 @@ import type { Json } from '../../../machine/memory/value.ts'
 export type Page = ReturnType<Machine['read']>
 export type Execution = ReturnType<Machine['inspect']>
 export type Connection = Readonly<{ url: string; token: string }>
+export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; executionId?: string }>
+type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 
 export class ApiError extends Error {
   readonly status: number
@@ -48,12 +50,21 @@ export class Api {
     return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
   }
 
-  async info(signal: AbortSignal): Promise<{ machineId: string; generation: number; resettable: boolean; executionId?: string; resources?: readonly string[] }> {
-    const value = await this.#json('/machine', signal) as { machineId?: unknown; generation?: unknown; resettable?: unknown; executionId?: unknown; resources?: unknown }
+  async info(signal: AbortSignal): Promise<MachineInfo> {
+    const value = await this.#json('/machine', signal) as MachineInfo
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
+    if (typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
+      || typeof agent.id !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
+      || typeof agent.conversation !== 'boolean' || agent.executionId !== undefined && typeof agent.executionId !== 'string')
+      || new Set(value.agents.map(agent => agent.id)).size !== value.agents.length) throw new Error('Invalid agent listing')
     if (value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.some(name => typeof name !== 'string'))) throw new Error('Invalid machine resources')
     if (!Number.isSafeInteger(value.generation) || Number(value.generation) < 0 || typeof value.resettable !== 'boolean') throw new Error('Invalid machine lifecycle')
-    return value as { machineId: string; generation: number; resettable: boolean; executionId?: string; resources?: readonly string[] }
+    return value
+  }
+  async openAgent(id: string, signal: AbortSignal): Promise<string> {
+    const value = await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, {}) as { executionId?: unknown }
+    if (typeof value.executionId !== 'string') throw new Error('Invalid conversation receipt')
+    return value.executionId
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

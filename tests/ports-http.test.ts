@@ -38,7 +38,7 @@ async function witness(t: TestContext) {
     } catch (error) { failures.push(error); response.writeHead(500).end() }
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  t.after(async () => { server.closeAllConnections(); await server.close() })
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const path = join(directory, 'machine.sqlite')
   const run = (mode: string, id = '', kill = false) => new Promise<Record<string, any>>((resolve, reject) => {

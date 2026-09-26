@@ -39,13 +39,13 @@ const chat: Binding = {
     updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : 'Attachments received.' } } })),
   }),
 }
-const machine = new Machine(new Control(new History(new MemoryStore(), () => 'client-ui'), new Bindings([chat]), clock, 2))
-const id = machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 180000 })
+const machine = new Machine(new Control((await History.open(new MemoryStore(), () => 'client-ui')), new Bindings([chat]), clock, 2))
+const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 180000 })
 const cdp = process.env.BERRY_CLIENT_CDP
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = cdp ? undefined : await serveAssets(resolve('clients/app/dist'), 0)
 const client = assets?.url ?? 'http://127.0.0.1:17891'
-const server = new Server(machine, { token, executionId: id, clientOrigin: client, entry: { target: 'chat', permissions: [] },
+const server = new Server(machine, { token, executionId: id, clientOrigin: client, entry: { target: 'chat', permissions: [], conversation: true },
   limits: { calls: 4, steps: 32, concurrency: 2, timeout: 180000 } }, clock)
 const windowsPath = (path: string) => spawnSync('wslpath', ['-w', path], { encoding: 'utf8' }).stdout.trim()
 try {

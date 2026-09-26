@@ -1,4 +1,4 @@
-import { Api, ApiError, type Execution, type Page } from './api.ts'
+import { Api, ApiError, type Agent, type Execution, type Page } from './api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 
@@ -17,6 +17,8 @@ export type Snapshot = Readonly<{
   resettable?: boolean
   resetting?: boolean
   resources?: readonly string[]
+  agents?: readonly Agent[]
+  agentId?: string | undefined
   executionId?: string | undefined
   execution?: Execution | undefined
   messages: readonly MessageView[]
@@ -53,6 +55,8 @@ export class Conversation {
   #lifetime = new AbortController()
   #stream: AbortController | undefined
   #key: string | undefined
+  #selected: string | undefined
+  #startup: string | undefined
   #saved: Saved = { draft: empty }
   #snapshot: Snapshot = { status: 'connecting', messages: [], preview: '', draft: empty, sending: false }
   #cursor = 0
@@ -69,13 +73,15 @@ export class Conversation {
   }
   #save(): Promise<void> {
     if (!this.#key) return Promise.reject(new Error('Connect before editing a message'))
-    const key = this.#key, text = JSON.stringify(this.#saved)
+    return this.#write(this.#key, JSON.stringify(this.#saved))
+  }
+  #write(key: string, text: string): Promise<void> {
     const write = this.#writes.catch(() => {}).then(() => this.#storage.write(key, text))
     this.#writes = write
     return write
   }
 
-  async connect(): Promise<void> {
+  async connect(open = false): Promise<void> {
     this.#lifetime.abort()
     this.#stream?.abort()
     this.#stream = undefined
@@ -85,7 +91,17 @@ export class Conversation {
     while (!lifetime.signal.aborted) try {
       const info = await this.#api.info(lifetime.signal)
       await this.#writes.catch(() => {})
-      const key = `${this.#api.url}/${info.machineId}`
+      lifetime.signal.throwIfAborted()
+      const scope = `${this.#api.url}/${info.machineId}`
+      const selected = this.#selected ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
+      lifetime.signal.throwIfAborted()
+      const agent = info.agents.find(agent => agent.id === selected) ?? info.agents.find(agent => agent.id === info.entry)
+      if (!agent) throw new Error('Machine has no available entry')
+      this.#selected = agent.id
+      this.#startup = info.entry
+      // The startup entry retains its existing draft key. Other entries use
+      // their immutable target identity; selection never moves a draft between them.
+      const key = agent.id === info.entry ? scope : `${scope}/agents/${agent.id}`
       const text = await this.#storage.read(key)
       const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
       if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
@@ -97,11 +113,14 @@ export class Conversation {
       // draft/receipt when its execution predates the retained machine origin.
       const sequence = saved.executionId?.split('/execution/')[1]
       this.#saved = info.generation > 0 && (sequence === undefined || Number(sequence) <= info.generation) ? { draft: empty } : saved
-      const id = info.executionId ?? this.#saved.executionId
-      this.#saved = { ...this.#saved, ...(id ? { executionId: id } : {}) }
+      const id = agent.conversation ? agent.executionId ?? (open ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined
+      lifetime.signal.throwIfAborted()
+      this.#saved = { ...this.#saved, executionId: id }
+      await this.#write(`${scope}/selected-agent`, agent.id)
+      lifetime.signal.throwIfAborted()
       this.#cursor = 0
       this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
-        resources: info.resources ?? [], executionId: id, execution: undefined, messages: [], preview: '',
+        resources: info.resources ?? [], agents: info.agents, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '',
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -123,6 +142,23 @@ export class Conversation {
       return
     } catch (error) {
       if (!await this.#retry(error, ++failures, lifetime.signal)) return
+    }
+  }
+
+  async select(id: string): Promise<void> {
+    if (this.#snapshot.resetting || !this.#snapshot.agents?.some(agent => agent.id === id && agent.conversation)) return
+    this.#selected = id
+    await this.connect(true)
+  }
+
+  async refreshAgents(): Promise<void> {
+    const signal = this.#lifetime.signal
+    try {
+      const info = await this.#api.info(signal)
+      signal.throwIfAborted()
+      if (info.machineId === this.#snapshot.machineId) this.#publish({ agents: info.agents })
+    } catch (error) {
+      if (!signal.aborted) this.#publish({ error: errorText(error) })
     }
   }
 
@@ -155,7 +191,8 @@ export class Conversation {
 
   async send(): Promise<void> {
     let id = this.#snapshot.executionId
-    if (!id || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
+    const agent = this.#snapshot.agents?.find(agent => agent.id === this.#snapshot.agentId)
+    if (!agent?.conversation || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
     const signal = this.#lifetime.signal
     try {
       let pending = this.#saved.pending
@@ -170,6 +207,8 @@ export class Conversation {
       this.#publish({ sending: true, error: undefined })
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
+      signal.throwIfAborted()
+      id ??= await this.#api.openAgent(agent.id, signal)
       signal.throwIfAborted()
       let execution = await this.#api.inspect(id, signal)
       const seen = new Set<string>()
@@ -221,7 +260,12 @@ export class Conversation {
         await pause(250, signal)
       }
       this.#saved = { draft: empty }
-      await this.#save()
+      await this.#writes.catch(() => {})
+      const scope = `${this.#api.url}/${machineId}`
+      const keys = new Set([scope, ...(this.#snapshot.agents ?? []).filter(agent => agent.id !== this.#startup).map(agent => `${scope}/agents/${agent.id}`)])
+      for (const key of keys) await this.#storage.write(key, JSON.stringify(this.#saved))
+      await this.#storage.write(`${scope}/selected-agent`, '')
+      this.#selected = undefined
       signal.throwIfAborted()
       await this.connect()
     } catch (error) {

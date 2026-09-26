@@ -17,7 +17,7 @@ import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { address } from '../machine/memory/value.ts'
 
-test('reset retains identity, deletes values and files, and never reuses execution or revision identities', t => {
+test('reset retains identity, deletes values and files, and never reuses execution or revision identities', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const state = join(directory, 'machine.sqlite'), workspace = join(directory, 'workspace')
@@ -26,32 +26,32 @@ test('reset retains identity, deletes values and files, and never reuses executi
   writeFileSync(join(directory, 'host.json'), 'keep configuration')
   const secret = 'unique-private-history-marker-4272'
   const clock = new SystemClock()
-  const first = new Machine(new Control(new History(new FileStore(state), () => 'reset-test'), new Bindings([ask]), clock, 2))
-  const id = first.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
-  first.send(id, { id: 'private', content: secret })
+  const first = new Machine(new Control((await History.open(new FileStore(state), () => 'reset-test')), new Bindings([ask]), clock, 2))
+  const id = await first.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
+  await first.send(id, { id: 'private', content: secret })
   const revision = first.revision
   const reset = new Reset(directory)
   reset.request(first.id, first.generation)
-  assert.throws(() => reset.complete(), /locked/, 'A live writer prevents destructive workspace cleanup')
+  await assert.rejects(() => reset.complete(), /locked/, 'A live writer prevents destructive workspace cleanup')
   assert.equal(readFileSync(join(workspace, 'private.txt'), 'utf8'), 'erase workspace')
-  first.close()
+  await first.close()
   // A new owner finishes the durable request before booting any work.
-  new Reset(directory).complete()
+  await new Reset(directory).complete()
   assert.deepEqual(readdirSync(workspace), [])
   assert.equal(readFileSync(join(directory, 'host.json'), 'utf8'), 'keep configuration')
   assert.equal(reset.pending, false)
-  const history = new History(new FileStore(state), () => { throw new Error('Identity must survive') })
+  const history = await History.open(new FileStore(state), () => { throw new Error('Identity must survive') })
   assert.equal(history.machineId, 'reset-test')
   assert.equal(history.generation, revision)
   assert.throws(() => history.value(address(secret)), /Unknown value/)
-  assert.throws(() => history.reset(0), /generation changed/)
+  await assert.rejects(async () => await history.reset(0), /generation changed/)
   const second = new Machine(new Control(history, new Bindings([ask]), clock, 2))
-  const next = second.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
+  const next = await second.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
   assert.notEqual(next, id)
   assert.throws(() => second.inspect(id))
   assert.equal(second.inspect(next, second.revision).id, next)
   assert.throws(() => second.inspect(next, revision), /Invalid history revision/)
-  second.close()
+  await second.close()
   const db = new DatabaseSync(state)
   try {
     assert.equal(db.prepare('SELECT MIN(sequence) AS value FROM commits').get()!['value'], revision)
@@ -62,20 +62,20 @@ test('reset retains identity, deletes values and files, and never reuses executi
   // anything from the already-published generation on the next boot.
   writeFileSync(join(workspace, 'new.txt'), 'new generation')
   reset.request('reset-test', 0)
-  reset.complete()
+  await reset.complete()
   assert.equal(readFileSync(join(workspace, 'new.txt'), 'utf8'), 'new generation')
 })
 
-test('reset refuses a replaced workspace root and keeps the pending intent', t => {
+test('reset refuses a replaced workspace root and keeps the pending intent', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-link-'))
   const outside = mkdtempSync(join(tmpdir(), 'berry-reset-outside-'))
   t.after(() => { rmSync(directory, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) })
-  new History(new FileStore(join(directory, 'machine.sqlite')), () => 'link-test').close()
+  await (await History.open(new FileStore(join(directory, 'machine.sqlite')), () => 'link-test')).close()
   writeFileSync(join(outside, 'keep.txt'), 'outside')
   symlinkSync(outside, join(directory, 'workspace'), 'junction')
   const reset = new Reset(directory)
   reset.request('link-test', 0)
-  assert.throws(() => reset.complete(), /owned directory/)
+  await assert.rejects(() => reset.complete(), /owned directory/)
   assert.equal(readFileSync(join(outside, 'keep.txt'), 'utf8'), 'outside')
   assert.equal(reset.pending, true)
 })
@@ -84,18 +84,19 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-http-'))
   const state = join(directory, 'machine.sqlite'), reset = new Reset(directory), clock = new SystemClock()
   const values = new Map<string, string>()
+  const chat = { ...ask, resume: () => null, step: () => ({ state: null, consume: [], calls: [], wait: true as const }) }
   let server: Server, url: string, generation = 0, posts = 0
   const start = async (port = 0) => {
-    const machine = new Machine(new Control(new History(new FileStore(state), () => 'http-reset'), new Bindings([ask]), clock, 2))
+    const machine = new Machine(new Control((await History.open(new FileStore(state), () => 'http-reset')), new Bindings([chat]), clock, 2))
     generation = machine.generation
-    const executionId = machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
-    server = new Server(machine, { ...configuration, executionId }, clock, [], () => reset.request(machine.id, machine.generation))
+    const executionId = await machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
+    server = new Server(machine, { ...configuration, entry: { ...configuration.entry, conversation: true }, executionId }, clock, [], () => reset.request(machine.id, machine.generation))
     url = await server.listen(port)
   }
   await start()
   const oldServer = server!, address = url!
   let restarting = true
-  const restarted = oldServer.closed.then(async () => { if (restarting) { reset.complete(); await start(Number(new URL(address).port)) } })
+  const restarted = oldServer.closed.then(async () => { if (restarting) { await reset.complete(); await start(Number(new URL(address).port)) } })
   const request: typeof fetch = async (input, init) => {
     const response = await fetch(input, init)
     if (String(input).endsWith('/reset')) { posts++; await response.text(); throw new Error('Injected lost acknowledgement') }

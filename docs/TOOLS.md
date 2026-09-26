@@ -393,6 +393,15 @@ interface. Both are callable through the same admitted call path. Starting a
 root selects a step binding; calling one starts an attached child. A Tool call
 does not allocate a child.
 
+Mutation and scheduling methods are asynchronous: callers await durable starts,
+input, cancellation, resume, and reconciliation passes. The step procedure stays
+synchronous and computes a proposal from accepted facts. Control serializes
+admission and publication through History, while external Tool Promises and
+attached executions remain eligible for concurrent work. Repeated `pump()` calls
+join the current pass. A full concurrency allowance leaves subsequent calls
+queued in request order; a newly freed slot cannot make a later queued call
+overtake an earlier blocked call within that pass.
+
 The recorded target pins `id`, `version`, `kind`, the copied definition, and any
 declared `port` directions and limits from [Ports](PORTS.md).
 Missing or changed bindings fail before further computation or dispatch.
@@ -535,6 +544,10 @@ commentary does not use the routine's terminal `output` schema. With
 waiting for more input with saved context. This policy requires generation and
 both port directions. See [Assistant](ASSISTANT.md) and [Ports](PORTS.md).
 The declaration is pinned both in the routine snapshot and in child targets.
+Assembly entries and installed exports expose the existing `conversation: true`
+declaration to the [shared client](CLIENTS.md#agent-interfaces-product-direction).
+Any compatible agent can use that UI; finite routines do not implicitly become
+chats, and an agent's development or assistant role adds no separate UI flag.
 
 The [routine](../routines/routine.ts) derives one ToolDefinition and one step
 binding. Its version pins the complete composition snapshot described in section

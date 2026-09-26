@@ -40,14 +40,24 @@ operation and requires no bearer token. Actual requests still require the token.
 There is no wildcard origin, cookie authentication, multi-user authorization,
 remote listener, TLS termination or reverse-proxy trust configuration in this slice.
 
-The host fixes the entry binding, permissions and execution allowances. A
-client supplies only a request ID and optional input; it cannot select arbitrary
-bindings, widen grants, change deadlines or configure a workspace. HTTP JSON
+The host fixes startup resources and execution allowances; installed exports
+retain their accepted permissions. A client can open a conversation-capable
+startup entry or installed export; it cannot select private bindings, widen
+grants, change deadlines or configure a workspace. HTTP JSON
 bodies are limited to 8 MiB, including chunked bodies, with a 15-second receive
 bound. The listener allows 32 connections, 100 requests per socket, 8 KiB headers
 and 10 seconds for headers. A blocked response write has 10 seconds to drain.
 Content is the existing
 JSON/[media](MEDIA.md) representation, not another upload protocol.
+
+Machine mutations return asynchronous durable receipts. The server awaits them
+before responding; reads observe the latest published projection while SQLite
+runs in its own worker. Input waiting and external Tools do not hold the storage
+admission queue. Overload can reject admission; an uncertain storage write makes
+the machine unavailable and stops its host. This preserves one recording path
+for HTTP, native routines and development Tools. See
+[History](HISTORY.md#7-implemented-initial-format) and the bounded
+[storage stress test](STORAGE_PERFORMANCE.md).
 
 ## HTTP API
 
@@ -56,7 +66,8 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `GET /machine` | — | Machine ID, generation, current revision, reset availability and optional startup execution ID supplied by composition. |
+| `GET /machine` | — | Machine ID, generation, revision, reset availability, startup entry/optional execution ID, and available agents with conversation eligibility and current execution IDs. |
+| `POST /agents/{target}/open` | `{}` | HTTP 202 with `{machineId, executionId}` for the entry's existing conversation or newly accepted idle root. |
 | `POST /reset` | `{generation}` | HTTP 202 after persisting reset intent, only when host composition supplies reset. See [Reset](RESET.md). |
 | `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
 | `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
@@ -66,6 +77,21 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 | `POST /ports/{id}/messages` | `{messages: [{id, content}, ...]}` | Accepted `sequences`, in submission order. |
 | `GET /ports/{id}?after=0&limit=64` | — | The existing bounded port page. |
 | `GET /ports/{id}/events?after=0&limit=64` | Optional `Last-Event-ID` | SSE pages from `Machine.subscribe`. |
+
+The agent listing is derived from the configured startup entry and accepted
+installation exports, with metadata from their Targets. Native `conversation`
+metadata comes from the existing routine parameter; generic HTTP never parses
+native sources. Finite exports remain listed without conversation support.
+Private routines and attached child executions are outside the open/resume
+surface. Continuation uses the selected export's accepted grants and host limits.
+
+Opening is an explicit user action. A deterministic start receipt for that entry
+prevents duplicate roots after lost acknowledgements; subsequent opens follow
+recorded successors even after termination. Opening never resumes terminal work
+or renews a deadline. The next explicit message uses the ordinary resume operation.
+Different entries have independent conversation chains. The initial client opens
+one continuing chain per entry; this is a client policy, not a new core limit on
+the number of executions or a role-specific development conversation.
 
 SSE `data` is exactly one JSON port page; `id` is its cursor. A supplied
 `Last-Event-ID` selects the same `after` position. If both are supplied they must

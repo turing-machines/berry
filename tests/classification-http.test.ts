@@ -42,7 +42,7 @@ test('generation calls a classification child and resumes through both SDKs and 
     } catch (error) { failures.push(error); response.writeHead(500).end() }
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => { server.closeAllConnections(); server.close() })
+  t.after(async () => { server.closeAllConnections(); await server.close() })
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   type Result = { id: string; outcome: Outcome; executions: { parentCallId: string | null; outcome: Outcome }[] }
   const run = (...args: string[]) => new Promise<Result>((resolve, reject) => {

@@ -43,7 +43,7 @@ try {
     requests.push({ status: response.status })
     return response
   })
-  const machine = compose(state, assembly.bindings, 2)
+  const machine = await compose(state, assembly.bindings, 2)
   checkAssembly(machine, assembly)
   server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   let base = await server.listen()
@@ -94,7 +94,7 @@ try {
   finally { db.close() }
   assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
   assert.equal(events.filter(event => event.type === 'execution.completed').length, 1)
-  const reopened = compose(state, assembly.bindings, 2)
+  const reopened = await compose(state, assembly.bindings, 2)
   checkAssembly(reopened, assembly)
   server = new Server(reopened, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   const before = attempts, revision = reopened.revision

@@ -107,15 +107,15 @@ test('native initial media and queued media compile through the SDK, survive reo
     const definition = parseRoutine(`---\nname: main\ndescription: Media task\ninput: {type: object}\nmodel:\n  select: {operation: generation, input_modalities: [image]}\nport: {input: true, output: true, limits: {messages: 8, bytes: 8192, pending: 4}}\n---\nDescribe supplied media.\n`)
     const routine = composeRoutines([definition], catalog, [], [connection])[0]!
     const bindings = [...catalog.bindings, routine.binding]
-    const first = setup(bindings)
-    const id = first.control.start('main', image, routine.permissions, limits)
+    const first = await setup(bindings)
+    const id = await first.control.start('main', image, routine.permissions, limits)
     const additional = connection.startsWith('openrouter') ? audio : image
-    first.control.send(id, { id: 'media-1', content: additional })
-    const journal = [...first.store.read()]
-    first.control.close()
-    const restored = setup(bindings, new MemoryStore(journal))
+    await first.control.send(id, { id: 'media-1', content: additional })
+    const journal = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const restored = await setup(bindings, new MemoryStore(journal))
     try {
-      assert.equal(restored.control.send(id, { id: 'media-1', content: additional }), 1)
+      assert.equal(await restored.control.send(id, { id: 'media-1', content: additional }), 1)
       assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'observed' })
       assert.equal(requests.length, 1)
       const user = requests[0]!.messages.filter((m: { role: string }) => m.role === 'user')
@@ -125,7 +125,7 @@ test('native initial media and queued media compile through the SDK, survive reo
       assert.deepEqual(restored.control.value(restored.control.view(id).input!), image)
       const requestCommit = restored.history.commits.find(c => c.events.some(e => (e as { consumeMessages?: string[] }).consumeMessages?.includes('media-1')))!
       assert.ok(requestCommit.events.some(e => (e as { calls?: unknown[] }).calls?.length === 1))
-    } finally { restored.control.close() }
+    } finally { await restored.control.close() }
   }
 })
 
@@ -140,11 +140,11 @@ test('unsupported native modality fails before inference and catalog selection h
   assert.equal(selected.descriptor.connection, 'openrouter-gemini')
   const definition = parseRoutine(`---\nname: main\ndescription: Unsupported audio\ninput: {type: object}\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nTranscribe input.\n`)
   const routine = composeRoutines([definition], catalog, [], catalog.bindings.map(b => b.id))[0]!
-  const { control } = setup([...catalog.bindings, routine.binding])
+  const { control } = await setup([...catalog.bindings, routine.binding])
   try {
-    const id = control.start('main', audio, routine.permissions, limits)
+    const id = await control.start('main', audio, routine.permissions, limits)
     assert.equal((await control.run(id)).status, 'failed')
     assert.equal(requests, 0)
     assert.equal(control.view(id).calls.length, 0)
-  } finally { control.close() }
+  } finally { await control.close() }
 })

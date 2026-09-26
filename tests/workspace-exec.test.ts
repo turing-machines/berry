@@ -14,8 +14,8 @@ import { setup, program } from './helpers.ts'
 
 const clock = new SystemClock()
 const signal = new AbortController().signal
-function port(emit: Port['emit']): Port {
-  return { emit, emitBatch: messages => messages.map(emit), receive: async () => { throw new Error('No input') } }
+function port(emit: (message: Parameters<Port['emit']>[0]) => number | Promise<number>): Port {
+  return { emit: async message => emit(message), emitBatch: messages => Promise.all(messages.map(emit)), receive: async () => { throw new Error('No input') } }
 }
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-exec-'))
@@ -130,23 +130,23 @@ test('recorded exec progress survives recovery without repeating a possibly exec
     command: process.execPath, args: ['-e', `require('node:fs').appendFileSync('effects', 'x'); console.log('accepted'); setInterval(() => {}, 1000)`],
   } }] } : { state: 'done', consume: results.map(result => result.id), calls: [],
     result: { status: 'completed', content: results.map(result => result.outcome.status) } })
-  const first = setup([main, binding])
-  const id = first.control.start('main', undefined, ['exec'], { calls: 1, steps: 3, concurrency: 1, deadline: 10000 })
-  first.control.pump()
+  const first = await setup([main, binding])
+  const id = await first.control.start('main', undefined, ['exec'], { calls: 1, steps: 3, concurrency: 1, deadline: 10000 })
+  await first.control.pump()
   const call = first.control.view(id).calls[0]!.id
   await waitFor(() => first.control.read(call).records.length > 0)
-  const records = [...first.store.read()]
-  first.control.close()
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
   await f.exec.close()
   const observed = await readFile(join(f.root, 'effects'), 'utf8')
   const fresh = new Exec(new Workspace(f.root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock)
-  t.after(() => fresh.close())
+  t.after(async () => await fresh.close())
   let dispatches = 0
-  const recovered = setup([main, { ...binding, tool: { definition: fresh.definition, execute(args, call) {
+  const recovered = await setup([main, { ...binding, tool: { definition: fresh.definition, execute(args, call) {
     dispatches++
     return fresh.execute(args, call)
   } } }], new MemoryStore(records))
-  t.after(() => recovered.control.close())
+  t.after(async () => await recovered.control.close())
   assert.deepEqual(await recovered.control.run(id), { status: 'completed', content: ['unknown'] })
   assert.equal(recovered.control.read(call).records.length, 1)
   assert.equal(dispatches, 0)

@@ -1,4 +1,4 @@
-import { History, contentRoot } from '../history/history.ts'
+import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
@@ -28,6 +28,8 @@ export class Control {
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
   readonly #subscriptions = new Map<string, Set<(error?: Error) => void>>()
   readonly #capacity: number
+  #pumping: Promise<void> | undefined
+  #closing: Promise<void> | undefined
   #closed = false
   #fault: unknown = null
 
@@ -82,14 +84,17 @@ export class Control {
   value(ref: string): Json { return this.#history.value(ref) }
   export(root?: string): Uint8Array { return this.#history.export(root) }
 
-  send(id: string, message: Message): number {
-    return this.sendBatch(id, [message])[0]!
+  async send(id: string, message: Message): Promise<number> {
+    return (await this.sendBatch(id, [message]))[0]!
   }
 
-  sendBatch(id: string, messages: readonly Message[]): readonly number[] {
-    const sequences = this.#messages(id, messages, 'input')
-    this.#deliverInput(id)
-    return sequences
+  async sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> {
+    const held = immutable(messages)
+    return this.#history.transaction(async transaction => {
+      const sequences = await this.#messages(transaction, id, held, 'input')
+      await this.#deliverInput(transaction, id)
+      return sequences
+    })
   }
 
   read(id: string, after = 0, limit = 64) {
@@ -106,11 +111,13 @@ export class Control {
     const after = options.after ?? 0, limit = options.limit ?? 64
     this.read(id, after, limit)
     const deadline = this.#endpoint(id).execution.limits.deadline
-    return new Subscription(cursor => {
+    return new Subscription(async cursor => {
       this.#available()
       const { execution, call } = this.#endpoint(id)
       if (!execution.outcome && !call?.outcome && deadline <= this.#clock.now()) {
-        this.#finishTree(execution.id, { status: 'deadline', content: 'Execution deadline reached during port observation' })
+        await this.#history.transaction(async transaction => {
+          if (!this.view(execution.id).outcome) await this.#finishTree(transaction, execution.id, { status: 'deadline', content: 'Execution deadline reached during port observation' })
+        })
       }
       return this.read(id, cursor, limit)
     }, notify => {
@@ -129,7 +136,18 @@ export class Control {
     }, options.signal, after).stream
   }
 
-  start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
+  async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
+    const held = immutable({ permissions, limits })
+    const value = input === undefined ? undefined : immutable(input)
+    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId))
+  }
+
+  async resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
+    const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
+    return this.#history.transaction(transaction => this.#resume(transaction, id, held, grants))
+  }
+
+  async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
     this.#available()
     const target = this.#bindings.get(targetId)?.target
     if (!target || target.kind !== 'step') throw new Error('Startup requires a configured step binding')
@@ -153,7 +171,7 @@ export class Control {
       throw new Error('Invalid execution permissions')
     }
     const id = `${this.machineId}/execution/${this.revision}`
-    this.#commit([{ type: 'execution.started', executionId: id, at: now, target, input: input === undefined ? null : address(input),
+    await this.#commit(transaction, [{ type: 'execution.started', executionId: id, at: now, target, input: input === undefined ? null : address(input),
       rootId: id, parentCallId: null, permissions, limits,
       ...(requestId === undefined ? {} : { requestId }) }], input === undefined ? [] : [input])
     return id
@@ -161,7 +179,7 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  resume(id: string, limits: Limits, permissions?: readonly string[]): string {
+  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
     this.#available()
     const previous = this.view(id)
     const existing = this.executions.find(execution => execution.previousExecutionId === id)
@@ -184,7 +202,7 @@ export class Control {
         return { id, content: this.value(record.content) }
       }) })
     const next = `${this.machineId}/execution/${this.revision}`
-    this.#commit([
+    await this.#commit(transaction, [
       { type: 'execution.started', executionId: next, at, target: binding.target, input: previous.input,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
@@ -193,33 +211,48 @@ export class Control {
   }
 
   // One bounded reconciliation pass; accepted continuation lives in history.
-  pump(): void {
+  pump(): Promise<void> {
+    this.#pumping ??= this.#pump().finally(() => { this.#pumping = undefined })
+    return this.#pumping
+  }
+
+  async #pump(): Promise<void> {
     this.#available()
     for (const id of [...this.#active]) {
-      let execution = this.#execution(id)
-      if (execution.view.outcome) continue
-      if (execution.view.limits.deadline <= this.#clock.now()) {
-        this.#finishTree(id, { status: 'deadline', content: 'Execution deadline reached; external effects may remain unresolved' })
-        continue
-      }
-      for (const call of execution.view.calls) {
-        if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
-          this.#settle(call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
+      await this.#history.transaction(async transaction => {
+        this.#available()
+        let execution = this.#execution(id)
+        if (execution.view.outcome) return
+        if (execution.view.limits.deadline <= this.#clock.now()) {
+          await this.#finishTree(transaction, id, { status: 'deadline', content: 'Execution deadline reached' })
+          return
         }
-      }
-      execution = this.#execution(id)
-      if (execution.ready) this.#advance(execution.view)
+        for (const call of execution.view.calls) {
+          if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
+            await this.#settle(transaction, call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
+          }
+        }
+        execution = this.#execution(id)
+        if (execution.ready) await this.#advance(transaction, execution.view)
+      })
     }
     for (const id of [...this.#active]) {
-      const execution = this.#execution(id).view
-      for (const call of execution.calls) {
-        if (call.outcome || call.childId || call.dispatched) continue
-        if (execution.limits.deadline <= this.#clock.now()) break
-        if (this.#occupied() >= this.#capacity || this.#occupied(execution.rootId) >= execution.limits.concurrency) continue
-        this.#dispatch(execution, call)
-        // A polling agent must not monopolize a single machine slot while the
-        // independent work it observes remains queued. Scheduling stays here.
-        if (this.#active.delete(id)) this.#active.add(id)
+      if (this.#occupied() >= this.#capacity) break
+      for (const planned of this.#execution(id).view.calls) {
+        if (planned.outcome || planned.childId || planned.dispatched) continue
+        const available = await this.#history.transaction(async transaction => {
+          this.#available()
+          const execution = this.#execution(id).view
+          const call = execution.calls.find(value => value.id === planned.id)!
+          if (execution.outcome || call.outcome || call.dispatched || execution.limits.deadline <= this.#clock.now()) return true
+          if (this.#occupied() >= this.#capacity || this.#occupied(execution.rootId) >= execution.limits.concurrency) return false
+          await this.#dispatch(transaction, execution, call)
+          if (this.#active.delete(id)) this.#active.add(id)
+          return true
+        })
+        // A later call cannot overtake a blocked earlier call merely because an
+        // acknowledgement released a slot between the two admission attempts.
+        if (!available) break
       }
     }
   }
@@ -229,36 +262,39 @@ export class Control {
       this.#available()
       const execution = this.view(id)
       if (execution.outcome) return execution.outcome
-      if (signal?.aborted) this.cancel(id)
-      this.pump()
+      if (signal?.aborted) await this.cancel(id)
+      await this.pump()
       const outcome = this.view(id).outcome
       if (outcome) return outcome
       await this.#clock.wait(Math.max(1, Math.min(20, execution.limits.deadline - this.#clock.now())))
     }
   }
 
-  cancel(id: string): void {
-    this.#available()
-    if (!this.view(id).outcome) this.#finishTree(id, { status: 'cancelled', content: 'Execution cancelled; external effects may remain unresolved' })
+  cancel(id: string): Promise<void> {
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      if (!this.view(id).outcome) await this.#finishTree(transaction, id, { status: 'cancelled', content: 'Execution cancelled; external effects may remain unresolved' })
+    })
   }
 
-  close(): void {
-    if (this.#closed) return
+  close(): Promise<void> {
+    if (this.#closing) return this.#closing
     this.#closed = true
     this.#notifyAll(new Error('Machine closed during port subscription'))
     for (const controller of this.#inFlight.values()) controller.abort()
-    this.#history.close()
+    this.#closing = this.#history.close()
+    return this.#closing
   }
 
-  #advance(execution: ExecutionView): void {
+  async #advance(transaction: Transaction, execution: ExecutionView): Promise<void> {
     const configured = this.#bindings.get(execution.target.id)
     if (!configured || address(configured.target) !== address(execution.target) || !('step' in configured.implementation)) {
-      this.#finishTree(execution.id, failure('Recorded program binding is unavailable or changed'))
+      await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
       return
     }
     const usage = this.#usage.get(execution.rootId)!
     if (usage.steps >= execution.limits.steps) {
-      this.#finishTree(execution.id, failure('Shared step allowance exhausted'))
+      await this.#finishTree(transaction, execution.id, failure('Shared step allowance exhausted'))
       return
     }
     const expected = this.revision
@@ -317,12 +353,12 @@ export class Control {
       }
     } catch {
       if (expected !== this.revision) throw new Error('Stale step proposal')
-      this.#finishTree(execution.id, failure('Program proposed an invalid transition'))
+      await this.#finishTree(transaction, execution.id, failure('Program proposed an invalid transition'))
       return
     }
     if (expected !== this.revision) throw new Error('Stale step proposal')
     if (execution.limits.deadline <= this.#clock.now()) {
-      this.#finishTree(execution.id, { status: 'deadline', content: 'Deadline reached during step computation' })
+      await this.#finishTree(transaction, execution.id, { status: 'deadline', content: 'Deadline reached during step computation' })
       return
     }
     const at = this.#clock.now()
@@ -356,27 +392,28 @@ export class Control {
       ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
     ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
     if (step.result) this.#completionEvents(execution, step.result, events, at)
-    try { this.#commit(events, values, expected) }
+    try { await this.#commit(transaction, events, values, expected) }
     catch (error) {
       if (this.#fault !== null) throw error
-      this.#finishTree(execution.id, failure('Program output could not be admitted'))
+      await this.#finishTree(transaction, execution.id, failure('Program output could not be admitted'))
     }
   }
 
-  #dispatch(execution: ExecutionView, call: Call): void {
+  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call): Promise<void> {
     const binding = call.target ? this.#bindings.get(call.target.id) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
-      this.#settle(call.id, failure('Recorded tool binding is unavailable or changed'), false)
+      await this.#settle(transaction, call.id, failure('Recorded tool binding is unavailable or changed'), false)
       return
     }
     const controller = new AbortController()
-    this.#commit([{ type: 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
+    await this.#commit(transaction, [{ type: 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
+    if (this.#closed) return
     // Durable IO can consume the remaining deadline before the actual send.
     if (execution.limits.deadline <= this.#clock.now()) {
       const outcome: Outcome = { status: 'deadline', content: 'Deadline elapsed before invoking the tool' }
-      this.#finishTree(execution.id, outcome)
-      this.#commit([{ type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome }])
+      await this.#finishTree(transaction, execution.id, outcome)
+      await this.#commit(transaction, [{ type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome }])
       return
     }
     this.#inFlight.set(call.id, controller)
@@ -391,7 +428,7 @@ export class Control {
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
-      if (!this.#closed && this.#fault === null) this.#settle(call.id, outcome, true)
+      if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, true))
     }).catch(error => { this.#fault = error; this.#notifyAll(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
@@ -407,18 +444,18 @@ export class Control {
     return { execution, call, definition, port }
   }
 
-  #portOpen(id: string) {
+  async #portOpen(transaction: Transaction, id: string) {
     this.#available()
     const endpoint = this.#endpoint(id)
     if (endpoint.execution.outcome || endpoint.call?.outcome) throw new Error('Port is closed')
     if (endpoint.execution.limits.deadline <= this.#clock.now()) {
-      this.#finishTree(endpoint.execution.id, { status: 'deadline', content: 'Execution deadline reached during port IO' })
+      await this.#finishTree(transaction, endpoint.execution.id, { status: 'deadline', content: 'Execution deadline reached during port IO' })
       throw new Error('Port deadline reached')
     }
     return endpoint
   }
 
-  #messages(id: string, messages: readonly (Message | (Message & Update))[], direction: 'input' | 'output'): readonly number[] {
+  async #messages(transaction: Transaction, id: string, messages: readonly (Message | (Message & Update))[], direction: 'input' | 'output'): Promise<readonly number[]> {
     this.#available()
     if (!Array.isArray(messages) || messages.length < 1 || messages.length > 128) throw new Error('Invalid port batch size')
     const copies = immutable(messages)
@@ -435,14 +472,14 @@ export class Control {
         sequences.push(prior.sequence)
         continue
       }
-      this.#portOpen(id)
+      await this.#portOpen(transaction, id)
       const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref }
       port = appendMessage(port, definition, record, copy.content)
       events.push({ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record })
       values.push(copy.content)
       sequences.push(record.sequence)
     }
-    if (events.length) this.#commit(events, values)
+    if (events.length) await this.#commit(transaction, events, values)
     return Object.freeze(sequences)
   }
 
@@ -451,62 +488,73 @@ export class Control {
       this.#receivers.get(id)?.reject(new Error('Port receiver closed'))
       this.#receivers.delete(id)
     }, { once: true })
+    const emitBatch = async (messages: readonly (Message & Update)[]): Promise<readonly number[]> => {
+      this.#available()
+      const held = immutable(messages)
+      return this.#history.transaction(transaction => this.#messages(transaction, id, held, 'output'))
+    }
     return Object.freeze({
-      emit: (message: Message & Update) => this.#messages(id, [message], 'output')[0]!,
-      emitBatch: (messages: readonly (Message & Update)[]) => this.#messages(id, messages, 'output'),
-      receive: (): Promise<Message> => {
-        try {
-          const { definition } = this.#portOpen(id)
+      emit: async (message: Message & Update) => (await emitBatch([message]))[0]!,
+      emitBatch,
+      receive: async (): Promise<Message> => {
+        this.#available()
+        const accepted = await this.#history.transaction(async transaction => {
+          const { definition } = await this.#portOpen(transaction, id)
           if (!definition.input || signal.aborted) throw new Error('Port input is closed')
           if (this.#receivers.has(id)) throw new Error('Only one pending port receive is allowed')
-          const message = this.#takeInput(id)
-          if (message) return Promise.resolve(message)
-          return new Promise((resolve, reject) => { this.#receivers.set(id, { resolve, reject }) })
-        } catch (error) { return Promise.reject(error) }
+          const message = await this.#takeInput(transaction, id)
+          signal.throwIfAborted()
+          if (message) return { message: Promise.resolve(message) }
+          const pending = new Promise<Message>((resolve, reject) => { this.#receivers.set(id, { resolve, reject }) })
+          // Cancellation can arrive before the caller receives the waiter.
+          void pending.catch(() => {})
+          return { message: pending }
+        })
+        return accepted.message
       },
     })
   }
 
-  #takeInput(id: string): Message | null {
-    const { execution, call, port } = this.#portOpen(id)
+  async #takeInput(transaction: Transaction, id: string): Promise<Message | null> {
+    const { execution, call, port } = await this.#portOpen(transaction, id)
     if (!call?.dispatched) throw new Error('Input delivery requires a dispatched Tool')
     const next = port.pending[0]
     if (next === undefined) return null
     const record = port.records.find(record => record.direction === 'input' && record.id === next)!
-    this.#commit([{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
-    this.#portOpen(id)
+    await this.#commit(transaction, [{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
+    await this.#portOpen(transaction, id)
     return Object.freeze({ id: next, content: this.value(record.content) })
   }
 
-  #deliverInput(id: string): void {
+  async #deliverInput(transaction: Transaction, id: string): Promise<void> {
     const receiver = this.#receivers.get(id)
     if (!receiver || !this.#endpoint(id).port.pending.length) return
     this.#receivers.delete(id)
     try {
-      const message = this.#takeInput(id)
+      const message = await this.#takeInput(transaction, id)
       if (!message) throw new Error('Port receiver woke without input')
       receiver.resolve(message)
     } catch (error) { receiver.reject(error instanceof Error ? error : new Error('Port input delivery failed')) }
   }
 
-  #settle(callId: string, outcome: Outcome, observed: boolean): void {
+  async #settle(transaction: Transaction, callId: string, outcome: Outcome, observed: boolean): Promise<void> {
     const owner = this.#callOwners.get(callId)
     if (!owner) throw new Error('Unknown call')
     const call = this.view(owner).calls.find(item => item.id === callId)!
     const at = this.#clock.now()
     if (!call.outcome && observed && this.view(owner).limits.deadline <= at) {
-      this.#finishTree(owner, { status: 'deadline', content: 'Execution deadline reached before result acceptance' })
-      this.#commit([{ type: 'call.observed', executionId: owner, callId, outcome, at }])
+      await this.#finishTree(transaction, owner, { status: 'deadline', content: 'Execution deadline reached before result acceptance' })
+      await this.#commit(transaction, [{ type: 'call.observed', executionId: owner, callId, outcome, at }])
       return
     }
     if (call.outcome) {
-      if (observed) this.#commit([{ type: 'call.observed', executionId: owner, callId, outcome, at }])
+      if (observed) await this.#commit(transaction, [{ type: 'call.observed', executionId: owner, callId, outcome, at }])
       return
     }
-    this.#commit([{ type: 'call.completed', executionId: owner, callId, outcome, at, observed }])
+    await this.#commit(transaction, [{ type: 'call.completed', executionId: owner, callId, outcome, at, observed }])
   }
 
-  #finishTree(id: string, outcome: Outcome): void {
+  async #finishTree(transaction: Transaction, id: string, outcome: Outcome): Promise<void> {
     const events: Event[] = []
     const at = this.#clock.now()
     const visit = (execution: ExecutionView): void => {
@@ -518,7 +566,7 @@ export class Control {
       this.#completionEvents(execution, outcome, events, at)
     }
     visit(this.view(id))
-    this.#commit(events)
+    await this.#commit(transaction, events)
     for (const event of events) if (event.type === 'call.completed') this.#inFlight.get(event.callId)?.abort()
   }
 
@@ -530,14 +578,14 @@ export class Control {
     }
   }
 
-  #commit(events: readonly Event[], values: readonly Json[] = [], expected = this.revision): void {
+  async #commit(transaction: Transaction, events: readonly Event[], values: readonly Json[] = [], expected = this.revision): Promise<void> {
     this.#available()
     const payloads: Json[] = [...values, ...events.flatMap(event => 'outcome' in event ? [event.outcome as Json] : [])]
     const added = new Map(payloads.map(value => [address(value), immutable(value)]))
     const read = (ref: string): Json => added.has(ref) ? added.get(ref)! : this.value(ref)
     const frozen = immutable(this.#forward(events))
     const projections = this.#prepare(frozen, read)
-    try { this.#history.commit(expected, frozen.map(eventJson), payloads) }
+    try { await transaction.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
       this.#fault = error
       this.#notifyAll(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))

@@ -27,17 +27,17 @@ Call classify-text for the supplied input, then report its topic.
 const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [], ['openrouter-haiku', 'openrouter-jev', 'classify-text'])
 const child = routines.find(r => r.binding.id === 'classify-text')!
 const parent = routines.find(r => r.binding.id === 'triage')!
-const history = new History(new FileStore(path), () => 'classification-http-witness')
+const history = await History.open(new FileStore(path), () => 'classification-http-witness')
 const control = new Control(history, new Bindings([...catalog.bindings, child.binding, parent.binding]), new SystemClock(), 2)
 try {
   const permissions = parent.permissions
-  const id = mode === 'start' ? control.start(parent.binding.id, 'My payment failed today.', permissions,
-    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 }) : executionId!
+  const id = mode === 'start' ? (await control.start(parent.binding.id, 'My payment failed today.', permissions,
+    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 })) : executionId!
   if (mode === 'start') {
     const end = Date.now() + 5_000
     while (!control.executions.find(e => e.parentCallId)?.calls[0]?.outcome) {
       if (Date.now() > end) throw new Error('Classification HTTP witness timed out')
-      control.pump()
+      await control.pump()
       await setTimeout(5)
     }
     console.log(JSON.stringify({ id }))
@@ -45,4 +45,4 @@ try {
     const outcome = await control.run(id)
     console.log(JSON.stringify({ outcome, executions: control.executions }))
   }
-} finally { control.close() }
+} finally { await control.close() }

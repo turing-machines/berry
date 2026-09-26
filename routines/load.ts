@@ -21,6 +21,7 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
     return { bindings, exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
+      ...(source.routines.find(item => item.definition.name === targetOf(routine.binding).definition.name)?.conversation ? { conversation: true as const } : {}),
     })) }
   }
 }

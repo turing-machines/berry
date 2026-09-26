@@ -16,15 +16,16 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const ended = !!state.execution?.outcome
   const busy = !ended && !!state.execution?.calls.some(call => !call.outcome)
   const editable = !!state.machineId && state.status !== 'closed'
-  const canSend = editable && state.status === 'connected' && !!state.executionId && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
+  const canSend = editable && state.status === 'connected' && state.agents?.some(agent => agent.id === state.agentId && agent.conversation) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
     pickingRef.current = true; setPicking(true); setError('')
     const executionId = conversation.snapshot().executionId
+    const agentId = conversation.snapshot().agentId
     try {
       const picked = await environment.pick()
       const current = conversation.snapshot()
-      if (current.status === 'closed' || current.executionId !== executionId) return
+      if (current.status === 'closed' || current.executionId !== executionId || current.agentId !== agentId) return
       const attachments = [...current.draft.attachments, ...picked]
       if (attachments.reduce((n, part) => n + ('raw' in part ? part.raw.length * 0.75 : 0), 0) > 3 * 1024 * 1024) throw new Error('Attachments must total less than 3 MiB')
       await conversation.edit({ ...current.draft, attachments })
@@ -42,7 +43,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
           onKeyPress={event => {
             const key = event.nativeEvent as { key?: string; shiftKey?: boolean; isComposing?: boolean }
             if (Platform.OS === 'web' && key.key === 'Enter' && !key.shiftKey && !key.isComposing) { event.preventDefault(); if (canSend) void conversation.send() }
-          }} placeholder="Message berry" placeholderTextColor={color.faint}
+          }} placeholder="Message" placeholderTextColor={color.faint}
           style={[{ flex: 1, minWidth: 0, minHeight: 44, maxHeight: 148, fontSize: 15, lineHeight: 21, color: color.ink, paddingHorizontal: 8, paddingVertical: 11, backgroundColor: 'transparent' },
             Platform.OS === 'web' ? { fieldSizing: 'content' } as TextStyle : {}]} />
         {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.cancel() }} />}

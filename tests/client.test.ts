@@ -34,10 +34,10 @@ async function until(condition: () => boolean, timeout = 2000) {
 
 async function fixture(t: TestContext, request: typeof fetch = fetch) {
   const clock = new SystemClock()
-  const history = new History(new MemoryStore(), () => 'client-machine')
+  const history = await History.open(new MemoryStore(), () => 'client-machine')
   const machine = new Machine(new Control(history, new Bindings([chat]), clock, 2))
-  const id = machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
-  const server = new Server(machine, { token, executionId: id, entry: { target: 'chat', permissions: [] },
+  const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
+  const server = new Server(machine, { token, executionId: id, entry: { target: 'chat', permissions: [], conversation: true },
     limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)
   const url = await server.listen()
   const values = new Map<string, string>()
@@ -116,7 +116,7 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
 
 test('terminal replay returns an unaccepted message to the draft and next send continues the same history', async t => {
   const f = await fixture(t)
-  f.machine.cancel(f.id)
+  await f.machine.cancel(f.id)
   f.values.set(`${f.url}/${f.machine.id}`, JSON.stringify({ executionId: f.id, draft: { text: 'New draft', attachments: [] },
     pending: { id: 'never-accepted', content: 'Unsent message' } }))
   const client = f.create()
@@ -168,7 +168,7 @@ test('observation recovers after more than three failures without clearing the c
   remaining = 3
   stream!.abort()
   await until(() => client.snapshot().status === 'connecting')
-  f.machine.send(f.id, { id: 'accepted-while-disconnected', content: 'Recorded during the outage' })
+  await f.machine.send(f.id, { id: 'accepted-while-disconnected', content: 'Recorded during the outage' })
   await until(() => attempts === 5 && client.snapshot().status === 'connected' && client.snapshot().messages.length === 4, 12_000)
   assert.ok(observed.every(state => !state.error && state.messages.length >= 2 && state.draft.text === 'Keep this draft'))
   assert.deepEqual(client.snapshot().messages.slice(0, 2), messages)

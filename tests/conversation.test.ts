@@ -34,15 +34,15 @@ function fixture(responses: Json[], extra = '') {
   return { main, catalog, echo, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
 }
 
-async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
+async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let pass = 0; pass < 100; pass++) {
     if (condition()) return
-    control.pump()
+    await control.pump()
     await flush()
   }
   throw new Error('Conversation witness did not reach its boundary')
 }
-function answers(control: ReturnType<typeof setup>['control'], id: string) {
+function answers(control: Awaited<ReturnType<typeof setup>>['control'], id: string) {
   return control.read(id).records.filter(record => record.direction === 'output' && typeof record.content === 'object'
     && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
 }
@@ -59,26 +59,26 @@ test('conversation frontmatter requires explicit generation IO; omitted policy p
 
 test('idle conversations retain context across text, media, a Tool call and another complete answer', async () => {
   const f = fixture([reply('First answer'), reply('Checking evidence', true), reply('Second answer')])
-  const { control, history } = setup(f.bindings)
-  const id = control.start('main', undefined, f.main.permissions, limits)
+  const { control, history } = await setup(f.bindings)
+  const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
-    control.pump()
+    await control.pump()
     const waiting = control.revision
-    for (let i = 0; i < 4; i++) control.pump()
+    for (let i = 0; i < 4; i++) await control.pump()
     assert.equal(control.revision, waiting)
     assert.equal(f.requests.length, 0)
     assert.equal(control.view(id).waitingInput, true)
     const first = { id: 'first', content: 'Remember blue.' }
-    control.send(id, first)
+    await control.send(id, first)
     await until(control, () => answers(control, id).length === 1)
     assert.equal(control.view(id).outcome, null)
     assert.equal(control.view(id).waitingInput, true)
     const revision = control.revision
-    assert.equal(control.send(id, first), 1)
-    control.pump()
+    assert.equal(await control.send(id, first), 1)
+    await control.pump()
     assert.equal(control.revision, revision)
     const media = { parts: [{ text: 'Use the picture and inspect the evidence.' }, { mediaType: 'image/png', raw: 'YWJj' }] }
-    control.send(id, { id: 'second', content: media })
+    await control.send(id, { id: 'second', content: media })
     await until(control, () => answers(control, id).length === 2)
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 3)
@@ -93,62 +93,62 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(step.wait, true)
     assert.equal(step.consume.length, 1)
     assert.deepEqual(step.calls, [])
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('answer publication and waiting survive failed append and lost acknowledgement without another inference', async () => {
   for (const after of [false, true]) {
     const f = fixture([reply('Accepted answer'), reply('Follow-up answer')])
-    const store = new FaultStore(), first = setup(f.bindings, store)
-    const id = first.control.start('main', 'First question', f.main.permissions, limits)
+    const store = new FaultStore(), first = await setup(f.bindings, store)
+    const id = await first.control.start('main', 'First question', f.main.permissions, limits)
     await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
     store.failAt = first.control.revision
     store.after = after
-    assert.throws(() => first.control.pump(), /Injected/)
-    first.control.close()
-    const restored = setup(f.bindings, new MemoryStore([...store.read()]))
+    await assert.rejects(async () => await first.control.pump(), /Injected/)
+    await first.control.close()
+    const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
       await until(restored.control, () => restored.control.view(id).waitingInput)
       assert.equal(answers(restored.control, id).length, 1)
       assert.equal(f.requests.length, 1)
       const revision = restored.control.revision
-      restored.control.pump()
+      await restored.control.pump()
       assert.equal(restored.control.revision, revision)
-      restored.control.send(id, { id: 'follow-up', content: 'Continue' })
-      const records = [...restored.store.read()]
-      restored.control.close()
-      const next = setup(f.bindings, new MemoryStore(records))
+      await restored.control.send(id, { id: 'follow-up', content: 'Continue' })
+      const records = await Array.fromAsync(restored.store.read())
+      await restored.control.close()
+      const next = await setup(f.bindings, new MemoryStore(records))
       try {
-        next.control.send(id, { id: 'follow-up', content: 'Continue' })
+        await next.control.send(id, { id: 'follow-up', content: 'Continue' })
         await until(next.control, () => answers(next.control, id).length === 2)
         assert.equal(f.requests.length, 2)
         assert.equal(next.control.read(id).records.filter(record => record.direction === 'input').length, 1)
-      } finally { next.control.close() }
-    } finally { restored.control.close() }
+      } finally { await next.control.close() }
+    } finally { await restored.control.close() }
   }
 })
 
 test('idle conversations remain bounded by deadline, cancellation and shared call allowance', async () => {
   for (const mode of ['deadline', 'cancel', 'budget']) {
     const f = fixture([reply('One answer')])
-    const { control, clock } = setup(f.bindings)
-    const id = control.start('main', 'First question', f.main.permissions, { ...limits, calls: 1 })
+    const { control, clock } = await setup(f.bindings)
+    const id = await control.start('main', 'First question', f.main.permissions, { ...limits, calls: 1 })
     try {
       await until(control, () => control.view(id).waitingInput)
       if (mode === 'deadline') clock.time = limits.deadline
-      else if (mode === 'cancel') control.cancel(id)
-      else control.send(id, { id: 'next', content: 'Second question' })
-      control.pump()
+      else if (mode === 'cancel') await control.cancel(id)
+      else await control.send(id, { id: 'next', content: 'Second question' })
+      await control.pump()
       assert.equal(control.view(id).outcome?.status, mode === 'budget' ? 'failed' : mode === 'cancel' ? 'cancelled' : 'deadline')
       assert.equal(f.requests.length, 1)
-      assert.throws(() => control.send(id, { id: 'late', content: 'Resume' }))
-      const next = control.resume(id, { ...limits, deadline: clock.now() + 10_000 })
-      control.pump()
+      await assert.rejects(async () => await control.send(id, { id: 'late', content: 'Resume' }))
+      const next = await control.resume(id, { ...limits, deadline: clock.now() + 10_000 })
+      await control.pump()
       assert.equal(control.view(next).waitingInput, true)
       assert.equal(control.view(next).previousExecutionId, id)
       assert.equal(control.view(id).limits.calls, 1)
       assert.equal(f.requests.length, 1)
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
@@ -157,26 +157,26 @@ test('answer schemas and output bounds fail before publishing a complete answer'
     const f = fixture([reply('invalid integer')], extra)
     const bindings = extra ? f.bindings : f.bindings.map(binding => binding.id === 'main'
       ? { ...binding, port: { ...binding.port!, limits: { ...binding.port!.limits, bytes: 1 } } } : binding)
-    const { control } = setup(bindings)
-    const id = control.start('main', 'Question', f.main.permissions, limits)
+    const { control } = await setup(bindings)
+    const id = await control.start('main', 'Question', f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, 'failed')
       assert.deepEqual(answers(control, id), [])
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
 test('compaction between conversation answers waits for new input and consumes it after the summary', async () => {
   const f = fixture([reply('First answer'), reply('Summary of the first exchange'), reply('Second answer')],
     'context: {max_tokens: 1, keep_turns: 0, summary: summarize}\n')
-  const { control } = setup(f.bindings)
-  const id = control.start('main', undefined, f.main.permissions, limits)
+  const { control } = await setup(f.bindings)
+  const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
-    control.send(id, { id: 'first', content: 'Remember the first detail' })
+    await control.send(id, { id: 'first', content: 'Remember the first detail' })
     await until(control, () => answers(control, id).length === 1)
-    control.pump()
+    await control.pump()
     assert.equal(f.requests.length, 1)
-    control.send(id, { id: 'second', content: 'Use the second detail' })
+    await control.send(id, { id: 'second', content: 'Use the second detail' })
     await until(control, () => answers(control, id).length === 2)
     assert.equal(f.requests.length, 3)
     assert.match(f.requests[1].messages[0].content, /Summarize/)
@@ -184,16 +184,16 @@ test('compaction between conversation answers waits for new input and consumes i
     assert.ok(!JSON.stringify(f.requests[1]).includes('Use the second detail'))
     assert.equal(f.requests[2].messages.at(-1).content, 'Use the second detail')
     assert.ok(JSON.stringify(f.requests[2]).includes('Summary of the first exchange'))
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('queued follow-up supersedes an unpublished answer and produces one completion message', async () => {
   const f = fixture([reply('Earlier draft'), reply('Answer after correction')])
-  const { control } = setup(f.bindings)
-  const id = control.start('main', 'Question', f.main.permissions, limits)
+  const { control } = await setup(f.bindings)
+  const id = await control.start('main', 'Question', f.main.permissions, limits)
   try {
     await until(control, () => control.view(id).calls[0]?.outcome?.status === 'completed')
-    control.send(id, { id: 'correction', content: 'Use the revised requirement' })
+    await control.send(id, { id: 'correction', content: 'Use the revised requirement' })
     await until(control, () => control.view(id).waitingInput)
     const completed = answers(control, id)
     assert.equal(completed.length, 1)
@@ -201,51 +201,51 @@ test('queued follow-up supersedes an unpublished answer and produces one complet
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Earlier draft'))
     assert.equal(f.requests[1].messages.at(-1).content, 'Use the revised requirement')
     assert.equal(f.requests.length, 2)
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('conversation completion publishes a validated structured value while retaining raw model continuation', async () => {
   const f = fixture([reply('{"result":{"result":3}}'), reply('{"result":{"result":4}}')], 'output: {type: object, properties: {result: {type: integer}}, required: [result], additionalProperties: false}\n')
-  const { control } = setup(f.bindings)
-  const id = control.start('main', 'First question', f.main.permissions, limits)
+  const { control } = await setup(f.bindings)
+  const id = await control.start('main', 'First question', f.main.permissions, limits)
   try {
     await until(control, () => answers(control, id).length === 1)
     assert.deepEqual((answers(control, id)[0]!.content as any).response.content, { result: 3 })
-    control.send(id, { id: 'next', content: 'Add one' })
+    await control.send(id, { id: 'next', content: 'Add one' })
     await until(control, () => answers(control, id).length === 2)
     assert.deepEqual((answers(control, id)[1]!.content as any).response.content, { result: 4 })
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === '{"result":{"result":3}}'))
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('a stopped conversation continues with retained context, one successor and no idle inference after reopening', async () => {
   const f = fixture([reply('Remembered Cedar'), reply('Still Cedar')])
-  const first = setup(f.bindings)
-  const id = first.control.start('main', undefined, f.main.permissions, limits)
-  first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
+  const first = await setup(f.bindings)
+  const id = await first.control.start('main', undefined, f.main.permissions, limits)
+  await first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
   await until(first.control, () => answers(first.control, id).length === 1)
-  first.control.cancel(id)
-  const next = first.control.resume(id, limits)
+  await first.control.cancel(id)
+  const next = await first.control.resume(id, limits)
   const revision = first.control.revision
-  assert.equal(first.control.resume(id, limits), next)
+  assert.equal(await first.control.resume(id, limits), next)
   assert.equal(first.control.revision, revision)
   assert.equal(first.control.view(next).previousExecutionId, id)
   assert.equal(first.control.view(next).waitingInput, true)
   assert.equal(first.control.view(id).outcome?.status, 'cancelled')
-  assert.throws(() => first.control.resume(next, limits), /continuation/)
-  const records = [...first.store.read()]
-  first.control.close()
-  const reopened = setup(f.bindings, new MemoryStore(records))
+  await assert.rejects(async () => await first.control.resume(next, limits), /continuation/)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const reopened = await setup(f.bindings, new MemoryStore(records))
   try {
-    reopened.control.pump()
+    await reopened.control.pump()
     assert.equal(f.requests.length, 1)
-    assert.equal(reopened.control.resume(id, limits), next)
-    reopened.control.send(next, { id: 'follow-up', content: 'What is the project name?' })
+    assert.equal(await reopened.control.resume(id, limits), next)
+    await reopened.control.send(next, { id: 'follow-up', content: 'What is the project name?' })
     await until(reopened.control, () => answers(reopened.control, next).length === 1)
     assert.ok(JSON.stringify(f.requests[1]).includes('Our project is Cedar'))
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Remembered Cedar'))
     assert.equal(f.requests.length, 2)
-  } finally { reopened.control.close() }
+  } finally { await reopened.control.close() }
 })
 
 test('continuation preserves observed and cancelled queued calls without repeating an effect', async () => {
@@ -253,16 +253,16 @@ test('continuation preserves observed and cancelled queued calls without repeati
   const calls = proposed.choices[0]!.message.tool_calls!
   calls.push({ ...calls[0]!, id: 'queued-call' })
   const f = fixture([proposed, reply('Continued after interruption')])
-  const { control } = setup(f.bindings, undefined, undefined, 1)
-  const id = control.start('main', undefined, f.main.permissions, limits)
-  control.send(id, { id: 'inspect', content: 'Inspect twice' })
+  const { control } = await setup(f.bindings, undefined, undefined, 1)
+  const id = await control.start('main', undefined, f.main.permissions, limits)
+  await control.send(id, { id: 'inspect', content: 'Inspect twice' })
   try {
     await until(control, () => control.view(id).calls[1]?.outcome?.status === 'completed')
-    control.cancel(id)
-    const next = control.resume(id, limits)
-    control.pump()
+    await control.cancel(id)
+    const next = await control.resume(id, limits)
+    await control.pump()
     assert.equal(f.effects(), 1)
-    control.send(next, { id: 'follow-up', content: 'Report what happened without more tools' })
+    await control.send(next, { id: 'follow-up', content: 'Report what happened without more tools' })
     await until(control, () => answers(control, next).length === 1 || !!control.view(next).outcome)
     assert.equal(control.view(next).outcome, null, JSON.stringify(control.view(next).outcome))
     const request = JSON.stringify(f.requests[1])
@@ -274,63 +274,63 @@ test('continuation preserves observed and cancelled queued calls without repeati
     assert.match(request, /External effects may remain unresolved/)
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 2)
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
-test('continuation commit and retained state survive failed append and lost acknowledgement as one successor', () => {
+test('continuation commit and retained state survive failed append and lost acknowledgement as one successor', async () => {
   for (const after of [false, true]) {
-    const f = fixture([]), store = new FaultStore(), first = setup(f.bindings, store)
-    const id = first.control.start('main', undefined, f.main.permissions, limits)
-    first.control.pump()
-    first.control.cancel(id)
+    const f = fixture([]), store = new FaultStore(), first = await setup(f.bindings, store)
+    const id = await first.control.start('main', undefined, f.main.permissions, limits)
+    await first.control.pump()
+    await first.control.cancel(id)
     store.failAt = first.control.revision
     store.after = after
-    assert.throws(() => first.control.resume(id, limits), /Injected/)
-    first.control.close()
-    const reopened = setup(f.bindings, new MemoryStore([...store.read()]))
+    await assert.rejects(async () => await first.control.resume(id, limits), /Injected/)
+    await first.control.close()
+    const reopened = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
-      const next = reopened.control.resume(id, limits)
-      assert.equal(reopened.control.resume(id, limits), next)
+      const next = await reopened.control.resume(id, limits)
+      assert.equal(await reopened.control.resume(id, limits), next)
       assert.equal(reopened.control.executions.filter(execution => execution.previousExecutionId === id).length, 1)
       assert.equal(reopened.control.view(next).waitingInput, true)
-      reopened.control.pump()
+      await reopened.control.pump()
       assert.equal(f.requests.length, 0)
-    } finally { reopened.control.close() }
+    } finally { await reopened.control.close() }
   }
 })
 
 test('an explicit composition update retains chat, grants only the new host selection and does not replay effects', async () => {
   const f = fixture([reply('Remembered Cedar'), reply('Cedar with browser access')])
-  const first = setup(f.bindings)
-  const id = first.control.start('main', undefined, f.main.permissions, limits)
-  first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
+  const first = await setup(f.bindings)
+  const id = await first.control.start('main', undefined, f.main.permissions, limits)
+  await first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
   await until(first.control, () => answers(first.control, id).length === 1)
-  first.control.cancel(id)
-  const records = [...first.store.read()]
-  first.control.close()
+  await first.control.cancel(id)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
   let browserEffects = 0
   const browser = tool(async () => { browserEffects++; return { isError: false, content: 'Page' } }, 'browser_snapshot')
   const updated = composeRoutines([parseRoutine(source().replace('[echo]', '[browser_snapshot]'))], f.catalog,
     [browser], ['openrouter-haiku', 'browser_snapshot'])[0]!
   const bindings = [...f.catalog.bindings, browser, updated.binding]
-  const second = setup(bindings, new MemoryStore(records))
-  assert.throws(() => second.control.resume(id, limits), /continuation/)
-  const next = second.control.resume(id, limits, updated.permissions)
+  const second = await setup(bindings, new MemoryStore(records))
+  await assert.rejects(async () => await second.control.resume(id, limits), /continuation/)
+  const next = await second.control.resume(id, limits, updated.permissions)
   assert.deepEqual(second.control.view(next).permissions, updated.permissions)
   assert.equal(second.control.view(next).target.version, updated.binding.version)
   assert.equal(second.control.view(id).target.version, f.main.binding.version)
-  second.control.pump()
+  await second.control.pump()
   assert.equal(f.requests.length, 1)
-  const saved = [...second.store.read()]
-  second.control.close()
-  const reopened = setup(bindings, new MemoryStore(saved))
+  const saved = await Array.fromAsync(second.store.read())
+  await second.control.close()
+  const reopened = await setup(bindings, new MemoryStore(saved))
   try {
-    assert.equal(reopened.control.resume(id, limits, updated.permissions), next)
-    reopened.control.send(next, { id: 'next', content: 'Name our project and available browser tool.' })
+    assert.equal(await reopened.control.resume(id, limits, updated.permissions), next)
+    await reopened.control.send(next, { id: 'next', content: 'Name our project and available browser tool.' })
     await until(reopened.control, () => answers(reopened.control, next).length === 1)
     assert.match(JSON.stringify(f.requests[1]), /Cedar/)
     assert.deepEqual(f.requests[1].tools.map((t: any) => t.function.name), ['browser_snapshot'])
     assert.equal(browserEffects, 0)
     assert.equal(f.effects(), 0)
-  } finally { reopened.control.close() }
+  } finally { await reopened.control.close() }
 })

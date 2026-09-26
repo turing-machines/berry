@@ -37,8 +37,8 @@ try {
     return response
   })
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
-  let machine = compose(state, assembly.bindings, 2)
-  const id = startAssembly(machine, assembly, Date.now())!, encoded = encodeURIComponent(id)
+  let machine = await compose(state, assembly.bindings, 2)
+  const id = (await startAssembly(machine, assembly, Date.now()))!, encoded = encodeURIComponent(id)
   server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   let base = await server.listen()
   const request = async (path: string, body?: unknown) => {
@@ -76,8 +76,8 @@ try {
   assert.match(first.response.content, /Cedar/i)
   const firstAttempts = attempts, firstRevision = machine.revision
   await server.close()
-  machine = compose(state, assembly.bindings, 2)
-  assert.equal(startAssembly(machine, assembly, Date.now()), id)
+  machine = (await compose(state, assembly.bindings, 2))
+  assert.equal(await startAssembly(machine, assembly, Date.now()), id)
   server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   base = await server.listen()
   assert.equal(machine.revision, firstRevision)

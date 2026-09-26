@@ -4,12 +4,12 @@ import { timingSafeEqual } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type { Limits } from '../machine/control/limits.ts'
-import { immutable, type Json } from '../machine/memory/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { Resource } from './resource.ts'
 
 type Configuration = Readonly<{
-  entry: Readonly<{ target: string; permissions: readonly string[] }>
+  entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   token: string
   executionId?: string
@@ -67,6 +67,34 @@ export class Server {
   #stopping = false
   #fault: unknown
 
+  // Public entries are a view of accepted configuration, not an agent registry.
+  #entries() {
+    const entries = new Map([[this.#configuration.entry.target, this.#configuration.entry]])
+    for (const { installation } of this.#machine.installations) for (const entry of installation.exports) {
+      if (!entries.has(entry.target)) entries.set(entry.target, entry)
+    }
+    return entries
+  }
+
+  #conversation(target: string): string | undefined {
+    const requestId = `conversation:${address(target).slice(7)}`
+    let id = target === this.#configuration.entry.target ? this.#configuration.executionId : undefined
+    id ??= this.#machine.executions.find(execution => execution.requestId === requestId)?.id
+    for (const execution of this.#machine.executions) if (id && execution.previousExecutionId === id) id = execution.id
+    return id
+  }
+
+  #agents() {
+    const targets = new Map(this.#machine.targets.map(target => [target.id, target]))
+    return [...this.#entries().values()].flatMap(entry => {
+      const target = targets.get(entry.target)
+      if (!target) return []
+      const executionId = this.#conversation(entry.target)
+      return [{ id: entry.target, name: target.definition.name, description: target.definition.description,
+        conversation: entry.conversation === true, ...(executionId ? { executionId } : {}) }]
+    })
+  }
+
   constructor(machine: Machine, configuration: Configuration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
     this.#reset = reset
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
@@ -121,7 +149,7 @@ export class Server {
     this.#closing = (async () => {
       const stopped = new Promise<void>(resolve => this.#http.close(() => resolve()))
       this.#http.closeAllConnections()
-      try { this.#machine.close() }
+      try { await this.#machine.close() }
       catch (error) { this.#fault ??= error }
       await stopped
       await this.#running
@@ -202,13 +230,21 @@ export class Server {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
-        let executionId = this.#configuration.executionId
-        for (const execution of this.#machine.executions) {
-          if (executionId && execution.previousExecutionId === executionId) executionId = execution.id
-        }
+        const executionId = this.#conversation(this.#configuration.entry.target)
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
-          revision: this.#machine.revision, resources: [...this.#resources.keys()],
+          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#configuration.entry.target, agents: this.#agents(),
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'agents' && id && action === 'open' && request.method === 'POST') {
+        object(await body(request), [])
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        const entry = this.#entries().get(id)
+        if (!entry?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
+        const { timeout, ...limits } = this.#configuration.limits
+        const executionId = this.#conversation(id) ?? (await this.#machine.start(id, undefined, entry.permissions,
+          { ...limits, deadline: this.#clock.now() + timeout }, `conversation:${address(id).slice(7)}`))
+        json({ machineId: this.#machine.id, executionId }, 202)
+        this.#drive()
       } else if (resource === 'reset' && path.length === 1 && request.method === 'POST' && this.#reset) {
         const value = object(await body(request), ['generation'])
         lifetime.signal.throwIfAborted()
@@ -244,7 +280,7 @@ export class Server {
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const { entry, limits: { timeout, ...limits } } = this.#configuration
-        const executionId = this.#machine.start(entry.target, value.input, entry.permissions,
+        const executionId = await this.#machine.start(entry.target, value.input, entry.permissions,
           { ...limits, deadline: this.#clock.now() + timeout }, value.requestId)
         json({ machineId: this.#machine.id, executionId }, 202)
         this.#drive()
@@ -253,9 +289,10 @@ export class Server {
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const previous = this.#machine.inspect(id)
-        if (previous.target.id !== this.#configuration.entry.target) throw new HTTPError(403, 'Continuation is outside the configured entry')
+        const entry = this.#entries().get(previous.target.id)
+        if (!entry?.conversation || previous.parentCallId !== null) throw new HTTPError(403, 'Continuation is outside the exposed conversations')
         const { timeout, ...limits } = this.#configuration.limits
-        const executionId = this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout }, this.#configuration.entry.permissions)
+        const executionId = await this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout }, entry.permissions)
         json({ machineId: this.#machine.id, executionId }, 202)
         this.#drive()
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
@@ -264,7 +301,7 @@ export class Server {
           object(await body(request), [])
           lifetime.signal.throwIfAborted()
           if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-          this.#machine.cancel(id)
+          await this.#machine.cancel(id)
         }
         json(this.#machine.inspect(id))
       } else if (resource === 'values' && id && path.length === 2 && request.method === 'GET') {
@@ -276,7 +313,7 @@ export class Server {
         if (!Array.isArray(value.messages)) throw new HTTPError(400, 'Expected messages array')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        json({ sequences: this.#machine.sendBatch(id, value.messages as readonly Message[]) })
+        json({ sequences: await this.#machine.sendBatch(id, value.messages as readonly Message[]) })
       } else if (isPortRead && id) {
         const last = request.headers['last-event-id']
         if (last !== undefined && (typeof last !== 'string' || action !== 'events')) throw new HTTPError(400, 'Invalid Last-Event-ID')

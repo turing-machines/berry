@@ -122,32 +122,33 @@ export class Exec implements Tool {
       return stopPromise
     }
     const output = { stdout: '', stderr: '' }
-    const emit = (stream: 'stdout' | 'stderr', text: string) => {
+    const emit = async (stream: 'stdout' | 'stderr', text: string) => {
       if (!text || failure || call.signal.aborted) return
       output[stream] += text
-      try { call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: { stream, text } }) }
+      try { await call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: { stream, text } }) }
       catch (error) {
         failure = error instanceof Error ? error : new Error('Output publication failed')
         void stop()
       }
     }
-    for (const stream of ['stdout', 'stderr'] as const) {
+    const streams = (['stdout', 'stderr'] as const).map(async stream => {
       const decoder = new StringDecoder('utf8')
-      child[stream].on('data', (data: Buffer) => {
-        const keep = data.subarray(0, Math.max(0, 65_536 - size))
-        size += keep.length
-        emit(stream, decoder.write(keep))
-        if (keep.length < data.length) {
-          truncated = true
-          void stop()
+      try {
+        for await (const data of child[stream]) {
+          const keep = (data as Buffer).subarray(0, Math.max(0, 65_536 - size))
+          size += keep.length
+          await emit(stream, decoder.write(keep))
+          if (keep.length < data.length) {
+            truncated = true
+            void stop()
+          }
         }
-      })
-      child[stream].once('end', () => emit(stream, decoder.end()))
-      child[stream].once('error', error => {
-        failure = error
+        await emit(stream, decoder.end())
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error('Process output failed')
         void stop()
-      })
-    }
+      }
+    })
     child.once('error', error => {
       spawnError = error
       void stop()
@@ -170,6 +171,7 @@ export class Exec implements Tool {
     try {
       await Promise.race([closure, cleanupFailure])
       await stop()
+      await Promise.all(streams)
       call.signal.throwIfAborted()
       if (failure) throw failure
       if (spawnError) {

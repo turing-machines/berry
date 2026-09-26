@@ -14,14 +14,14 @@ export class Machine {
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
   get targets() { return this.#control.targets }
-  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
+  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
     return this.#control.start(target, input, permissions, limits, requestId)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
-  cancel(id: string): void { this.#control.cancel(id) }
-  resume(id: string, limits: Limits, permissions?: readonly string[]): string { return this.#control.resume(id, limits, permissions) }
-  send(id: string, message: Message): number { return this.#control.send(id, message) }
-  sendBatch(id: string, messages: readonly Message[]): readonly number[] { return this.#control.sendBatch(id, messages) }
+  cancel(id: string): Promise<void> { return this.#control.cancel(id) }
+  resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
+  send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
+  sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }
   read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
     return this.#control.subscribe(id, options)
@@ -30,13 +30,13 @@ export class Machine {
   value(ref: string): Json { return this.#control.value(ref) }
   export(root?: string): Uint8Array { return this.#control.export(root) }
   get installations() { return this.#installations?.entries ?? [] }
-  admit(bytes: Uint8Array): string { return this.#content().admit(bytes) }
-  install(bytes: Uint8Array, permissions: readonly string[]): string { return this.#content().install(bytes, permissions) }
-  startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): string {
+  admit(bytes: Uint8Array): Promise<string> { return this.#content().admit(bytes) }
+  install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#content().install(bytes, permissions) }
+  startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {
     const accepted = this.#content().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId)
   }
-  close(): void { this.#control.close() }
+  close(): Promise<void> { return this.#control.close() }
   #content(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine content admission is unavailable')
     return this.#installations

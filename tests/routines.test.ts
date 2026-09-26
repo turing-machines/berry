@@ -49,10 +49,10 @@ function controlledTool() {
   return { binding, calls, get peak() { return peak } }
 }
 
-async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
+async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let pass = 0; pass < 80; pass++) {
     if (condition()) return
-    control.pump()
+    await control.pump()
     await flush()
   }
   throw new Error('Routine witness did not reach its boundary')
@@ -64,18 +64,18 @@ test('tool fan-out starts the entire batch before any result and joins by call o
     calls: (input.turns.length ? ['a'] : ['a', 'b', 'c']).map(id => ({ id, name: 'echo', args: 'same' })) }
   const model = catalog(generation)
   const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
-  const { control } = setup([...model.bindings, echo.binding, routine!.binding])
-  const id = control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 3 })
+  const { control } = await setup([...model.bindings, echo.binding, routine!.binding])
+  const id = await control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 3 })
   try {
     await until(control, () => echo.calls.length === 3)
     assert.equal(echo.peak, 3)
     assert.ok(control.view(id).calls.slice(1).every(call => call.dispatched && call.outcome === null))
     echo.calls[1]!.finish({ isError: true, content: 'second failed' })
     await flush()
-    control.pump()
+    await control.pump()
     echo.calls[2]!.finish({ isError: false, content: 'third' })
     await flush()
-    control.pump()
+    await control.pump()
     assert.equal(generation.requests.length, 1, 'generation waits for the whole batch, including the first call')
     echo.calls[0]!.finish({ isError: false, content: 'first' })
     await until(control, () => echo.calls.length === 4)
@@ -88,7 +88,7 @@ test('tool fan-out starts the entire batch before any result and joins by call o
     assert.equal((await control.run(id)).status, 'completed')
     assert.deepEqual(generation.requests[2]!.turns[1]!.results, [{ id: 'a', outcome: { status: 'completed', content: 'new a' } }])
     assert.equal(new Set(control.view(id).calls.map(call => call.id)).size, 7)
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('nested routine and Tool fan-out share the same dispatch capacity and root concurrency limit', async () => {
@@ -102,12 +102,12 @@ test('nested routine and Tool fan-out share the same dispatch capacity and root 
     const routines = composeRoutines([parseRoutine(source('tools: [child, echo]\n')), parseRoutine(source('tools: [echo]\n', 'Child work', 'child'))],
       model, [echo.binding], ['test-model', 'child', 'echo'])
     const parent = routines.find(routine => routine.binding.id === 'native')!
-    const { control } = setup([...model.bindings, echo.binding, ...routines.map(routine => routine.binding)], undefined, undefined, capacity!)
-    const id = control.start('native', 'input', parent.permissions, { ...limits, concurrency: concurrency! })
+    const { control } = await setup([...model.bindings, echo.binding, ...routines.map(routine => routine.binding)], undefined, undefined, capacity!)
+    const id = await control.start('native', 'input', parent.permissions, { ...limits, concurrency: concurrency! })
     try {
       await until(control, () => echo.calls.length === 2)
       assert.deepEqual(echo.calls.map(call => call.args), ['direct', 'child one'])
-      for (let pass = 0; pass < 3; pass++) { control.pump(); await flush() }
+      for (let pass = 0; pass < 3; pass++) { await control.pump(); await flush() }
       assert.equal(echo.calls.length, 2, 'the nested branch cannot exceed either shared limit')
       const child = control.executions.find(execution => execution.parentCallId)!
       assert.deepEqual(child.permissions, ['echo', 'test-model'])
@@ -116,13 +116,13 @@ test('nested routine and Tool fan-out share the same dispatch capacity and root 
       assert.equal(echo.calls[2]!.args, 'child two')
       echo.calls[2]!.finish({ isError: false, content: 'two done' })
       await flush()
-      control.pump()
+      await control.pump()
       assert.equal(generation.requests.length, 2)
       echo.calls[1]!.finish({ isError: false, content: 'one done' })
       assert.deepEqual(await control.run(id), { status: 'completed', content: 'parent done' })
       assert.equal(echo.peak, 2)
       assert.deepEqual(generation.requests.at(-1)!.turns[0]!.results.map(result => result.outcome.content), ['child done', 'direct done'])
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
@@ -133,18 +133,19 @@ test('fan-out recovery joins consumed and unconsumed results with queued calls w
   const model = catalog(generation)
   const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
   const bindings = [...model.bindings, echo.binding, routine!.binding]
-  const first = setup(bindings, undefined, undefined, 1)
-  const id = first.control.start('native', 'input', routine!.permissions, limits)
+  const first = await setup(bindings, undefined, undefined, 1)
+  const id = await first.control.start('native', 'input', routine!.permissions, limits)
   await until(first.control, () => echo.calls.length === 1)
   echo.calls[0]!.finish({ isError: false, content: 'first' })
   await until(first.control, () => echo.calls.length === 2)
+  await first.control.pump()
   assert.equal(first.control.view(id).inbox.length, 0)
   echo.calls[1]!.finish({ isError: false, content: 'second' })
   await flush()
   assert.equal(first.control.view(id).inbox.length, 1)
   assert.equal(first.control.view(id).calls[3]!.dispatched, false)
-  first.control.close()
-  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock, 1)
+  await first.control.close()
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock, 1)
   try {
     await until(restored.control, () => echo.calls.length === 3)
     assert.equal(echo.calls[2]!.args, 'c')
@@ -153,7 +154,7 @@ test('fan-out recovery joins consumed and unconsumed results with queued calls w
     assert.deepEqual(echo.calls.map(call => call.args), ['a', 'b', 'c'])
     assert.equal(generation.requests.length, 2)
     assert.deepEqual(generation.requests[1]!.turns[0]!.results.map(result => result.outcome.content), ['first', 'second', 'third'])
-  } finally { restored.control.close() }
+  } finally { await restored.control.close() }
 })
 
 test('fan-out recovery keeps an interrupted external call unknown while running only the undispatched remainder', async () => {
@@ -163,22 +164,22 @@ test('fan-out recovery keeps an interrupted external call unknown while running 
   const model = catalog(generation)
   const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
   const bindings = [...model.bindings, echo.binding, routine!.binding]
-  const first = setup(bindings, undefined, undefined, 2)
-  const id = first.control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 2 })
+  const first = await setup(bindings, undefined, undefined, 2)
+  const id = await first.control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 2 })
   await until(first.control, () => echo.calls.length === 2)
   echo.calls[0]!.finish({ isError: false, content: 'first' })
   await flush()
-  first.control.close()
+  await first.control.close()
   echo.calls[1]!.finish({ isError: false, content: 'unrecorded late result' })
   await flush()
-  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock, 2)
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock, 2)
   try {
     await until(restored.control, () => echo.calls.length === 3)
     echo.calls[2]!.finish({ isError: false, content: 'third' })
     assert.equal((await restored.control.run(id)).status, 'completed')
     assert.deepEqual(echo.calls.map(call => call.args), ['a', 'b', 'c'])
     assert.deepEqual(generation.requests[1]!.turns[0]!.results.map(result => result.outcome.status), ['completed', 'unknown', 'completed'])
-  } finally { restored.control.close() }
+  } finally { await restored.control.close() }
 })
 
 test('cancellation and deadline retain out-of-order fan-out evidence for explicit conversation continuation', async () => {
@@ -189,28 +190,28 @@ test('cancellation and deadline retain out-of-order fan-out evidence for explici
     const model = catalog(generation)
     const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\nconversation: true\nport: {input: true, output: true, limits: {messages: 8, bytes: 4096, pending: 4}}\n'))],
       model, [echo.binding], ['test-model', 'echo'])
-    const { control, clock } = setup([...model.bindings, echo.binding, routine!.binding])
-    const id = control.start('native', 'input', routine!.permissions, limits)
+    const { control, clock } = await setup([...model.bindings, echo.binding, routine!.binding])
+    const id = await control.start('native', 'input', routine!.permissions, limits)
     try {
       await until(control, () => echo.calls.length === 2)
       echo.calls[1]!.finish({ isError: true, content: 'second failed' })
       await flush()
-      control.pump()
-      if (status === 'cancelled') control.cancel(id)
-      else { clock.time = limits.deadline; control.pump() }
+      await control.pump()
+      if (status === 'cancelled') await control.cancel(id)
+      else { clock.time = limits.deadline; await control.pump() }
       assert.equal(control.view(id).outcome!.status, status)
       assert.equal(echo.calls[0]!.signal.aborted, true)
       echo.calls[0]!.finish({ isError: false, content: 'late first' })
       await flush()
-      const next = control.resume(id, { ...limits, deadline: clock.now() + 10_000 })
-      control.pump()
+      const next = await control.resume(id, { ...limits, deadline: clock.now() + 10_000 })
+      await control.pump()
       assert.equal(generation.requests.length, 1)
-      control.send(next, { id: 'continue', content: 'Report the recorded work' })
+      await control.send(next, { id: 'continue', content: 'Report the recorded work' })
       await until(control, () => generation.requests.length === 2 && control.view(next).waitingInput)
       assert.equal(generation.requests.length, 2)
       assert.deepEqual(generation.requests[1]!.turns[0]!.results.map(result => [result.id, result.outcome.status]), [['a', status], ['b', 'failed']])
       assert.equal(echo.calls.length, 2)
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
@@ -261,18 +262,18 @@ test('native continuation survives restart after generation without repeating it
   const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'])
   assert.ok(routine)
   const bindings = [...model.bindings, echo, routine.binding]
-  const first = setup(bindings)
-  const id = first.control.start('native', 'original', routine.permissions, limits)
-  first.control.pump()
+  const first = await setup(bindings)
+  const id = await first.control.start('native', 'original', routine.permissions, limits)
+  await first.control.pump()
   await flush()
   assert.equal(generation.requests.length, 1)
   const revision = first.control.revision
   const before = first.control.view(id)
   const prepared = first.history.value(before.calls[0]!.args!)
   assert.equal((prepared as { input: GenerationInput }).input.input, 'original')
-  first.control.close()
+  await first.control.close()
 
-  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock)
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'Two calls completed' })
   assert.equal(count, 2)
   assert.equal(generation.requests.length, 2)
@@ -281,7 +282,7 @@ test('native continuation survives restart after generation without repeating it
   assert.deepEqual(restored.control.view(id, revision), before)
   assert.equal(new Set(restored.control.view(id).calls.map(c => c.id)).size, 4)
   assert.throws(() => restored.control.view(id, 1), /did not exist/)
-  restored.control.close()
+  await restored.control.close()
 })
 
 test('recorded model selection cannot change during recovery', async () => {
@@ -289,18 +290,18 @@ test('recorded model selection cannot change during recovery', async () => {
   const firstCatalog = catalog(generation)
   const parsed = parseRoutine(source())
   const firstRoutine = composeRoutines([parsed], firstCatalog, [], ['test-model'])[0]!
-  const first = setup([...firstCatalog.bindings, firstRoutine.binding])
-  const id = first.control.start('native', 'original', firstRoutine.permissions, limits)
-  first.control.pump()
+  const first = await setup([...firstCatalog.bindings, firstRoutine.binding])
+  const id = await first.control.start('native', 'original', firstRoutine.permissions, limits)
+  await first.control.pump()
   await flush()
-  first.control.close()
+  await first.control.close()
   const changed = catalog(generation, { ...descriptor, version: 'changed-account' })
   const newRoutine = composeRoutines([parsed], changed, [], ['test-model'])[0]!
   assert.notEqual(newRoutine.binding.version, firstRoutine.binding.version)
-  const next = setup([...changed.bindings, newRoutine.binding], new MemoryStore([...first.store.read()]))
+  const next = await setup([...changed.bindings, newRoutine.binding], new MemoryStore((await Array.fromAsync(first.store.read()))))
   assert.equal((await next.control.run(id)).status, 'failed')
   assert.equal(generation.requests.length, 1)
-  next.control.close()
+  await next.control.close()
 })
 
 test('native routine calls another routine as an attached execution', async () => {
@@ -313,13 +314,13 @@ test('native routine calls another routine as an attached execution', async () =
     model, [], ['test-model', 'child'])
   const child = routines.find(r => r.binding.id === 'child')!
   const parent = routines.find(r => r.binding.id === 'native')!
-  const { control } = setup([...model.bindings, child.binding, parent.binding])
-  const id = control.start('native', undefined, parent.permissions, limits)
+  const { control } = await setup([...model.bindings, child.binding, parent.binding])
+  const id = await control.start('native', undefined, parent.permissions, limits)
   assert.deepEqual(await control.run(id), { status: 'completed', content: 'parent result' })
   assert.equal(control.executions.length, 2)
   assert.equal(control.executions.find(e => e.parentCallId !== null)?.outcome?.content, 'child result')
   assert.equal(Object.hasOwn(generation.requests[0]!, 'input'), false)
-  control.close()
+  await control.close()
 })
 
 test('truncation, refusal, invented tools, duplicate provider IDs and invalid structured output never complete successfully', async () => {
@@ -333,11 +334,11 @@ test('truncation, refusal, invented tools, duplicate provider IDs and invalid st
     generation.respond = () => response
     const model = catalog(generation)
     const routine = composeRoutines([parseRoutine(source('output:\n  type: integer\n'))], model, [], ['test-model'])[0]!
-    const { control } = setup([...model.bindings, routine.binding])
-    const id = control.start('native', '', routine.permissions, limits)
+    const { control } = await setup([...model.bindings, routine.binding])
+    const id = await control.start('native', '', routine.permissions, limits)
     assert.equal((await control.run(id)).status, 'failed')
     assert.equal(generation.requests[0]!.input, '')
-    control.close()
+    await control.close()
   }
 })
 
@@ -386,20 +387,20 @@ test('mutual routine calls build independently of file order and narrow child pe
   const routines = composeRoutines(definitions, model, [echo], grants)
   const reversed = composeRoutines([...definitions].reverse(), model, [echo], [...grants].reverse())
   assert.deepEqual(routines.map(r => r.binding.version), reversed.map(r => r.binding.version))
-  const { control } = setup([...model.bindings, echo, ...routines.map(r => r.binding)])
+  const { control } = await setup([...model.bindings, echo, ...routines.map(r => r.binding)])
   const a = routines.find(r => r.binding.id === 'a')!
-  const id = control.start('a', 'start', a.permissions, limits)
+  const id = await control.start('a', 'start', a.permissions, limits)
   assert.deepEqual(await control.run(id), { status: 'completed', content: 'returned' })
   // In a cycle b can call a, so a's dependencies legitimately belong to b's closure.
   assert.deepEqual(control.executions.find(e => e.parentCallId)!.permissions, ['a', 'b', 'echo', 'test-model'])
-  control.close()
+  await control.close()
 
   const acyclic = composeRoutines([definitions[0]!, parseRoutine(source('', 'B task.', 'b'))], model, [echo], grants)
-  const second = setup([...model.bindings, echo, ...acyclic.map(r => r.binding)])
-  const start = second.control.start('a', 'start', acyclic.find(r => r.binding.id === 'a')!.permissions, limits)
+  const second = await setup([...model.bindings, echo, ...acyclic.map(r => r.binding)])
+  const start = await second.control.start('a', 'start', acyclic.find(r => r.binding.id === 'a')!.permissions, limits)
   assert.equal((await second.control.run(start)).status, 'completed')
   assert.deepEqual(second.control.executions.find(e => e.parentCallId)!.permissions, ['test-model'])
-  second.control.close()
+  await second.control.close()
 })
 
 test('self-recursion consumes the shared allowance and cannot create an unbounded tree', async () => {
@@ -407,13 +408,13 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'again', name: 'native', args: 'again' }] })
   const model = catalog(generation)
   const routines = composeRoutines([parseRoutine(source('tools: [native]\n'))], model, [], ['native', 'test-model'])
-  const { control } = setup([...model.bindings, ...routines.map(r => r.binding)])
-  const id = control.start('native', 'start', routines[0]!.permissions, { ...limits, calls: 4 })
+  const { control } = await setup([...model.bindings, ...routines.map(r => r.binding)])
+  const id = await control.start('native', 'start', routines[0]!.permissions, { ...limits, calls: 4 })
   assert.equal((await control.run(id)).status, 'failed')
   assert.equal(control.executions.length, 3)
   assert.equal(generation.requests.length, 2)
   assert.ok(control.executions.every(e => e.outcome !== null && e.calls.every(c => c.outcome !== null)))
-  control.close()
+  await control.close()
 })
 
 test('a changed child invalidates the parent snapshot before a recorded tool proposal can execute', async () => {
@@ -423,20 +424,20 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   const definitions = [parseRoutine(source('tools: [child]\n')), parseRoutine(source('', 'Child task.', 'child'))]
   const grants = ['test-model', 'child']
   const initial = composeRoutines(definitions, model, [], grants)
-  const first = setup([...model.bindings, ...initial.map(r => r.binding)])
-  const id = first.control.start('native', 'start', initial.find(r => r.binding.id === 'native')!.permissions, limits)
-  first.control.pump()
+  const first = await setup([...model.bindings, ...initial.map(r => r.binding)])
+  const id = await first.control.start('native', 'start', initial.find(r => r.binding.id === 'native')!.permissions, limits)
+  await first.control.pump()
   await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   const state = first.control.value(first.control.view(id).state!) as { composition: { routines: unknown[] } }
   assert.equal(state.composition.routines.length, 2)
-  first.control.close()
+  await first.control.close()
   const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants)
-  const next = setup([...model.bindings, ...changed.map(r => r.binding)], new MemoryStore([...first.store.read()]))
+  const next = await setup([...model.bindings, ...changed.map(r => r.binding)], new MemoryStore((await Array.fromAsync(first.store.read()))))
   assert.equal((await next.control.run(id)).status, 'failed')
   assert.equal(generation.requests.length, 1)
   assert.equal(next.control.executions.length, 1)
-  next.control.close()
+  await next.control.close()
 })
 
 test('context selection waits for every tool and attached child, survives reopen, and keeps original history', async () => {
@@ -456,12 +457,12 @@ test('context selection waits for every tool and attached child, survives reopen
     model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]]))
   const parent = routines.find(r => r.binding.id === 'native')!
   const bindings = [...model.bindings, echo, ...routines.map(r => r.binding)]
-  const first = setup(bindings)
-  const id = first.control.start('native', 'original parent input', parent.permissions, limits)
-  first.control.pump()
+  const first = await setup(bindings)
+  const id = await first.control.start('native', 'original parent input', parent.permissions, limits)
+  await first.control.pump()
   await flush()
-  first.control.pump()
-  first.control.pump()
+  await first.control.pump()
+  await first.control.pump()
   await flush()
   const before = first.control.view(id)
   const revision = first.control.revision
@@ -473,9 +474,9 @@ test('context selection waits for every tool and attached child, survives reopen
   assert.equal(child.outcome, null)
   assert.equal(child.calls[0]!.outcome!.status, 'completed')
   assert.deepEqual(selections, [0])
-  first.control.close()
+  await first.control.close()
 
-  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock)
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'finished from summary' })
   assert.deepEqual(selections, [0, 1])
   assert.equal(restored.control.executions.length, 2)
@@ -493,7 +494,7 @@ test('context selection waits for every tool and attached child, survives reopen
   assert.deepEqual(saved.context.turns[0]!.results.map(r => r.outcome.content), ['child evidence', 'original echo input'])
   assert.equal(saved.context.selection.start, 1)
   assert.ok(restored.control.view(id).calls.every(call => call.outcome !== null))
-  restored.control.close()
+  await restored.control.close()
 })
 
 test('a committed selected request reopens without rerunning policy or repeating completed tools', async () => {
@@ -510,28 +511,28 @@ test('a committed selected request reopens without rerunning policy or repeating
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'], policies)[0]!
   const bindings = [...model.bindings, echo, routine.binding]
   const store = new FaultStore()
-  const first = setup(bindings, store)
-  const id = first.control.start('native', 'input', routine.permissions, limits)
-  first.control.pump()
+  const first = await setup(bindings, store)
+  const id = await first.control.start('native', 'input', routine.permissions, limits)
+  await first.control.pump()
   await flush()
-  first.control.pump()
+  await first.control.pump()
   await flush()
   // The next step commits selection and request; fail the following dispatch record.
   store.failAt = first.control.revision + 1
-  assert.throws(() => first.control.pump(), /Injected persistence failure/)
+  await assert.rejects(async () => await first.control.pump(), /Injected persistence failure/)
   const before = first.control.view(id)
   const request = before.calls.at(-1)!
   assert.equal(request.dispatched, false)
   const prepared = first.control.value(request.args!)
-  first.control.close()
-  const restored = setup(bindings, new MemoryStore([...store.read()]))
+  await first.control.close()
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(store.read()))))
   assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'done' })
   assert.equal(selections, 2)
   assert.equal(tools, 1)
   assert.equal(generation.requests.length, 2)
   assert.deepEqual(restored.control.value(request.args!), prepared)
   assert.equal(restored.control.view(id).calls.at(-1)!.id, request.id)
-  restored.control.close()
+  await restored.control.close()
 })
 
 test('invalid context selection cannot dispatch the next generation or alter granted tools', async () => {
@@ -541,14 +542,14 @@ test('invalid context selection cannot dispatch the next generation or alter gra
   const echo = tool(async () => ({ isError: false, content: 'evidence' }))
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
     new Map([['native', { version: '1', select: context => ({ start: context.turns.length ? 2 : 0 }) }]]))[0]!
-  const { control } = setup([...model.bindings, echo, routine.binding])
-  const id = control.start('native', undefined, routine.permissions, limits)
+  const { control } = await setup([...model.bindings, echo, routine.binding])
+  const id = await control.start('native', undefined, routine.permissions, limits)
   assert.equal((await control.run(id)).status, 'failed')
   assert.equal(generation.requests.length, 1)
   assert.deepEqual(control.view(id).permissions, ['echo', 'test-model'])
   assert.equal(control.view(id).calls.length, 2)
   assert.ok(control.view(id).calls.every(call => call.outcome !== null))
-  control.close()
+  await control.close()
 })
 
 test('changed context policy is rejected on recovery before any new model request', async () => {
@@ -559,17 +560,17 @@ test('changed context policy is rejected on recovery before any new model reques
   const build = (version: string) => composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
     new Map([['native', { version, select: context => context.selection }]]))[0]!
   const initial = build('1')
-  const first = setup([...model.bindings, echo, initial.binding])
-  const id = first.control.start('native', undefined, initial.permissions, limits)
-  first.control.pump()
+  const first = await setup([...model.bindings, echo, initial.binding])
+  const id = await first.control.start('native', undefined, initial.permissions, limits)
+  await first.control.pump()
   await flush()
-  first.control.close()
+  await first.control.close()
   const changed = build('2')
   assert.notEqual(changed.binding.version, initial.binding.version)
-  const restored = setup([...model.bindings, echo, changed.binding], new MemoryStore([...first.store.read()]))
+  const restored = await setup([...model.bindings, echo, changed.binding], new MemoryStore((await Array.fromAsync(first.store.read()))))
   assert.equal((await restored.control.run(id)).status, 'failed')
   assert.equal(generation.requests.length, 1)
-  restored.control.close()
+  await restored.control.close()
   assert.throws(() => build(''), /Invalid routine context policy/)
   assert.throws(() => composeRoutines([parseRoutine(source())], model, [], ['test-model'],
     new Map([['missing', { version: '1', select: context => context.selection }]])), /Invalid routine context policy/)
@@ -584,11 +585,11 @@ test('a response generated after selection continues under the same prefix witho
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
     new Map([['native', { version: '1', select: context => context.turns.length
       ? { start: 1, summary: 'First exchange was processed.' } : { start: 0 } }]]))[0]!
-  const { control } = setup([...model.bindings, echo, routine.binding])
-  const id = control.start('native', undefined, routine.permissions, limits)
+  const { control } = await setup([...model.bindings, echo, routine.binding])
+  const id = await control.start('native', undefined, routine.permissions, limits)
   assert.equal((await control.run(id)).status, 'completed')
   assert.deepEqual(generation.changes, [false, true, false])
   assert.deepEqual(generation.requests.map(request => request.turns.length), [0, 0, 1])
   assert.deepEqual(generation.requests[2]!.turns[0]!.response.continuation, { opaque: 'retained' })
-  control.close()
+  await control.close()
 })

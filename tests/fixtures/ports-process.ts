@@ -36,7 +36,7 @@ const worker: Binding = { id: 'worker', version: '1', port, tool: {
         const event = JSON.parse(buffer.slice(0, index)) as { id: string; type: string; content: Json }
         buffer = buffer.slice(index + 1)
         if (event.type === 'result') return { isError: false, content: event.content }
-        call.port!.emit({ id: event.id, kind: event.type === 'progress' ? 'progress' : 'message', content: event.content })
+        await call.port!.emit({ id: event.id, kind: event.type === 'progress' ? 'progress' : 'message', content: event.content })
         if (event.type === 'input_required') {
           const answer = await call.port!.receive()
           const accepted = await fetch(`${endpoint}/answer`, { method: 'POST', signal: call.signal,
@@ -54,21 +54,21 @@ const main: Binding = { id: 'main', version: '1', definition: { name: 'main', de
     ? { state: 'working', consume: [], calls: [{ target: 'worker', args: 'Prepare a report' }] }
     : { state: 'done', consume: results.map(r => r.id), calls: [], result: results[0]!.outcome },
 }
-const control = new Control(new History(new FileStore(path), () => 'ports-witness'), new Bindings([ask, worker, main]), new SystemClock(), 1)
+const control = new Control((await History.open(new FileStore(path), () => 'ports-witness')), new Bindings([ask, worker, main]), new SystemClock(), 1)
 const machine = new Machine(control)
 try {
   const native = mode.startsWith('native-')
   const starting = ['native-start', 'worker-complete', 'worker-cancel', 'worker-disconnect'].includes(mode)
-  const id = starting ? machine.start(native ? 'ask' : 'main', undefined, native ? [] : ['worker'],
-    { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 20_000 }) : existingId!
+  const id = starting ? (await machine.start(native ? 'ask' : 'main', undefined, native ? [] : ['worker'],
+    { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 20_000 })) : existingId!
   if (mode === 'native-start') {
-    control.pump()
+    await control.pump()
     console.log(JSON.stringify({ id, page: machine.read(id) }))
   } else if (mode === 'native-input') {
-    const receipt = machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
+    const receipt = await machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
     console.log(JSON.stringify({ id, receipt, page: machine.read(id), steps: machine.inspect(id).steps }))
   } else if (mode === 'native-resume') {
-    const receipt = machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
+    const receipt = await machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
     const result = await machine.run(id)
     console.log(JSON.stringify({ id, receipt, result, page: machine.read(id), steps: machine.inspect(id).steps }))
   } else if (mode === 'worker-resume') {
@@ -78,6 +78,7 @@ try {
     for await (const page of machine.subscribe(callId, { after: 2, signal: AbortSignal.timeout(5_000) })) tail.push(page)
     console.log(JSON.stringify({ id, result, page: machine.read(callId), tail }))
   } else {
+    await control.pump()
     const running = machine.run(id)
     const callId = machine.inspect(id).calls[0]!.id
     const observed = []
@@ -93,11 +94,11 @@ try {
     } else {
       const tail = []
       const stream = machine.subscribe(callId, { after: before.cursor, signal: AbortSignal.timeout(5_000), limit: 1 })
-      if (mode === 'worker-cancel') machine.cancel(id)
-      else machine.send(callId, { id: 'answer-1', content: { format: 'JSON' } })
+      if (mode === 'worker-cancel') await machine.cancel(id)
+      else await machine.send(callId, { id: 'answer-1', content: { format: 'JSON' } })
       for await (const page of stream) tail.push(page)
       const result = await running
       console.log(JSON.stringify({ id, before, result, page: machine.read(callId), observed, tail }))
     }
   }
-} finally { machine.close() }
+} finally { await machine.close() }

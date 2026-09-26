@@ -35,9 +35,9 @@ async function main(): Promise<void> {
     return
   }
   if (command === 'restore') {
-    const machine = compose(args[0]!, [], 1, { bundle: readFileSync(path) })
+    const machine = await compose(args[0]!, [], 1, { bundle: readFileSync(path) })
     try { console.log(JSON.stringify({ machineId: machine.id, revision: machine.revision })) }
-    finally { machine.close() }
+    finally { await machine.close() }
     return
   }
   if (executes) installed = await components(workspace ? { workspace, state: path,
@@ -50,9 +50,9 @@ async function main(): Promise<void> {
     : loadAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'develop' || command === 'run-installed'
       ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url)), installed!.bindings, keys, fetch)) : undefined
   if (command === 'export') statSync(path)
-  const development = command === 'develop' || command === 'run-installed' ? develop(path, assembly!) : undefined
-  const machine = development?.machine ?? compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1,
-    assembly ? { load: assembly.load } : {})
+  const development = command === 'develop' || command === 'run-installed' ? (await develop(path, assembly!)) : undefined
+  const machine = development?.machine ?? (await compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1,
+    assembly ? { load: assembly.load } : {}))
   const abort = new AbortController()
   const interrupt = () => abort.abort()
   process.once('SIGINT', interrupt)
@@ -60,20 +60,20 @@ async function main(): Promise<void> {
   try {
     if (assembly) {
       checkAssembly(machine, assembly)
-      if (command === 'run') machine.admit(assembly.bundle)
+      if (command === 'run') await machine.admit(assembly.bundle)
     }
     if (command === 'export') writeFileSync(args[0]!, machine.export(), { flag: 'wx', mode: 0o600 })
     else if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions }, null, 2))
     else if (command === 'cancel') {
-      machine.cancel(args[0]!)
+      await machine.cancel(args[0]!)
       console.log(JSON.stringify(machine.inspect(args[0]!), null, 2))
     } else {
       const { entry, limits } = assembly!
       const { timeout, ...allowance } = limits
       const budget = { ...allowance, deadline: Date.now() + timeout }
-      const id = command === 'develop' ? machine.startInstalled(development!.root, 'developer', args.join(' '), budget)
-        : command === 'run-installed' ? machine.startInstalled(args[0]!, args[1]!, args.length > 2 ? args.slice(2).join(' ') : undefined, budget)
-        : command === 'run' ? machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, budget) : args[0]!
+      const id = command === 'develop' ? (await machine.startInstalled(development!.root, 'developer', args.join(' '), budget))
+        : command === 'run-installed' ? (await machine.startInstalled(args[0]!, args[1]!, args.length > 2 ? args.slice(2).join(' ') : undefined, budget))
+        : command === 'run' ? (await machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, budget)) : args[0]!
       const outcome = await machine.run(id, abort.signal)
       console.log(JSON.stringify({ machineId: machine.id, executionId: id, outcome,
         ...(development ? { installations: machine.installations.map(item => ({ root: item.root, exports: item.installation.exports })) } : {}) }, null, 2))
@@ -82,7 +82,7 @@ async function main(): Promise<void> {
   } finally {
     process.removeListener('SIGINT', interrupt)
     process.removeListener('SIGTERM', interrupt)
-    machine.close()
+    await machine.close()
   }
 }
 try { await main() }

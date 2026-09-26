@@ -11,6 +11,12 @@ personal assistant through reusable routines. It does not claim that every
 described capability is implemented. Market demand, growth rates, willingness
 to pay, and competitive superiority are not verified.
 
+The accepted [long-term direction](docs/DIRECTION.md) is an open environment
+that outlives component changes. That document owns the IBM PC analogy and
+current primary evidence; this one owns the demand and business tests. The
+analogy does not establish market timing, inevitable adoption, or who captures
+economic value.
+
 ## Core hypothesis
 
 Berry should be a personal environment for installing, creating, and adapting
@@ -28,7 +34,9 @@ These are product requirements; demand for that experience remains a hypothesis.
 The environment belongs to the user's ongoing work. Models from different
 vendors are replaceable components selected from a catalog. Agents, libraries,
 personal context, and configured behavior should remain useful as the user adds
-capabilities or changes model providers.
+capabilities or changes model providers. Replaceability is scoped to supported
+contracts and demonstrated task quality, rather than a promise that every model
+can perform every routine.
 
 The market hypothesis is that people will adopt and pay for this environment
 when it substantially reduces the effort of putting another useful agent to
@@ -100,17 +108,21 @@ components without rebuilding that environment.
 Provider connectivity and behavioral portability require separate evidence.
 An API connection does not establish that a routine will perform its task well
 on another model. The promise must apply to supported models that satisfy the
-agent's or routine's requirements and pass meaningful task checks.
+agent's or routine's requirements and pass meaningful task checks. Evaluate the
+model, settings, routine, tools, and input distribution together, including
+interaction guarantees, quality, latency, cost, and human review effort. Useful
+substitution for a particular recurring job can establish value without waiting
+for universal model interchangeability.
 
 ## The agent people install
 
 An installed agent should combine:
 
-- An interface appropriate to its work: the personal assistant's conversation
-  or a dedicated view for inspecting, editing, and acting where useful.
-- An agent loop that chooses actions, uses tools, observes results, and continues
-  toward its objective, including waiting for input or events where needed.
-- Models selected from the environment's catalog.
+- An optional interface appropriate to its work: a conversation or a dedicated
+  view for inspecting, editing, and acting where useful.
+- Behavior composed from routines, deterministic code, and model-directed
+  decisions as appropriate, with bounded work triggered by input or events.
+- Models selected from the environment's catalog when the behavior needs them.
 - Persistent task state and access to relevant, permitted personal context.
 
 For example, a project agent could show commitments, deadlines,
@@ -186,9 +198,9 @@ Berry, grant the relevant access, and adapt it to their own needs. Sharing an
 agent or library distributes reusable behavior and any associated interface;
 each recipient uses their own data and credentials.
 
-The central platform hypothesis is that a second agent can become useful
-faster because an existing agent and the personal assistant have already
-helped establish relevant context.
+The central platform hypothesis is that a second agent can become useful with
+less setup and rework because it reuses libraries, configuration, resources,
+or relevant permitted context already established in the environment.
 
 For example, after using Berry for project work, a person could install an
 agent or library for reflection and proactive follow-up. With permission, it could
@@ -256,6 +268,11 @@ and choose models across vendors while retaining the environment.
 That advantage must be demonstrated against the direct competitors. This
 document does not assert that they lack any particular feature in that sequence.
 
+The [direction research](docs/DIRECTION.md#evidence-and-limits-of-the-market-analogy)
+also records open ecosystem work by model vendors and prior agent-OS research.
+Neither the OS framing nor model choice alone establishes differentiation. Test
+the complete user journey against actual alternatives.
+
 ## Validation and reasons to revise the hypothesis
 
 The strongest initial signal would be people who already want additional agent
@@ -267,6 +284,7 @@ OpenClaw, Hermes Agent, and their existing tools where applicable.
 | --- | --- | --- |
 | Adoption effort is a meaningful constraint | Time and assistance required to reach the first accepted result | Users have little trouble adopting their existing alternatives |
 | Routines make adaptation accessible | Users successfully change behavior and UI without developer intervention | Ordinary changes repeatedly require our engineering help |
+| Composition creates platform value | A second agent reuses libraries, configuration, or resources with measurably less setup and rework | Each agent requires another independent integration and maintenance effort |
 | Shared context increases value | The second agent needs less explanation and produces better accepted results | Context reuse adds little benefit or repeatedly introduces irrelevant information |
 | Model independence matters | Users make useful provider changes while preserving agents and task quality | Users rarely need this choice, or substitutions cause excessive repair work |
 | Delegation reduces work | Time saved after accounting for review, correction, and supervision | Agent maintenance consumes the time it was meant to save |
@@ -279,9 +297,11 @@ Before starting, agree on task-specific acceptance criteria, baseline effort,
 pricing, and the evidence required to continue investment.
 
 Deliver the first agent, observe adaptations and library reuse, introduce a
-second agent using relevant prior context, and test a supported model change.
-Measure retention and human effort across the whole sequence rather than only
-successful installations or model calls.
+second agent reusing those capabilities and relevant permitted context, and
+test a supported model change while preserving work and acceptable task quality.
+As exchange is supported, test installation on a compatible receiving machine
+with its own resource bindings and grants. Measure retention and human effort
+across the whole sequence rather than only successful installations or model calls.
 
 Payment for one agent would support that agent's business. Evidence
 for a broader Berry platform requires additional value from adaptation,
@@ -293,6 +313,13 @@ Test a subscription for a useful personal environment and dependable ongoing
 execution, with understandable usage limits. Measure inference, hosting, and
 support costs alongside willingness to pay. Third-party agent and library sales or
 marketplace fees are a later hypothesis that depends on actual distribution.
+
+The business should earn voluntary retention through useful agents, dependable
+execution, creation experience, and support. The user should be able to inspect
+and export their work through documented contracts; trapping memory or requiring
+a proprietary provider is not the intended business advantage. Whether these
+benefits support sustainable revenue requires evidence, not an assumption that
+controlling an interface will reproduce historical platform economics.
 
 The value to establish is a lower cost in human effort to add and sustain useful
 delegated work, while preserving the user's environment across agents

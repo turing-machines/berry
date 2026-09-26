@@ -2,8 +2,9 @@
 
 Date: 2026-09-26.
 Status: native build, durable installation, bounded development requests,
-installed-agent execution, and recovery are implemented. Skill activation and
-shared Conversation UI access to compatible installed agents are later work.
+installed-agent execution, and recovery are implemented. Compatible installed
+agents can use the shared [Conversation UI](CLIENTS.md#agent-interfaces-product-direction).
+Skill activation remains later work.
 
 The [development agent](../bundles/development/main.md) knows the native source
 format and uses ordinary Tools. Its behavior belongs in that bundle. The same
@@ -45,6 +46,11 @@ as any other compatible agent, independently of the assistant's continuing chat.
 An agent may instead expose only a graphical UI. [Clients](CLIENTS.md#agent-interfaces-product-direction)
 owns this general direction; development introduces no special chat mechanism.
 The machine APIs and Tools can also be composed into another host explicitly.
+The supplied developer remains a finite CLI composition. To expose any native
+agent through Conversation UI, its entry declares `conversation: true` and
+bidirectional ports under the existing [routine contract](TOOLS.md). The source
+compiler and loader carry that declaration into its accepted export. Supporting
+a custom graphical UI requires its own interface contract; conversation is optional.
 
 ## Tool contracts
 
@@ -160,5 +166,5 @@ installations; exporting the restored history produced identical bundle bytes.
 Reopening the same temporary history with a changed model binding or revoked
 grants failed without changing its revision or issuing any provider request.
 Local artifacts are in `/tmp/berry-development-live-Nps8sA/`. This is evidence for
-that bounded native creation journey, not general agent quality or delivered
-Conversation UI access to installed agents.
+that bounded native creation journey, not general agent quality. Shared
+Conversation UI has separate acceptance under [Clients](CLIENTS.md).

@@ -15,6 +15,9 @@ not automatically requirements.
 The accepted [product frame](../PRODUCT_FRAME.md) defines the user experience,
 agents and libraries, and the personal assistant's role. Computer and OS
 comparisons explain relationships; agent terminology names product capabilities.
+The standing [direction](DIRECTION.md) requires an environment that survives
+supported component changes through open boundaries, scoped substitution, and
+user ownership. It supplies decision criteria, not additional delivered APIs.
 The resource foundation and lifecycle requirements are in [Resources](RESOURCES.md).
 Startup bundles, source linking, installation, and the legacy comparison are in
 [Bundles](BUNDLES.md). These documents distinguish accepted direction from APIs
@@ -145,7 +148,7 @@ boundaries remain to be designed.
 | Agent composition | Complete behavior, including optional interfaces and deterministic code, assembled from reusable capabilities or supplied through an external harness. |
 | Machine assembly | Available components, their concrete connections, exposed ports, and the initial agent. |
 | Memory and bundle encoding | Immutable content identities, explicit reference closure, generic content linking, and validated byte exchange; independent of agent interpretation. |
-| History | Atomic acceptance and ordering of execution changes and admitted content through one injected Store. |
+| History | Bounded asynchronous admission through durable acknowledgement and publication of execution changes and content, over one injected Store. |
 | Installations and Bindings | Accepted installation projection and configured implementation identities; native resource binding is injected from `routines/`. |
 | Control unit | Execution lifecycle, routing addressed events and results to executions, dispatch, waiting, cancellation, and enforcement of granted resources. |
 | Tool definition and implementation | The callable description and its implementation through the Tool boundary; control owns the invocation lifecycle. |
@@ -393,6 +396,13 @@ provider evaluations. Neither substitutes for the other.
 
 ## 7. Implementation order and decision gates
 
+Apply the [engineering priorities](DIRECTION.md#engineering-priorities) to each
+stage: identify a concrete user journey, the owner of state and authority, the
+guarantee existing composition cannot provide, and its behavioral witness.
+Demonstrate reuse across agents and evaluated component changes. Broader platform
+ambition does not justify advancing deferred integrations or freezing immature
+v1 contracts; the concrete sequence below remains authoritative.
+
 The first recording and finite-control contracts have been implemented and
 tested. The CLI runs a code program or a native YAML routine calling a word-count
 Tool. Native routines resolve the YAML catalog, invoke Anthropic or OpenRouter
@@ -464,7 +474,8 @@ immutable revisions have behavioral witnesses.
 The [development journey](DEVELOPMENT.md) passed build/install/start/inspect and
 revision with a real model, separate-process reopening, and history restoration.
 Its current product surface is a bounded CLI request. Shared Conversation UI
-access to compatible agents, skill discovery/activation, cross-installation native
+now opens compatible startup entries and installed exports using the existing
+native `conversation` parameter. Skill discovery/activation, cross-installation native
 imports, arbitrary packaged code/interfaces, and automatic updates remain work.
 Binary-content encoding needs a demonstrated asset journey before a codec change.
 Managed hosting and external harnesses remain deferred. The stage table below records

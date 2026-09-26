@@ -186,6 +186,9 @@ journal and one immutable value index.
 its native routines to the receiving catalog and granted Tools, and constructs
 an `installation-v1` root. That root contains the composition reference, grants,
 effective Target snapshots, and callable exports with their required permissions.
+An export retains `conversation: true` when its native definition declares that
+interaction mode. This derived metadata lets clients select a supported interface
+without parsing source or assigning special behavior to an agent role.
 It contains no credentials or implementation objects. Instruction-only exports
 remain readable content. The native loader lives in [routines/load.ts](../routines/load.ts),
 outside generic memory and Control.

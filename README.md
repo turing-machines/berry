@@ -1,5 +1,11 @@
 # Berry language machine
 
+**The user's environment should outlive changes of models, agents, providers,
+and hosts.** This is Berry's [long-term direction](docs/DIRECTION.md): an open
+language machine where people create, install, and adapt agents and libraries
+while retaining their work. It is the design objective; the delivered scope
+is described below.
+
 Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
@@ -12,6 +18,13 @@ text and MIME-typed parts, compiled separately by provider adapters. Local
 files support version-checked mutations. A local HTTP server exposes the same
 machine with JSON input and SSE output. Production harnesses and continuous
 media streams are subsequent stages.
+
+SQLite runs in one persistent worker behind asynchronous durable admission.
+Accepted memory reads stay local; model and Tool execution does not hold the
+write queue. Run `npm run test:storage:stress` for the bounded 50-execution,
+2,000-call workload with HTTP latency and recovery checks. It uses disposable
+storage and no model credentials. [Storage performance](docs/STORAGE_PERFORMANCE.md)
+separates the measured responsiveness gain from write and replay limits.
 
 The [product direction](PRODUCT_FRAME.md) is an environment for creating,
 installing, and using agents and libraries, including deterministic behavior and
@@ -178,9 +191,11 @@ receiver's grants and bindings behind.
 The default development assembly bounds each execution to 64 calls, 192 steps,
 and three minutes. `start_agent` launches independent bounded work and returns
 its execution receipt; ordinary native calls still create attached children.
-This is a finite CLI development request. Shared Conversation UI access for
-compatible agents and general skill activation remain later work. Agents may
-also provide only a graphical UI; development has no special chat mechanism. See
+This is a finite CLI development request. The shared client's Agents view opens
+installed exports that declare `conversation: true` with bidirectional ports,
+preserving each agent's draft and conversation independently. General skill
+activation and custom graphical interface hosting remain later work; development
+has no special chat mechanism. See
 [Development](docs/DEVELOPMENT.md) for contracts and verified limits.
 
 ## Run a language routine

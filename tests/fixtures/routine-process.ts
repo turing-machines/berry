@@ -21,13 +21,13 @@ const policy: ContextPolicy = { version: 'witness-summary-1', select: context =>
   : { start: 0 } }
 const routine = composeRoutines([parseRoutine(readFileSync('bundles/text/report.md', 'utf8'))], catalog, [count],
   ['openrouter-haiku', 'word-count'], contextMode === 'summary' ? new Map([['language-report', policy]]) : undefined)[0]!
-const history = new History(new FileStore(path), () => 'http-witness')
+const history = await History.open(new FileStore(path), () => 'http-witness')
 const control = new Control(history, new Bindings([...catalog.bindings, count, routine.binding]), new SystemClock(), 2)
 try {
-  const id = mode === 'start' ? control.start(routine.binding.id, 'one two three', routine.permissions,
-    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 }) : executionId!
+  const id = mode === 'start' ? (await control.start(routine.binding.id, 'one two three', routine.permissions,
+    { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 })) : executionId!
   if (mode === 'start') {
-    control.pump()
+    await control.pump()
     const end = Date.now() + 5_000
     while (!control.view(id).calls[0]?.outcome) {
       if (Date.now() > end) throw new Error('HTTP witness timed out')
@@ -38,4 +38,4 @@ try {
     const result = await control.run(id)
     console.log(JSON.stringify({ result, calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id })) }))
   }
-} finally { control.close() }
+} finally { await control.close() }

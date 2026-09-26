@@ -83,30 +83,30 @@ function routine(descriptor: GenerationDescriptor, instructions: string, extra: 
     context ? new Map([[source.definition.name, context]]) : undefined)
 }
 
-function open(path: string, composition: ReturnType<typeof assemble>): Control {
-  return new Control(new History(new FileStore(path), randomUUID),
+async function open(path: string, composition: ReturnType<typeof assemble>): Promise<Control> {
+  return new Control((await History.open(new FileStore(path), randomUUID)),
     new Bindings([...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)]), new SystemClock(), 2)
 }
 
 async function execute(composition: ReturnType<typeof assemble>, input: Json | undefined, restart = false) {
   const path = join(directory, `${results.length}.sqlite`)
-  let control = open(path, composition)
+  let control = await open(path, composition)
   const { entry } = composition
-  const id = control.start(entry.binding.id, input, entry.permissions,
+  const id = await control.start(entry.binding.id, input, entry.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 45_000 })
   try {
     if (restart) {
       const end = Date.now() + 40_000
       while (!control.executions.find(e => e.parentCallId)?.calls[0]?.outcome) {
         assert.ok(Date.now() < end && !control.view(id).outcome, 'Child classification did not reach a recorded result')
-        control.pump()
+        await control.pump()
         await setTimeout(10)
       }
       const nested = control.executions.find(e => e.parentCallId)!
       assert.equal(nested.calls[0]!.outcome!.status, 'completed')
       assert.equal(nested.outcome, null, 'Restart must precede child result consumption')
-      control.close()
-      control = open(path, composition)
+      await control.close()
+      control = (await open(path, composition))
     }
     const outcome = await control.run(id)
     const executions = control.executions
@@ -119,7 +119,7 @@ async function execute(composition: ReturnType<typeof assemble>, input: Json | u
     return { outcome, executions, usage, path, state: state === null ? null : control.value(state),
       prepared: control.view(id).calls.filter(call => call.target && available.has(call.target.id))
         .map(call => call.args === null ? null : control.value(call.args)) }
-  } finally { control.close() }
+  } finally { await control.close() }
 }
 
 function record(result: Result): void {
@@ -194,15 +194,15 @@ for (const descriptor of selected) {
     })}---\nCall read-token for alpha and beta in parallel: exactly two tool calls in your first response. These reads are independent. After both results, return their exact tokens as a JSON object with keys alpha and beta. Do not call any tool again.\n`)
     const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id])
     const path = join(directory, `${results.length}.sqlite`)
-    const control = new Control(new History(new FileStore(path), randomUUID),
+    const control = new Control((await History.open(new FileStore(path), randomUUID)),
       new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2)
-    const id = control.start(entry!.binding.id, 'Read both current tokens.', entry!.permissions,
+    const id = await control.start(entry!.binding.id, 'Read both current tokens.', entry!.permissions,
       { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 45_000 })
     try {
       const end = Date.now() + 40_000
       while (!control.view(id).calls[0]?.outcome) {
         assert.ok(Date.now() < end && !control.view(id).outcome, 'Initial model result must arrive before the deadline')
-        control.pump()
+        await control.pump()
         await setTimeout(10)
       }
       const generationCall = control.view(id).calls[0]!
@@ -210,12 +210,12 @@ for (const descriptor of selected) {
       const response = readGeneration(generationCall.outcome!.content)
       assert.equal(response.calls.length, 2, 'The real model must emit both tool calls in one response')
       assert.deepEqual(response.calls.map(call => (call.args as { key: string }).key).sort(), ['alpha', 'beta'])
-      control.pump()
+      await control.pump()
       assert.equal(started.length, 2, 'Both tools must start before either result is released')
       assert.ok(control.view(id).calls.slice(1).every(call => call.dispatched && call.outcome === null))
       started[1]!.finish()
       await setTimeout(0)
-      control.pump()
+      await control.pump()
       assert.equal(control.view(id).calls.find(call => call.id === started[1]!.id)!.outcome!.status, 'completed')
       assert.equal(requests.length, 1, 'Generation must wait for the entire batch')
       started[0]!.finish()
@@ -226,7 +226,7 @@ for (const descriptor of selected) {
       assert.deepEqual(state.context.turns[0]!.results.map(result => result.id), response.calls.map(call => call.id))
       return { path, outcome, events, modelCalls: response.calls,
         calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id ?? null, outcome: call.outcome })) }
-    } finally { control.close() }
+    } finally { await control.close() }
   })
   if (descriptor.interaction === 'stream') {
     for (const mode of ['text', 'tool-call', 'cancel']) await check(descriptor, `stream-${mode}`, async () => {
@@ -236,8 +236,8 @@ for (const descriptor of selected) {
           : 'Write the numbers 1 through 40 separated by spaces. No explanation.',
       mode === 'tool-call' ? { tools: ['word-count'] } : {})
       const path = join(directory, `${results.length}.sqlite`)
-      const control = open(path, composition)
-      const id = control.start(composition.entry.binding.id, mode === 'tool-call' ? 'one two three four' : undefined,
+      const control = await open(path, composition)
+      const id = await control.start(composition.entry.binding.id, mode === 'tool-call' ? 'one two three four' : undefined,
         composition.entry.permissions, { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 45_000 })
       try {
         const running = control.run(id)
@@ -246,7 +246,7 @@ for (const descriptor of selected) {
         const observed: Json[] = []
         for await (const page of control.subscribe(callId, { signal: AbortSignal.timeout(45_000) })) {
           observed.push(page)
-          if (mode === 'cancel' && page.records.length) control.cancel(id)
+          if (mode === 'cancel' && page.records.length) await control.cancel(id)
         }
         const outcome = await running
         const records = control.read(callId).records
@@ -272,7 +272,7 @@ for (const descriptor of selected) {
         }
         return { path, outcome, fragments: records.length, observed,
           calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id ?? null, outcome: call.outcome })) }
-      } finally { control.close() }
+      } finally { await control.close() }
     })
     continue
   }
@@ -353,8 +353,8 @@ for (const descriptor of selected) {
       'Before calling word-count, write one short status sentence in the same response as the tool call. Call word-count exactly once with the supplied input. After its result, return only the numeric count.',
       { tools: ['word-count'], port: { input: false, output: true, limits: { messages: 8, bytes: 4096, pending: 1 } } })
     const path = join(directory, `${results.length}.sqlite`)
-    const machine = new Machine(open(path, composition))
-    const id = machine.start(composition.entry.binding.id, 'one two three', composition.entry.permissions,
+    const machine = new Machine((await open(path, composition)))
+    const id = await machine.start(composition.entry.binding.id, 'one two three', composition.entry.permissions,
       { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 45_000 })
     const signal = AbortSignal.timeout(45_000)
     let running: ReturnType<Machine['run']> | undefined
@@ -381,28 +381,28 @@ for (const descriptor of selected) {
       assert.equal(requests.length, 2, 'Commentary does not require another inference')
       assert.equal(machine.inspect(id).calls.filter(call => call.target?.id === 'word-count').length, 1)
       return { path, outcome, commentary: page.records[0]!.content, cursor: page.cursor, providerRequests: requests.length }
-    } finally { machine.close(); await running?.catch(() => {}) }
+    } finally { await machine.close(); await running?.catch(() => {}) }
   })
   await check(descriptor, 'routine-input', async () => {
     const composition = routine(descriptor, 'Return only the latest destination named by the user, with no explanation.',
       { port: { input: true, output: false, limits: { messages: 8, bytes: 4096, pending: 4 } } })
     const path = join(directory, `${results.length}.sqlite`)
-    let control = open(path, composition)
-    const id = control.start(composition.entry.binding.id, 'Destination: Paris.', composition.entry.permissions,
+    let control = await open(path, composition)
+    const id = await control.start(composition.entry.binding.id, 'Destination: Paris.', composition.entry.permissions,
       { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 45_000 })
     try {
       const end = Date.now() + 40_000
       while (!control.view(id).calls[0]?.outcome) {
         assert.ok(Date.now() < end && !control.view(id).outcome, 'Initial model result did not arrive')
-        control.pump()
+        await control.pump()
         await setTimeout(10)
       }
       assert.equal(control.view(id).calls[0]!.outcome!.status, 'completed')
       const message = { id: 'destination-correction', content: 'Correction: destination is Lisbon. Return only Lisbon.' }
-      const receipt = control.send(id, message)
-      control.close()
-      control = open(path, composition)
-      assert.equal(control.send(id, message), receipt)
+      const receipt = await control.send(id, message)
+      await control.close()
+      control = (await open(path, composition))
+      assert.equal(await control.send(id, message), receipt)
       const outcome = await control.run(id)
       assert.equal(outcome.status, 'completed')
       assert.equal(String(outcome.content).trim().toLowerCase(), 'lisbon', 'Answer must incorporate the queued correction')
@@ -413,10 +413,10 @@ for (const descriptor of selected) {
       assert.deepEqual(prepared.body.messages.at(-1), { role: 'user', content: message.content })
       assert.equal(prepared.body.messages.filter(value => value.role === 'assistant').length, 1)
       const revision = control.revision
-      assert.equal(control.send(id, message), receipt)
+      assert.equal(await control.send(id, message), receipt)
       assert.equal(control.revision, revision)
       return { path, outcome, receipt, revision, providerRequests: requests.length }
-    } finally { control.close() }
+    } finally { await control.close() }
   })
   await check(descriptor, 'context-summary', async () => {
     assert.ok(child, 'Jev connection is required for context verification')

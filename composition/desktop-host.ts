@@ -34,17 +34,17 @@ try {
   const reset = new Reset(directory)
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
   do {
-    reset.complete()
+    await reset.complete()
     mkdirSync(workspace, { recursive: true })
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
     const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, boot.credentials, fetch)
-    const machine = compose(state, assembly.bindings, assembly.limits.concurrency, { load: assembly.load })
+    const machine = await compose(state, assembly.bindings, assembly.limits.concurrency, { load: assembly.load })
     try {
-      const executionId = startAssembly(machine, assembly, Date.now(), true)
+      const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
       () => reset.request(machine.id, machine.generation))
-    } catch (error) { machine.close(); throw error }
+    } catch (error) { await machine.close(); throw error }
     const url = await host.listen(port)
     port = Number(new URL(url).port)
     if (stopping) await host.close()

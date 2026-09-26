@@ -39,13 +39,13 @@ const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yam
     responses.push(response.status)
     return response
   })
-const machine = compose(state, assembly.bindings, 2)
-const id = startAssembly(machine, { ...assembly, limits: { calls: 28, steps: 80, concurrency: 2, timeout: 180000 } }, Date.now())!
+const machine = await compose(state, assembly.bindings, 2)
+const id = (await startAssembly(machine, { ...assembly, limits: { calls: 28, steps: 80, concurrency: 2, timeout: 180000 } }, Date.now()))!
 const signal = AbortSignal.timeout(180000)
 let running: Promise<unknown> | undefined
 let report: Record<string, unknown> = { status: 'failed' }
 try {
-  machine.send(id, { id: 'browser-task', content: `Open ${url} using browser tools. Take a screenshot and identify the tallest bar's color from the image. Fill the Note field with exactly "Cedar: <color>" (lowercase color), click Save note once, and read the resulting page to verify it. Report the saved note and URL. Do not use exec or files to solve this task.` })
+  await machine.send(id, { id: 'browser-task', content: `Open ${url} using browser tools. Take a screenshot and identify the tallest bar's color from the image. Fill the Note field with exactly "Cedar: <color>" (lowercase color), click Save note once, and read the resulting page to verify it. Report the saved note and URL. Do not use exec or files to solve this task.` })
   running = machine.run(id, signal)
   let answer: unknown
   for await (const page of machine.subscribe(id, { signal, limit: 128 })) {
@@ -66,9 +66,9 @@ try {
   report = { ...report, requests, responses, saved, writes, error: error instanceof Error ? error.message : String(error) }
   process.exitCode = 1
 } finally {
-  machine.cancel(id)
+  await machine.cancel(id)
   await running
-  machine.close()
+  await machine.close()
   await installed.close()
   site.closeAllConnections()
   await new Promise<void>(resolve => site.close(() => resolve()))

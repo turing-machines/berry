@@ -7,7 +7,9 @@ architecture must answer to. When a design choice and this manifesto disagree,
 one of them changes, deliberately and in the open.
 
 The [product frame](PRODUCT_FRAME.md) defines the intended user experience and
-the agent terminology used to describe it.
+the agent terminology used to describe it. [Direction](docs/DIRECTION.md) records
+the enduring environment we aim to build, the open-machine analogy, and the
+criteria for architectural and product decisions.
 
 ## What we are building
 
@@ -68,6 +70,11 @@ the agent terminology used to describe it.
    transition against authority and resource rules without interpreting its
    purpose. Unknown external outcomes and costs remain unknown.
 
+   Models can plan and judge completion; executable machine rules enforce
+   admission, scheduling, authority, and limits. A model proposal cannot create
+   its own authority. Deterministic enforcement does not make the whole run or
+   its external effects deterministic.
+
 7. **The core owns execution guarantees.** Its responsibilities are:
    - acceptance through one authoritative history;
    - a common callable boundary and one accepted terminal outcome per finite call;
@@ -110,6 +117,11 @@ the agent terminology used to describe it.
    The owner may explicitly [reset the machine](docs/RESET.md), erasing retained
    history after stopping its work. Reset preserves machine identity and starts
    a new generation; it never reuses execution or call identities.
+
+   Recorded truth is scoped to accepted facts at the machine boundary. Retained
+   inputs and results do not explain a model's internal reasons or prove the
+   truth of an external observation. Content hashes alone do not authenticate
+   a history against someone able to rewrite the file and its hashes.
 
 10. **Accepted execution changes through committed transitions.** A step
     consumes recorded input and proposes a transition with outgoing intents.
@@ -168,10 +180,13 @@ the agent terminology used to describe it.
 ## Portability and neutrality
 
 17. **Portability requires evidence.** Callable schemas establish structural
-    compatibility; evals check the behavior required by the application. Source
-    adaptation is optional and must be evaluated separately. Provider encoding
-    must not silently rewrite instructions. Passing an eval establishes its
-    measured result, not universal equivalence between models.
+    compatibility; lifecycle contracts establish the required interaction
+    guarantees; evals check task behavior for a specified combination of model,
+    settings, routine, tools, and input distribution. Useful substitution can
+    be established at that scope without universal equivalence between models.
+    Source adaptation is optional and must be evaluated separately. Provider
+    encoding must not silently rewrite instructions. Passing an eval establishes
+    its measured result within that scope.
 
 18. **Neutral by construction.** No model, provider, harness or host is privileged.
     Vendor harnesses and vendor agents are welcome as components behind our
@@ -191,6 +206,13 @@ the agent terminology used to describe it.
     for tools, for agent-to-agent exchange, for instructions and skills. Foreign
     packages are accepted as input, sandboxed and under granted authority. We
     compete on the machine, not on the wire.
+
+    Documented extension contracts should let independent authors create agents,
+    libraries, and adapters. The user's environment should survive supported
+    component changes and allow meaningful export under explicit contracts.
+    Earn continued use through utility and reliability. The long-term aim of
+    stable contracts does not freeze immature v1 forms or authorize rewriting
+    user state; [Direction](docs/DIRECTION.md) distinguishes those obligations.
 
 ## Discipline
 

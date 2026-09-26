@@ -40,10 +40,10 @@ function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: summarize}
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
-async function until(control: ReturnType<typeof setup>['control'], condition: () => boolean) {
+async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let pass = 0; pass < 40; pass++) {
     if (condition()) return
-    control.pump()
+    await control.pump()
     await flush()
   }
   throw new Error('Compaction witness did not reach its boundary')
@@ -69,8 +69,8 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
   let primary = 0, summaries = 0
   f.model.respond = input => input.instructions.trim() === 'summarize' ? answer(`Summary ${++summaries}`)
     : ++primary === 1 ? ask('alpha', 40) : primary === 2 ? ask('beta') : primary === 3 ? ask('gamma') : answer('done')
-  const { control } = setup(f.bindings)
-  const id = control.start('main', 'Original task', f.main.permissions, { ...limits, steps: 30 })
+  const { control } = await setup(f.bindings)
+  const id = await control.start('main', 'Original task', f.main.permissions, { ...limits, steps: 30 })
   try {
     assert.deepEqual(await control.run(id), { status: 'completed', content: 'done' })
     assert.equal(summaries, 2)
@@ -89,7 +89,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
     assert.equal(state.context.selection.start, 2)
     assert.equal(control.view(id).calls.length, 9)
     for (const child of control.executions.filter(execution => execution.parentCallId)) assert.deepEqual(child.permissions, ['model'])
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('compaction waits for all tool results before starting its child', async () => {
@@ -99,8 +99,8 @@ test('compaction waits for all tool results before starting its child', async ()
     : new Promise(resolve => { finish = resolve })))
   f.model.respond = input => input.instructions.trim() === 'summarize' ? answer('Both results') : input.summary ? answer('done')
     : { ...ask('one'), calls: [{ id: 'one', name: 'echo' }, { id: 'two', name: 'echo' }] }
-  const { control } = setup(f.bindings)
-  const id = control.start('main', undefined, f.main.permissions, limits)
+  const { control } = await setup(f.bindings)
+  const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
     await until(control, () => tools === 2)
     assert.equal(control.executions.length, 1)
@@ -108,7 +108,7 @@ test('compaction waits for all tool results before starting its child', async ()
     assert.equal((await control.run(id)).status, 'completed')
     const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'summarize')!.input))
     assert.deepEqual(summary.exchanges[0].results.map((result: any) => result.outcome.content), ['first', 'second'])
-  } finally { control.close() }
+  } finally { await control.close() }
 })
 
 test('accepted summary and undispatched continuation each reopen without repeating inference or tools', async () => {
@@ -116,27 +116,27 @@ test('accepted summary and undispatched continuation each reopen without repeati
     const f = fixture()
     f.model.respond = input => input.instructions.trim() === 'summarize' ? answer('Recorded summary') : input.summary ? answer('done') : ask('original evidence')
     const store = new FaultStore()
-    const first = setup(f.bindings, store)
-    const id = first.control.start('main', 'Task', f.main.permissions, limits)
+    const first = await setup(f.bindings, store)
+    const id = await first.control.start('main', 'Task', f.main.permissions, limits)
     await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed'))
     assert.equal(f.model.inputs.length, 2)
     let prepared: Json | undefined
     if (stopAfterSelection) {
       store.failAt = first.control.revision + 1
-      assert.throws(() => first.control.pump(), /Injected/)
+      await assert.rejects(async () => await first.control.pump(), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
       prepared = first.control.value(call.args!)
     }
-    first.control.close()
-    const restored = setup(f.bindings, new MemoryStore([...store.read()]))
+    await first.control.close()
+    const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
       assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'done' })
       assert.equal(f.model.inputs.length, 3)
       assert.equal(f.model.inputs.at(-1)!.summary, 'Recorded summary')
       assert.equal(restored.control.executions.length, 2)
       if (prepared) assert.deepEqual(restored.control.value(restored.control.view(id).calls.at(-1)!.args!), prepared)
-    } finally { restored.control.close() }
+    } finally { await restored.control.close() }
   }
 })
 
@@ -145,15 +145,15 @@ test('unknown usage, low usage, and retained-only history do not trigger summari
     const f = fixture(`{max_tokens: 100, keep_turns: ${keep}${omission ? '' : ', summary: summarize'}}`)
     let primary = 0
     f.model.respond = () => ++primary === 1 ? ask('evidence', usage) : answer('done')
-    const { control } = setup(f.bindings)
-    const id = control.start('main', undefined, f.main.permissions, limits)
+    const { control } = await setup(f.bindings)
+    const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, 'completed')
       assert.equal(control.executions.length, 1)
       assert.equal(f.model.inputs.length, 2)
       if (omission) assert.match(f.model.inputs[1]!.summary!, /omitted without a summary/)
       else assert.equal(f.model.inputs[1]!.summary, undefined)
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
@@ -162,12 +162,12 @@ test('empty and failed summaries terminate without a continuation or automatic r
     const f = fixture()
     f.model.respond = input => input.instructions.trim() === 'summarize'
       ? { ...answer(''), status: failed ? 'incomplete' : 'completed' } : ask('evidence')
-    const { control } = setup(f.bindings)
-    const id = control.start('main', undefined, f.main.permissions, limits)
+    const { control } = await setup(f.bindings)
+    const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, 'failed')
       assert.equal(f.model.inputs.length, 2)
-    } finally { control.close() }
+    } finally { await control.close() }
   }
 })
 
@@ -197,17 +197,17 @@ test('cancellation or loss of a pending summary cannot restart its inference or 
         return new Promise<never>((_resolve, reject) => call.signal.addEventListener('abort', () => reject(new Error('Aborted summary')), { once: true }))
       },
     } })
-    const first = setup(bindings)
-    const id = first.control.start('main', undefined, f.main.permissions, limits)
+    const first = await setup(bindings)
+    const id = await first.control.start('main', undefined, f.main.permissions, limits)
     await until(first.control, () => summaries === 1)
-    if (cancel) first.control.cancel(id)
-    const records = [...first.store.read()]
-    first.control.close()
-    const restored = setup(bindings, new MemoryStore(records))
+    if (cancel) await first.control.cancel(id)
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const restored = await setup(bindings, new MemoryStore(records))
     try {
       assert.equal((await restored.control.run(id)).status, cancel ? 'cancelled' : 'unknown')
       assert.equal(summaries, 1)
       assert.equal(f.model.inputs.length, 1)
-    } finally { restored.control.close() }
+    } finally { await restored.control.close() }
   }
 })

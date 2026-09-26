@@ -127,23 +127,23 @@ test('classification routine returns structured answers after restart without re
   const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(classification) })
   const routine = composeRoutines([definition], catalog, [], ['openrouter-jev'])[0]!
   const bindings = [...catalog.bindings, routine.binding]
-  const first = setup(bindings)
-  const id = first.control.start(routine.binding.id, undefined, routine.permissions, limits)
-  first.control.pump()
+  const first = await setup(bindings)
+  const id = await first.control.start(routine.binding.id, undefined, routine.permissions, limits)
+  await first.control.pump()
   for (let i = 0; i < 20 && !first.control.view(id).calls[0]?.outcome; i++) await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
   const prepared = first.history.value(first.control.view(id).calls[0]!.args!) as { state: Record<string, Json> }
   assert.equal(Object.hasOwn(prepared.state, 'input'), false)
   assert.equal(prepared.state.instructions, definition.instructions)
-  first.control.close()
-  const restored = setup(bindings, new MemoryStore([...first.store.read()]), first.clock)
+  await first.control.close()
+  const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.deepEqual(await restored.control.run(id), { status: 'completed', content: answers })
   assert.equal(requests, 1)
-  restored.control.close()
+  await restored.control.close()
 
   const edited = composeRoutines([parseRoutine(source.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev'])[0]!
-  const changed = setup([...catalog.bindings, edited.binding], new MemoryStore([...first.store.read()]), first.clock)
+  const changed = await setup([...catalog.bindings, edited.binding], new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.equal((await changed.control.run(id)).status, 'failed')
   assert.equal(requests, 1)
-  changed.control.close()
+  await changed.control.close()
 })

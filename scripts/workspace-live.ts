@@ -35,7 +35,7 @@ try {
   const check = spawnSync(process.execPath, ['--test', 'sum.test.mjs'], { cwd: workspace, encoding: 'utf8', timeout: 5000 })
   writeFileSync(join(directory, 'independent-check.txt'), check.stdout + check.stderr)
   assert.equal(check.status, 0, 'Independent project check failed')
-  const machine = compose(state, [], 1)
+  const machine = await compose(state, [], 1)
   let calls
   try {
     const execution = machine.inspect(result.executionId)
@@ -47,7 +47,7 @@ try {
     const exits = commands.map(call => (call.outcome?.content as { exitCode: number }).exitCode)
     assert.notEqual(exits[0], 0)
     assert.equal(exits.at(-1), 0)
-  } finally { machine.close() }
+  } finally { await machine.close() }
   const db = new DatabaseSync(state, { readOnly: true })
   let records: string[]
   try { records = db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => String(row.record)) }
@@ -57,7 +57,7 @@ try {
   assert.equal(resume.status, 0)
   const reopened = new DatabaseSync(state, { readOnly: true })
   try { assert.deepEqual(reopened.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => String(row.record)), records) }
-  finally { reopened.close() }
+  finally { await reopened.close() }
   report = { status: 'passed', executionId: result.executionId, calls, commits: records.length,
     independentCheck: 'passed', completedResume: 'unchanged history' }
 } catch (error) {

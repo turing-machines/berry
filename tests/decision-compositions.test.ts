@@ -69,20 +69,20 @@ test('classifier-led cascade routes both ways and verifies after restart without
     const c = components(input => judgments(input, input.questions.route ? { route } : { supported: 0.95 }))
     const app = new Cascade(c.classifier, c.fast, c.strong)
     const bindings = [...c.bindings, app.binding]
-    const first = setup(bindings)
-    const id = first.control.start('cascade', request, app.permissions, limits)
-    first.control.pump()
+    const first = await setup(bindings)
+    const id = await first.control.start('cascade', request, app.permissions, limits)
+    await first.control.pump()
     await flush()
     assert.deepEqual(c.requests.map(r => r.target), ['judge'])
     const before = first.control.view(id)
     assert.equal(before.calls[0]!.outcome!.status, 'completed')
-    const records = [...first.store.read()]
-    first.control.close()
-    const second = setup(bindings, new MemoryStore(records))
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const second = await setup(bindings, new MemoryStore(records))
     assert.deepEqual(await second.control.run(id), { status: 'completed', content: { answer: '45 days', model: route, attempts: 1, assessment: 0.95 } })
     assert.deepEqual(c.requests.map(r => r.target), ['judge', route, 'judge'])
     assert.equal(second.control.view(id).calls[0]!.id, before.calls[0]!.id)
-    second.control.close()
+    await second.control.close()
   }
 })
 
@@ -92,11 +92,11 @@ test('rejected fast answer escalates once; a rejected strong answer terminates a
     const c = components(input => judgments(input, input.questions.route ? { route: 'fast' }
       : { supported: ++assessments === 2 && accept ? 0.95 : 0.1 }))
     const app = new Cascade(c.classifier, c.fast, c.strong)
-    const { control } = setup([...c.bindings, app.binding])
-    const outcome = await control.run(control.start('cascade', request, app.permissions, limits))
+    const { control } = await setup([...c.bindings, app.binding])
+    const outcome = await control.run(await control.start('cascade', request, app.permissions, limits))
     assert.equal(outcome.status, accept ? 'completed' : 'failed')
     assert.deepEqual(c.requests.map(r => r.target), ['judge', 'fast', 'judge', 'strong', 'judge'])
-    control.close()
+    await control.close()
   }
 })
 
@@ -106,11 +106,11 @@ test('low routing confidence chooses strong and missing model authority cannot d
     return input.questions.route ? { ...result, answers: { route: { ...result.answers.route!, confidence: 0.2 } as Answer } } : result
   })
   const app = new Cascade(c.classifier, c.fast, c.strong)
-  const { control } = setup([...c.bindings, app.binding])
-  const id = control.start('cascade', request, ['judge', 'fast'], limits)
+  const { control } = await setup([...c.bindings, app.binding])
+  const id = await control.start('cascade', request, ['judge', 'fast'], limits)
   assert.equal((await control.run(id)).status, 'failed')
   assert.deepEqual(c.requests.map(r => r.target), ['judge'])
-  control.close()
+  await control.close()
 })
 
 test('cascade does not turn transport failure or incomplete generation into another model attempt', async () => {
@@ -126,11 +126,11 @@ test('cascade does not turn transport failure or incomplete generation into anot
       },
     } }
     const app = new Cascade(c.classifier, fast, c.strong)
-    const { control } = setup([...new ModelCatalog([c.classifier, fast, c.strong]).bindings, app.binding])
-    const id = control.start('cascade', request, app.permissions, limits)
+    const { control } = await setup([...new ModelCatalog([c.classifier, fast, c.strong]).bindings, app.binding])
+    const id = await control.start('cascade', request, app.permissions, limits)
     assert.equal((await control.run(id)).status, failure === 'transport' ? 'unknown' : 'failed')
     assert.deepEqual(control.view(id).calls.map(call => call.target!.id), ['judge', 'fast'])
-    control.close()
+    await control.close()
   }
 })
 
@@ -148,16 +148,16 @@ test('search builds choices from the recorded retrieval and sends only selected 
   const read = retrieval(documents)
   const app = new Search(targetOf(read), c.classifier, c.strong)
   const bindings = [...c.bindings, read, app.binding]
-  const first = setup(bindings)
-  const id = first.control.start('search', request.question, app.permissions, limits)
-  for (let i = 0; i < 2; i++) { first.control.pump(); await flush() }
+  const first = await setup(bindings)
+  const id = await first.control.start('search', request.question, app.permissions, limits)
+  for (let i = 0; i < 2; i++) { await first.control.pump(); await flush() }
   assert.equal(first.control.view(id).calls[1]!.outcome!.status, 'completed')
-  const records = [...first.store.read()]
-  first.control.close()
-  const second = setup(bindings, new MemoryStore(records))
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const second = await setup(bindings, new MemoryStore(records))
   assert.deepEqual(await second.control.run(id), { status: 'completed', content: { answer: '45 days', citations: ['audit'], selected: [documents[1]] } })
   assert.deepEqual(c.requests.map(r => r.target), ['judge', 'strong'])
-  second.control.close()
+  await second.control.close()
 })
 
 test('empty, single and irrelevant retrievals do not manufacture candidates or invalid choices', async () => {
@@ -168,12 +168,12 @@ test('empty, single and irrelevant retrievals do not manufacture candidates or i
     }, () => JSON.stringify({ answer: '45 days', citations: ['audit'] }))
     const read = retrieval(values as Json)
     const app = new Search(targetOf(read), c.classifier, c.strong)
-    const { control } = setup([...c.bindings, read, app.binding])
-    const outcome = await control.run(control.start('search', request.question, app.permissions, limits))
+    const { control } = await setup([...c.bindings, read, app.binding])
+    const outcome = await control.run(await control.start('search', request.question, app.permissions, limits))
     assert.equal(outcome.status, 'completed')
     assert.equal(c.requests.length, values.length ? relevant ? 2 : 1 : 0)
     if (!relevant) assert.deepEqual(outcome.content, { answer: '', citations: [], selected: [] })
-    control.close()
+    await control.close()
   }
 })
 
@@ -183,17 +183,17 @@ test('invalid candidate sets fail before inference and incomplete judgments fail
     Array.from({ length: 101 }, (_, i) => ({ id: String(i), text: 'x' }))]) {
     const read = retrieval(values as Json)
     const app = new Search(targetOf(read), c.classifier, c.strong)
-    const { control } = setup([...c.bindings, read, app.binding])
-    assert.equal((await control.run(control.start('search', 'question', app.permissions, limits))).status, 'failed')
+    const { control } = await setup([...c.bindings, read, app.binding])
+    assert.equal((await control.run(await control.start('search', 'question', app.permissions, limits))).status, 'failed')
     assert.equal(c.requests.length, 0)
-    control.close()
+    await control.close()
   }
   const read = retrieval(documents)
   const app = new Search(targetOf(read), c.classifier, c.strong)
-  const { control } = setup([...c.bindings, read, app.binding])
-  assert.equal((await control.run(control.start('search', 'question', app.permissions, limits))).status, 'failed')
+  const { control } = await setup([...c.bindings, read, app.binding])
+  assert.equal((await control.run(await control.start('search', 'question', app.permissions, limits))).status, 'failed')
   assert.deepEqual(c.requests.map(r => r.target), ['judge'])
-  control.close()
+  await control.close()
 })
 
 test('search rejects citations to evidence that was not selected', async () => {
@@ -201,23 +201,23 @@ test('search rejects citations to evidence that was not selected', async () => {
     () => JSON.stringify({ answer: '90 days', citations: ['invented'] }))
   const read = retrieval([documents[1]!])
   const app = new Search(targetOf(read), c.classifier, c.strong)
-  const { control } = setup([...c.bindings, read, app.binding])
-  assert.equal((await control.run(control.start('search', 'question', app.permissions, limits))).status, 'failed')
-  control.close()
+  const { control } = await setup([...c.bindings, read, app.binding])
+  assert.equal((await control.run(await control.start('search', 'question', app.permissions, limits))).status, 'failed')
+  await control.close()
 })
 
 test('changed model defaults invalidate a suspended composition instead of silently changing the next request', async () => {
   const c = components(input => judgments(input, { route: 'fast' }))
   const original = new Cascade(c.classifier, c.fast, c.strong)
-  const first = setup([...c.bindings, original.binding])
-  const id = first.control.start('cascade', request, original.permissions, limits)
-  first.control.pump()
+  const first = await setup([...c.bindings, original.binding])
+  const id = await first.control.start('cascade', request, original.permissions, limits)
+  await first.control.pump()
   await flush()
-  const records = [...first.store.read()]
-  first.control.close()
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
   const changed = new Cascade(c.classifier, { ...c.fast, descriptor: { ...c.fast.descriptor, defaults: { max_output_tokens: 128 } } }, c.strong)
-  const second = setup([...c.bindings, changed.binding], new MemoryStore(records))
+  const second = await setup([...c.bindings, changed.binding], new MemoryStore(records))
   assert.equal((await second.control.run(id)).status, 'failed')
   assert.deepEqual(c.requests.map(r => r.target), ['judge'])
-  second.control.close()
+  await second.control.close()
 })

@@ -1,6 +1,6 @@
 # Language Machine: History and Storage
 
-Status: the first JSON history and SQLite adapter are implemented. The concrete
+Status: canonical JSON history and asynchronous SQLite persistence are implemented. The concrete
 recording contract is in section 7; verification scope is in section 8.
 Date: 2026-09-24.
 Updated: 2026-09-26.
@@ -148,6 +148,13 @@ elsewhere in the machine is not by itself a reason to discard it. Recording a
 response does not authorize actions under superseded instructions or permissions.
 Context preparation and interpretation belong outside Control; Control enforces
 the common execution and authority rules.
+
+This recording establishes the retained evidence at the machine boundary. It
+does not explain a model's internal reasons or prove that an external result is
+true. Identical recorded input does not guarantee an identical future model
+output. Content integrity and authentication are also distinct; section 7 states
+the file adapter's trust boundary. These limits govern the audit promise in
+[Direction](DIRECTION.md#records-and-user-ownership).
 
 ### External uncertainty
 
@@ -410,6 +417,28 @@ the in-memory indexes. A storage exception makes subsequent commits unavailable.
 `value(address)` returns a frozen value. Control validates event meaning and
 references before this recording boundary; History owns encoding and integrity.
 
+**Asynchronous acceptance.** `History.open(store, identity, bundle?, capacity?)`
+restores and validates history before returning it. Store reads are an
+`AsyncIterable<string>`; initialize, append, reset, and close return Promises.
+The boundary does not require SQLite, a local thread, or synchronous storage.
+Accepted in-memory reads and graph operations remain synchronous.
+
+`History.transaction` owns one FIFO admission queue, bounded to 256 outstanding
+operations by default (including the operation in progress). Control and
+Installations use it to keep preparation, durable acknowledgement, and projection
+publication together. A callback can make sequential commits, but cannot await
+models, Tools, or nested admission. Models and Tools execute outside this queue.
+The transaction handle cannot be reused after the callback or issue overlapping
+writes. Closing rejects new admission and joins accepted operations before closing
+storage. Capacity rejection does not accept or publish the rejected proposal.
+
+Public mutation methods return Promises. Callers await start, resume, cancellation,
+input, content admission and installation receipts; HTTP responds after that same
+receipt. Inputs are copied before queuing, IDs and preconditions are evaluated
+inside admission, and projections change only after persistence. A failed or
+uncertain append stops publication and requires reopening. An asynchronous
+adapter must never acknowledge a queued but uncommitted write as accepted.
+
 **Content admission.** `History.admit(bytes)` validates the common bundle in
 isolated graph memory and records `{type: 'content.added', root: {$ref: address}}`
 with its new values in one ordinary commit. Repeating an admitted root is
@@ -454,9 +483,26 @@ rebound separately. This does not transfer ownership between running hosts or
 make an independently runnable clone.
 
 **File adapter.** The adapter uses Node's built-in `node:sqlite` and
-`DatabaseSync`; there are no runtime npm dependencies.
+`DatabaseSync`, with no additional npm dependency for storage.
 [Node 24 API source](https://github.com/nodejs/node/blob/v24.21.0/doc/api/sqlite.md)
-documents the API used here. The database has application ID `0x42455259`, user
+states: "All APIs exposed by this class execute synchronously."
+The [FileStore](../adapters/stores/file.ts) therefore sends operations to one
+persistent [Worker](../adapters/stores/worker.ts), which exclusively owns the
+[SQLite connection](../adapters/stores/sqlite.ts). Node calls this mechanism
+"threads that execute JavaScript in parallel."
+[Worker threads](https://nodejs.org/docs/latest-v24.x/api/worker_threads.html).
+It isolates the synchronous database API; it does not wrap ordinary asynchronous
+network IO or create a thread per agent or query.
+
+The request boundary admits at most 256 outstanding operations, including while
+opening. Each acknowledgement has a 30-second bound. A worker failure, unexpected
+exit or lost acknowledgement terminates the worker and rejects pending requests;
+reopening resolves what actually committed. Startup reads pages of at most 128
+records and approximately 1 MiB; one larger record can occupy a page by itself.
+History still reconstructs the retained graph and Control projections in memory.
+Paging bounds transfer duplication, not total retained memory or CPU replay cost.
+
+The database has application ID `0x42455259`, user
 version 1, and one strict table, `commits(sequence INTEGER PRIMARY KEY, record
 TEXT NOT NULL)`. The sequence comparison and insertion use one SQLite transaction.
 New files are created with mode 0600; existing file permissions are preserved.
@@ -485,11 +531,19 @@ have not been independently verified for this implementation.
 [History tests](../machine/history/history.test.ts) check addressing, immutable
 snapshots, lossy-value rejection, stale revisions, reconstruction, and committed
 corruption. [Storage tests](../tests/storage.test.ts) kill a separate process
-before, inside, and after the actual FileStore transaction, then reopen and
+before, inside, and after the same SQLite transaction implementation used by the worker, then reopen and
 continue writing. The inside-transaction witness forces and verifies uncommitted
 page spill to disk before termination. These tests also check writer exclusion and preservation
 of a foreign database. [Control tests](../tests/control.test.ts) inject failed
 writes and lost acknowledgements at intent, dispatch, and result boundaries.
+
+[Asynchronous storage tests](../tests/async-storage.test.ts) pause persistence to
+check unpublished state, concurrent ordering, queue bounds, cancellation, joined
+shutdown, and event-loop progress. They also terminate the actual worker before
+dispatch and after commit but before receipt; reopening accepts exactly the
+durable prefix. [Storage performance](STORAGE_PERFORMANCE.md) records the bounded
+HTTP/fan-out stress workload and measured limits. No schema, encoding, or version
+marker changed for asynchronous persistence, and user history is not rewritten.
 
 These witnesses establish the tested process-crash and recording behavior.
 An independent mutation check removed the dispatch commit in an isolated copy;

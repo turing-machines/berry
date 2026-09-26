@@ -161,7 +161,7 @@ machine/
 | `Control` | Coordinates events, transitions, and dispatch through generic execution contracts. Does not interpret prompts or select application flows. |
 | `Execution` | Owns the invariants of one execution: admissible events, outstanding calls, and legal completion. Other objects do not rewrite its internal fields. |
 | `Memory` | Owns immutable addressed content and explicit reference closure. The same contract serves standalone builds and History's derived index. |
-| `History` | Owns the journal's atomic recording boundary, graph admission and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
+| `History` | Owns bounded asynchronous admission, durable acknowledgement and publication ordering, graph admission and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
 | `Bindings` | Owns configured implementations; one identity cannot change its declared meaning. Control resolves calls through this owner. |
 | `Installations` | Projects accepted installation roots from History, validates rebinding, and publishes prepared bindings only after durable admission. Native interpretation is injected from `routines/`. |
 | Compiler, linker and build | Source semantics live in `routines/compile.ts`; generic content resolution in `machine/memory/link.ts`; `routines/build.ts` orchestrates the reusable composition build. Assembly and development use that same build. |
@@ -343,7 +343,9 @@ adapters/
 │
 ├── stores/
 │   ├── memory.ts        in-memory implementation for controlled scenarios
-│   └── file.ts          initial one-file persistence and index reconstruction
+│   ├── file.ts          bounded asynchronous requests and storage-worker lifecycle
+│   ├── worker.ts        persistent worker and ordered operation acknowledgements
+│   └── sqlite.ts        exclusive SQLite ownership, atomic writes and bounded read pages
 │
 └── terminal/
     └── terminal.ts      concrete terminal input/output

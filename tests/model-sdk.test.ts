@@ -21,7 +21,7 @@ for (const selection of connections) {
       : { role: 'assistant', content: null, tool_calls: [{ id: 'kept', type: 'function', function: { name: 'lookup', arguments: '{}' } }] }
     const turn: GenerationTurn = { response: { status: 'tool_calls', text: '', calls: [{ id: 'kept', name: 'lookup' }],
       continuation, usage: null, metadata: null }, results: [{ id: 'kept', outcome: { status: 'completed', content: 'retained evidence' } }] }
-    const context = new Context().append({ id: 'old', ...turn }).append({ id: 'recent', ...turn })
+    const context = (await (await new Context().append({ id: 'old', ...turn })).append({ id: 'recent', ...turn }))
       .select({ start: 1, summary: 'Earlier evidence was checked.' })
     let requests = 0
     const selected = models(source, { [selection.provider]: 'fixture-key' }, async (url, init) => {

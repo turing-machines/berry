@@ -12,7 +12,7 @@ export class Subscription<T extends Readonly<{
   #closed = false
 
   constructor(
-    read: (after: number) => T,
+    read: (after: number) => Promise<T>,
     watch: (notify: (error?: Error) => void) => () => void,
     deadline: (signal: AbortSignal) => Promise<void>,
     signal: AbortSignal,
@@ -42,7 +42,8 @@ export class Subscription<T extends Readonly<{
           while (!this.#closed) {
             // Register the wake before reading so a publication cannot fall in a gap.
             const changed = new Promise<void>(resolve => { this.#wake = resolve })
-            const page = read(cursor)
+            const page = await read(cursor)
+            if (this.#closed) return
             if (first || page.records.length || page.outcome !== null) {
               first = false
               cursor = page.cursor

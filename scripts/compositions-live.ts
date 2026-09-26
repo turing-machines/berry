@@ -62,10 +62,10 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
   extra: readonly Binding[] = [], restart = true) {
   const path = join(directory, `${results.length}.sqlite`)
   detail = { path }
-  const open = () => new Control(new History(new FileStore(path), randomUUID),
+  const open = async () => new Control((await History.open(new FileStore(path), randomUUID)),
     new Bindings([...catalog.bindings, ...extra, app.binding]), new SystemClock(), 1)
-  let control = open()
-  const id = control.start(app.binding.id, input, app.permissions,
+  let control = await open()
+  const id = await control.start(app.binding.id, input, app.permissions,
     { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 60_000 })
   let restartedCall: string | null = null
   try {
@@ -73,14 +73,14 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
       const deadline = Date.now() + 45_000
       while (!control.view(id).calls.some(c => c.target?.id === classifier.descriptor.connection && c.outcome)) {
         assert.ok(Date.now() < deadline && !control.view(id).outcome, 'Classification must reach a committed result before reopening')
-        control.pump()
+        await control.pump()
         await setTimeout(10)
       }
       const call = control.view(id).calls.find(c => c.target?.id === classifier.descriptor.connection)!
       assert.equal(call.outcome!.status, 'completed', 'Classifier must complete before reopening')
       restartedCall = call.id
-      control.close()
-      control = open()
+      await control.close()
+      control = (await open())
     }
     const outcome = await control.run(id)
     const calls = control.view(id).calls.map(call => ({ id: call.id, target: call.target!.id,
@@ -93,7 +93,7 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
     if (restartedCall) assert.ok(calls.some(call => call.id === restartedCall), 'Reopening must preserve the classified call')
     assert.equal(outcome.status, 'completed', 'Composition must complete')
     return result
-  } finally { control.close() }
+  } finally { await control.close() }
 }
 
 async function check(name: string, work: () => Promise<void>) {

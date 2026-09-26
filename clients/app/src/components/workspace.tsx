@@ -17,7 +17,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const { color, mode, setMode, error: themeError } = useTheme()
   const { width } = useWindowDimensions()
-  const [place, setPlace] = useState<'chat' | 'settings'>('chat')
+  const [place, setPlace] = useState<'chat' | 'agents' | 'settings'>('chat')
   const [panel, setPanel] = useState<Panel>()
   const [composerHeight, setComposerHeight] = useState(85)
   const [dockWidth, setDockWidth] = useState<number>()
@@ -38,6 +38,13 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     return () => clearTimeout(timer)
   }, [dockWidth, resizing, environment])
   useEffect(() => { setPanel(undefined); setConfirmReset(false) }, [state.generation])
+  const agent = state.agents?.find(agent => agent.id === state.agentId)
+  useEffect(() => {
+    setPanel(undefined)
+    following.current = true
+    setAtBottom(true)
+    if (agent && !agent.conversation) setPlace('agents')
+  }, [state.agentId, agent?.conversation])
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
@@ -74,10 +81,24 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     onIndex={index => setPanel({ ...panel, index })} onDock={() => setPanel({ ...panel, dock: !panel.dock })} /> : undefined
   return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: color.ground }}>
     <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}>
-      <View style={{ alignItems: 'center' }}><Button label="Chat" icon="chatbubble-ellipses-outline" compact selected={place === 'chat'} onPress={() => setPlace('chat')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'chat' ? color.accent : color.muted }}>Chat</Text></View>
-      <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
+      <View style={{ alignItems: 'center' }}><Button label="Chat" icon="chatbubble-ellipses-outline" compact disabled={!!agent && !agent.conversation} selected={place === 'chat'} onPress={() => setPlace('chat')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'chat' ? color.accent : color.muted }}>Chat</Text></View>
+      <View style={{ gap: 12 }}>
+        <View style={{ alignItems: 'center' }}><Button label="Agents" icon="grid-outline" compact selected={place === 'agents'} onPress={() => { setPlace('agents'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'agents' ? color.accent : color.muted }}>Agents</Text></View>
+        <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
+      </View>
     </View>
-    {place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
+    {place === 'agents' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18 }}>
+      <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Agents</Text>
+      <Text style={{ color: color.secondary, lineHeight: 21 }}>Choose an agent to continue working with.</Text>
+      {(state.agents ?? []).map(item => <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
+        <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{item.name}</Text>
+        <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
+        {item.conversation ? <View style={{ alignItems: 'flex-start' }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={state.status !== 'connected' || !!state.resetting}
+          onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} /></View>
+          : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
+      </View>)}
+      {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
+    </ScrollView> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
@@ -102,7 +123,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}
         onContentSizeChange={() => { if (following.current) scroll.current?.scrollToEnd({ animated: false }) }} scrollEventThrottle={100}
         onScroll={event => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; following.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 70; setAtBottom(following.current) }}>
-        {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>Ask Berry a question or bring a file to work on.</Text>}
+        {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>Send a message or bring a file to work on.</Text>}
         {state.messages.map(message => <Message key={message.id} value={message.content} mine={message.role === 'user'} onOpen={onOpen} />)}
         {state.pending && !state.messages.some(message => message.id === state.pending!.id) && <View style={{ gap: 5, alignItems: 'flex-end' }}>
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{ color: color.muted, fontSize: 11 }}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
@@ -120,7 +141,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </View>}
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
-        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : 'Personal assistant' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
+        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>{agent?.name ?? 'Berry'}</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : 'Conversation' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
         <View style={{ flexDirection: 'row', gap: 4 }}>
           {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type === 'browser'} onPress={() => setPanel(panel?.type === 'browser' ? undefined : { type: 'browser' })} />}
           <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />

@@ -9,7 +9,9 @@ product boundaries; the journeys and acceptance criteria make that direction
 concrete as proposed scenarios. Implementation and verified delivery are tracked in the
 [implementation reference](docs/IMPLEMENTATION_REFERENCE.md) and its linked
 contracts. Market and business assumptions remain in the
-[product hypothesis](PRODUCT_HYPOTHESIS.md).
+[product hypothesis](PRODUCT_HYPOTHESIS.md). [Direction](docs/DIRECTION.md) owns
+the long-term thesis, the IBM PC analogy and its limits, and the criteria for
+deciding what belongs in the machine.
 
 ## Product definition
 
@@ -42,6 +44,13 @@ The intended user promise is:
 > Describe what you want to create or delegate. Create an agent or install one, extend
 > your assistant with reusable routines, and choose suitable models without
 > rebuilding your personal environment.
+
+The environment should outlive changes of models, agents, providers, and hosts.
+People retain control of their compositions, permitted data, and resource choices.
+Independent authors should extend the environment through documented contracts;
+the personal assistant and supplied agents use those same boundaries. Local and
+remote model connections can both serve this direction. Portability applies to
+supported contracts and evaluated behavior, not arbitrary component substitution.
 
 ## Vocabulary and the computer analogy
 
@@ -102,7 +111,8 @@ Changing the bundle changes the available behavior without implicitly replacing
 the person's accumulated environment. Startup and later development use the
 same build mechanism, specified in [Bundles](docs/BUNDLES.md). The current bounded
 native creation journey is documented in [Development](docs/DEVELOPMENT.md);
-shared Conversation UI for compatible agents remains part of this product direction.
+shared Conversation UI for compatible startup entries and installed exports is
+documented in [Clients](docs/CLIENTS.md#agent-interfaces-product-direction).
 The same bundle mechanism is the unit of exchange with another compatible
 machine. A composition's receiver supplies and authorizes local resources;
 transferring behavior does not implicitly transfer private data or a running
@@ -228,7 +238,9 @@ that same model.
 
 Changing a supported model should preserve the person's agent definitions,
 permitted context, and work. Compatibility and acceptable task quality must be
-checked. An existing accepted call retains its recorded selection; a model
+checked for the selected model, settings, routines, tools, and representative
+inputs. Structural compatibility and lifecycle support are separate from task
+quality. An existing accepted call retains its recorded selection; a model
 change has an explicit effect on subsequent work.
 
 External agents may bring their own model connections. Their use of Berry's

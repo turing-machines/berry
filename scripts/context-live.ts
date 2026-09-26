@@ -28,18 +28,18 @@ if (mode === 'worker') {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
     return fetch(url, init)
   })
-  const control = new Control(new History(new FileStore(state), () => 'context-live'), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const control = new Control((await History.open(new FileStore(state), () => 'context-live')), new Bindings(assembly.bindings), new SystemClock(), 2)
   const machine = new Machine(control)
   try {
     checkAssembly(machine, assembly)
-    const id = executionId ?? machine.start(assembly.entry.target,
+    const id = executionId ?? (await machine.start(assembly.entry.target,
       'Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using edit_file without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.',
-      assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + 180_000 })
+      assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + 180_000 }))
     if (!executionId) {
       const end = Date.now() + 90_000
       while (!machine.inspect(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed')) {
         if (Date.now() > end || machine.inspect(id).outcome) throw new Error('No accepted summary before completion or timeout')
-        control.pump()
+        await control.pump()
         await setTimeout(5)
       }
       const saved = machine.value(machine.inspect(id).state!) as { phase: string }
@@ -47,7 +47,7 @@ if (mode === 'worker') {
       console.log(JSON.stringify({ id, requests, phase: saved.phase }))
     } else console.log(JSON.stringify({ id, requestsBefore: requests, outcome: await machine.run(id), requests }))
   } finally {
-    machine.close()
+    await machine.close()
     await installed.close()
   }
 } else {
@@ -76,7 +76,7 @@ if (mode === 'worker') {
     assert.equal(result.status, 0, `${name} failed; inspect its retained stderr`)
     return JSON.parse(result.stdout)
   }
-  const records = () => {
+  const records = async () => {
     const db = new DatabaseSync(state, { readOnly: true })
     try { return db.prepare('SELECT record FROM commits ORDER BY sequence').all().map(row => String(row.record)) }
     finally { db.close() }
@@ -85,7 +85,7 @@ if (mode === 'worker') {
   let report
   try {
     const first = run('before-restart')
-    const boundary = records()
+    const boundary = await records()
     const second = run('after-restart', first.id)
     assert.equal(second.outcome.status, 'completed')
     assert.match(String(second.outcome.content), /NEBULA-17/)
@@ -94,7 +94,7 @@ if (mode === 'worker') {
     const check = spawnSync(process.execPath, ['--test', 'sum.test.mjs'], { cwd: project, encoding: 'utf8', timeout: 5000 })
     writeFileSync(join(directory, 'independent-check.txt'), check.stdout + check.stderr)
     assert.equal(check.status, 0)
-    const completed = records()
+    const completed = await records()
     assert.deepEqual(completed.slice(0, boundary.length), boundary)
     const events = completed.flatMap(record => JSON.parse(record).commit.events)
     const dispatched = events.filter(event => event.type === 'call.dispatched').map(event => event.callId)
@@ -104,7 +104,7 @@ if (mode === 'worker') {
     assert.ok(events.filter(event => event.type === 'execution.started' && event.target.id === 'summarize').length > 0)
     const last = run('completed-resume', first.id)
     assert.equal(last.requests, 0)
-    assert.deepEqual(records(), completed)
+    assert.deepEqual(await records(), completed)
     report = { status: 'passed', executionId: first.id, providerRequests: first.requests + second.requests,
       boundaryCommits: boundary.length, commits: completed.length, independentCheck: 'passed', marker: 'preserved',
       completedResume: 'unchanged history, no provider calls' }

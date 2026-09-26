@@ -20,7 +20,7 @@ const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', im
 const assets = await serveAssets(resolve('clients/app/dist'), 0)
 const browser = await Browser.create({ workspace: directory, profile: join(directory, 'profile'), headless: true, environment: { PATH: process.env.PATH! } })
 const clock = new SystemClock()
-const machine = new Machine(new Control(new History(new MemoryStore(), () => 'browser-ui'), new Bindings([ask]), clock, 1))
+const machine = new Machine(new Control((await History.open(new MemoryStore(), () => 'browser-ui')), new Bindings([ask]), clock, 1))
 const server = new Server(machine, { ...configuration, clientOrigin: assets.url }, clock, [browser.view])
 let saved = '', writes = 0
 const site = createServer((request, response) => {

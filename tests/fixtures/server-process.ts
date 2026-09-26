@@ -11,7 +11,7 @@ const worker: Binding = { id: 'worker', version: '1', port: ask.port!, tool: {
   definition: { name: 'worker', description: 'Record an external effect, then await input' },
   async execute(_args, call) {
     appendFileSync(effects, call.id + '\n')
-    call.port!.emit({ id: 'progress', kind: 'progress', content: 'External effect recorded' })
+    await call.port!.emit({ id: 'progress', kind: 'progress', content: 'External effect recorded' })
     await call.port!.receive()
     return { isError: false, content: 'done' }
   },
@@ -22,7 +22,7 @@ const main: Binding = { id: 'main', version: '1', port: ask.port!,
     ? { state: 'waiting', calls: [{ target: 'worker', output: true }], consume: [] }
     : { state: 'done', calls: [], consume: results.map(result => result.id), result: results[0]!.outcome },
 }
-const machine = compose(path, [ask, worker, main], 2)
+const machine = await compose(path, [ask, worker, main], 2)
 const server = new Server(machine, { ...configuration,
   entry: mode === 'native' ? configuration.entry : { target: 'main', permissions: ['worker'] } }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })

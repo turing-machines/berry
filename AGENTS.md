@@ -3,6 +3,38 @@
 Persistent project instructions for coding agents working in
 `/home/costa-al/berry`, the Berry language machine.
 
+## Standing direction: an open language machine
+
+User direction consolidated on 2026-09-26: **the user's environment should
+outlive changes of models, agents, providers, and hosts.** Berry is the shared
+machine and meta-harness for creating, installing, and running agents and
+libraries. Its personal assistant is a composition on that foundation.
+
+Read [Direction](docs/DIRECTION.md) before architectural, product, or roadmap
+decisions, then read the governing component contract before changing behavior.
+This section is persistent project memory; the linked document owns the full
+rationale, primary evidence, and decision criteria.
+
+- Use the IBM PC analogy for replaceable components, published boundaries, and
+  independent extension. Keep AI-era product vocabulary; the analogy proves
+  neither market inevitability nor a business model.
+- Keep model-directed policy in compositions and deterministic admission,
+  authority, limits, scheduling, and recording in machine mechanisms. Models
+  are resources, not the exclusive source of control. Agents remain complete
+  compositions; their roles do not require special core execution types.
+- Establish substitution for a particular model/settings/routine/tools/task
+  combination. Separate structural compatibility, lifecycle guarantees, and
+  evaluated task quality. State external harness limits at its actual boundary.
+- Preserve user ownership and open extension contracts. Record observable
+  evidence without claiming hashes explain a model's reasons or authenticate
+  an adversarially rewritten history. Earn retention through usefulness rather
+  than inaccessible memory or compulsory proprietary dependencies.
+- Prove platform value through reuse by a second agent and supported component
+  changes with less setup and supervision. Keep memory, closures, bundles,
+  loading, and build/install/run as the current foundation priority. Broader
+  ambition does not authorize speculative schedulers, deferred integrations,
+  version changes, or user-state resets.
+
 ## Current development decision: a fresh implementation
 
 The user set these decisions on 2026-09-24:
@@ -89,8 +121,10 @@ development chat or a mechanism owned by the development agent. An agent may
 instead provide only a graphical UI, combine graphical and conversational
 interfaces, or work without a human-facing UI. Interface support is independent
 of the agent's role. The assistant's one-chat policy remains specific to that
-agent. [Clients](docs/CLIENTS.md#agent-interfaces-product-direction) owns the
-shared client direction; do not present it as an already implemented generic UI.
+agent. [Clients](docs/CLIENTS.md#agent-interfaces-product-direction) owns shared
+agent selection and Conversation UI, which use the existing native `conversation`
+parameter. Custom graphical interface installation remains a separate contract;
+do not present it as implemented by conversation support.
 
 Bundle identity clarification (2026-09-26): use a bundle as the common unit for
 building, exchanging, and loading compositions, including startup content.
@@ -342,6 +376,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `MANIFESTO.md` | Design convictions for the language machine. |
 | `PRODUCT_FRAME.md` | Accepted product scope, agents and libraries, user journeys, and the meta-harness framing. |
 | `PRODUCT_HYPOTHESIS.md` | Adoption, competitive, validation, and business hypotheses within the product frame. |
+| `docs/DIRECTION.md` | Long-term open-machine thesis, IBM PC analogy and its limits, architectural decision criteria, and primary evidence. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
 | `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
@@ -350,6 +385,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
+| `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
 | `routines/` | Native source compilation, composition build/load, explicit development Tools, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
@@ -399,6 +435,17 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+Storage direction (2026-09-26): the user requested asynchronous persistence as
+the foundation for performance and later scale. Keep Store and mutation receipts
+asynchronous end to end. The SQLite adapter owns one persistent worker and one
+connection; History owns bounded admission through durable acknowledgement and
+projection publication. Models, Tools and human input wait outside that queue.
+Never acknowledge an effect or input before persistence, or solve throughput by
+weakening durability. Keep v1 formats unchanged. Measure responsiveness separately
+from write throughput; [History](docs/HISTORY.md) governs the contract and
+[Storage performance](docs/STORAGE_PERFORMANCE.md) owns the reproducible workload,
+measurements and remaining scaling limits.
 
 1. Follow the manifesto's guarantees for history, invocation, authority,
    budgets, supervision, and recovery. Establish their concrete representation

@@ -74,7 +74,7 @@ access; multi-user authorization remains separate.
 
 ## Input, output, and completion
 
-- `Machine.send(id, {id, content})` durably accepts input and returns its sequence.
+- `await Machine.send(id, {id, content})` durably accepts input and returns its sequence.
 - `Machine.sendBatch(id, messages)` atomically accepts one to 128 input fragments
   and returns the corresponding sequences. `send` uses this same admission path.
 - `Machine.read(id, after, limit)` returns a bounded page of accepted records,
@@ -87,9 +87,13 @@ access; multi-user authorization remains separate.
   occupies no physical Tool slot and remains subject to its shared deadline.
 - A Tool's call context may expose `port.emit({id, kind, content})` and
   `port.receive()`, plus `port.emitBatch(messages)` for one atomic output batch.
-  Emit commits before returning a sequence. Receive delivers
+  Emit and emitBatch return Promises that resolve only after durable acceptance.
+  Producers await publication before reading more output, applying backpressure
+  to model streams and command pipes. Receive delivers
   one input in order after recording its delivery; only one pending receive is
   allowed per call. The existing AbortSignal bounds waiting and cancels the call.
+  Its input waiter is outside History's admission queue; waiting for a person
+  cannot block another execution's writes.
 - Output `kind` is `message` or `progress`. Neither completes work. Completion
   remains the existing Step result or ToolResult; read reports that same Outcome.
   There is no second terminal event or independent completion owner.

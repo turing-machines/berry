@@ -38,9 +38,20 @@ does not require a special chat implementation or a role-specific client route.
 
 Each agent's conversation remains independent of the personal assistant's one
 continuing chat. That assistant policy does not define the interaction of every
-agent or authorize a New conversation action for the assistant. The current
-client attaches to the startup assistant; general agent selection, Conversation
-UI attachment, and arbitrary graphical view installation remain product direction.
+agent or authorize a New conversation action for the assistant. The client
+provides shared agent selection and Conversation UI. Native `conversation: true`
+supplies eligibility through the assembly entry or accepted installation export;
+clients do not inspect source
+or infer eligibility from an agent's role. Arbitrary graphical view installation
+remains separate work.
+
+The sidebar keeps Chat at the top and groups Agents immediately above Settings
+at the bottom. The Agents view lists the startup entry and installed exports. Opening a
+conversation reuses its recorded continuation chain, or starts an idle root
+under host limits on explicit selection. Listing, switching back, reconnecting,
+and reopening do not request inference or renew work. Drafts and pending receipts
+are scoped to the selected agent; switching preserves them and does not cancel
+server work. Entries without conversation support are not opened as chats.
 
 The target journey includes building and launching a site or an agent with a
 web UI inside Berry. Interface source and assets belong to its
@@ -105,7 +116,9 @@ provider SDK. Desktop invokes a separate host using packaged Node.
 
 ## Conversation and media
 
-The client attaches to the startup execution and sends canonical text/media.
+The client initially selects the startup entry and sends canonical text/media.
+The Agents view can select another conversation-capable export. Selection is a
+local preference; the server supplies the current recorded continuation chain.
 Provisional text is replaced by the authoritative `response.completed` answer.
 User-provided JSON never becomes an assistant answer. Activity shows recorded
 calls. The personal assistant has one continuing chat, without a New conversation action.
@@ -120,9 +133,11 @@ retried with that identity. Reconnecting never starts work implicitly.
 The machine supplies the current execution at the end of the continuation chain;
 an old locally saved execution cannot pin the UI to a cancelled predecessor.
 Output is disposable and refetched from the recorded chain after client reopen;
-cursors are not persisted without their view. Drafts and pending submissions are scoped by
-endpoint and machine identity. Complete terminal replay returns an unaccepted
-pending message to the draft.
+cursors are not persisted without their view. Drafts and pending submissions are
+scoped by endpoint, machine, and selected entry. The startup entry retains its
+existing storage key; other entries use their immutable target identity. Whole
+machine reset clears local drafts for the known entries. Complete terminal replay
+returns an unaccepted pending message to the draft.
 
 Transient transport failures reconnect automatically for the lifetime of the
 open client, with exponential delays from 500 ms up to 30 seconds. Successful
@@ -178,6 +193,60 @@ transcription, cloud uploads or automatic model substitution. See [Media](MEDIA.
 Presentation storage holds drafts and themes, never provider keys. Web access
 tokens stay in session storage; mobile tokens use SecureStore. A storage quota
 failure is visible and prevents dispatch under a newly generated input identity.
+Desktop restores a selected remote connection from the renderer session before
+attempting local setup. Local connections come from the desktop owner on each
+reload, so a saved local access token cannot outlive its backend. Selecting the
+local machine clears the saved remote connection.
+
+Generic conversation acceptance uses native source with `conversation: true`,
+the normal composition loader, installation, model SDK adapter, HTTP server, and
+shared client. Controlled provider responses isolate lifecycle behavior. It
+checks two independent agents, private-entry exclusion, refusal to open finite
+exports as chats, idle opening without inference, duplicate open receipts,
+draft separation, stop/continue, selection persistence, and server reopening.
+`npm run test:agents:ui` checks the same journey in exported Chromium or the
+installed Windows renderer against an isolated fixture machine.
+
+On 2026-09-26, `npm run check` passed 270 tests, both TypeScript projects and
+dependency checks. The delayed-selection witness fails in an isolated copy when
+selection writes bypass the existing storage queue. Exported Chromium acceptance
+passed in `/tmp/berry-agents-ui-EW41kA/`. A separate live OpenRouter Haiku run
+through the real server and shared Conversation controller returned `ALPHA_READY`
+and `BETA_READY` for two native agents, retained separate histories, and issued
+exactly two provider requests. Artifacts: `/tmp/berry-agents-live-QojnCc/`.
+
+The complete Windows build was deployed to `C:\Berry`. Executable, renderer,
+Node runtime and changed backend source hashes match the staged distribution.
+Installed renderer acceptance passed in `/tmp/berry-agents-ui-ytGZ2l/`, including
+remote-connection restoration after reload. That restoration witness first
+failed against the previous implementation, which always selected local setup.
+One subsequent launch also exceeded the five-second initial-connection assertion;
+a diagnostic rerun passed without a further implementation change. The cause of
+that timeout is not verified.
+
+The installed native-backend recovery check passed in
+`%LOCALAPPDATA%\Temp\berry-reconnect-live-L8mDk6\`: six stream attempts, retained
+draft, unchanged backend PID and execution, and zero inference. This uses
+injected transport failures and native resume notifications, not physical sleep.
+
+The ordinary Windows profile initially could not start because its earlier
+`{commit, hash}` history envelope lacked the current `values` field. On
+2026-09-26 the user explicitly authorized resetting this development machine's
+history. An offline reset through `FileStore.reset` replaced its 19 records with
+a canonical empty origin, retaining machine identity and advancing generation
+from 134 to 153. Credentials and host settings retained identical hashes;
+workspace files and browser data were outside this history reset.
+
+Acceptance then passed on that ordinary installed profile: initial idle startup,
+agent selection, two real model answers, retained context after cancellation,
+native `exec` reporting `win32`, six reconnect attempts, native resume events,
+renderer reload, draft retention, hide-to-tray, second-instance reuse, and a full
+restart without repeated inference. The first execution made one model call;
+its successor made two model calls and one `exec` call. After acceptance, an
+ordinary Windows launch reopened the same healthy conversation. Artifacts:
+`/tmp/berry-default-reset-0ytfU9/`. `npm run check` again passed all 270 tests;
+installed two-agent UI acceptance also passed in `/tmp/berry-agents-ui-AacRBX/`,
+and exported web acceptance passed in `/tmp/berry-agents-ui-i1a7wj/`.
 
 ## Native machine and tray
 
