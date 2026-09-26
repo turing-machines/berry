@@ -176,9 +176,11 @@ resource requirements: the bundle carries their IDs, not their implementations.
 Receiving bindings supply versions, schemas and ports, which accepted calls
 then pin. A component ID alone does not promise portable code behavior.
 
-`loadAssembly(path, ...)` is only build followed by this loader. CLI, server, and
-desktop source startup therefore use the same bundle admission path. The CLI and
-server can also load already built bytes. Entry selection has one owner: the
+`loadAssembly(path, ...)` is build followed by this loader. `openAssembly` uses
+the same binding operation and constructs selected machine-bound capabilities
+before native binding and installation recovery. CLI, server, and desktop source
+startup build bytes first and enter this common path. The CLI and
+server can also open already built bytes. Entry selection has one owner: the
 assembly root. Source YAML is not a competing runtime declaration. Native
 composition identity remains `routine-v1`.
 

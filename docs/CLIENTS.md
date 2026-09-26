@@ -40,18 +40,45 @@ Each agent's conversation remains independent of the personal assistant's one
 continuing chat. That assistant policy does not define the interaction of every
 agent or authorize a New conversation action for the assistant. The client
 provides shared agent selection and Conversation UI. Native `conversation: true`
-supplies eligibility through the assembly entry or accepted installation export;
+supplies eligibility through the assembly entry, its exports, or accepted installation exports;
 clients do not inspect source
 or infer eligibility from an agent's role. Arbitrary graphical view installation
 remains separate work.
 
-The sidebar keeps Chat at the top and groups Agents immediately above Settings
-at the bottom. The Agents view lists the startup entry and installed exports. Opening a
+The intended launcher/instance distinction is explicit: Agents lists installed
+agents; the sidebar selects launched instances, independently of their UI type.
+Several instances of one agent must be possible. Opening an existing instance
+and starting another are separate actions. The default launcher action remains
+to be settled; the personal assistant's one-chat rule stays specific to it.
+[Resources](RESOURCES.md#separate-lifetimes) owns the underlying distinctions
+between an instance, bounded work, conversation, view, and host process.
+
+The currently implemented sidebar keeps Chat at the top and groups Agents immediately above Settings
+at the bottom. The Agents view lists the startup entry, assembly exports, and installed exports. Opening a
 conversation reuses its recorded continuation chain, or starts an idle root
 under host limits on explicit selection. Listing, switching back, reconnecting,
 and reopening do not request inference or renew work. Drafts and pending receipts
 are scoped to the selected agent; switching preserves them and does not cancel
 server work. Entries without conversation support are not opened as chats.
+This provides one public conversation chain per export, not the intended
+multiple-instance launcher and sidebar. Custom interfaces and external harnesses
+are not supplied by this conversation path.
+
+The default assembly exports the conversational developer. It builds, installs,
+tests, and revises agents through ordinary Tools on the current Machine. After
+installation, opening Agents refreshes the same public export projection. A
+conversation-capable result can be opened there without a separate registration
+step or address entry. Developer, test execution, and user conversation keep
+their own lifetimes; no CLI process participates. [Development](DEVELOPMENT.md)
+owns the Tool contracts and creation journey.
+
+The installed Windows development journey passed on 2026-09-26 with real
+DeepSeek V4 Flash requests: creation and use of a model/code agent, a second
+revision, and restart preserving the selected developer, transcript, draft, and
+both installed revisions without inference. This verifies the current shared
+conversation path. It does not verify multiple instances of the same export
+or custom graphical interfaces. [Development](DEVELOPMENT.md#verification)
+records the scenario, model checks, and artifact paths.
 
 The target journey includes building and launching a site or an agent with a
 web UI inside Berry. Interface source and assets belong to its

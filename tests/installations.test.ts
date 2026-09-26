@@ -1,6 +1,6 @@
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
@@ -316,12 +316,13 @@ test('a native development agent builds, installs, starts and inspects another n
     return answer('Verified created agent: ' + (result.outcome as { content: string }).content)
   })
   const path = join(directory(t), 'state.sqlite'), clock = new TestClock()
-  const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]),
-    tools: (machine: Machine) => developmentTools(machine, ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock) }
-  const machine = await compose(path, m.catalog.bindings, 1, options)
-  const developer = await machine.install(buildComposition([{ path: 'developer.md', content: readFileSync('bundles/development/main.md', 'utf8') }],
-    'developer', [], developmentNames), ['model', ...developmentNames])
-  const id = await machine.startInstalled(developer, 'developer', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
+  const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]) }
+  const tools = (machine: Machine) => developmentTools(machine, ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
+  const bindings = (machine: Machine) => [...m.catalog.bindings, ...tools(machine)]
+  const machine = await compose(path, bindings, 1, options)
+  const sources = [source('builder', 'Build, install, start and inspect the requested agent.', `tools: [${developmentNames.join(', ')}]\n`)]
+  const developer = await machine.install(buildComposition(sources, 'builder', [], developmentNames), ['model', ...developmentNames])
+  const id = await machine.startInstalled(developer, 'builder', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
   // Use the same clock domain as the host for independently started work.
   clock.time = Date.now()
   const outcome = await machine.run(id)
@@ -333,13 +334,13 @@ test('a native development agent builds, installs, starts and inspects another n
   assert.deepEqual(started[0]!.permissions, ['model'])
   assert.ok(machine.inspect(id).calls.some(call => call.target?.id === 'build_agent' && call.dispatched))
   const before = machine.revision
-  const start = options.tools(machine).find(binding => binding.id === 'start_agent')!
+  const start = tools(machine).find(binding => binding.id === 'start_agent')!
   assert.ok('tool' in start)
   const startCall = machine.inspect(id).calls.find(call => call.target?.id === 'start_agent')!
   await start.tool.execute({ root: created.root, entry: 'created', input: 'Test it.' }, { id: startCall.id, signal: new AbortController().signal })
   assert.equal(machine.revision, before, 'lost start acknowledgement reuses the same receipt')
   await machine.close()
-  const reopened = await compose(path, m.catalog.bindings, 1, options)
+  const reopened = await compose(path, bindings, 1, options)
   t.after(async () => await reopened.close())
   assert.deepEqual(reopened.inspect(id).outcome, outcome)
   assert.equal(reopened.installations.length, 2)

@@ -1,7 +1,6 @@
 import { compose } from '../../composition/compose.ts'
-import { buildAssembly, loadAssembly, loadBundle, checkAssembly } from '../../composition/assembly.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../../composition/assembly.ts'
 import { components } from '../../composition/components.ts'
-import { develop } from '../../composition/development.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync, writeFileSync, statSync } from 'node:fs'
 import { bundleLimits, validateBundleLimits } from '../../machine/memory/bundle.ts'
@@ -28,13 +27,12 @@ async function main(): Promise<void> {
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
   if ((maxBytes !== undefined || maxValues !== undefined) && !['export', 'restore'].includes(command ?? '')) throw new Error('Bundle limits require export or restore')
-  if (!path || !['build', 'export', 'restore', 'run', 'develop', 'run-installed', 'inspect', 'resume', 'cancel', 'reconcile'].includes(command ?? '')) {
-    throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | develop <history> <request> | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> | reconcile <history> <call-id> <reason> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
+  if (!path || !['build', 'export', 'restore', 'run', 'run-installed', 'inspect', 'resume', 'cancel', 'reconcile'].includes(command ?? '')) {
+    throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> | reconcile <history> <call-id> <reason> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
   }
-  if (!['run', 'develop', 'run-installed'].includes(command!) && args.length !== (command === 'inspect' ? 0 : command === 'reconcile' ? 2 : 1)) throw new Error('Unexpected or missing command argument')
+  if (!['run', 'run-installed'].includes(command!) && args.length !== (command === 'inspect' ? 0 : command === 'reconcile' ? 2 : 1)) throw new Error('Unexpected or missing command argument')
   if (command === 'run-installed' && args.length < 2) throw new Error('run-installed requires an installation root and exported entry')
-  if (command === 'develop' && !args.length) throw new Error('develop requires a creation request')
-  const executes = ['run', 'resume', 'develop', 'run-installed'].includes(command!)
+  const executes = ['run', 'resume', 'run-installed'].includes(command!)
   if ((assemblyPath || bundlePath || workspace) && !executes) throw new Error('Assembly, bundle and workspace options require run or resume')
   if (command === 'build') {
     const bytes = buildAssembly(path)
@@ -54,13 +52,12 @@ async function main(): Promise<void> {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
   }
-  const assembly = executes ? (bundlePath ? loadBundle(readFileSync(bundlePath), installed!.bindings, keys, fetch, installed!.code)
-    : loadAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'develop' || command === 'run-installed'
-      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url)), installed!.bindings, keys, fetch, installed!.code)) : undefined
+  const opened = executes ? await openAssembly(path, bundlePath ? readFileSync(bundlePath)
+    : buildAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'run-installed'
+      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url))), installed!.bindings, keys, fetch, installed!.code) : undefined
+  const assembly = opened?.assembly
   if (command === 'export' || command === 'reconcile') statSync(path)
-  const development = command === 'develop' || command === 'run-installed' ? (await develop(path, assembly!)) : undefined
-  const machine = development?.machine ?? (await compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1,
-    assembly ? { load: assembly.load } : {}))
+  const machine = opened?.machine ?? await compose(path, [], 1)
   const abort = new AbortController()
   const interrupt = () => abort.abort()
   process.once('SIGINT', interrupt)
@@ -84,12 +81,11 @@ async function main(): Promise<void> {
       const { entry, limits } = assembly!
       const { timeout, ...allowance } = limits
       const budget = { ...allowance, deadline: Date.now() + timeout }
-      const id = command === 'develop' ? (await machine.startInstalled(development!.root, 'developer', args.join(' '), budget))
-        : command === 'run-installed' ? (await machine.startInstalled(args[0]!, args[1]!, args.length > 2 ? args.slice(2).join(' ') : undefined, budget))
+      const id = command === 'run-installed' ? (await machine.startInstalled(args[0]!, args[1]!, args.length > 2 ? args.slice(2).join(' ') : undefined, budget))
         : command === 'run' ? (await machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, budget)) : args[0]!
       const outcome = await machine.run(id, abort.signal)
       console.log(JSON.stringify({ machineId: machine.id, executionId: id, outcome,
-        ...(development ? { installations: machine.installations.map(item => ({ root: item.root, exports: item.installation.exports })) } : {}) }, null, 2))
+        ...(command === 'run-installed' ? { installations: machine.installations.map(item => ({ root: item.root, exports: item.installation.exports })) } : {}) }, null, 2))
       if (outcome.status !== 'completed') process.exitCode = 1
     }
   } finally {

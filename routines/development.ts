@@ -84,15 +84,17 @@ export function developmentTools(machine: Machine, permissions: readonly string[
         { ...budget, deadline: clock.now() + timeout }, `agent:${address(call.id).slice(7)}`)
       return { executionId }
     }),
-    binding('inspect_agent', 'Inspect work started through start_agent. Reading does not restart it or renew its limits.', {
+    binding('inspect_agent', 'Inspect work started through start_agent: terminal outcome or input wait with its latest output. Reading never restarts work.', {
       executionId: { type: 'string' },
-    }, ['executionId'], args => {
+    }, ['executionId'], async args => {
       const execution = machine.inspect(args.executionId as string)
       if (!execution.requestId?.startsWith('agent:')) throw new Error('Execution was not started through start_agent')
       const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === execution.target.id))
       if (!installed) throw new Error('Execution has no installed export')
       authorized(installed.root)
-      return { executionId: execution.id, outcome: execution.outcome }
+      const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
+      return { executionId: execution.id, outcome: execution.outcome, waitingInput: execution.waitingInput,
+        ...(output ? { output: await machine.value(output.content) } : {}) }
     }),
   ]
 }

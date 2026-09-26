@@ -132,7 +132,15 @@ interface. Another agent may provide only a graphical UI, combine both, or work
 without a human-facing interface. Supported interaction capabilities determine
 how the client presents an agent; conversation is not mandatory for an agent.
 
-Separate reusable definition, installed capability, concrete execution, retained
+The Agents view is a launcher for installed agents. The sidebar should represent
+launched instances regardless of whether they use conversation or graphical UI.
+One installed agent can have several independent instances, such as two external
+harness sessions working on separate projects. Opening an existing instance and
+starting another are distinct actions; the personal assistant's one continuing
+chat is its own policy. This is intended behavior, not a claim of delivered
+multi-instance UI or external-harness integration.
+
+Separate reusable definition, installed capability, agent instance, concrete execution, retained
 conversation, interface, and host resource. An installed tracker can remain
 useful for months while its individual operations finish. Opening a page,
 reading saved records, or waiting for an event need not invoke a model. A model

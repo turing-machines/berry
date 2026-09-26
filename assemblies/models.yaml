@@ -4,10 +4,37 @@ preference:
   - openrouter-haiku
   - anthropic-haiku
   - openrouter-sonnet
+  - openrouter-deepseek-flash
   - openrouter-haiku-stream
   - openrouter-jev
   - openrouter-gemini
 models:
+  - connection: openrouter-deepseek-flash
+    version: openai-chat-sdk-v4-media
+    provider: openrouter
+    id: deepseek/deepseek-v4-flash
+    operation: generation
+    input_modalities: [text]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1024000
+    max_output_tokens: 131072
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
+        effort: {type: string, enum: [high, xhigh]}
+      required: [max_output_tokens]
+      additionalProperties: false
+    defaults: {max_output_tokens: 8192}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.009408'}
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-26'
   - connection: openrouter-haiku-stream
     version: openai-chat-stream-sdk-v4-media
     provider: openrouter

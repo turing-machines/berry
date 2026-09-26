@@ -72,10 +72,27 @@ to implement every operating-system capability before building an agent.
 | --- | --- |
 | Agent definition | Reusable behavior, dependencies, and supported interaction forms. |
 | Installed agent | The configured capability associated with owned data and permitted resources. Native installations are projected from accepted History roots; their contract is in [Bundles](BUNDLES.md#build-stages-and-installed-compositions). |
+| Agent instance | An independently launched use of an installed agent, with its own identity and state. It may span bounded executions; a view or host process does not define its identity. This requirement does not yet prescribe a new storage record or runtime type. |
 | Execution | One bounded instance of accepted work, potentially with many calls and waits. |
 | Conversation | A retained interaction context that can span bounded executions. |
 | Visual interface | A way to view data and issue actions; opening or closing it has an explicitly selected effect on work. |
 | Host resource | A process, listener, connection, or other physical capability with its own owner and cleanup/recovery rules. |
+
+Several instances of one agent must be possible. The concrete motivating case
+is two Claude Code or other harness sessions for separate projects. Their
+conversation state and cancellation are independent; access to shared files or
+other mutable resources must be explicit. The adapter determines the necessary
+host processes. A single-instance personal assistant remains an application
+policy, not a restriction on other agents. External harness integration is
+still deferred.
+
+Claude Code's primary documentation calls this "Run parallel sessions with
+worktrees" ([common workflows](https://code.claude.com/docs/en/common-workflows),
+checked 2026-09-26). Chromium separately defines its `Browser` object as a
+"top-level browser window" within its browser process and allows renderer
+sharing across windows ([architecture](https://www.chromium.org/developers/design-documents/multi-process-architecture/),
+checked 2026-09-26). These examples establish why session, view, and process
+must not be equated; they do not prescribe Berry's runtime representation.
 
 Availability over months does not mean a recursive or continuously running
 agent loop. A tracker can retain records while no model runs. A site can serve

@@ -1,7 +1,7 @@
 # Building and running agents inside Berry
 
 Date: 2026-09-26.
-Status: native build, durable installation, bounded development requests,
+Status: native build, durable installation, conversational development,
 installed-agent execution, and recovery are implemented. Compatible installed
 agents can use the shared [Conversation UI](CLIENTS.md#agent-interfaces-product-direction).
 [Addressed content](CONTENT.md) uses the same installed library path.
@@ -14,43 +14,40 @@ an agent-created composition. [Bundles](BUNDLES.md) owns graph admission;
 
 ## Running the development journey
 
-With an OpenRouter credential in the process environment or optional root
-`.env`, the default [development assembly](../assemblies/development.yaml) selects
-a configured generation model and a bounded allowance:
+The default [assistant assembly](../assemblies/assistant.yaml) includes and exports
+the developer alongside the personal assistant. In the running graphical client:
 
-```sh
-npm run cli -- develop /tmp/my-berry.sqlite 'Create an agent named summarize that summarizes supplied text, install it, and test it.'
-```
+1. Open **Agents**, then **developer**.
+2. Ask it to create, install, and test an agent. For example: "Create a
+   conversational agent that calls JavaScript to uppercase my text, and test it."
+3. Open **Agents** again and select the new agent. Its conversation is independent
+   of both the developer's test execution and the assistant's chat.
+4. Return to the developer to request a change. It builds and tests another
+   installation; the earlier revision remains available.
 
-The result includes the developer execution's recorded outcome and installation
-roots with their exports. Run an exact installed export later with:
+All operations run through the existing server and Machine. No CLI process or
+second storage owner participates. The startup bundle contains the developer's
+instructions; opening it creates only an idle conversation. Work starts on user
+input and remains bounded by the assembly's grants and execution limits. The
+same shared Conversation UI retains each agent's messages, draft, and continuation
+after switching and restart. No developer-specific screen or route is needed.
 
-```sh
-npm run cli -- run-installed /tmp/my-berry.sqlite sha256:INSTALLATION_DIGEST summarize 'Text to summarize'
-```
+The model catalog belongs to the machine configuration, not to the assistant or
+the created agent. The developer, summary routine, and newly built text agents
+select `openrouter-deepseek-flash` (`deepseek/deepseek-v4-flash`) in the default
+assembly. The assistant's streaming image-capable selection remains separate:
+DeepSeek V4 Flash's [catalog entry](https://openrouter.ai/deepseek/deepseek-v4-flash)
+advertises text input and output. Development Tools receive the actual Machine before native
+binding and installation recovery. The standalone
+[development assembly](../assemblies/development.yaml) selects the same developer
+routine as its entry; it does not define another implementation or prompt wrapper.
 
-`sha256:INSTALLATION_DIGEST` is a placeholder for the full returned installation
-address. `--assembly <yaml>` or `--bundle <file>` can select another machine
-configuration. The model catalog is supplied by that configuration, not embedded
-in the created agent or restricted to the personal assistant.
-
-Both commands use the same machine history, identity, installed content, and
-Control. They require exclusive ownership of the state file; stop its existing
-host before opening the same file from another process. This is not an RPC
-command into a separately running server.
-
-Each CLI development request is a bounded execution with recorded calls and
-model context. This CLI command does not provide a continuing interactive chat.
-A conversation-capable development agent uses the same Conversation UI contract
-as any other compatible agent, independently of the assistant's continuing chat.
-An agent may instead expose only a graphical UI. [Clients](CLIENTS.md#agent-interfaces-product-direction)
-owns this general direction; development introduces no special chat mechanism.
-The machine APIs and Tools can also be composed into another host explicitly.
-The supplied developer remains a finite CLI composition. To expose any native
-agent through Conversation UI, its entry declares `conversation: true` and
-bidirectional ports under the existing [routine contract](TOOLS.md). The source
-compiler and loader carry that declaration into its accepted export. Supporting
-a custom graphical UI requires its own interface contract; conversation is optional.
+To open a created native agent through Conversation UI, declare
+`conversation: true` and bidirectional ports under the existing
+[routine contract](TOOLS.md). The compiler and loader carry that declaration
+into its accepted export. Supporting a custom graphical UI requires its own
+interface contract; conversation is optional. [Clients](CLIENTS.md#agent-interfaces-product-direction)
+owns this general interaction mechanism.
 
 ## Tool contracts
 
@@ -59,7 +56,7 @@ a custom graphical UI requires its own interface contract; conversation is optio
 | `build_agent` | `sources` with diagnostic `path` and Markdown `content`; optional `entry`, `exports`, external `requirements`, `imports` selecting accepted library installations, and `resources` with URI, MIME and base64 bytes. | Retained composition root. No inference, installation, host file lookup, or execution occurs within the build operation. |
 | `install_agent` | Retained composition root and optional permissions within the development grant. | Immutable installation root, callable exports, and public definition addresses in `content`. Models and required Tools bind on this machine. |
 | `start_agent` | Installation root, exported entry, and optional text input. | A start receipt containing an execution ID. |
-| `inspect_agent` | An execution ID created by `start_agent` under the permitted installation scope. | Current recorded outcome, or null while work is pending. |
+| `inspect_agent` | An execution ID created by `start_agent` under the permitted installation scope. | Recorded outcome, `waitingInput`, and the latest root output message when present. A conversation's `response.completed` is inspectable while its execution remains open. |
 
 The names use the established agent and Tool vocabulary; `build` follows
 [the compiler/linker research](TERMINOLOGY.md). These are Berry APIs, not MCP
@@ -85,14 +82,16 @@ from getting a slot.
 
 ## Authority and composition
 
-[Development composition](../composition/development.ts) explicitly installs the
-four development Tools after constructing the machine and before binding retained
+[Assembly composition](../composition/assembly.ts) constructs selected development
+Tools with the actual machine before binding native routines and retained
 installations. The native loader receives the actual configured resources; there
-are no placeholder Tools or second runtime registries.
+are no placeholder Tools or second runtime registries. The assembly declares
+sources, exports, and permissions; host construction does not load a developer
+source by a hardcoded path or create a hidden installation.
 
 The developer can build and launch agents. Created agents receive only the
-assembly's granted external Tools and model connections. The default development
-host does not grant them the development Tools themselves. This keeps a bounded
+assembly's granted external Tools and model connections. Created agents do not
+receive the development Tools themselves. This keeps a bounded
 creation request from recursively manufacturing independent launch authority.
 The install and start Tools both check the installation's grants; knowing an
 address is insufficient to launch an installation outside that scope.
@@ -235,8 +234,8 @@ Unresolved external attempts keep their accounting until observed or explicitly
 original resources on a later load makes the same installation available for new
 explicit work. There is no compatibility reader or silent migration of user state.
 
-Executing the installed developer requires its development capabilities and
-compatible grants; `develop` and `run-installed` supply them.
+Executing a retained developer requires its development capabilities and
+compatible grants in the selected assembly.
 A plain host that does not configure those capabilities can still inspect or
 export the history without dispatching work, but cannot resume the developer.
 Whole-history export and restoration retain admitted compositions and installation
@@ -244,6 +243,55 @@ records. A standalone composition export leaves receiver grants and installed
 bindings behind.
 
 ## Verification
+
+For the conversational development journey, `npm run check` passed both
+TypeScript projects, the dependency checker (102 source files, no cycles), and
+all 348 tests on 2026-09-26. The
+[shared-client witness](../tests/development-ui.test.ts) uses the shipped startup
+bundle, actual development Tools, SQLite, JavaScript worker, SDK, HTTP server,
+and Conversation client with controlled inference. It creates and tests a mixed
+model/code agent, opens it independently, revises it, confirms the first revision
+still executes its original code, and reopens the same built bundle and history.
+Messages, per-agent drafts and conversation identities survive, with identical
+exported history bytes and no inference on reopen. This establishes that path;
+it does not establish real-model authoring quality.
+
+Update witnesses cover both the startup conversation and exported conversations:
+an application replacement records cancellation of old work and retains its
+terminal tip without inference or a new allowance. An explicitly granted
+continuation can change models when the new adapter can compile its context;
+unsupported retained reasoning rejects before admission. Both witnesses failed
+against the prior implementation and passed after correction. The full check
+log is `/tmp/berry-development-final-check.log`; the focused failure and passing
+logs are `/tmp/berry-conversation-update-red.log` and
+`/tmp/berry-conversation-update-green.log`.
+
+Installed Windows acceptance then passed through the shared UI using
+`deepseek/deepseek-v4-flash` for all 21 model requests, with the dispatched
+arguments and returned model metadata checked. The developer created a
+conversation agent whose model calls a JavaScript uppercase/prefix routine,
+built and installed it, started a trial, and inspected `FIRST: TRIAL`. Opening
+the agent through Agents returned `FIRST: HELLO WORLD`. A second installation
+changed the prefix and returned `SECOND: TRIAL` and `SECOND: ANOTHER NOTE`.
+Both revisions remained listed after restarting the installed application;
+the machine identity, history revision, developer conversation, and unsent
+draft were unchanged, without additional inference. No renderer errors were
+reported. This is one bounded authoring scenario, not a general quality claim.
+
+The [acceptance script](../clients/app/scripts/development-live.mjs) uses an
+isolated profile and one dynamically allocated backend port retained across
+restart, matching the normal host's stable endpoint. A prior attempt changed
+ports during restart and correctly did not recover endpoint-scoped client
+preferences; endpoint migration is not covered by this acceptance. Evidence:
+`C:\Users\LEGION\AppData\Local\Temp\berry-development-live-6ahYML\report.json`,
+with screenshots in that directory. The complete Windows package was deployed
+to `C:\Berry`; independent hashes matched the built renderer and changed host
+sources, and the removed CLI-specific source files were absent.
+After the conversation-update correction, another complete build was deployed
+and the existing user profile opened from its retained SQLite history. Both
+assistant and developer were available; their old conversation tips remained
+cancelled, and observation left the journal revision unchanged. No profile
+reset was used. The local check is `/tmp/berry-user-profile-update.json`.
 
 After the packaged-resource extension, `npm run check` passed both TypeScript
 checks, the architecture checker (101 source files, no cycles), and all 335 tests.
@@ -301,7 +349,8 @@ The failed-commit witness rejected the mutation because a binding leaked despite
 the failed installation. The repository retains publication after acknowledgement.
 Actual provider evidence is reported separately from controlled tests.
 
-On 2026-09-26, the CLI development agent used the configured OpenRouter Haiku
+Before the UI journey replaced the dedicated CLI command, on 2026-09-26 the
+CLI development agent used the configured OpenRouter Haiku
 connection to create `marker`, build/install/start/inspect it, then repeat with
 changed instructions. Independent journal inspection found exactly those eight
 development Tool calls and two worker outcomes: `FOUNDATION_ONE` and

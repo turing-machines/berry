@@ -1,7 +1,7 @@
 # Language Machine: Implementation Reference
 
 Status: design baseline with History, Control, graph bundles, native installation,
-and the CLI development journey implemented.
+and conversational development inside the machine implemented.
 Model integrations and the remaining stages are identified below.
 Date: 2026-09-24.
 Updated: 2026-09-26.
@@ -478,12 +478,13 @@ immutable revisions have behavioral witnesses.
 
 The [development journey](DEVELOPMENT.md) passed build/install/start/inspect and
 revision with a real model, separate-process reopening, and history restoration.
-Its current product surface is a bounded CLI request. Shared Conversation UI
-now opens compatible startup entries and installed exports using the existing
-native `conversation` parameter. Native library imports now pin exported
+Its current product surface is the shared Conversation UI: the startup bundle
+exports the developer, which creates and revises agents on the running machine.
+The same UI opens compatible assembly and installed exports using the existing
+native `conversation` parameter. Native library imports pin exported
 composition closures; JavaScript routines provide portable exact logic under
 the same Step and call contracts. [Tools](TOOLS.md#portable-javascript-routines)
-owns the bounded code runtime. Skill discovery/activation, other packaged code
+owns the bounded code runtime. Standard skill-directory ingestion, other packaged code
 runtimes, custom interfaces, and automatic updates remain work.
 Binary-content encoding needs a demonstrated asset journey before a codec change.
 Managed hosting and external harnesses remain deferred. The stage table below records

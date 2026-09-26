@@ -126,6 +126,30 @@ agent selection and Conversation UI, which use the existing native `conversation
 parameter. Custom graphical interface installation remains a separate contract;
 do not present it as implemented by conversation support.
 
+Agent instance clarification (2026-09-26): Agents is the launcher for installed
+agents; the sidebar should select launched instances independently of their
+interface type. One installed agent must permit independent instances, including
+two Claude Code or other external-harness sessions. Do not generalize the personal
+assistant's one-chat policy into a machine-wide singleton rule. An instance,
+a bounded execution, a conversation, a view, and a host process are distinct;
+shared files or other resources require explicit sharing. Opening an existing
+instance and creating another are separate actions. The default launcher action
+is still a client policy to settle, not a core restriction. These are product
+requirements; external harness integration remains deferred.
+
+Development UI clarification (2026-09-26): create and revise agents inside the
+already running machine through the shared Conversation UI. The developer is
+an ordinary exported routine in the startup bundle, with one source of
+instructions. Do not introduce CLI-specific prompt wrappers or a second host
+for this journey. Build, install, start, and inspect operate on the current
+Machine; created conversation exports appear in the common Agents view.
+
+Model evaluation decision (2026-09-26): use DeepSeek V4 Flash for the development
+journey and its real-model checks, including the agents it creates. The selected
+OpenRouter ID is `deepseek/deepseek-v4-flash`; model metadata and grants remain
+in the YAML catalog and assembly. Verify the actual dispatched model in live
+acceptance. Controlled protocol tests remain independent of paid inference.
+
 Bundle identity clarification (2026-09-26): use a bundle as the common unit for
 building, exchanging, and loading compositions, including startup content.
 Its conceptual basis is serialization of a selected finite graph closure. The
@@ -442,7 +466,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
-| `clients/cli/` | Bundle build, startup, bounded development requests, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
+| `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |

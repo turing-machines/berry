@@ -80,7 +80,7 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 | `GET /ports/{id}?after=0&limit=64` | — | The existing bounded port page. |
 | `GET /ports/{id}/events?after=0&limit=64` | Optional `Last-Event-ID` | SSE pages from `Machine.subscribe`. |
 
-The agent listing is derived from the configured startup entry and accepted
+The agent listing is derived from the configured startup entry, assembly exports, and accepted
 installation exports, with metadata from their Targets. Native `conversation`
 metadata comes from the existing routine parameter; generic HTTP never parses
 native sources. Finite exports remain listed without conversation support.

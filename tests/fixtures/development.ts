@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { components } from '../../composition/components.ts'
+import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
+
+// Actual shipped assembly, tools, guest code and SDK; only inference is controlled.
+export async function developmentFixture(path: string, bytes = buildAssembly('assemblies/assistant.yaml')) {
+  const workspace = join(dirname(path), 'workspace')
+  mkdirSync(workspace, { recursive: true })
+  const host = await components({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } })
+  const requests: { model: string; messages: any[]; tools?: any[] }[] = []
+  const call = (name: string, args: unknown) => Response.json({ choices: [{ finish_reason: 'tool_calls', message: {
+    role: 'assistant', content: null, tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  } }] })
+  const answer = (text: string) => Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }],
+    usage: { prompt_tokens: 100, completion_tokens: 20 } })
+  try {
+    const opened = await openAssembly(path, bytes, host.bindings, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
+      const request = JSON.parse(init!.body as string) as typeof requests[number]
+      assert.equal(request.model, 'deepseek/deepseek-v4-flash')
+      requests.push(request)
+      assert.ok(requests.length <= 50, 'Controlled journey exceeded its inference allowance')
+      const last = request.messages.at(-1)!
+      const text = request.messages.findLast(message => message.role === 'user')!.content as string
+      if (!request.tools?.some(tool => tool.function.name === 'build_agent')) {
+        assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
+        return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
+      }
+      const revision = text.includes('Revise') ? 'second' : 'first'
+      if (last.role === 'user') return call('build_agent', { entry: 'notebook', sources: [
+        { path: 'main.md', content: `---
+name: notebook
+description: Notebook ${revision} revision.
+conversation: true
+model: {select: {operation: generation}, max_output_tokens: 256}
+tools: [format_note]
+port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 8}}
+---
+Call format_note with the supplied text. Return its result unchanged.` },
+        { path: 'format.md', content: `---
+name: format_note
+description: Format a note deterministically.
+language: javascript
+input: {type: string}
+---
+export function step({input}) {
+  return {state: null, consume: [], calls: [], result: {status: 'completed', content: '${revision}: ' + input.toUpperCase()}}
+}` },
+      ] })
+      assert.equal(last.role, 'tool')
+      const result = JSON.parse(last.content)
+      assert.equal(result.error, undefined)
+      const previous = request.messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
+      if (previous === 'build_agent') return call('install_agent', { root: result.root })
+      if (previous === 'install_agent') return call('start_agent', { root: result.root, entry: 'notebook', input: 'trial' })
+      if (result.waitingInput && result.output?.type === 'response.completed') {
+        assert.equal(result.outcome, null, 'A completed answer does not terminate a conversation')
+        assert.equal(result.output.response.content, `${revision}: TRIAL`)
+        return answer(`Verified notebook ${revision} revision.`)
+      }
+      assert.ok(!result.outcome, JSON.stringify(result))
+      return call('inspect_agent', { executionId: result.executionId })
+    }, host.code)
+    const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
+    return { ...opened, executionId, requests, host, bytes }
+  } catch (error) { await host.close(); throw error }
+}

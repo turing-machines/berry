@@ -14,10 +14,13 @@ import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { buildComposition, readComposition } from '../routines/build.ts'
 import { compositionLoader, loadComposition } from '../routines/load.ts'
-import type { CompositionLoader } from '../machine/installations.ts'
+import type { CompositionLoader, Entry } from '../machine/installations.ts'
 import type { CodeRuntime } from '../routines/code.ts'
 import { loadSources, loadResources } from './load.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
+import { compose } from './compose.ts'
+import { developmentTools, developmentNames } from '../routines/development.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -39,6 +42,7 @@ export type Assembly = Readonly<{
   load: CompositionLoader
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
+  exports: readonly Entry[]
   startup?: true
   permissions: readonly string[]
   limits: Declaration['limits']
@@ -107,6 +111,10 @@ export function loadAssembly(path: string, installed: readonly Binding[], keys: 
 }
 
 export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
+  return bindAssembly(bytes, readAssembly(bytes), installed, keys, send, runtime)
+}
+
+function readAssembly(bytes: Uint8Array) {
   const { memory, root } = importBundle(bytes)
   const data = memory.get(root) as AssemblyDefinition
   if (!isObject(data) || data.implementation !== 'assembly-v1'
@@ -114,6 +122,32 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
     || !strings(data.components) || !isReference(data.composition)
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
   validateConfiguration(data)
+  return { memory, data }
+}
+
+// Machine-bound capabilities receive the actual owner before native binding or
+// installation recovery. No placeholder Tool can enter an accepted composition.
+export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime) {
+  const content = readAssembly(bytes), { data, memory } = content
+  if (!data.components.some(id => developmentNames.includes(id))) {
+    const assembly = bindAssembly(bytes, content, installed, keys, send, runtime)
+    const machine = await compose(path, assembly.bindings, data.limits.concurrency, { load: assembly.load })
+    return { machine, assembly }
+  }
+  const external = new Set([...installed.filter(binding => 'tool' in binding).map(binding => binding.id),
+    ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
+  const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
+  let assembly!: Assembly
+  const machine = await compose(path, machine => {
+    const tools = developmentTools(machine, permissions, data.limits, new SystemClock())
+    assembly = bindAssembly(bytes, content, [...installed, ...tools], keys, send, runtime)
+    return assembly.bindings
+  }, data.limits.concurrency, { load: (...args) => assembly.load(...args) })
+  return { machine, assembly }
+}
+
+function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
+  keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -136,7 +170,7 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   if (data.startup) validateInput(entry.definition, undefined)
   const exported = native.exports.find(entry => entry.target === data.entry)
   return Object.freeze({ bundle: bytes.slice(), catalog, ...(runtime ? { code: runtime } : {}),
-    load: compositionLoader(catalog, data.permissions, runtime), bindings: Object.freeze(bindings),
+    load: compositionLoader(catalog, data.permissions, runtime), bindings: Object.freeze(bindings), exports: native.exports,
     entry: immutable({ target: data.entry, permissions: exported?.permissions ?? data.permissions,
       ...(exported?.conversation ? { conversation: true as const } : {}) }),
     permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],
@@ -144,14 +178,17 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.
-export async function startAssembly(machine: Machine, assembly: Assembly, now: number, updateEntry = false): Promise<string | undefined> {
-  // A desktop application update may retire its old startup composition. Keep
-  // the terminal chat tip; only a subsequent user message requests continuation.
-  const entry = assembly.bindings.find(binding => binding.id === assembly.entry.target)
-  if (updateEntry && assembly.startup && entry && 'step' in entry && entry.resume) {
+export async function startAssembly(machine: Machine, assembly: Assembly, now: number, updateConversations = false): Promise<string | undefined> {
+  // An application update may retire its startup and exported conversations.
+  // Keep their terminal tips; only a user message requests continuation.
+  if (updateConversations) {
+    const entries = new Set([...(assembly.startup ? [assembly.entry.target] : []),
+      ...assembly.exports.filter(entry => entry.conversation).map(entry => entry.target)])
     for (const execution of machine.executions) {
-      if (!execution.outcome && execution.parentCallId === null && execution.target.id === entry.id
-        && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId)
+      const entry = assembly.bindings.find(binding => binding.id === execution.target.id)
+      if (!execution.outcome && execution.parentCallId === null && entries.has(execution.target.id)
+        && entry && 'step' in entry && entry.resume
+        && (execution.requestId?.startsWith('startup:') || execution.requestId?.startsWith('conversation:') || execution.previousExecutionId)
         && address(execution.target) !== address(targetOf(entry))) await machine.cancel(execution.id)
     }
   }

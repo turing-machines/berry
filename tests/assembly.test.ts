@@ -203,13 +203,15 @@ test('startup refuses an assembly that does not match the configured machine bef
   assert.equal(machine.executions.length, 0)
 })
 
-test('desktop entry replacement retires old work but does not renew work or infer before a new message', async t => {
+test('desktop conversation replacement retires startup and exported work without renewing it', async t => {
   const f = fixture(t)
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
     step: () => ({ state: 'retained', consume: [], calls: [], wait: true }), resume: ({ state }) => state }
-  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
-  const original = f.load([chat])
+  const other: Binding = { ...chat, id: 'other', definition: { name: 'other', description: 'Another conversation' } }
+  const exports = [{ name: 'other', target: 'other', permissions: [], conversation: true as const }]
+  f.write({ components: ['chat', 'other'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  const original = { ...f.load([chat, other]), exports }
   const first = await compose(f.state, original.bindings, 1)
   const id = (await startAssembly(first, original, Date.now()))!
   const drive = first.run(id)
@@ -217,8 +219,10 @@ test('desktop entry replacement retires old work but does not renew work or infe
   await drive
   // Continue once to leave an active, waiting tip under the previous binding.
   const active = await first.resume(id, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 })
+  const exported = await first.start('other', undefined, [],
+    { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, 'conversation:other')
   await first.close()
-  const updated = f.load([{ ...chat, version: '2' }])
+  const updated = { ...f.load([{ ...chat, version: '2' }, { ...other, version: '2' }]), exports }
   const machine = await compose(f.state, updated.bindings, 1)
   t.after(async () => await machine.close())
   await assert.rejects(async () => await startAssembly(machine, updated, Date.now()), /Active binding/)
@@ -227,6 +231,8 @@ test('desktop entry replacement retires old work but does not renew work or infe
   assert.equal(machine.executions.length, count)
   assert.equal(machine.inspect(active).outcome?.status, 'cancelled')
   assert.equal(machine.inspect(active).target.version, '1')
+  assert.equal(machine.inspect(exported).outcome?.status, 'cancelled')
+  assert.equal(machine.inspect(exported).target.version, '1')
   const next = await machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
   assert.equal(machine.inspect(next).target.version, '2')
   assert.equal((await machine.value(machine.inspect(next).state!)), 'retained')

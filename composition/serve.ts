@@ -1,6 +1,5 @@
-import { loadAssembly, loadBundle, startAssembly } from './assembly.ts'
+import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { components } from './components.ts'
-import { compose } from './compose.ts'
 import { Server } from '../server/http.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { fileURLToPath } from 'node:url'
@@ -25,13 +24,13 @@ try {
     ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
   }
-  const assembly = bundlePath ? loadBundle(readFileSync(bundlePath), installed.bindings, keys, fetch, installed.code)
-    : loadAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, keys, fetch, installed.code)
-  const machine = await compose(state, assembly.bindings, assembly.limits.concurrency, { load: assembly.load })
+  const bytes = bundlePath ? readFileSync(bundlePath)
+    : buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+  const { machine, assembly } = await openAssembly(state, bytes, installed.bindings, keys, fetch, installed.code)
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
-    host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token,
+    host = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
       ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), installed.resources)
   } catch (error) {

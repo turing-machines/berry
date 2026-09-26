@@ -66,6 +66,8 @@ limits:
 - `exports` optionally selects additional source definitions to retain beyond
   those reachable from the entry. It can expose callable routines or reusable
   instructions. Native entries used by opaque host code must be selected here.
+  Callable exports are also exposed by the server's common Agents projection;
+  `conversation: true` determines whether the shared client can open them.
 - `resources` optionally packages explicit read-only files:
   `[{uri: 'file:///table.json', mimeType: application/json, path: ./table.json}]`.
   Paths resolve relative to the assembly file and are read only during build.
@@ -136,8 +138,13 @@ are mutually exclusive. The server accepts `npm start -- <history> --bundle
 <bundle>`; its workspace defaults to the host working directory. Bundle files
 do not contain keys, physical source paths, user history, or host implementations.
 Native instructions and selected model declarations are included. Missing host
-components and credentials fail before history is opened. Build validates syntax
-and definitions; installation compatibility and grants are validated at load time.
+components and credentials fail during binding. For assemblies without
+machine-bound capabilities, binding precedes opening history. If development
+Tools are selected, `openAssembly` constructs them with the actual Machine,
+binds the native composition, then rebinds retained installations. Failure closes
+storage without admitting the startup content or dispatching work; a new state
+file may already contain its machine identity. Build validates syntax and
+definitions; installation compatibility and grants are validated at load time.
 
 Completed executions remain inspectable without their original implementations
 or provider credentials. Inspection and cancellation need only the state file.
@@ -164,14 +171,17 @@ address. Multiple revisions can therefore coexist without changing an accepted
 execution's target. Installation binds models from the same selected catalog;
 it does not import the creator's credentials or machine assembly.
 
-Desktop explicitly enables startup-entry replacement when installing an updated
-application. A changed resumable startup composition is cancelled before execution,
-including its outstanding descendants. Its terminal chat remains the startup tip;
+Desktop explicitly enables conversation replacement when installing an updated
+application. Changed resumable startup and exported conversations are cancelled
+before execution, including their outstanding descendants. Their terminal tips remain;
 opening the application does not infer, create a successor or renew allowances.
 The next explicit message requests a continuation with the host's current grants.
-The native routine checks retained-state compatibility. Other active assembly
+The native routine checks the retained interface and compiles the context with
+the selected model before accepting continuation. Changing model or settings
+does not rewrite accepted work; incompatible context, including unsupported
+provider reasoning, rejects continuation before admission. Other active assembly
 roots retain the strict preflight rule. The general server and CLI do not implicitly opt into
-entry replacement.
+conversation replacement.
 
 Installed compositions have a separate compatibility boundary. Their immutable
 roots remain in History while their current availability is observed by
@@ -186,9 +196,10 @@ still undergo the full preflight. See [Development](DEVELOPMENT.md#persistence-a
 `--assembly <yaml-path>` is the single CLI assembly selector. It replaces the
 old independent routine, entry and catalog flags. The default assembly is the
 supplied code word-count report. State paths and keys remain host inputs.
-The explicit `develop` and `run-installed` commands instead default to
-`assemblies/development.yaml`; they enable the development Tools through host
-composition. [Development](DEVELOPMENT.md) specifies that bounded CLI journey.
+`run-installed` defaults to `assemblies/development.yaml`, which selects the same
+developer routine and capabilities used by the graphical journey. Development
+itself is available in the running client's Agents view; it does not invoke the
+CLI. [Development](DEVELOPMENT.md) specifies that journey.
 
 Acceptance requires two assemblies using the same implementation, strict failure
 before runtime state creation, exact model selection, real port preservation,

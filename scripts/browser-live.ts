@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { components } from '../composition/components.ts'
-import { loadAssembly, startAssembly } from '../composition/assembly.ts'
-import { compose } from '../composition/compose.ts'
+import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
 
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-browser-live-'))
@@ -32,14 +31,13 @@ const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PA
 const installed = await components({ workspace, state, environment, browser: { headless: process.platform !== 'win32' } })
 let requests = 0
 const responses: number[] = []
-const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)),
+const { assembly, machine } = await openAssembly(state, buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),
   installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
     if (++requests > 12) throw new Error('Browser acceptance model allowance exceeded')
     const response = await fetch(url, init)
     responses.push(response.status)
     return response
-  })
-const machine = await compose(state, assembly.bindings, 2)
+  }, installed.code)
 const id = (await startAssembly(machine, { ...assembly, limits: { calls: 28, steps: 80, concurrency: 2, timeout: 180000 } }, Date.now()))!
 const signal = AbortSignal.timeout(180000)
 let running: Promise<unknown> | undefined

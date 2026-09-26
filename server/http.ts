@@ -11,6 +11,7 @@ import type { Resource } from './resource.ts'
 
 type Configuration = Readonly<{
   entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
+  exports?: readonly Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>[]
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   token: string
   executionId?: string
@@ -71,8 +72,10 @@ export class Server {
   // Public entries are a view of accepted configuration, not an agent registry.
   #entries() {
     const entries = new Map<string, Configuration['entry'] & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string }>>()
-    const startup = this.#machine.targets.find(target => target.id === this.#configuration.entry.target)
-    if (startup) entries.set(startup.id, { ...this.#configuration.entry, definition: startup.definition, available: true })
+    for (const entry of [this.#configuration.entry, ...(this.#configuration.exports ?? [])]) {
+      const target = this.#machine.targets.find(target => target.id === entry.target)
+      if (target) entries.set(target.id, { ...entry, definition: target.definition, available: true })
+    }
     for (const { installation, available, reason } of this.#machine.installations) for (const entry of installation.exports) {
       if (!entries.get(entry.target)?.available) entries.set(entry.target, { ...entry,
         definition: installation.bindings.find(target => target.id === entry.target)!.definition, available,

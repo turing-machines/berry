@@ -61,12 +61,11 @@ export class Routine {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
-      const before = saved.composition as { implementation: string; routines: { source: RoutineDefinition; model: Json; settings: Json }[] }
+      const before = saved.composition as { implementation: string; routines: { source: RoutineDefinition }[] }
       const after = this.#composition as typeof before
       const previous = before?.routines?.find(node => node.source.definition.name === this.#source.definition.name)
       const current = after.routines.find(node => node.source.definition.name === this.#source.definition.name)!
       if (before.implementation !== after.implementation || !previous?.source.conversation
-        || address(previous.model) !== address(current.model) || address(previous.settings) !== address(current.settings)
         || address(previous.source.definition) !== address(current.source.definition)) {
         throw new Error('Conversation state is incompatible with the configured routine')
       }

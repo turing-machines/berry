@@ -277,6 +277,50 @@ test('continuation preserves observed and cancelled queued calls without repeati
   } finally { await control.close() }
 })
 
+test('explicit model replacement retains portable history and rejects incompatible reasoning before admission', async () => {
+  for (const opaque of [false, true]) {
+    const response = reply('Remembered Cedar')
+    const f = fixture([{ ...response, choices: response.choices.map(choice => ({ ...choice,
+      message: { ...choice.message, ...(opaque ? { reasoning: 'Provider-specific state' } : {}) } })) }])
+    const first = await setup(f.bindings)
+    const id = await first.control.start('main', undefined, f.main.permissions, limits)
+    await first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
+    await until(first.control, async () => (await answers(first.control, id)).length === 1)
+    await first.control.cancel(id)
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const requests: any[] = []
+    const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
+      requests.push(JSON.parse(init!.body as string))
+      return Response.json(reply('Still Cedar'))
+    }, ['openrouter-deepseek-flash'])
+    const updated = composeRoutines([parseRoutine(source().replace('anthropic/claude-haiku-4.5', 'deepseek/deepseek-v4-flash'))],
+      catalog, [f.echo], ['openrouter-deepseek-flash', 'echo']).routines[0]!
+    const second = await setup([...catalog.bindings, f.echo, updated.binding], new MemoryStore(records))
+    try {
+      const revision = second.control.revision
+      await assert.rejects(async () => await second.control.resume(id, limits), /continuation/)
+      if (opaque) {
+        await assert.rejects(async () => await second.control.resume(id, limits, updated.permissions), /cannot replay.*reasoning/)
+        assert.equal(second.control.revision, revision)
+      } else {
+        const next = await second.control.resume(id, limits, updated.permissions)
+        assert.equal(second.control.view(id).target.version, f.main.binding.version)
+        assert.equal(second.control.view(next).target.version, updated.binding.version)
+        await second.control.pump()
+        assert.equal(requests.length, 0)
+        await second.control.send(next, { id: 'next', content: 'What is our project called?' })
+        await until(second.control, async () => (await answers(second.control, next)).length === 1)
+        assert.equal(requests[0].model, 'deepseek/deepseek-v4-flash')
+        assert.match(JSON.stringify(requests[0].messages), /Our project is Cedar/)
+        assert.match(JSON.stringify(requests[0].messages), /Remembered Cedar/)
+        assert.equal(f.effects(), 0)
+      }
+      assert.equal(requests.length, opaque ? 0 : 1)
+    } finally { await second.control.close() }
+  }
+})
+
 test('continuation commit and retained state survive failed append and lost acknowledgement as one successor', async () => {
   for (const after of [false, true]) {
     const f = fixture([]), store = new FaultStore(), first = await setup(f.bindings, store)

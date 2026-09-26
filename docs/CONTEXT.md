@@ -127,6 +127,14 @@ adapter must validate continuation compatibility before producing the request.
 With an unchanged prefix it preserves provider continuation byte-for-byte in
 the JSON representation. No provider-independent code parses thinking blocks.
 
+An explicit native conversation continuation can select a different model or
+settings while retaining the callable interface and observed exchanges. The
+new execution receives the host's current grants. Its adapter prepares the
+retained context with `contextChanged` before continuation is admitted; an
+incompatible context leaves history unchanged. Old accepted requests and
+outcomes retain their original models, and opening the conversation does not
+invoke the replacement model.
+
 Anthropic documents that client-side edits can invalidate subsequent thinking
 blocks. [Preserved thinking](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking)
 The initial Anthropic adapter rejects an edit that retains thinking or redacted

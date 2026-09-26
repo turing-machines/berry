@@ -83,6 +83,16 @@ adapter has not implemented. Unknown capability information does not satisfy a
 hard requirement. Public catalog presence does not establish account access or
 current availability.
 
+On 2026-09-26 the development journey selected
+`deepseek/deepseek-v4-flash` through OpenRouter. The live
+[models endpoint](https://openrouter.ai/api/v1/models) reported text input/output,
+tools, and structured output support. The declaration uses a 1,024,000-token
+context ceiling (the reported top-provider limit) and conservatively caps output
+at 131,072 tokens. Dated prices are catalog observations, not actual invoice
+guarantees. This text-only selection does not satisfy the personal assistant's
+streaming image-input requirement. Real development acceptance verifies actual
+DeepSeek dispatch separately from controlled adapter tests.
+
 Record metadata provenance and observation time. Normalize provider data in the
 adapter; use reviewed declarations where discovery is incomplete. Conflicting
 sources require a deliberate resolution, not an optimistic union. An assembly

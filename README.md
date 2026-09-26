@@ -11,7 +11,7 @@ common execution guarantees. The current implementation includes durable history
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
 OpenRouter, YAML machine assemblies built into portable bundles, durable native
-installation, a bounded development agent, history export and restoration, and
+installation, a conversational development agent, history export and restoration, and
 bounded text/JSON ports with live subscriptions. OpenRouter text
 generation streams through output-enabled native routines; media input accepts
 text and MIME-typed parts, compiled separately by provider adapters. Local
@@ -184,25 +184,22 @@ still grow with history; restoration still materializes archives. Run
 
 ## Create an agent inside the machine
 
-With `OPENROUTER_API_KEY` configured, use a separate temporary development history:
-
-```sh
-npm run cli -- develop /tmp/berry-development.sqlite "Create an agent named greeting that replies with Hello, build it, install it, start it, and inspect the result."
-npm run cli -- run-installed /tmp/berry-development.sqlite <installation-root> greeting "Hello again"
-```
+In the running Berry client, open **Agents → developer**. Ask it to create,
+install, and test an agent. Open the new agent from **Agents** and use it through
+the shared Conversation UI. Return to the developer to request another revision.
 
 The bundled developer uses the same native compiler, linker, and bundle encoder
 as startup. It receives explicit build/install/start/inspect Tools; created agents
-use the host's model catalog and granted Tools. CLI output includes immutable
-installation roots and exported entries. Revisions coexist, survive restart, and
+use the host's model catalog and granted Tools. These operations use the current
+Machine and server, without launching a CLI or opening another state file.
+Revisions have immutable installation roots and exported entries. They coexist, survive restart, and
 travel with whole-history export. A standalone composition export leaves the
 receiver's grants and bindings behind.
 
-The default development assembly bounds each execution to 64 calls, 192 steps,
-and three minutes. `start_agent` launches independent bounded work and returns
+The assembly bounds each execution. `start_agent` launches independent work and returns
 its execution receipt; ordinary native calls still create attached children.
-This is a finite CLI development request. The shared client's Agents view opens
-installed exports that declare `conversation: true` with bidirectional ports,
+The shared client's Agents view opens startup and installed exports that declare
+`conversation: true` with bidirectional ports,
 preserving each agent's draft and conversation independently. Native routines
 can [load addressed content](docs/CONTENT.md) and use its pregranted interfaces.
 Standard skill-directory ingestion and custom graphical interface hosting remain later work; development

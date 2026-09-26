@@ -8,8 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Server } from '../server/http.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { components } from '../composition/components.ts'
-import { loadAssembly, startAssembly } from '../composition/assembly.ts'
-import { compose } from '../composition/compose.ts'
+import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
 
 // Two paid conversation turns, one reopen, at most eight provider requests.
 // Failures remain artifacts; there is no retry-until-pass behavior.
@@ -30,14 +29,16 @@ try {
     'drawbox=x=30:y=130:w=60:h=80:color=red:t=fill,drawbox=x=130:y=30:w=60:h=180:color=blue:t=fill,drawbox=x=230:y=90:w=60:h=120:color=green:t=fill',
     '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
   assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
-  const loaded = loadAssembly('assemblies/assistant.yaml', installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+  const bytes = buildAssembly('assemblies/assistant.yaml')
+  const open = () => openAssembly(state, bytes, installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const response = await fetch(url, init)
     requests.push({ status: response.status })
     return response
-  })
+  }, installed.code)
+  const { assembly: loaded, machine: firstMachine } = await open()
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
-  let machine = await compose(state, assembly.bindings, 2)
+  let machine = firstMachine
   const id = (await startAssembly(machine, assembly, Date.now()))!, encoded = encodeURIComponent(id)
   server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   let base = await server.listen()
@@ -76,7 +77,7 @@ try {
   assert.match(first.response.content, /Cedar/i)
   const firstAttempts = attempts, firstRevision = machine.revision
   await server.close()
-  machine = (await compose(state, assembly.bindings, 2))
+  machine = (await open()).machine
   assert.equal(await startAssembly(machine, assembly, Date.now()), id)
   server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   base = await server.listen()

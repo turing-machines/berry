@@ -3,8 +3,7 @@ import { dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { components } from './components.ts'
-import { loadAssembly, startAssembly } from './assembly.ts'
-import { compose } from './compose.ts'
+import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Server } from '../server/http.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Reset } from './reset.ts'
@@ -37,11 +36,11 @@ try {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
-    const assembly = loadAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, boot.credentials, fetch, installed.code)
-    const machine = await compose(state, assembly.bindings, assembly.limits.concurrency, { load: assembly.load })
+    const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    const { machine, assembly } = await openAssembly(state, bytes, installed.bindings, boot.credentials, fetch, installed.code)
     try {
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
-      host = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
+      host = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }

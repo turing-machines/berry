@@ -14,16 +14,15 @@ type Options = Readonly<{
   bundle?: Uint8Array
   bundleLimits?: BundleLimits
   load?: CompositionLoader
-  tools?: (machine: Machine) => readonly Binding[]
 }>
 
-export async function compose(path: string, bindings: readonly Binding[], capacity: number, options: Options = {}): Promise<Machine> {
+export async function compose(path: string, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[]), capacity: number, options: Options = {}): Promise<Machine> {
   const { bundle } = options
   const assemble = async (history: History): Promise<Machine> => {
-    const resources = new Bindings(bindings)
+    const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const installations = await Installations.open(history, resources)
     const machine = new Machine(await Control.open(history, resources, new SystemClock(), capacity), installations)
-    if (options.tools) resources.prepare(options.tools(machine))()
+    if (typeof bindings === 'function') resources.prepare(bindings(machine))()
     if (options.load) await installations.bind(options.load)
     return machine
   }
