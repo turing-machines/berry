@@ -33,7 +33,7 @@ class PausedStore extends MemoryStore {
 
 test('delayed storage keeps accepted reads and the event loop available; concurrent starts publish in order', { timeout: 5000 }, async t => {
   const store = new PausedStore(), history = await History.open(store, () => 'async-start')
-  const control = new Control(history, new Bindings([program(batch)]), new TestClock(), 4)
+  const control = (await Control.open(history, new Bindings([program(batch)]), new TestClock(), 4))
   const gate = store.pause()
   t.after(() => { gate.resume(); return control.close() })
   const first = control.start('main', 'first', [], limits)
@@ -41,23 +41,23 @@ test('delayed storage keeps accepted reads and the event loop available; concurr
   const second = control.start('main', 'second', [], limits)
   assert.equal(history.revision, 1)
   assert.equal(control.executions.length, 0)
-  assert.throws(() => history.value(address('first')), /Unknown/)
+  await assert.rejects(async () => (await history.value(address('first'))), /Unknown/)
   let ticks = 0
   const timer = setInterval(() => ticks++, 1)
   try { await delay(20); assert.ok(ticks > 0) } finally { clearInterval(timer) }
   gate.resume()
   assert.deepEqual(await Promise.all([first, second]), ['async-start/execution/1', 'async-start/execution/2'])
-  assert.deepEqual(control.executions.map(value => control.value(value.input!)), ['first', 'second'])
+  assert.deepEqual(await Promise.all(control.executions.map(value => control.value(value.input!))), ['first', 'second'])
   assert.equal(history.pending, 0)
 })
 
 test('cancellation queued during persistence prevents later dispatch without publishing an unacknowledged intent', { timeout: 5000 }, async t => {
   const store = new PausedStore(), history = await History.open(store, () => 'async-cancel')
   let effects = 0
-  const control = new Control(history, new Bindings([program(batch), tool(async () => {
+  const control = (await Control.open(history, new Bindings([program(batch), tool(async () => {
     effects++
     return { isError: false, content: 'effect' }
-  })]), new TestClock(), 4)
+  })]), new TestClock(), 4))
   const id = await control.start('main', undefined, ['echo'], limits)
   const gate = store.pause()
   t.after(() => { gate.resume(); return control.close() })
@@ -73,7 +73,7 @@ test('cancellation queued during persistence prevents later dispatch without pub
 })
 
 test('bounded admission snapshots input, rejects overload, and remains usable after a stale proposal', { timeout: 5000 }, async t => {
-  const store = new PausedStore(), history = await History.open(store, () => 'bounded-history', undefined, 2)
+  const store = new PausedStore(), history = await History.open(store, () => 'bounded-history', { capacity: 2 })
   const gate = store.pause()
   t.after(() => { gate.resume(); return history.close() })
   const events = [{ type: 'original' }]
@@ -95,10 +95,10 @@ test('bounded admission snapshots input, rejects overload, and remains usable af
 test('closing joins accepted persistence and prevents a Tool from starting after shutdown', { timeout: 5000 }, async t => {
   const store = new PausedStore(), history = await History.open(store, () => 'closing')
   let effects = 0
-  const control = new Control(history, new Bindings([program(batch), tool(async () => {
+  const control = (await Control.open(history, new Bindings([program(batch), tool(async () => {
     effects++
     return { isError: false, content: 'effect' }
-  })]), new TestClock(), 1)
+  })]), new TestClock(), 1))
   await control.start('main', undefined, ['echo'], limits)
   const gate = store.pause(history.revision + 1)
   t.after(() => { gate.resume(); return control.close() })
@@ -155,7 +155,7 @@ test('a storage worker lost before dispatch or after commit never publishes an u
       await assert.rejects(history.commit(1, [{ type: 'accepted-on-disk' }], ['payload']), /worker exited/i)
       assert.equal(history.revision, 1)
       assert.equal(history.available, false)
-      assert.throws(() => history.value(address('payload')), /Unknown/)
+      await assert.rejects(async () => (await history.value(address('payload'))), /Unknown/)
     } finally {
       Worker.prototype.postMessage = post
       await history.close()
@@ -163,7 +163,7 @@ test('a storage worker lost before dispatch or after commit never publishes an u
     const restored = await History.open(new FileStore(path), () => { throw new Error('Identity must survive') })
     try {
       assert.equal(restored.revision, after ? 2 : 1)
-      if (after) assert.equal(restored.value(address('payload')), 'payload')
+      if (after) assert.equal((await restored.value(address('payload'))), 'payload')
       await restored.commit(restored.revision, [{ type: 'continued' }])
     } finally { await restored.close() }
   })

@@ -4,6 +4,8 @@ import { components } from '../../composition/components.ts'
 import { develop } from '../../composition/development.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync, writeFileSync, statSync } from 'node:fs'
+import { bundleLimits, validateBundleLimits } from '../../machine/memory/bundle.ts'
+import { writeBundle } from './export.ts'
 
 const raw = process.argv.slice(2)
 let installed: Awaited<ReturnType<typeof components>> | undefined
@@ -18,9 +20,14 @@ async function main(): Promise<void> {
     return value
   }
   const assemblyPath = option('--assembly'), bundlePath = option('--bundle'), workspace = option('--workspace')
+  const maxBytes = option('--max-bytes'), maxValues = option('--max-values')
+  const allowance = { bytes: maxBytes === undefined ? bundleLimits.bytes : Number(maxBytes),
+    values: maxValues === undefined ? bundleLimits.values : Number(maxValues) }
+  validateBundleLimits(allowance)
   if (assemblyPath && bundlePath) throw new Error('Select an assembly source or a built bundle')
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
+  if ((maxBytes !== undefined || maxValues !== undefined) && !['export', 'restore'].includes(command ?? '')) throw new Error('Bundle limits require export or restore')
   if (!path || !['build', 'export', 'restore', 'run', 'develop', 'run-installed', 'inspect', 'resume', 'cancel', 'reconcile'].includes(command ?? '')) {
     throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | develop <history> <request> | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> | reconcile <history> <call-id> <reason> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
   }
@@ -35,7 +42,8 @@ async function main(): Promise<void> {
     return
   }
   if (command === 'restore') {
-    const machine = await compose(args[0]!, [], 1, { bundle: readFileSync(path) })
+    if (statSync(path).size > allowance.bytes) throw new Error('Bundle byte limit exceeded')
+    const machine = await compose(args[0]!, [], 1, { bundle: readFileSync(path), bundleLimits: allowance })
     try { console.log(JSON.stringify({ machineId: machine.id, revision: machine.revision })) }
     finally { await machine.close() }
     return
@@ -62,7 +70,7 @@ async function main(): Promise<void> {
       checkAssembly(machine, assembly)
       if (command === 'run') await machine.admit(assembly.bundle)
     }
-    if (command === 'export') writeFileSync(args[0]!, machine.export(), { flag: 'wx', mode: 0o600 })
+    if (command === 'export') await writeBundle(args[0]!, machine.exportStream(undefined, allowance), abort.signal)
     else if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions,
       unresolvedCalls: machine.unresolvedCalls, installations: machine.installations }, null, 2))
     else if (command === 'reconcile') {

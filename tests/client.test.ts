@@ -35,7 +35,7 @@ async function until(condition: () => boolean, timeout = 2000) {
 async function fixture(t: TestContext, request: typeof fetch = fetch) {
   const clock = new SystemClock()
   const history = await History.open(new MemoryStore(), () => 'client-machine')
-  const machine = new Machine(new Control(history, new Bindings([chat]), clock, 2))
+  const machine = new Machine((await Control.open(history, new Bindings([chat]), clock, 2)))
   const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
   const server = new Server(machine, { token, executionId: id, entry: { target: 'chat', permissions: [], conversation: true },
     limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)
@@ -111,7 +111,7 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
   await client.connect()
   await until(() => client.snapshot().messages.length === 2)
   assert.equal(client.snapshot().pending, undefined)
-  assert.equal(f.machine.read(f.id).records.filter(record => record.direction === 'input').length, 1)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
 })
 
 test('terminal replay returns an unaccepted message to the draft and next send continues the same history', async t => {
@@ -136,7 +136,7 @@ test('closing a client during storage prevents the delayed send from reaching th
   const sent = client.send()
   client.close()
   await sent
-  assert.equal(f.machine.read(f.id).records.filter(record => record.direction === 'input').length, 0)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
 })
 
 test('stream parser rejects a skipped cursor rather than silently dropping conversation history', async () => {
@@ -174,7 +174,7 @@ test('observation recovers after more than three failures without clearing the c
   assert.deepEqual(client.snapshot().messages.slice(0, 2), messages)
   assert.ok(cursors.slice(1).every(cursor => cursor === 3), 'Recovery must start at the last applied cursor')
   assert.equal(f.machine.executions.length, 1)
-  assert.equal(f.machine.read(f.id).records.filter(record => record.direction === 'input').length, 2)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 2)
   // Successful observation resets the retry budget even across many later sleeps.
   for (let cycle = 0; cycle < 4; cycle++) {
     const before = attempts

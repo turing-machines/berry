@@ -28,7 +28,7 @@ if (mode === 'worker') {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
     return fetch(url, init)
   })
-  const control = new Control((await History.open(new FileStore(state), () => 'context-live')), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const control = (await Control.open((await History.open(new FileStore(state), () => 'context-live')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const machine = new Machine(control)
   try {
     checkAssembly(machine, assembly)
@@ -42,7 +42,7 @@ if (mode === 'worker') {
         await control.pump()
         await setTimeout(5)
       }
-      const saved = machine.value(machine.inspect(id).state!) as { phase: string }
+      const saved = (await machine.value(machine.inspect(id).state!)) as { phase: string }
       assert.equal(saved.phase, 'summary')
       console.log(JSON.stringify({ id, requests, phase: saved.phase }))
     } else console.log(JSON.stringify({ id, requestsBefore: requests, outcome: await machine.run(id), requests }))

@@ -4,8 +4,9 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { link } from '../machine/memory/link.ts'
-import { Compiler, readCompiledSource, type Source } from './compile.ts'
+import { Compiler, readCompiledSource, type Source, type CompiledSource } from './compile.ts'
 import { isCallable, type CallableDefinition, type SourceDefinition } from './parse.ts'
+import { buildResources, readResources, type Resource, type ResourceContent } from './resources.ts'
 
 export type CompositionImport = Readonly<{ name: string; composition: Reference; export: string }>
 export type BuildImport = Readonly<{ name: string; bundle: Uint8Array; export: string }>
@@ -17,44 +18,59 @@ export type CompositionDefinition = Readonly<{
   exports: readonly Reference[]
   requirements: readonly string[]
   imports?: readonly CompositionImport[]
+  resources?: readonly Resource[]
 }>
 
 export function buildComposition(sources: readonly Source[], entry: string | null, exports: readonly string[] = [],
-  requirements: readonly string[] = [], imports: readonly BuildImport[] = []): Uint8Array {
+  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = []): Uint8Array {
   const memory = new Memory()
+  if (requirements.includes('load') || imports.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
+  const importedSources = new Map<string, { ref: string; source: SourceDefinition }>()
+  const retained = buildResources(memory, resources)
+  if (retained.length && (requirements.includes('read_resource') || imports.some(item => item.name === 'read_resource'))) throw new Error('Conflicting resource tool identity')
   const dependencies = imports.map(item => {
     if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(item.name) || requirements.includes(item.name)) throw new Error('Invalid or conflicting import name')
     const imported = importBundle(item.bundle)
     const composition = readComposition(ref => imported.memory.get(ref), imported.root)
-    if (!exportedRoutine(composition, item.export)) throw new Error(`Import is not a callable export: ${item.export}`)
-    memory.prepare(imported.memory.closure(imported.root).map(ref => imported.memory.get(ref))).publish()
+    const ref = exportedReference(composition, item.export)
+    if (!ref) throw new Error(`Import is not a public export: ${item.export}`)
+    importedSources.set(item.name, { ref, source: composition.sources.get(ref)!.source })
+    memory.prepare(Array.from(imported.memory.closure(imported.root), ref => imported.memory.get(ref))).publish()
     return { name: item.name, composition: reference(imported.root), export: item.export }
   }).sort((a, b) => compare(a.name, b.name))
   if (new Set(dependencies.map(item => item.name)).size !== dependencies.length) throw new Error('Duplicate import name')
   const names = new Set(dependencies.map(item => item.name))
-  const compiled = new Compiler(sources).compile(entry, exports, [...requirements, ...names])
+  names.add('load')
+  if (retained.length) names.add('read_resource')
+  const compiled = new Compiler(sources).compile(entry, exports, [...requirements, ...names], importedSources)
   const addresses = link(memory, compiled.values, [...compiled.routines, ...compiled.exports])
   const root = memory.put({ implementation: 'composition-v1',
     entry: compiled.entry !== null && compiled.routines.includes(compiled.entry) ? compiled.entry : null,
     routines: compiled.routines.map(name => reference(addresses.get(name)!)),
     exports: compiled.exports.map(name => reference(addresses.get(name)!)), requirements: compiled.requirements.filter(id => !names.has(id)),
-    ...(dependencies.length ? { imports: dependencies } : {}) })
+    ...(dependencies.length ? { imports: dependencies } : {}), ...(retained.length ? { resources: retained } : {}) })
   return exportBundle(memory, root)
 }
 
 export type Composition = Readonly<{
-  definition: CompositionDefinition; routines: readonly CallableDefinition[]; exports: readonly SourceDefinition[]
+  definition: CompositionDefinition; routines: readonly CallableDefinition[]; exports: readonly SourceDefinition[];
+  sources: ReadonlyMap<string, CompiledSource>
 }>
 
-export function exportedRoutine(composition: Composition, name: string): CallableDefinition | undefined {
-  if (composition.definition.entry !== name && !composition.exports.some(source => source.definition.name === name)) return undefined
-  return composition.routines.find(source => source.definition.name === name)
+export function exportedReference(composition: Composition, name: string): string | undefined {
+  return [...composition.sources].find(([ref, value]) => value.source.definition.name === name
+    && (composition.definition.exports.some(item => item.$ref === ref) || composition.definition.entry === name))?.[0]
+}
+
+export function exportedSource(composition: Composition, name: string): SourceDefinition | undefined {
+  const ref = exportedReference(composition, name)
+  return ref ? composition.sources.get(ref)!.source : undefined
 }
 
 export function readComposition(read: (ref: string) => Json, root: string): Composition {
   const definition = immutable(read(root)) as CompositionDefinition
   if (!definition || !hasKeys(definition, ['entry', 'exports', 'implementation', 'requirements', 'routines',
-    ...(definition.imports === undefined ? [] : ['imports'])])
+    ...(definition.imports === undefined ? [] : ['imports']), ...(definition.resources === undefined ? [] : ['resources'])])
     || definition.implementation !== 'composition-v1'
     || definition.entry !== null && (typeof definition.entry !== 'string' || !definition.entry)
     || !Array.isArray(definition.routines) || !Array.isArray(definition.exports)
@@ -76,25 +92,43 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
   const names = new Set(routines.map(source => source.definition.name))
   if (names.size !== routines.length || definition.entry !== null && !names.has(definition.entry)
     || definition.requirements.some(id => names.has(id))) throw new Error('Invalid composition identities or entry')
-  const imported = new Set((definition.imports ?? []).map(item => item.name))
-  if ([...imported].some(name => names.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting composition import identity')
-  const required = new Set<string>()
-  for (const routine of routines) for (const id of [...routine.tools,
-    ...('context' in routine && routine.context?.summary ? [routine.context.summary] : [])]) {
-    if (!names.has(id) && !imported.has(id)) required.add(id)
+  const imported = new Set(['load', ...(definition.imports ?? []).map(item => item.name)])
+  if (definition.imports?.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
+  const foreign = new Set((definition.imports ?? []).map(item => {
+    const root = read(item.composition.$ref) as CompositionDefinition
+    const ref = [...root.exports, ...root.routines].find(ref => {
+      const name = readCompiledSource(read(ref.$ref)).source.definition.name
+      return name === item.export && (root.entry === name || root.exports.some(item => item.$ref === ref.$ref))
+    })
+    if (!ref) throw new Error(`Import is not a public export: ${item.export}`)
+    return ref.$ref
+  }))
+  if (definition.resources !== undefined) {
+    readResources(read, definition.resources)
+    if (imported.has('read_resource')) throw new Error('Conflicting resource tool identity')
+    imported.add('read_resource')
   }
-  if (required.size !== definition.requirements.length || definition.requirements.some(id => !required.has(id))) throw new Error('Composition requirements do not match dependencies')
+  if ([...imported].some(name => names.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting composition import identity')
+  const required = new Set<string>(), sources = new Map<string, CompiledSource>()
   const pending = [...definition.routines, ...definition.exports], visited = new Set<string>()
   const callable = new Set(definition.routines.map(ref => ref.$ref)), identities = new Map<string, string>()
   while (pending.length) {
     const ref = pending.pop()!.$ref
+    if (foreign.has(ref) && !definition.routines.some(item => item.$ref === ref) && !definition.exports.some(item => item.$ref === ref)) continue
     if (visited.has(ref)) continue
     visited.add(ref)
     const compiled = readCompiledSource(read(ref)), name = compiled.source.definition.name
     if (identities.has(name) && identities.get(name) !== ref) throw new Error('Conflicting composition definition identity')
     identities.set(name, ref)
+    sources.set(ref, compiled)
     if (isCallable(compiled.source) && !callable.has(ref)) throw new Error('Referenced routine is absent from the composition')
+    for (const id of [...(compiled.source.tools ?? []), ...('context' in compiled.source && compiled.source.context?.summary ? [compiled.source.context.summary] : [])]) {
+      if (!names.has(id) && !imported.has(id)) required.add(id)
+    }
     pending.push(...compiled.references)
   }
-  return Object.freeze({ definition, routines, exports })
+  const guidance = new Set([...sources.values()].filter(value => !isCallable(value.source)).map(value => value.source.definition.name))
+  if ([...guidance].some(name => imported.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting instruction identity')
+  if (required.size !== definition.requirements.length || definition.requirements.some(id => !required.has(id))) throw new Error('Composition requirements do not match dependencies')
+  return Object.freeze({ definition, routines, exports, sources })
 }

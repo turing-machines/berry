@@ -8,32 +8,37 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Installations, type CompositionLoader } from '../machine/installations.ts'
+import type { BundleLimits } from '../machine/memory/bundle.ts'
 
 type Options = Readonly<{
   bundle?: Uint8Array
+  bundleLimits?: BundleLimits
   load?: CompositionLoader
   tools?: (machine: Machine) => readonly Binding[]
 }>
 
 export async function compose(path: string, bindings: readonly Binding[], capacity: number, options: Options = {}): Promise<Machine> {
   const { bundle } = options
-  const assemble = (history: History): Machine => {
+  const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(bindings)
-    const installations = new Installations(history, resources)
-    const machine = new Machine(new Control(history, resources, new SystemClock(), capacity), installations)
+    const installations = await Installations.open(history, resources)
+    const machine = new Machine(await Control.open(history, resources, new SystemClock(), capacity), installations)
     if (options.tools) resources.prepare(options.tools(machine))()
-    if (options.load) installations.bind(options.load)
+    if (options.load) await installations.bind(options.load)
     return machine
   }
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {
-    const candidate = await History.open(new MemoryStore(), randomUUID, bundle)
-    try { await assemble(candidate).close() }
-    finally { await candidate.close() }
+    await History.open(new MemoryStore(), randomUUID, { bundle, ...(options.bundleLimits ? { bundleLimits: options.bundleLimits } : {}) }).then(async candidate => {
+      try { await (await assemble(candidate)).close() }
+      finally { await candidate.close() }
+    })
   }
-  const history = await History.open(new FileStore(path), randomUUID, bundle)
+  const history = await History.open(new FileStore(path), randomUUID, {
+    ...(bundle ? { bundle } : {}), ...(options.bundleLimits ? { bundleLimits: options.bundleLimits } : {}),
+  })
   try {
-    return assemble(history)
+    return await assemble(history)
   } catch (error) {
     await history.close()
     throw error

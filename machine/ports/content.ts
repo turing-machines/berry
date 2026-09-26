@@ -23,7 +23,7 @@ export function readContent(value: Json | undefined): Content | undefined {
       || ('raw' in part) === ('url' in part)
       || part.filename !== undefined && (typeof part.filename !== 'string' || !part.filename.trim())) throw new Error('Invalid media part')
     if ('raw' in part) {
-      if (typeof part.raw !== 'string' || !part.raw.length
+      if (typeof part.raw !== 'string'
         || part.raw.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(part.raw)
         || part.raw.endsWith('==') && !/[AQgw]==$/.test(part.raw)
         || !part.raw.endsWith('==') && part.raw.endsWith('=') && !/[AEIMQUYcgkosw048]=$/.test(part.raw)) throw new Error('Invalid base64 media')

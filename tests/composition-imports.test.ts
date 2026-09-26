@@ -63,11 +63,11 @@ test('two agents reuse one installed library identity; revisions, reopening and 
     if (name !== 'third') assert.equal(machine.inspect(id).calls[0]!.target!.id, exported.target)
   }
   assert.equal(machine.targets.filter(target => target.id === exported.target).length, 1)
-  const snapshot = machine.export()
+  const snapshot = (await machine.export())
   await machine.close()
   const reopened = await compose(path, [], 4, options)
   try {
-    assert.deepEqual(reopened.export(), snapshot)
+    assert.deepEqual((await reopened.export()), snapshot)
     const id = await reopened.startInstalled(first, 'first', 'Reopened', budget())
     assert.deepEqual(await reopened.run(id), { status: 'completed', content: 'Reopened original' })
   } finally { await reopened.close() }
@@ -111,7 +111,7 @@ test('namespaced code calls use the same dependency resolution as their declarat
 
 test('private exports, collisions, corrupt imports and denied transitive permissions fail before installation', async t => {
   const bytes = library()
-  assert.throws(() => agent('consumer', bytes, 'private'), /not a callable export/)
+  assert.throws(() => agent('consumer', bytes, 'private'), /not a public export/)
   assert.throws(() => buildComposition([code('check', echo())], 'check', [], [], [{ name: 'check', bundle: bytes, export: 'check' }]), /collide/)
   assert.throws(() => buildComposition([], null, [], [], Array(2).fill({ name: 'check', bundle: bytes, export: 'check' })), /Duplicate import/)
   const external = tool(async args => ({ isError: false, content: args as Json ?? '' }), 'external')
@@ -124,7 +124,7 @@ test('private exports, collisions, corrupt imports and denied transitive permiss
     const imported = importBundle(agent('consumer', bytes))
     const bad = imported.memory.put({ ...(imported.memory.get(imported.root) as Record<string, Json>),
       imports: [{ name: 'validate', composition: reference(importBundle(bytes).root), export: 'private' }] })
-    await assert.rejects(machine.install(exportBundle(imported.memory, bad), []), /not a callable export/)
+    await assert.rejects(machine.install(exportBundle(imported.memory, bad), []), /not a public export/)
     assert.equal(machine.revision, before)
     assert.deepEqual(machine.targets, targets)
     const installed = await machine.install(agent('consumer', privileged), ['external'])
@@ -150,7 +150,7 @@ test('development build imports an accepted installation without copying its gra
     const installed = await execute('install_agent', { root: built.root! })
     const started = await execute('start_agent', { root: installed.root!, entry: 'agent', input: 'Development' })
     assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: 'Development installed' })
-    const accepted = machine.value(built.root as string) as { imports: { composition: { $ref: string } }[] }
+    const accepted = (await machine.value(built.root as string)) as { imports: { composition: { $ref: string } }[] }
     assert.equal(accepted.imports[0]!.composition.$ref, importBundle(library(' installed')).root)
   } finally { await machine.close() }
 })

@@ -424,11 +424,15 @@ its `unknown` outcome and the owner decision share one commit. A lost
 acknowledgement is recovered by ordinary replay. Accepted results and consumed
 inboxes are not rewritten. See [Tools](TOOLS.md#recorded-events-and-outcomes).
 
-**Asynchronous acceptance.** `History.open(store, identity, bundle?, capacity?)`
-restores and validates history before returning it. Store reads are an
-`AsyncIterable<string>`; initialize, append, reset, and close return Promises.
-The boundary does not require SQLite, a local thread, or synchronous storage.
-Accepted in-memory reads and graph operations remain synchronous.
+**Asynchronous acceptance and reads.** `History.open(store, identity, options?)`
+restores and validates history before returning it. Options select an optional
+restoration bundle and its limits, admission capacity, and payload cache bytes.
+Store scanning is an `AsyncIterable<string>`; `get(sequence, ref)`, initialize, append,
+reset, and close return Promises. The boundary does not require SQLite or a local
+thread. `Control.open` reconstructs execution projections asynchronously.
+Current execution views remain synchronous; historical views, value reads,
+port pages and buffered export return Promises. Streamed export is an async
+iterator. Standalone build Memory remains synchronous.
 
 `History.transaction` owns one FIFO admission queue, bounded to 256 outstanding
 operations by default (including the operation in progress). Control and
@@ -463,13 +467,51 @@ Installation interpretation and binding are owned by
 An uncertain content append makes the same History unavailable to Control until
 reopening, just as an uncertain execution append does.
 
-History uses [Memory](../machine/memory/memory.ts) for both values and commits.
+History and standalone [Memory](../machine/memory/memory.ts) share value
+preparation and [closure traversal](../machine/memory/closure.ts). History owns
+an address index containing each value's record sequence and outgoing content
+edges, alongside commit metadata; it does not retain every value's payload.
 Preparing a commit validates all explicit content edges before IO; publication
 follows the storage acknowledgement. The physical envelope carries precisely
 the new values named by the commit. Reopening verifies their addresses and
-closure against that same batch and preceding memory. There is no fallback
+closure against that same batch and preceding index. There is no fallback
 reader for the superseded envelope. Format markers stay at v1 during development;
 older files are rejected, never rewritten or reset automatically.
+
+**Reading content on demand.** Opening still scans and validates every record.
+Ordinary values are then released. A cache miss asks the same Store for one
+addressed value in its accepted record sequence. The adapter returns that value's
+JSON text, not its containing record. History checks canonical encoding and the
+value's address again and returns an immutable value. Missing or changed data
+stops further admission. A failed append leaves accepted values inspectable
+if storage can still supply them; unacknowledged values never enter the index.
+Export requires available history so it cannot hide uncertain acceptance.
+
+The [value cache](../machine/memory/cache.ts) defaults to 8 MiB of canonical
+UTF-8 payloads and at most 1,024 entries, evicting least recently read entries.
+Larger individual values are returned without caching. The byte limit is not a
+measurement of JavaScript heap overhead. `cacheBytes: 0` disables payload caching.
+Concurrent reads of one address share a request; distinct pending reads use a
+separate bounded allowance equal to admission capacity. Overflow rejects only
+the new request. Closing joins reads already admitted. Reset joins old reads,
+rejects new reads during replacement and clears the cache with the old index.
+An export pinned to the replaced generation fails rather than mixing generations.
+
+The term cache follows the established storage usage; SQLite describes
+"database disk pages that SQLite will hold in memory at once" in its
+[cache-size contract](https://www.sqlite.org/pragma.html#pragma_cache_size).
+Berry's value cache is separate from SQLite's page cache. Neither is an
+authoritative store, and no second persistent index or table was added.
+
+Control checks temporal availability of input, state and argument references
+through the index during replay. It reads outcomes and port content needed to
+validate projections. Input/state are loaded when a step uses them; Tool
+arguments load before dispatch admission, followed by another lifecycle and
+limit check. Scoped installation loading materializes its composition closure
+for the native loader. This is not a claim of bounded total machine memory:
+commit metadata, graph edges, execution projections and hydrated outcomes remain
+resident. Startup verification and replay still scale with history, a single
+record can be large, and archive import still materializes its input.
 
 **Export and restoration.** `Machine.export()` returns the common
 [bundle](BUNDLES.md#implemented-memory-and-bundle-contract) rooted at the latest
@@ -477,6 +519,22 @@ commit. The previous links retain the entire current generation, including data
 used only in earlier commits. Raw event IDs remain causal/semantic references;
 the previous chain and commit value edges establish whole-history closure.
 Partial-history and selected-execution export are not implemented.
+
+`Machine.exportStream(root?, limits?)` pins the selected root and budget when
+called and emits the same bytes incrementally. Later commits do not enter that
+prefix. `Machine.export(root?, limits?)` remains the bounded byte-array form.
+Both default to the common 64 MiB / 100,000-value admission budget; an owner may
+provide larger explicit limits for an archive. Restoration takes the same
+explicit limits through `compose`'s `bundleLimits` option. These are resource
+allowances, not a format change or an expanded grant to an agent.
+
+The CLI streams export through Node's `pipeline`, stages beside the destination,
+and exclusively links the complete file into place. Cancellation, encoding or
+IO failure leaves no destination from that attempt; existing destinations are
+preserved. Host IO provides backpressure and yields between bounded groups of
+encoded values. `--max-bytes` and `--max-values` apply only to export/restore;
+restore checks the file size before reading it. A process kill can leave a
+staging directory, and power-loss durability of an exported file is not established.
 
 Restoration first validates bundle integrity and the complete commit chain in
 isolated memory. `compose(..., bundle)` also reconstructs Control to validate
@@ -488,6 +546,13 @@ does not reconcile or dispatch calls. The former machine owner must be stopped
 before running the restored history; host code, credentials and resources are
 rebound separately. This does not transfer ownership between running hosts or
 make an independently runnable clone.
+
+Validated immutable snapshots are shared between an imported closure and its
+history projection. Hash, chain, temporal reference and event checks remain in
+force; sharing only avoids serializing, parsing and copying the same owned
+values again. Opening a database still validates its canonical record bytes.
+The preflight restoration's objects are released before constructing the
+destination projection; restoration is still an in-memory operation.
 
 **File adapter.** The adapter uses Node's built-in `node:sqlite` and
 `DatabaseSync`, with no additional npm dependency for storage.
@@ -506,8 +571,18 @@ opening. Each acknowledgement has a 30-second bound. A worker failure, unexpecte
 exit or lost acknowledgement terminates the worker and rejects pending requests;
 reopening resolves what actually committed. Startup reads pages of at most 128
 records and approximately 1 MiB; one larger record can occupy a page by itself.
-History still reconstructs the retained graph and Control projections in memory.
-Paging bounds transfer duplication, not total retained memory or CPU replay cost.
+Point reads use the existing sequence primary key and SQLite's `->` operator
+to return only the requested member of `values`. The bound path contains a
+validated content address. SQLite describes `->` as returning a "text JSON
+representation of the selected subcomponent"; unlike `->>`, it preserves JSON
+null, booleans and number spelling. Missing members produce SQL NULL and become
+`undefined`; a stored JSON null remains the string `"null"`.
+[SQLite JSON operators](https://www.sqlite.org/json1.html#the_and_operators).
+The worker still reads/parses the containing record internally. The change
+bounds returned payload size to the selected value; it does not provide constant
+time lookup within a large record or an index over individual values.
+Paging bounds scan transfer duplication; the payload cache bounds retained
+ordinary content. Neither bounds total metadata, projection memory or CPU replay.
 
 The database has application ID `0x42455259`, user
 version 1, and one strict table, `commits(sequence INTEGER PRIMARY KEY, record
@@ -551,6 +626,19 @@ dispatch and after commit but before receipt; reopening accepts exactly the
 durable prefix. [Storage performance](STORAGE_PERFORMANCE.md) records the bounded
 HTTP/fan-out stress workload and measured limits. No schema, encoding, or version
 marker changed for asynchronous persistence, and user history is not rewritten.
+
+[Demand-read witnesses](../tests/demand-storage.test.ts) check cache eviction,
+immutable ownership, missing/corrupt cold content, shared and bounded reads,
+joined close/reset, invalidated exports and reference-only input/state replay.
+They delay argument reads while cancelling, expiring or closing execution and
+verify that no Tool starts. A real SQLite reopen with caching disabled reproduces
+identical closure bytes. Measured growth and remaining costs are recorded in
+[Storage performance](STORAGE_PERFORMANCE.md#content-read-on-demand).
+
+[Value-read witnesses](../tests/value-storage.test.ts) compare both adapters on
+null, booleans, extreme numbers, escaped strings, arrays and nested objects.
+They check missing values, reject path-like addresses and verify that a packed
+closure returns only selected payloads across the worker before and after restart.
 
 These witnesses establish the tested process-crash and recording behavior.
 An independent mutation check removed the dispatch commit in an isolated copy;

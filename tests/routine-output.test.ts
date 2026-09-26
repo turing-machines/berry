@@ -67,7 +67,7 @@ test('native commentary publishes once per tool batch before effects, reconnects
     completions[0]!({ isError: false, content: 'first' })
     await flush()
     await control.pump()
-    assert.equal(machine.read(id).records.length, 1)
+    assert.equal((await machine.read(id)).records.length, 1)
     completions[1]!({ isError: false, content: 'second' })
     await until(control, () => completions.length === 3)
     const second = (await resumed.read()).value!
@@ -96,13 +96,13 @@ test('output publication and outgoing intent recover atomically before commit an
     store.after = after
     await assert.rejects(async () => await first.control.pump(), /Injected/)
     assert.equal(tools, 0)
-    assert.deepEqual(first.control.read(id).records, [])
+    assert.deepEqual((await first.control.read(id)).records, [])
     await first.control.close()
     const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
-      assert.equal(restored.control.read(id).records.length, after ? 1 : 0)
+      assert.equal((await restored.control.read(id)).records.length, after ? 1 : 0)
       assert.equal((await restored.control.run(id)).status, 'completed')
-      const output = restored.control.read(id)
+      const output = (await restored.control.read(id))
       assert.deepEqual(output.records.map(record => record.content), ['Inspecting.'])
       assert.equal(tools, 2)
       assert.equal(f.requests(), 2)
@@ -125,7 +125,7 @@ test('blank commentary, input-only ports, refusals and invalid calls do not publ
     const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, value.outcome)
-      assert.deepEqual(control.read(id).records, [])
+      assert.deepEqual((await control.read(id)).records, [])
     } finally { await control.close() }
   }
 })
@@ -138,7 +138,7 @@ test('a superseded final answer remains context and structured completion is not
     await until(control, () => control.view(id).calls[0]?.outcome?.status === 'completed')
     await control.send(id, { id: 'correction', content: 'Return two instead.' })
     assert.deepEqual(await control.run(id), { status: 'completed', content: 2 })
-    assert.deepEqual(control.read(id).records.map(record => record.direction), ['input'])
+    assert.deepEqual((await control.read(id)).records.map(record => record.direction), ['input'])
     assert.equal(f.requests(), 2)
   } finally { await control.close() }
 })
@@ -153,7 +153,7 @@ test('port bounds reject the entire publication step before its requested effect
     const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, 'failed')
-      assert.equal(control.read(id).records.length, byteLimit ? 0 : 1)
+      assert.equal((await control.read(id)).records.length, byteLimit ? 0 : 1)
       assert.equal(tools, byteLimit ? 0 : 1)
       assert.equal(control.view(id).calls.filter(call => call.target?.id === 'echo').length, tools)
     } finally { await control.close() }
@@ -169,7 +169,7 @@ test('compaction uses its child privately and does not publish reasoning, tool r
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
     assert.equal((await control.run(id)).status, 'completed')
-    assert.deepEqual(control.read(id).records.map(record => record.content), ['Visible commentary.'])
+    assert.deepEqual((await control.read(id)).records.map(record => record.content), ['Visible commentary.'])
     assert.equal(f.requests(), 3)
     assert.equal(control.executions.length, 2)
   } finally { await control.close() }
@@ -182,7 +182,7 @@ test('cancellation after commentary ends the subscription without further output
   const id = await machine.start('main', undefined, f.main.permissions, limits)
   try {
     await until(control, () => !!finish)
-    const page = machine.read(id)
+    const page = (await machine.read(id))
     const reader = machine.subscribe(id, { after: page.cursor, signal: new AbortController().signal }).getReader()
     await reader.read()
     const pending = reader.read()
@@ -191,7 +191,7 @@ test('cancellation after commentary ends the subscription without further output
     assert.equal((await pending).value!.outcome!.status, 'cancelled')
     assert.equal((await reader.read()).done, true)
     await flush()
-    assert.equal(machine.read(id).records.length, 1)
+    assert.equal((await machine.read(id)).records.length, 1)
     assert.equal(f.requests(), 1)
   } finally { await machine.close() }
 })

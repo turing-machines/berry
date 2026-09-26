@@ -44,13 +44,36 @@ for a library, and explicit requirements for external Tools. A source path is
 only a diagnostic label: build never reads arbitrary host paths. The returned
 root identifies retained composition content, not an installed executable.
 
+To package read-only files, pass `resources: [{uri, mimeType, blob}]` to
+`build_agent`. `blob` is canonical base64, including an empty string for an empty
+file. A URI such as `file:///table.json` is a composition-local identifier, not a
+host path. Declare `tools: [read_resource]` in a routine that needs these files;
+do not add that internal Tool to external requirements. Call it with
+`{uri: 'file:///table.json', encoding: 'utf8'}` for strict UTF-8 text, returned as
+`{parts: [{text: '...'}]}`. Code can parse that text as JSON. Omit encoding for
+media bytes, returned as `{parts: [{mediaType, raw}]}` for model adapters. Only
+the packaged URIs are available; reading never fetches URLs or host files.
+The same URI in another composition is independent. File changes require a new
+build and installation; retained revisions keep their original bytes.
+
 To reuse an installed library, pass `imports` as an array of objects with
-`name`, `root` (the library installation root), and `export` (a callable export
-returned at installation). Declare the local name in `tools`. Build pins the
+`name`, `root` (the library installation root), and `export` (a public callable
+or instruction export returned at installation). Declare callable aliases in
+`tools`. Use `[[alias]]` to reference a public callable or instruction export
+by address, and `tools: [load]` to read its content during execution. Build pins the
 library's composition and includes its content closure; a later library revision
 does not change an existing consumer. Private routines are not importable.
-Imports carry content, not grants. Metadata references and instruction inclusion
-still select source definitions from the current build.
+Imports carry content, not grants. Metadata references support public import
+aliases; instruction inclusion still selects source definitions from the current build.
+
+Use `load({from: 'sha256:...'})` with a complete address from rendered metadata
+or an earlier read. It reads within this composition's immutable graph, without
+executing the referenced routine. Context retains the value and its permitted
+interfaces for subsequent requests, including after compaction. Use the callable
+names supplied in the loaded content's tools list. Read first, then call the
+newly exposed interface in a later batch. `retain: false` releases that reference
+from subsequent requests without deleting history or undoing accepted calls.
+Reading does not add permissions. Do not declare a separate skills list.
 
 For exact logic, use `language: javascript` instead of `model`; the body is
 JavaScript rather than instructions or a fenced code block:
@@ -81,7 +104,8 @@ composition that constructs the object and calls it.
 
 Use `install_agent` with that root. Its default permissions are the host's
 configured grant for created agents. Installation binds models and Tools and
-returns a distinct installation root and its callable exports. A root's content
+returns a distinct installation root, callable exports, and public definition
+addresses in `content`. A root's content
 does not grant permissions. If installation fails, correct the source or explain
 the missing requirement; do not claim success or invent an available Tool.
 

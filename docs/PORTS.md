@@ -77,7 +77,7 @@ access; multi-user authorization remains separate.
 - `await Machine.send(id, {id, content})` durably accepts input and returns its sequence.
 - `Machine.sendBatch(id, messages)` atomically accepts one to 128 input fragments
   and returns the corresponding sequences. `send` uses this same admission path.
-- `Machine.read(id, after, limit)` returns a bounded page of accepted records,
+- `Machine.read(id, after, limit)` asynchronously returns a bounded page of accepted records,
   the next cursor, whether more records exist, and the current terminal outcome.
   Records identify input/output direction, message/progress kind and source ID.
   Reading does not consume input or acknowledge an external effect.

@@ -1,0 +1,11 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku]
+routines: [../bundles/loading, ../bundles/resources/main.md]
+resources:
+  - uri: file:///table.json
+    mimeType: application/json
+    path: ../bundles/resources/table.json
+entry: report_assistant
+permissions: [openrouter-haiku, resource_report]
+limits: {calls: 12, steps: 24, concurrency: 2, timeout: 60000}

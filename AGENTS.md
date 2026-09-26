@@ -418,14 +418,18 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
 | `docs/EXTERNAL_HARNESSES.md` | Revisable reference for deferred harness integration: inspected kagent mechanisms, proposed Berry boundaries, and future acceptance scenarios; not a delivered API. |
 | `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
+| `docs/CONTENT.md` | Generic addressed reads, retained context references, native interface projection, grants and recovery. |
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
-| `machine/memory/` | Generic immutable values, explicit references, graph linking, closure and canonical bundle encoding, independent of execution and History. |
+| `machine/memory/` | Generic immutable values, explicit references, graph linking, shared closure traversal, bounded value cache and canonical bundle encoding, independent of execution and History. |
+| `machine/content.ts` | Generic `load` Tool over an explicitly injected immutable graph; no native-format interpretation. |
 | `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
-| `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, development Tools, composition permissions, and durable generation/classification execution. |
+| `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, packaged read-only resources, development Tools, composition permissions, and durable generation/classification execution. |
+| `routines/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
+| `routines/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
@@ -434,7 +438,9 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `bundles/revision/` | Portable body-code example: generation, classification, a reusable structured-input JS routine, and final generation. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
+| `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
 | `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |
+| `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
 | `clients/cli/` | Bundle build, startup, bounded development requests, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
@@ -477,6 +483,15 @@ events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
 
+Foundation correction (2026-09-26): the user rejected a separate `skills` field,
+activation Tool, and skill-specific state as premature sugar. Build the general
+addressed-content and context mechanisms first. A routine can be read for its
+instructions/interfaces or invoked; reading does not execute it or grant rights.
+Skills may remain a product role or authoring convenience over that foundation,
+not an additional primitive. [Content](docs/CONTENT.md) specifies the implemented
+`load` Tool, explicit readable graph, retained context references and native
+interface projection. Keep v1 and remove superseded forms.
+
 Storage direction (2026-09-26): the user requested asynchronous persistence as
 the foundation for performance and later scale. Keep Store and mutation receipts
 asynchronous end to end. The SQLite adapter owns one persistent worker and one
@@ -487,6 +502,18 @@ weakening durability. Keep v1 formats unchanged. Measure responsiveness separate
 from write throughput; [History](docs/HISTORY.md) governs the contract and
 [Storage performance](docs/STORAGE_PERFORMANCE.md) owns the reproducible workload,
 measurements and remaining scaling limits.
+
+History transport boundary (2026-09-26): streamed and buffered export use one
+canonical v1 encoder. A streamed export pins its prefix and explicit resource
+budget; CLI publication exposes only complete files. Larger archive budgets do
+not change installation defaults or grants. History retains commit metadata and
+content edges, reads payloads on demand through Store, and owns a bounded evictable
+cache. A point read returns the selected canonical value, not the containing
+multi-value commit. Keep durable reads asynchronous through callers; do not
+restore an eager copy of the whole graph or add a second persistent source of truth. Metadata,
+execution projections and hydrated outcomes remain resident, and restoration
+still materializes archives. Keep those limits visible and use the bounded
+accumulated-history witness before claiming scale.
 
 1. Follow the manifesto's guarantees for history, invocation, authority,
    budgets, supervision, and recovery. Establish their concrete representation

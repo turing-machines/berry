@@ -54,7 +54,7 @@ const main: Binding = { id: 'main', version: '1', definition: { name: 'main', de
     ? { state: 'working', consume: [], calls: [{ target: 'worker', args: 'Prepare a report' }] }
     : { state: 'done', consume: results.map(r => r.id), calls: [], result: results[0]!.outcome },
 }
-const control = new Control((await History.open(new FileStore(path), () => 'ports-witness')), new Bindings([ask, worker, main]), new SystemClock(), 1)
+const control = (await Control.open((await History.open(new FileStore(path), () => 'ports-witness')), new Bindings([ask, worker, main]), new SystemClock(), 1))
 const machine = new Machine(control)
 try {
   const native = mode.startsWith('native-')
@@ -63,20 +63,20 @@ try {
     { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 20_000 })) : existingId!
   if (mode === 'native-start') {
     await control.pump()
-    console.log(JSON.stringify({ id, page: machine.read(id) }))
+    console.log(JSON.stringify({ id, page: (await machine.read(id)) }))
   } else if (mode === 'native-input') {
     const receipt = await machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
-    console.log(JSON.stringify({ id, receipt, page: machine.read(id), steps: machine.inspect(id).steps }))
+    console.log(JSON.stringify({ id, receipt, page: (await machine.read(id)), steps: machine.inspect(id).steps }))
   } else if (mode === 'native-resume') {
     const receipt = await machine.send(id, { id: 'answer-1', content: { format: 'JSON' } })
     const result = await machine.run(id)
-    console.log(JSON.stringify({ id, receipt, result, page: machine.read(id), steps: machine.inspect(id).steps }))
+    console.log(JSON.stringify({ id, receipt, result, page: (await machine.read(id)), steps: machine.inspect(id).steps }))
   } else if (mode === 'worker-resume') {
     const result = await machine.run(id)
     const callId = machine.inspect(id).calls[0]!.id
     const tail = []
     for await (const page of machine.subscribe(callId, { after: 2, signal: AbortSignal.timeout(5_000) })) tail.push(page)
-    console.log(JSON.stringify({ id, result, page: machine.read(callId), tail }))
+    console.log(JSON.stringify({ id, result, page: (await machine.read(callId)), tail }))
   } else {
     await control.pump()
     const running = machine.run(id)
@@ -87,7 +87,7 @@ try {
       if (page.records.some(m => m.id === 'question-1')) break
       if (page.outcome) throw new Error('Executor did not ask its question')
     }
-    const before = machine.read(callId)
+    const before = (await machine.read(callId))
     if (mode === 'worker-disconnect') {
       console.log(JSON.stringify({ id, before }))
       await running // The parent kills this process after the committed question.
@@ -98,7 +98,7 @@ try {
       else await machine.send(callId, { id: 'answer-1', content: { format: 'JSON' } })
       for await (const page of stream) tail.push(page)
       const result = await running
-      console.log(JSON.stringify({ id, before, result, page: machine.read(callId), observed, tail }))
+      console.log(JSON.stringify({ id, before, result, page: (await machine.read(callId)), observed, tail }))
     }
   }
 } finally { await machine.close() }

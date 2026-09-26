@@ -1,4 +1,6 @@
 import type { Store } from '../../machine/history/store.ts'
+import { reference } from '../../machine/memory/memory.ts'
+import { encode, type Json } from '../../machine/memory/value.ts'
 
 export class MemoryStore implements Store {
   readonly #records: string[]
@@ -10,6 +12,15 @@ export class MemoryStore implements Store {
     this.#next = records.length ? (JSON.parse(records.at(-1)!) as { commit: { sequence: number } }).commit.sequence + 1 : 0
   }
   async *read(): AsyncIterable<string> { yield* this.#records.slice() }
+  async get(sequence: number, ref: string): Promise<string | undefined> {
+    if (this.#closed) throw new Error('Store is closed')
+    if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Invalid journal sequence')
+    reference(ref)
+    const record = this.#records[sequence - (this.#next - this.#records.length)]
+    if (record === undefined) return undefined
+    const values = (JSON.parse(record) as { values: Record<string, Json> }).values
+    return Object.hasOwn(values, ref) ? encode(values[ref]) : undefined
+  }
   async initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> {
     if (this.#closed || this.#records.length || !records.length) throw new Error('Store initialization requires empty open storage')
     if (records.some((item, index) => !Number.isSafeInteger(item.sequence) || item.sequence < 0

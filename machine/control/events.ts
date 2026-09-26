@@ -22,7 +22,7 @@ export function eventJson(event: Event): Json {
   return ('outcome' in event ? { ...event, outcome: address(event.outcome) } : event) as unknown as Json
 }
 
-export function readEvent(value: Json, read: (ref: string) => Json): Event {
+export async function readEvent(value: Json, read: (ref: string) => Promise<Json>): Promise<Event> {
   if (!isObject(value)) throw new Error('Invalid execution event')
   const event = value as unknown as Event
   if (typeof event.executionId !== 'string' || !Number.isSafeInteger(event.at)
@@ -47,7 +47,7 @@ export function readEvent(value: Json, read: (ref: string) => Json): Event {
   if ('outcome' in event) {
     const ref = (value as Record<string, Json>)['outcome']
     if (typeof ref !== 'string') throw new Error('Invalid outcome reference')
-    return { ...event, outcome: read(ref) as Outcome }
+    return { ...event, outcome: await read(ref) as Outcome }
   }
   return event
 }

@@ -3,7 +3,8 @@
 Date: 2026-09-26.
 Status: graph memory, common v1 encoding, source compilation/linking, history
 restoration, assembly build/load, and durable native installation are implemented.
-Skill discovery and activation remain separate subsequent work.
+Addressed content reads and native interface presentation are implemented through
+[Content](CONTENT.md), without a separate skill activation contract.
 
 The [product frame](../PRODUCT_FRAME.md) owns the user experience.
 [Resources](RESOURCES.md) owns the resource and lifecycle requirements beneath
@@ -91,8 +92,9 @@ encoding uses explicit content references and canonical JSON framing below.
 [Memory](../machine/memory/memory.ts) owns immutable JSON values indexed by
 the existing [value address](../machine/memory/value.ts): SHA-256 of canonical
 UTF-8 JSON. It does not own execution, authority, or a second persistent journal.
-History uses this same memory as its rebuildable value index; a standalone builder
-uses a separate instance for the content being built.
+History shares its value preparation and closure laws, retaining a rebuildable
+metadata index and reading payloads on demand. A standalone builder uses Memory
+for the scoped content being built.
 
 A content edge is exactly a singleton object `{"$ref":"sha256:<64 lowercase hex digits>"}`.
 `reference(address)` constructs it. Address-looking strings are ordinary data.
@@ -116,6 +118,16 @@ The owner publishes only after its acceptance boundary succeeds. `put(value)`
 prepares and publishes one value for standalone construction. Equal values
 deduplicate. Closure traversal is iterative, visits each dependency once, sorts
 outgoing addresses, and emits dependencies before their referring value.
+`closure(root, limit)` returns an iterator; its value bound applies during
+traversal, including a deep chain before its first dependency can be emitted.
+Prepared batches expose their validated immutable values so the journal can
+persist and publish those same snapshots. Sharing never trusts caller-supplied
+shallow freezing.
+
+Standalone Memory and durable History use the same preparation and traversal
+procedures. History traverses indexed edges and reads payloads asynchronously on
+demand; standalone Memory holds a build's scoped values directly. Both feed the
+same `BundleEncoder`, so storage access does not introduce a second wire format.
 
 [Bundle encoding](../machine/memory/bundle.ts) is UTF-8 canonical JSON with
 exactly three fields: `{"root": address, "values": [...], "version": 1}`.
@@ -129,6 +141,16 @@ returning it. Default limits are 64 MiB and 100,000 values; low-level callers ma
 provide explicit positive limits. A changed leaf with unchanged referring hashes
 fails admission. Self-consistently rewritten content has a different root:
 hashing establishes content identity, not author authentication.
+
+`streamBundle(memory, root, limits)` emits that same v1 encoding incrementally.
+`exportBundle` collects this stream for callers that need one byte array; there
+is no second codec. The byte budget is checked before emitting each chunk and
+the value budget bounds traversal. Streaming consumers must discard partial
+output on failure. Additional export memory consists of graph traversal indexes,
+the current encoded value, and the consumer's buffering; it is not independent
+of graph size or the largest value. Import still receives a complete byte array
+and validates it in isolated memory. Canonical comparison proceeds one value at
+a time without constructing another complete encoded string.
 
 ### Assembly root and startup
 
@@ -200,7 +222,9 @@ closure, then publishes callable bindings. A failed or uncertain append publishe
 none and stops the live machine; reopening reconstructs what actually committed.
 Generic admission refuses installation roots, which require binding and grants.
 On execution-capable reopening, the loader must reproduce recorded targets from
-explicit host resources. Changed or missing resources fail before dispatch.
+the retained composition and explicit host resources. Packaged resource Tools
+are reconstructed from content. Changed or missing host resources fail before
+dispatch; they do not prevent independent compatible installations from loading.
 
 [Bindings](../machine/control/bindings.ts) owns configured implementations and
 forbids changing an existing ID's meaning. Installed native IDs include the bound
@@ -211,7 +235,7 @@ selects an accepted export and uses ordinary Control execution and limits.
 There is no second scheduler or installation database.
 
 Native libraries can be combined in a source build or imported through their
-public callable exports. An optional composition `imports` array contains
+public callable or instruction exports. An optional composition `imports` array contains
 `{name, composition: Reference, export}`. The alias is local to the caller;
 the explicit composition reference retains the library's closure in the same
 bundle. A private routine cannot be selected as an import. Imported composition
@@ -231,8 +255,63 @@ JavaScript routines carry source under `language: javascript` and implement the
 existing Step contract. They can call local or imported routines and declared
 Tools; model routines can call them. [Tools](TOOLS.md#portable-javascript-routines)
 owns their execution bounds. Arbitrary host modules, native binaries, other code
-runtimes, and skill activation remain separate contracts. The development journey
+runtimes remain separate contracts. Public imported definitions can also be
+read by address through [Content](CONTENT.md). The development journey
 and authority boundaries are in [Development](DEVELOPMENT.md).
+
+### Packaged resources
+
+A native composition may retain read-only files in an optional `resources`
+array of `{uri, mimeType, blob: Reference}`. The reference selects a separate
+canonical base64 string in immutable Memory. Two descriptors with equal bytes
+share that value even when their URI or MIME type differs. Its identity is the
+existing SHA-256 of canonical JSON string encoding, **not** a raw-byte digest.
+The root explicitly owns these references, so the common closure carries them
+through exchange, installation, history export and restoration.
+
+Vocabulary follows [MCP resources](https://modelcontextprotocol.io/specification/2025-11-25/server/resources):
+"Each resource is uniquely identified by a URI" and binary contents use `blob`
+with `mimeType`. The official [Python SDK](https://github.com/modelcontextprotocol/python-sdk/blob/main/src/mcp/client/session.py)
+calls the operation `read_resource`. Checked 2026-09-26. Berry uses these names;
+this native Tool is not an MCP server endpoint or a new protocol implementation.
+
+`buildComposition` accepts resource contents as its last optional argument:
+`[{uri, mimeType, blob}]`. `build_agent` accepts the same `resources` field.
+Assembly YAML instead supplies `[{uri, mimeType, path}]`; the host reads those
+explicit regular files during build. Physical paths are absent from the bundle.
+The compiler still handles source semantics; generic linking and memory do not
+interpret resource URIs. Resources are sorted by URI, have unique canonical
+absolute URIs without credentials, and require valid MIME and canonical base64.
+Empty files are represented by the empty base64 string. All content remains
+within the existing bundle byte/value limits; no version marker or codec changes.
+
+When resources are present, `read_resource` is an internal callable alias,
+reserved against source, host requirement and import-alias collisions. A model
+or JavaScript routine declares it in `tools`. The native loader creates one Tool
+binding for that composition's exact resource set and definition. Its addressed
+identity participates in native composition identity and accepted grants. It
+uses ordinary Control call scheduling, validation, recording and limits.
+Reopening rebuilds it before comparing the complete installation description.
+Imported libraries retain their own resource scope; compatible imports share
+one effective binding. The caller cannot read a different installed library's
+files by guessing its URI. Reading has no host filesystem or network authority.
+
+`read_resource({uri, encoding?})` accepts only the declared URI enum. The default
+`base64` returns `{parts: [{mediaType, raw}]}` through the existing media contract.
+`utf8` strictly decodes bytes to `{parts: [{text}]}` and rejects malformed UTF-8.
+It preserves a leading BOM; decoding does not rewrite stored bytes. Model adapters
+decide whether the selected MIME/modality can be sent to that model. Resource
+content is not automatically inserted into instructions or the context window.
+
+[The resource example](../bundles/resources/main.md) calculates a report from
+packaged JSON without inference. [Tests](../tests/resources.test.ts) cover shared
+bytes, empty files, corrupt content, URI scope, revisions, restart, transfer,
+library reuse, development Tools, and both SDKs' image Tool-result encoding with
+controlled responses. This is a finite packaged-content contract. Loading an
+installation still materializes its closure; individual files are read in full
+and Tool results retain that content in history. Streaming large files, a binary
+codec, mutable application data and graphical resource serving remain
+separate work.
 
 ### History root and restoration
 
@@ -423,7 +502,8 @@ The source compiler implements the selected notation above; parsing a definition
 alone does not expand its instructions. [Source tests](../tests/source.test.ts)
 cover scoped selection, deterministic output, inclusion, rendered dependencies,
 literal forms, ambiguity, call recursion, rejected content cycles, and failed
-publication. General discovery and activation remain separate work. Development
+publication. [Addressed reads](CONTENT.md) now make retained metadata references usable
+within the explicitly selected composition. Development
 markers stay at v1, including `routine-v1`.
 
 ## Installation, activation, and invocation
@@ -436,13 +516,16 @@ the callable boundary. These are separate transitions with explicit owners.
 The Agent Skills specification names "Progressive disclosure" and separates
 "Metadata", "Instructions", and "Resources"
 ([primary source](https://agentskills.io/specification#progressive-disclosure),
-checked 2026-09-26). Use this as the discovery reference; mapping it to Berry's
-native routines and permissions still requires a concrete contract.
+checked 2026-09-26). [Content](CONTENT.md) specifies the native foundation: ordinary metadata
+references identify readable definitions; `load` reads their values, and the
+native context presents their already-granted interfaces. Skills remain a role
+for this mechanism, not a separate primitive or source declaration.
 
 Activation must record the selected content and dependencies needed to establish
 what informed subsequent decisions. It must not rewrite accepted calls or
-expand the current grant. Specify how activation survives context reduction,
-restart, and explicit deactivation. An ordinary file read must not silently
+expand the current grant. Selected content references live in Context; retained values
+remain available after context reduction and restart. Releasing a reference
+changes subsequent exposure without undoing accepted calls. An ordinary file read must not silently
 install executable code. Calls to activated capabilities still use Control's
 single scheduling and concurrency boundary, including complete parallel batches.
 
@@ -494,7 +577,8 @@ no provider requests and do not establish task quality.
 | --- | --- |
 | Immutable content, references, closure, linking and byte framing | `machine/memory/`; History adds journal acceptance and ordering. |
 | Native source semantics, metadata rendering, composition build and resource binding | `routines/`, using public machine contracts. |
-| Physical source access, code execution, serving assets, and isolation | Adapters implementing declared resource contracts. |
+| Physical source and packaged-file access during build | `composition/load.ts`; built loading needs no source filesystem. |
+| Code execution, future resource serving, and isolation | Adapters implementing declared resource contracts. |
 | Host construction, startup resource selection, and cleanup wiring | `composition/`; declarations remain data. |
 | Agent discovery and development instructions, semantic trigger policy | Installed agents and libraries. |
 | Accepted installation state | `machine/installations.ts`, projected from History; `machine/control/bindings.ts` owns configured implementations. Host-resource lifetime remains later work under [Resources](RESOURCES.md). |
@@ -502,8 +586,8 @@ no provider requests and do not establish task quality.
 
 The implemented foundation covers memory, closure, compilation/linking, common
 bundles, startup admission, native installation, pinned library imports, bounded
-JavaScript bodies, and a bounded development journey. Binary-content encoding,
-other code runtimes, skill discovery/activation, automatic updates, and
+JavaScript bodies, read-only packaged resources, addressed context loading, and a bounded development journey. A replacement binary codec,
+other code runtimes, general skill-directory ingestion, automatic updates, and
 process/resource lifetimes remain separate work. Existing v1 markers
 remain unchanged; actual user history and protected legacy are not migrated.
 
@@ -513,4 +597,4 @@ builds, source rejection, two startup entries, shared definitions, revisions,
 receiver-specific catalog bindings, restart, and failed admission. The native
 development journey also passed with an actual provider, including two revisions,
 separate-process reopening, and history restoration; details and limits are in
-[Development](DEVELOPMENT.md#verification). Deferred activation is not verified.
+[Development](DEVELOPMENT.md#verification). [Content](CONTENT.md) lists address-loading witnesses and current scope boundaries.

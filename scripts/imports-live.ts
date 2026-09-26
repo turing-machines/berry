@@ -69,7 +69,7 @@ After receiving both results, reply with their exact strings separated by a comm
     assert.ok(typeof revised.content === 'string' && revised.content.trim().length > 0)
     assert.deepEqual(machine.inspect(c).calls.map(call => call.target!.definition.name), ['generator', 'classify', 'prepare_revision', 'generator'])
     const preparation = machine.inspect(c).calls[2]!
-    const argument = machine.value(preparation.args!)
+    const argument = (await machine.value(preparation.args!))
     const standalone = await machine.startInstalled(revisionRoot, 'prepare_revision', argument, budget())
     assert.deepEqual(await machine.run(standalone), preparation.outcome)
     const target = machine.installations.find(item => item.root === installedLibrary)!.installation.exports[0]!.target
@@ -77,7 +77,7 @@ After receiving both results, reply with their exact strings separated by a comm
     assert.equal(machine.inspect(b).calls[0]!.target!.id, target)
     const batch = machine.inspect(a).calls.filter(call => call.target?.id === target)
     assert.equal(batch[0]!.id.slice(0, batch[0]!.id.lastIndexOf('/')), batch[1]!.id.slice(0, batch[1]!.id.lastIndexOf('/')))
-    snapshot = machine.export()
+    snapshot = (await machine.export())
     receipt = { installedLibrary, first, second, revisionRoot, requests, executions: [a, b, c, standalone],
       results: ['DONE,PENDING', 'DONE', revised.content], codeInput: argument, codeOutput: preparation.outcome!.content }
     writeFileSync(join(directory, 'consumer.bundle'), native)
@@ -86,8 +86,8 @@ After receiving both results, reply with their exact strings separated by a comm
     writeFileSync(join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2))
   } finally { await machine.close() }
   const reopened = await compose(path, catalog.bindings, 2, options)
-  try { assert.deepEqual(reopened.export(), snapshot!) } finally { await reopened.close() }
+  try { assert.deepEqual((await reopened.export()), snapshot!) } finally { await reopened.close() }
   const restored = await compose(join(directory, 'restored.sqlite'), catalog.bindings, 2, { ...options, bundle: snapshot! })
-  try { assert.deepEqual(restored.export(), snapshot!) } finally { await restored.close() }
+  try { assert.deepEqual((await restored.export()), snapshot!) } finally { await restored.close() }
   console.log(JSON.stringify({ directory, ...receipt as Record<string, Json>, reopening: 'identical', restoration: 'identical' }, null, 2))
 } finally { await javascript.close() }

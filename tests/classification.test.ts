@@ -132,7 +132,7 @@ test('classification routine returns structured answers after restart without re
   await first.control.pump()
   for (let i = 0; i < 20 && !first.control.view(id).calls[0]?.outcome; i++) await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
-  const prepared = first.history.value(first.control.view(id).calls[0]!.args!) as { state: Record<string, Json> }
+  const prepared = (await first.history.value(first.control.view(id).calls[0]!.args!)) as { state: Record<string, Json> }
   assert.equal(Object.hasOwn(prepared.state, 'input'), false)
   assert.equal(prepared.state.instructions, definition.instructions)
   await first.control.close()

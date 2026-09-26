@@ -26,7 +26,7 @@ test('reset retains identity, deletes values and files, and never reuses executi
   writeFileSync(join(directory, 'host.json'), 'keep configuration')
   const secret = 'unique-private-history-marker-4272'
   const clock = new SystemClock()
-  const first = new Machine(new Control((await History.open(new FileStore(state), () => 'reset-test')), new Bindings([ask]), clock, 2))
+  const first = new Machine((await Control.open((await History.open(new FileStore(state), () => 'reset-test')), new Bindings([ask]), clock, 2)))
   const id = await first.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
   await first.send(id, { id: 'private', content: secret })
   const revision = first.revision
@@ -43,14 +43,14 @@ test('reset retains identity, deletes values and files, and never reuses executi
   const history = await History.open(new FileStore(state), () => { throw new Error('Identity must survive') })
   assert.equal(history.machineId, 'reset-test')
   assert.equal(history.generation, revision)
-  assert.throws(() => history.value(address(secret)), /Unknown value/)
+  await assert.rejects(async () => (await history.value(address(secret))), /Unknown value/)
   await assert.rejects(async () => await history.reset(0), /generation changed/)
-  const second = new Machine(new Control(history, new Bindings([ask]), clock, 2))
+  const second = new Machine((await Control.open(history, new Bindings([ask]), clock, 2)))
   const next = await second.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
   assert.notEqual(next, id)
   assert.throws(() => second.inspect(id))
-  assert.equal(second.inspect(next, second.revision).id, next)
-  assert.throws(() => second.inspect(next, revision), /Invalid history revision/)
+  assert.equal((await second.inspect(next, second.revision)).id, next)
+  await assert.rejects(async () => (await second.inspect(next, revision)), /Invalid history revision/)
   await second.close()
   const db = new DatabaseSync(state)
   try {
@@ -87,7 +87,7 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const chat = { ...ask, resume: () => null, step: () => ({ state: null, consume: [], calls: [], wait: true as const }) }
   let server: Server, url: string, generation = 0, posts = 0
   const start = async (port = 0) => {
-    const machine = new Machine(new Control((await History.open(new FileStore(state), () => 'http-reset')), new Bindings([chat]), clock, 2))
+    const machine = new Machine((await Control.open((await History.open(new FileStore(state), () => 'http-reset')), new Bindings([chat]), clock, 2)))
     generation = machine.generation
     const executionId = await machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
     server = new Server(machine, { ...configuration, entry: { ...configuration.entry, conversation: true }, executionId }, clock, [], () => reset.request(machine.id, machine.generation))

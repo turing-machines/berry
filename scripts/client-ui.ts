@@ -39,7 +39,7 @@ const chat: Binding = {
     updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : 'Attachments received.' } } })),
   }),
 }
-const machine = new Machine(new Control((await History.open(new MemoryStore(), () => 'client-ui')), new Bindings([chat]), clock, 2))
+const machine = new Machine((await Control.open((await History.open(new MemoryStore(), () => 'client-ui')), new Bindings([chat]), clock, 2)))
 const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 180000 })
 const cdp = process.env.BERRY_CLIENT_CDP
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
@@ -60,10 +60,10 @@ try {
   const child = spawn(node, cdp ? [windowsPath(script), windowsPath(file('configuration.json'))] : [script, file('configuration.json')], { stdio: 'inherit', timeout: 120000 })
   const status = await new Promise<number | null>((done, fail) => { child.once('error', fail); child.once('exit', done) })
   assert.equal(status, 0)
-  assert.equal(machine.read(id).records.filter(record => record.direction === 'input').length, 1)
+  assert.equal((await machine.read(id)).records.filter(record => record.direction === 'input').length, 1)
   const successor = machine.executions.find(execution => execution.previousExecutionId === id)!
   assert.ok(successor)
-  assert.equal(machine.read(successor.id).records.filter(record => record.direction === 'input').length, 1)
+  assert.equal((await machine.read(successor.id)).records.filter(record => record.direction === 'input').length, 1)
   assert.deepEqual(readFileSync(file('downloaded.png')), readFileSync(file('chart.png')))
   console.log('Client UI passed: keyboard input, stop/continue in one chat, upload, media preview, download, themes, drafts and replay')
 } finally { await server.close(); await assets?.close() }

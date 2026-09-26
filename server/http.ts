@@ -321,7 +321,7 @@ export class Server {
         json(this.#machine.inspect(id))
       } else if (resource === 'values' && id && path.length === 2 && request.method === 'GET') {
         let value: Json
-        try { value = this.#machine.value(id) } catch { throw new HTTPError(404, 'Value not found') }
+        try { value = await this.#machine.value(id) } catch { throw new HTTPError(404, 'Value not found') }
         json(value)
       } else if (resource === 'ports' && id && action === 'messages' && request.method === 'POST') {
         const value = object(await body(request), ['messages'])
@@ -335,7 +335,7 @@ export class Server {
         const after = integer(url.searchParams.get('after'), integer(last ?? null, 0))
         if (last !== undefined && integer(last, 0) !== after) throw new HTTPError(400, 'Conflicting stream cursors')
         const limit = integer(url.searchParams.get('limit'), 64)
-        if (action === undefined) json(this.#machine.read(id, after, limit))
+        if (action === undefined) json(await this.#machine.read(id, after, limit))
         else {
           const stream = this.#machine.subscribe(id, { signal: lifetime.signal, after, limit })
           clearTimeout(timeout)

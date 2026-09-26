@@ -127,7 +127,7 @@ test('queued input and committed input requests recover with one consumption and
       await assert.rejects(async () => await first.control.pump(), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
-      request = first.control.value(call.args!)
+      request = (await first.control.value(call.args!))
       assert.deepEqual(await consumed(store), ['correction'])
     }
     await first.control.close()

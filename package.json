@@ -23,12 +23,15 @@
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
     "test:imports": "node --env-file-if-exists=.env scripts/imports-live.ts",
+    "test:content": "node --env-file-if-exists=.env scripts/content-live.ts",
     "test:workspace": "node --env-file-if-exists=.env scripts/workspace-live.ts",
     "test:context": "node --env-file-if-exists=.env scripts/context-live.ts",
     "test:assembly": "node --env-file-if-exists=.env scripts/assembly-live.ts",
     "test:server": "node --env-file-if-exists=.env scripts/server-live.ts",
     "test:assistant": "node --env-file-if-exists=.env scripts/assistant-live.ts",
     "test:storage:stress": "node scripts/storage-stress.ts",
+    "test:history:stress": "node scripts/history-stress.ts",
+    "test:history:packed": "node scripts/packed-history-stress.ts",
     "check": "tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test"
   },
   "devDependencies": {

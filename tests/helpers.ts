@@ -31,7 +31,7 @@ export const batch: StepHandler = ({ state, results }) => {
 
 export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
   const history = await History.open(store, () => 'test-machine')
-  const control = new Control(history, new Bindings(bindings), clock, capacity)
+  const control = (await Control.open(history, new Bindings(bindings), clock, capacity))
   return { store, clock, history, control }
 }
 
@@ -42,6 +42,7 @@ export class FaultStore implements Store {
   failAt = Infinity
   after = false
   read(): AsyncIterable<string> { return this.inner.read() }
+  get(sequence: number, ref: string): Promise<string | undefined> { return this.inner.get(sequence, ref) }
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> { return this.inner.initialize(records) }
   async append(sequence: number, record: string): Promise<void> {
     if (sequence === this.failAt && !this.after) throw new Error('Injected persistence failure')

@@ -3,6 +3,8 @@ import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type { Message } from './ports/port.ts'
 import type { Installations } from './installations.ts'
+import type { BundleLimits } from './memory/bundle.ts'
+import type { ExecutionView } from './control/execution.ts'
 
 export class Machine {
   readonly #control: Control
@@ -28,9 +30,12 @@ export class Machine {
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
     return this.#control.subscribe(id, options)
   }
-  inspect(id: string, revision?: number) { return this.#control.view(id, revision) }
-  value(ref: string): Json { return this.#control.value(ref) }
-  export(root?: string): Uint8Array { return this.#control.export(root) }
+  inspect(id: string): ExecutionView
+  inspect(id: string, revision: number): Promise<ExecutionView>
+  inspect(id: string, revision?: number) { return revision === undefined ? this.#control.view(id) : this.#control.view(id, revision) }
+  value(ref: string): Promise<Json> { return this.#control.value(ref) }
+  export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
+  exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
   get installations() { return this.#installations?.entries ?? [] }
   admit(bytes: Uint8Array): Promise<string> { return this.#content().admit(bytes) }
   install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#content().install(bytes, permissions) }

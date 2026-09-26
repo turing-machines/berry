@@ -1,0 +1,292 @@
+import { after, test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stringify } from 'yaml'
+import { JavaScript } from '../adapters/code/javascript.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { Content } from '../machine/content.ts'
+import { Memory, reference } from '../machine/memory/memory.ts'
+import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
+import { buildComposition, exportedReference, readComposition } from '../routines/build.ts'
+import { compositionLoader, loadComposition } from '../routines/load.ts'
+import { parseSource } from '../routines/parse.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
+import { compose } from '../composition/compose.ts'
+import type { Json } from '../machine/memory/value.ts'
+import { setup, limits, FaultStore, flush, tool } from './helpers.ts'
+import { contentToolName } from '../routines/content.ts'
+import { targetOf } from '../machine/control/step.ts'
+
+const javascript = new JavaScript()
+after(() => javascript.close())
+const descriptor: GenerationDescriptor = {
+  connection: 'model', version: '1', provider: 'controlled', id: 'content', operation: 'generation',
+  input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,
+  context_length: 10000, max_output_tokens: 1000, settings: { type: 'object', additionalProperties: false,
+    properties: { max_output_tokens: { type: 'integer' } } }, defaults: { max_output_tokens: 500 },
+  pricing: null, source: 'Controlled content witness', observed_at: '2026-09-26',
+}
+const answer = (text: string): GenerationResult => ({ status: 'completed', text, calls: [], continuation: null, usage: { total_tokens: 100 }, metadata: null })
+const call = (...calls: readonly { name: string; args?: Json }[]): GenerationResult => ({ ...answer(''), status: 'tool_calls',
+  calls: calls.map((call, index) => ({ ...call, id: `call-${index}` })) })
+const source = (name: string, body: string, fields: Record<string, unknown> = {}) => ({ path: `${name}.md`,
+  content: `---\n${stringify({ name, description: `Description of ${name}`, ...fields })}---\n${body}` })
+const main = (fields: Record<string, unknown> = {}, body = 'Read the relevant description before working.\n[[guide]]') =>
+  source('main', body, { model: { select: { operation: 'generation' } }, tools: ['load'], ...fields })
+const guide = (suffix = 'original') => source('guide', `GUIDANCE_${suffix}: use the described checking interface.`,
+  { model: { select: { operation: 'generation' } }, tools: ['check'] })
+const check = (suffix = 'original') => source('check', `export function step({input}) {
+  return {state: null, consume: [], calls: [], result: {status: 'completed', content: input + ' ${suffix}'}}
+}`, { language: 'javascript' })
+const refIn = (input: GenerationInput) => /reference: (sha256:[0-9a-f]{64})/.exec(input.instructions)![1]!
+const loaded = (input: GenerationInput) => input.messages?.filter(message => message.id.startsWith('content:')).map(message => message.content as any) ?? []
+const offered = (input: GenerationInput) => input.tools.find(tool => tool.description === 'Description of check')!.name
+function fixture(respond: (input: GenerationInput, index: number) => GenerationResult) {
+  const requests: GenerationInput[] = []
+  const generation: Generation = {
+    definition: { name: 'generate', description: 'Content witness', input: { type: 'object' }, output: { type: 'object' } },
+    prepare: input => input as Json,
+    async execute(args) {
+      requests.push(args as GenerationInput)
+      return { isError: false, content: respond(args as GenerationInput, requests.length - 1) }
+    },
+  }
+  return { catalog: new ModelCatalog([{ descriptor, generation }]), requests }
+}
+function bound(bytes: Uint8Array, catalog: ModelCatalog, scoped = true) {
+  const decoded = importBundle(bytes)
+  return loadComposition(ref => decoded.memory.get(ref), decoded.root, catalog, [], ['model'], javascript, scoped)
+}
+async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
+  for (let i = 0; i < 100; i++) {
+    if (condition()) return
+    await control.pump()
+    await flush()
+  }
+  throw new Error('Content witness did not reach the expected boundary')
+}
+function directory(t: TestContext) {
+  const path = mkdtempSync(join(tmpdir(), 'berry-content-'))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+const budget = () => ({ calls: 30, steps: 60, concurrency: 4, deadline: Date.now() + 20000 })
+
+test('load reads exact ordinary graph values and refuses addresses outside its explicit root', async () => {
+  const memory = new Memory(), data = memory.put({ count: 7 }), root = memory.put([reference(data)])
+  const other = memory.put('Outside')
+  const content = new Content(ref => memory.get(ref), root)
+  assert.ok('tool' in content.binding)
+  const reader = content.binding.tool
+  const execute = (from: string) => reader.execute({ from }, { id: from, signal: new AbortController().signal })
+  assert.deepEqual(await execute(data), { isError: false, content: { address: data, value: { count: 7 }, retain: true } })
+  assert.equal((await execute(other)).isError, true)
+  assert.equal((await execute('not-an-address')).isError, true)
+  assert.deepEqual(content.get(root), [reference(data)])
+})
+
+test('the same routine is readable content and independently callable; retained context survives compaction', async () => {
+  const f = fixture((input, index) => {
+    if (input.instructions.includes('GUIDANCE_original')) return answer('Independent invocation')
+    if (index === 0) {
+      assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
+      assert.deepEqual(loaded(input), [])
+      return call({ name: 'load', args: { from: refIn(input) } })
+    }
+    assert.equal(loaded(input)[0].value.source.instructions, guide().content.split('---\n').at(-1))
+    assert.equal(input.turns.length, 0)
+    assert.match(offered(input), /^tool_[0-9a-f]{32}$/)
+    return index === 1 ? call({ name: offered(input), args: 'Task' }) : answer('Done')
+  })
+  const bytes = buildComposition([main({ context: { max_tokens: 1, keep_turns: 0 } }), guide(), check()], 'main', ['guide'])
+  const b = bound(bytes, f.catalog), { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports.find(entry => entry.name === 'main')!, id = await control.start(entry.target, 'Task', entry.permissions, { ...limits, steps: 30 })
+    assert.deepEqual(await control.run(id), { status: 'completed', content: 'Done' })
+    assert.equal(control.executions.filter(execution => execution.parentCallId).length, 1, 'loading the model routine did not invoke it')
+    const independent = b.exports.find(entry => entry.name === 'guide')!
+    const child = await control.start(independent.target, 'Independent', independent.permissions, limits)
+    assert.deepEqual(await control.run(child), { status: 'completed', content: 'Independent invocation' })
+    assert.deepEqual(control.view(id).permissions, entry.permissions)
+  } finally { await control.close() }
+})
+
+test('address possession cannot expose an ungranted interface; instruction text is never executed', async () => {
+  let ref = ''
+  const f = fixture((input, index) => index === 0 ? call({ name: 'load', args: { from: ref } }) : (() => {
+    assert.equal(loaded(input).length, 1)
+    assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
+    assert.deepEqual(loaded(input)[0].tools, [])
+    return answer('Read without authority')
+  })())
+  const bytes = buildComposition([main({}, 'Read the input address.'), guide(), check()], 'main', ['guide'])
+  const decoded = importBundle(bytes)
+  ref = exportedReference(readComposition(value => decoded.memory.get(value), decoded.root), 'guide')!
+  const b = bound(bytes, f.catalog), { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports.find(entry => entry.name === 'main')!, id = await control.start(entry.target, ref, entry.permissions, limits)
+    assert.deepEqual(await control.run(id), { status: 'completed', content: 'Read without authority' })
+    assert.equal(control.executions.length, 1)
+  } finally { await control.close() }
+})
+
+test('release changes the next context while accepted calls finish; retained reads do not leak across executions', async () => {
+  const f = fixture((input, index) => {
+    if (index === 0) return call({ name: 'load', args: { from: refIn(input) } })
+    if (index === 1) return call({ name: 'load', args: { from: refIn(input), retain: false } }, { name: offered(input), args: 'Accepted' })
+    assert.deepEqual(loaded(input), [])
+    assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
+    return answer('Unretained')
+  })
+  const bytes = buildComposition([main(), guide(), check()], 'main'), b = bound(bytes, f.catalog)
+  const { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    for (let i = 0; i < 2; i++) {
+      const entry = b.exports[0]!, id = await control.start(entry.target, '', entry.permissions, limits)
+      assert.deepEqual(await control.run(id), { status: 'completed', content: 'Unretained' })
+    }
+    assert.equal(control.executions.filter(execution => execution.parentCallId).length, 1)
+  } finally { await control.close() }
+})
+
+test('failed append and lost acknowledgement recover retained reads without repeating calls', async () => {
+  for (const after of [false, true]) {
+    const f = fixture((input, index) => index === 0 ? call({ name: 'load', args: { from: refIn(input) } }) : (() => {
+      assert.equal(loaded(input).length, 1)
+      assert.ok(offered(input))
+      return answer('Recovered')
+    })())
+    const bytes = buildComposition([main(), guide(), check()], 'main'), b = bound(bytes, f.catalog)
+    const store = new FaultStore(), first = await setup(b.bindings, store)
+    await first.history.admit(bytes)
+    const entry = b.exports[0]!, id = await first.control.start(entry.target, '', entry.permissions, limits)
+    await until(first.control, () => first.control.view(id).calls.some(call => call.target?.definition.name === 'load' && call.outcome?.status === 'completed'))
+    store.failAt = first.control.revision
+    store.after = after
+    await assert.rejects(first.control.pump(), /Injected/)
+    await first.control.close()
+    const reopened = await setup(b.bindings, new MemoryStore(await Array.fromAsync(store.read())))
+    try {
+      assert.deepEqual(await reopened.control.run(id), { status: 'completed', content: 'Recovered' })
+      assert.equal(f.requests.length, 2)
+      assert.equal(reopened.control.view(id).calls.filter(call => call.target?.definition.name === 'load').length, 1)
+    } finally { await reopened.control.close() }
+  }
+})
+
+test('imported instruction content pins private code across revision, restart and standalone transfer', async t => {
+  const f = fixture(input => {
+    if (!loaded(input).length) return call({ name: 'load', args: { from: refIn(input) } })
+    const name = offered(input)
+    if (!input.turns.some(turn => turn.response.calls.some(call => call.name === name))) return call({ name, args: 'Task' })
+    return answer(String(input.turns.at(-1)!.results[0]!.outcome.content))
+  })
+  const library = (suffix: string) => buildComposition([source('guide', 'Load the checking interface.', { tools: ['check'] }), check(suffix)], null, ['guide'])
+  const consumer = (bytes: Uint8Array) => buildComposition([main({}, 'Read these instructions.\n[[imported]]')], 'main', [], [], [{ name: 'imported', bundle: bytes, export: 'guide' }])
+  const path = join(directory(t), 'state.sqlite'), options = { load: compositionLoader(f.catalog, ['model'], javascript) }
+  const machine = await compose(path, f.catalog.bindings, 4, options)
+  const original = consumer(library('original')), root = await machine.install(original, ['model'])
+  const id = await machine.startInstalled(root, 'main', 'Task', budget())
+  const revision = await machine.install(consumer(library('revised')), ['model'])
+  await machine.close()
+  const reopened = await compose(path, f.catalog.bindings, 4, options)
+  try {
+    assert.deepEqual(await reopened.run(id), { status: 'completed', content: 'Task original' })
+    assert.deepEqual(await reopened.run(await reopened.startInstalled(revision, 'main', 'Task', budget())), { status: 'completed', content: 'Task revised' })
+  } finally { await reopened.close() }
+  const receiver = await compose(join(directory(t), 'receiver.sqlite'), f.catalog.bindings, 4, options)
+  try {
+    const installed = await receiver.install(original, ['model'])
+    assert.deepEqual(await receiver.run(await receiver.startInstalled(installed, 'main', 'Task', budget())), { status: 'completed', content: 'Task original' })
+  } finally { await receiver.close() }
+})
+
+test('superseded fields and denied host dependencies cannot create a usable installation', async t => {
+  assert.throws(() => parseSource(main({ skills: ['guide'] }).content), /Unsupported/)
+  const f = fixture(() => answer('Unexpected'))
+  const external = tool(async () => ({ isError: false, content: 'External' }), 'external')
+  const machine = await compose(join(directory(t), 'state.sqlite'), [...f.catalog.bindings, external], 2,
+    { load: compositionLoader(f.catalog, ['model', 'external'], javascript) })
+  try {
+    const bytes = buildComposition([main(), source('guide', 'External instructions', { tools: ['external'] })], 'main', [], ['external'])
+    await assert.rejects(machine.install(bytes, ['model']), /not granted/)
+    assert.equal(machine.installations.length, 0)
+    assert.equal(f.requests.length, 0)
+  } finally { await machine.close() }
+})
+
+test('nested imported reads retain content and reveal only pregranted transitive interfaces', async () => {
+  const library = buildComposition([
+    source('guide', 'Read the next description.\n[[next]]', { tools: ['load'] }),
+    source('next', 'Use the checking interface.', { tools: ['check'] }), check(),
+  ], null, ['guide'])
+  const f = fixture((input, index) => {
+    if (index === 0) return call({ name: 'load', args: { from: refIn(input) } })
+    if (index === 1) {
+      const description = loaded(input)[0]
+      assert.equal(description.tools.length, 1)
+      assert.equal(input.tools.some(tool => tool.description === 'Description of check'), false)
+      const from = /reference: (sha256:[0-9a-f]{64})/.exec(description.value.source.instructions)![1]!
+      return call({ name: description.tools[0].name, args: { from } })
+    }
+    assert.equal(loaded(input).length, 2)
+    return index === 2 ? call({ name: offered(input), args: 'Nested' }) : answer('Done')
+  })
+  const bytes = buildComposition([main()], 'main', [], [], [{ name: 'guide', bundle: library, export: 'guide' }])
+  const b = bound(bytes, f.catalog), { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports[0]!, id = await control.start(entry.target, '', entry.permissions, limits)
+    assert.deepEqual(await control.run(id), { status: 'completed', content: 'Done' })
+    assert.equal(control.executions.filter(execution => execution.parentCallId).length, 1)
+  } finally { await control.close() }
+})
+
+test('load and a newly disclosed call cannot share a dependent batch', async () => {
+  let name = ''
+  const f = fixture(input => call({ name: 'load', args: { from: refIn(input) } }, { name, args: 'Too early' }))
+  const bytes = buildComposition([main(), guide(), check()], 'main'), b = bound(bytes, f.catalog)
+  name = contentToolName(targetOf(b.bindings.find(binding => targetOf(binding).definition.name === 'check')!))
+  const { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports[0]!, id = await control.start(entry.target, '', entry.permissions, limits)
+    assert.deepEqual(await control.run(id), { status: 'failed', content: 'Model requested a tool that was not offered' })
+    assert.equal(control.view(id).calls.length, 1)
+  } finally { await control.close() }
+})
+
+test('retained addresses survive conversation continuation; explicit composition replacement clears the selection', async () => {
+  for (const update of [false, true]) {
+    const f = fixture((input, index) => index === 0 ? call({ name: 'load', args: { from: refIn(input) } }) : answer('Ready'))
+    const sources = (revised: boolean) => [main({ conversation: true,
+      port: { input: true, output: true, limits: { messages: 32, bytes: 16384, pending: 4 } } }),
+    source('guide', revised ? 'REVISED' : 'ORIGINAL')]
+    const bytes = buildComposition(sources(false), 'main'), b = bound(bytes, f.catalog, false)
+    const first = await setup(b.bindings)
+    await first.history.admit(bytes)
+    const entry = b.exports[0]!, id = await first.control.start(entry.target, undefined, entry.permissions, limits)
+    await first.control.send(id, { id: 'first', content: 'Read the reference' })
+    await until(first.control, () => f.requests.length === 2 && first.control.view(id).waitingInput)
+    await first.control.cancel(id)
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const nextBytes = update ? buildComposition(sources(true), 'main') : bytes
+    const nextBindings = update ? bound(nextBytes, f.catalog, false) : b
+    const reopened = await setup(nextBindings.bindings, new MemoryStore(records))
+    try {
+      await reopened.history.admit(nextBytes)
+      const next = await reopened.control.resume(id, limits, ...(update ? [nextBindings.exports[0]!.permissions] : []))
+      assert.equal(f.requests.length, 2)
+      await reopened.control.send(next, { id: 'second', content: 'Continue' })
+      await until(reopened.control, () => f.requests.length === 3 && reopened.control.view(next).waitingInput)
+      assert.equal(loaded(f.requests[2]!).length, update ? 0 : 1)
+    } finally { await reopened.control.close() }
+  }
+})

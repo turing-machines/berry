@@ -156,7 +156,7 @@ test('subscription waiting enforces the execution deadline without a running sch
   const terminal = (await reader.read()).value!
   assert.equal(terminal.outcome!.status, 'deadline')
   assert.equal((await reader.read()).done, true)
-  assert.equal(c.control.read(id).outcome!.status, 'deadline')
+  assert.equal((await c.control.read(id)).outcome!.status, 'deadline')
 })
 
 test('batch admission is atomic across queue/byte limits, identity conflicts and malformed fragments', async t => {
@@ -170,7 +170,7 @@ test('batch admission is atomic across queue/byte limits, identity conflicts and
     Array.from({ length: 5 }, (_, i) => input(String(i))), [input('a'), { id: '', content: 'invalid' }]]) {
     await assert.rejects(async () => await c.control.sendBatch(id, batch))
     assert.equal(c.control.revision, revision)
-    assert.equal(c.control.read(id).records.length, 0)
+    assert.equal((await c.control.read(id)).records.length, 0)
   }
   assert.deepEqual(await c.control.sendBatch(id, [input('a'), input('a'), input('b')]), [1, 1, 2])
   assert.equal(c.control.revision, revision + 1)
@@ -197,10 +197,10 @@ test('failed or uncertain batch commit errors the live subscription before publi
     store.failAt = c.control.revision
     await assert.rejects(async () => await c.control.sendBatch(id, [input('a'), input('b')]), /Injected/)
     await failure
-    assert.equal(c.control.read(id).records.length, 0, 'No proposed fragment was published locally')
+    assert.equal((await c.control.read(id)).records.length, 0, 'No proposed fragment was published locally')
     const second = await setup([waiting], new MemoryStore((await Array.fromAsync(store.read()))))
     t.after(async () => await second.control.close())
-    assert.equal(second.control.read(id).records.length, after ? 2 : 0)
+    assert.equal((await second.control.read(id)).records.length, after ? 2 : 0)
     assert.deepEqual(await second.control.sendBatch(id, [input('a'), input('b')]), [1, 2])
     const resumed = second.control.subscribe(id, { after: 1, signal: new AbortController().signal }).getReader()
     assert.equal((await resumed.read()).value!.records[0]!.id, 'b')
@@ -270,7 +270,7 @@ test('completed endpoints stream one terminal snapshot, invalid cursors fail, an
   assert.deepEqual(page.records.map(m => m.content), ['public'])
   await reader.cancel()
   await c.control.run(a)
-  const final = c.control.subscribe(a, { after: c.control.read(a).cursor, signal: new AbortController().signal }).getReader()
+  const final = c.control.subscribe(a, { after: (await c.control.read(a)).cursor, signal: new AbortController().signal }).getReader()
   const terminal = (await final.read()).value!
   assert.equal(terminal.records.length, 0)
   assert.equal(terminal.outcome!.status, 'completed')

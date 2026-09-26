@@ -1,9 +1,9 @@
 # Long-term foundation: content, build, and agent composition
 
 Date: 2026-09-26.
-Status: research and architectural decision. Steps 1–5 below are implemented;
-the binary-codec candidate, broader packaging integrations, and skill activation
-remain proposals. No version change or user-state migration is authorized.
+Status: research and architectural decision. Steps 1–6 have an implemented
+native journey, now including addressed reads and retained context references.
+A replacement binary codec and broader integrations remain proposals. No version change or user-state migration is authorized.
 
 [Bundles](BUNDLES.md) and [History](HISTORY.md) remain the implemented contracts.
 [Terminology](TERMINOLOGY.md) contains the broader naming survey, storage map,
@@ -132,8 +132,8 @@ read definitions, and returned fixed bindings. `Machine.value` read through
 History, where the imported graph was not retained. A rendered definition address
 therefore supplied no runtime lookup by itself. The implementation now adds
 journaled admission and native installation, as specified in
-[Bundles](BUNDLES.md#build-stages-and-installed-compositions). Discovery and skill
-activation remain distinct from those implemented operations.
+[Bundles](BUNDLES.md#build-stages-and-installed-compositions). [Addressed content](CONTENT.md) now supplies the common read and native
+interface presentation path. A separate skill activation primitive was rejected.
 
 This missing admission boundary is independent of JSON versus binary encoding.
 Changing the codec cannot make build results durably installed or callable.
@@ -294,7 +294,7 @@ The acceptance matrix should include:
 | Replace an installed composition | Subsequent work can select the replacement; existing accepted work retains its pinned meaning or fails compatibility checks explicitly. |
 | History and ordinary data | The common closure transport works without interpreting either root as an agent or starting work on import. |
 
-Steps 1–5 are implemented with the existing canonical JSON encoding. Generic
+Steps 1–6 are implemented with the existing canonical JSON encoding. Generic
 memory and linking live in `machine/memory/`; source compilation and composition
 build live in `routines/`; History owns durable graph acceptance; Installations
 projects accepted roots and publishes validated bindings. A native development
@@ -303,10 +303,32 @@ Two immutable revisions coexist. The implementation retains existing v1 markers
 and removes the superseded source reader and history-owned memory paths without
 rewriting protected legacy or actual user history.
 
-The matrix includes future work: a first-class binary-content journey, recursive
-classifier quality, and general activation are not established by these tests.
-Current media retains its base64 JSON representation. Step 6 needs a demonstrated
-asset requirement before selecting a replacement codec.
+Step 6 now has a [packaged-resource journey](BUNDLES.md#packaged-resources): source
+files and in-machine supplied bytes become explicit composition references;
+model and JavaScript routines read them through the same scoped Tool. Tests cover
+shared content, revision pinning, restart, independent receiving machines and
+image result encoding through both model SDKs. The byte value is a canonical
+base64 JSON string; a separate binary codec has not been justified by this
+bounded journey. The addressed loading extension is verified separately in [Content](CONTENT.md).
+Recursive classifier quality and broader integration remain separate work.
+
+History growth was measured before changing transport. The common v1 bundle now
+supports incremental export, bounded traversal, explicit archive allowances and
+complete file publication. Restoration shares validated immutable values instead
+of duplicating the imported graph. The [growth witness](STORAGE_PERFORMANCE.md#accumulated-history-and-archive-transport)
+checks both 8 MiB and 80 MiB of accumulated inputs in fresh processes through
+export, restoration and exact replay. History now retains graph metadata and
+loads payloads on demand with a bounded cache; the same witness measures its
+memory and IO tradeoff. Resident metadata, execution projections, hydrated
+outcomes and materialized import remain scaling boundaries. Replay checkpoints
+and incremental import are separate work, independent of the binary-asset journey.
+
+The [packed-closure witness](STORAGE_PERFORMANCE.md#packed-closures-and-point-reads)
+also measures many byte payloads accepted in one commit. Point reads now return
+only the requested canonical value from the worker, eliminating repeated transfer
+of the entire containing record. Its base64 data closure survives restart and
+export byte-for-byte. The subsequent resource journey supplies native composition
+declarations and callable reads. Activation and UI delivery remain separate.
 
 ## Verification boundaries
 

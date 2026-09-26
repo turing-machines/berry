@@ -753,7 +753,9 @@ conversation by default. An explicitly composed context policy can select a
 completed suffix and supply a summary; pending work remains separate. The exact
 contract and provider continuation limits are in [Context](CONTEXT.md).
 Parent-context inheritance and replacing system instructions mid-execution remain
-future work. A routine can select a streaming generation connection as described
+future work. [Addressed content](CONTENT.md) can be read through `load` and held
+in Context; native interpretation exposes only already-granted interfaces and
+presents content as labeled user messages. A routine can select a streaming generation connection as described
 in [Model Catalog](MODEL_CATALOG.md#streaming-generation). Its continuation still
 advances on a complete model result; observing text does not dispatch tools.
 Native routine code does not read parent history or obtain authority from text.

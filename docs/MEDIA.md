@@ -39,7 +39,13 @@ contain only `text`; media parts require `mediaType` and exactly one of `raw` or
 `url`. MIME spelling is lowercase without parameters. The MIME type is open, not
 an enumeration of image/audio/video. The example
 uses a placeholder; real input must contain valid base64. Empty/ambiguous parts,
-extra fields, invalid MIME types and invalid base64 fail preparation.
+extra fields, invalid MIME types and invalid base64 fail preparation. An empty
+`raw` string is valid canonical base64 for a zero-byte file; a provider may still
+reject an empty image or document.
+
+[Packaged resources](BUNDLES.md#packaged-resources) return these same parts through
+`read_resource`. Resource bytes enter model context only when a routine calls the
+Tool and retains its result. Strict UTF-8 reads return a text part instead.
 
 The sole-field `{parts: [...]}` envelope is reserved for model user content.
 Ordinary JSON arguments outside that envelope retain JSON serialization. A

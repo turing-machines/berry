@@ -172,6 +172,16 @@ exclusively, so an existing bundle is not overwritten. The journal envelope has
 been replaced during v1 development: earlier files are rejected without automatic
 conversion or reset. Existing user histories are not rewritten by this change.
 
+Export streams to a staged file and publishes the complete result exclusively.
+The default bundle budget is 64 MiB and 100,000 values. For a larger history,
+specify an explicit budget on both commands, for example
+`cli export <history> <bundle> --max-bytes 134217728` and
+`cli restore <bundle> <empty-history> --max-bytes 134217728`.
+`--max-values` sets the value budget. Stored payloads load asynchronously on demand
+with an 8 MiB / 1,024-entry cache. Commit/graph metadata and execution projections
+still grow with history; restoration still materializes archives. Run
+`npm run test:history:stress` for the bounded growth/round-trip witness.
+
 ## Create an agent inside the machine
 
 With `OPENROUTER_API_KEY` configured, use a separate temporary development history:
@@ -193,8 +203,9 @@ and three minutes. `start_agent` launches independent bounded work and returns
 its execution receipt; ordinary native calls still create attached children.
 This is a finite CLI development request. The shared client's Agents view opens
 installed exports that declare `conversation: true` with bidirectional ports,
-preserving each agent's draft and conversation independently. General skill
-activation and custom graphical interface hosting remain later work; development
+preserving each agent's draft and conversation independently. Native routines
+can [load addressed content](docs/CONTENT.md) and use its pregranted interfaces.
+Standard skill-directory ingestion and custom graphical interface hosting remain later work; development
 has no special chat mechanism. See
 [Development](docs/DEVELOPMENT.md) for contracts and verified limits.
 
@@ -412,6 +423,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Server](docs/SERVER.md): local HTTP endpoints, access, SSE and start receipts.
 - [History](docs/HISTORY.md): exact encoding, SQLite guarantees and limits.
 - [Context](docs/CONTEXT.md): selection, summaries, pending work, and compilation.
+- [Content](docs/CONTENT.md): addressed reads, retained references and native interface presentation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
 - [Ports](docs/PORTS.md): running input, intermediate output, progress and reconnect limits.
 - [Workspace](docs/WORKSPACE.md): versioned text files, finite commands and process cleanup.

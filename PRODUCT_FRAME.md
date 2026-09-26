@@ -193,7 +193,11 @@ The user's DLL analogy explains choosing reusable capabilities during execution.
 Berry calls this skill discovery and activation; it does not adopt binary
 linking or an OS module format. The Agent Skills format is the reference for
 skill packaging and disclosure. Its mapping to Berry's routine calls and
-composition requires an explicit technical contract.
+composition uses the general [addressed content contract](docs/CONTENT.md).
+The native foundation reads ordinary values and retains selected references;
+callable interfaces are a projection of known content and existing grants.
+It has no separate skill source kind, activation Tool, or active-skill state.
+Standard skill-directory ingestion is a later integration over that foundation.
 
 Installation, activation, and invocation remain distinct. Activation uses the
 agent's granted resources and cannot manufacture authority. The technical

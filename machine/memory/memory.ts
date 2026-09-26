@@ -1,4 +1,5 @@
 import { address, immutable, type Json } from './value.ts'
+import { closure } from './closure.ts'
 
 export type Reference = Readonly<{ $ref: string }>
 const pattern = /^sha256:[0-9a-f]{64}$/
@@ -24,6 +25,15 @@ export function references(value: Json): readonly string[] {
   return [...found].sort()
 }
 
+export function prepareValues(values: readonly Json[], has: (ref: string) => boolean) {
+  const supplied = Object.freeze(values.map(value => immutable(value)))
+  const refs = Object.freeze(supplied.map(address)), available = new Set(refs)
+  for (const value of supplied) for (const ref of references(value)) {
+    if (!available.has(ref) && !has(ref)) throw new Error(`Unresolved content reference: ${ref}`)
+  }
+  return Object.freeze({ refs, values: supplied })
+}
+
 export class Memory {
   readonly #values = new Map<string, Json>()
 
@@ -35,14 +45,9 @@ export class Memory {
   }
 
   // The journal persists before publishing. Preparation cannot leak rejected values.
-  prepare(values: readonly Json[]): Readonly<{ refs: readonly string[]; publish: () => void }> {
-    const supplied = values.map(value => immutable(value))
-    const refs = supplied.map(address)
-    const available = new Set(refs)
-    for (const value of supplied) for (const ref of references(value)) {
-      if (!available.has(ref) && !this.#values.has(ref)) throw new Error(`Unresolved content reference: ${ref}`)
-    }
-    return Object.freeze({ refs: Object.freeze(refs), publish: () => {
+  prepare(values: readonly Json[]): Readonly<{ refs: readonly string[]; values: readonly Json[]; publish: () => void }> {
+    const { refs, values: supplied } = prepareValues(values, ref => this.has(ref))
+    return Object.freeze({ refs, values: supplied, publish: () => {
       for (let index = 0; index < supplied.length; index++) this.#values.set(refs[index]!, supplied[index]!)
     } })
   }
@@ -53,19 +58,7 @@ export class Memory {
     return prepared.refs[0]!
   }
 
-  closure(root: string): readonly string[] {
-    const visited = new Set<string>(), active = new Set<string>(), result: string[] = []
-    const pending: { ref: string; exit: boolean }[] = [{ ref: root, exit: false }]
-    while (pending.length) {
-      const { ref, exit } = pending.pop()!
-      if (exit) { active.delete(ref); visited.add(ref); result.push(ref); continue }
-      if (visited.has(ref)) continue
-      if (active.has(ref)) throw new Error('Cyclic content references')
-      const edges = references(this.get(ref))
-      active.add(ref)
-      pending.push({ ref, exit: true })
-      for (let index = edges.length - 1; index >= 0; index--) pending.push({ ref: edges[index]!, exit: false })
-    }
-    return Object.freeze(result)
+  closure(root: string, limit = Number.MAX_SAFE_INTEGER): IterableIterator<string> {
+    return closure(root, ref => references(this.get(ref)), limit)
   }
 }

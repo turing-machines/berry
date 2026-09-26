@@ -62,8 +62,8 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
   extra: readonly Binding[] = [], restart = true) {
   const path = join(directory, `${results.length}.sqlite`)
   detail = { path }
-  const open = async () => new Control((await History.open(new FileStore(path), randomUUID)),
-    new Bindings([...catalog.bindings, ...extra, app.binding]), new SystemClock(), 1)
+  const open = async () => (await Control.open((await History.open(new FileStore(path), randomUUID)),
+    new Bindings([...catalog.bindings, ...extra, app.binding]), new SystemClock(), 1))
   let control = await open()
   const id = await control.start(app.binding.id, input, app.permissions,
     { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 60_000 })
@@ -83,10 +83,10 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
       control = (await open())
     }
     const outcome = await control.run(id)
-    const calls = control.view(id).calls.map(call => ({ id: call.id, target: call.target!.id,
-      args: call.args === null ? null : control.value(call.args), outcome: call.outcome }))
+    const calls = await Promise.all(control.view(id).calls.map(async call => ({ id: call.id, target: call.target!.id,
+      args: call.args === null ? null : (await control.value(call.args)), outcome: call.outcome })))
     const stateRef = control.view(id).state
-    const result = { outcome, path, restartedCall, calls, state: stateRef === null ? null : control.value(stateRef) }
+    const result = { outcome, path, restartedCall, calls, state: stateRef === null ? null : (await control.value(stateRef)) }
     detail = result
     assert.equal(new Set(calls.map(call => call.id)).size, calls.length, 'Each call must keep its own identity')
     assert.equal(requests.length, calls.filter(call => args.includes(call.target)).length, 'Reopening must not repeat accepted model calls')

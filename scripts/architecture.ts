@@ -29,7 +29,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
-    || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
+    || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
@@ -51,7 +51,8 @@ function allowed(from: string, to: string): boolean {
     'machine/models/catalog.ts', 'machine/models/classification.ts', 'machine/models/generation.ts',
     'machine/ports/port.ts',
   ].includes(to)
-  if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/') || to === 'machine/machine.ts' || to.startsWith('node:')
+  if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/')
+    || ['machine/machine.ts', 'machine/memory/bundle.ts'].includes(to) || to.startsWith('node:')
   return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/')))
 }
 

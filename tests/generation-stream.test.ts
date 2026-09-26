@@ -87,7 +87,7 @@ test('native output streams before model completion, reconnects and never republ
   c.event(second.response, chunk({ role: 'assistant', content: 'Done.' }, 'stop'))
   c.end(second.response)
   assert.deepEqual(await running, { status: 'completed', content: 'Done.' })
-  assert.deepEqual(c.control.read(c.id).records.map(r => r.content), ['Checking.', 'Done.'])
+  assert.deepEqual((await c.control.read(c.id)).records.map(r => r.content), ['Checking.', 'Done.'])
   const completed = (await resumed.read()).value!
   assert.equal(completed.outcome?.status, 'completed')
   assert.deepEqual(completed.records.map(r => r.content), ['Done.'])
@@ -142,7 +142,7 @@ test('streamed tool arguments wait for complete validation; reasoning fragments 
   await flush()
   assert.equal(called, 0)
   assert.equal(c.control.view(c.id).calls.length, 1)
-  assert.equal(c.control.read(c.callId).records.length, 0, 'Reasoning and incomplete tool calls do not enter the display port')
+  assert.equal((await c.control.read(c.callId)).records.length, 0, 'Reasoning and incomplete tool calls do not enter the display port')
   c.event(first.response, chunk({}, 'tool_calls'))
   c.end(first.response)
   const running = c.control.run(c.id)
@@ -177,8 +177,8 @@ test('cancelling generation closes the SDK connection and preserves partial outp
   assert.equal((await reader.read()).done, true)
   await closed
   await flush()
-  assert.equal(c.control.read(c.callId).records.length, 1)
-  assert.equal(c.control.read(c.id).records[0]!.content, 'Partial')
+  assert.equal((await c.control.read(c.callId)).records.length, 1)
+  assert.equal((await c.control.read(c.id)).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
   const reopened = await setup(c.bindings, new MemoryStore((await Array.fromAsync(c.store.read()))))
   try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { await reopened.control.close() }
@@ -197,8 +197,8 @@ test('provider interruption after progress remains unknown across reopening and 
   const second = await setup(c.bindings, new MemoryStore(records))
   t.after(async () => await second.control.close())
   assert.equal((await second.control.run(c.id)).status, 'unknown')
-  assert.equal(second.control.read(c.callId).records[0]!.content, 'Partial')
-  assert.equal(second.control.read(c.id).records[0]!.content, 'Partial')
+  assert.equal((await second.control.read(c.callId)).records[0]!.content, 'Partial')
+  assert.equal((await second.control.read(c.id)).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
 })
 
@@ -251,7 +251,7 @@ test('a buffered publication failure aborts the provider instead of losing an as
   c.event(response, chunk({ content: ' buffered' }))
   assert.equal((await c.control.run(c.id)).status, 'unknown')
   await closed
-  assert.equal(c.control.read(c.callId).records.length, 1)
+  assert.equal((await c.control.read(c.callId)).records.length, 1)
   assert.equal(c.requests.length, 1)
 })
 

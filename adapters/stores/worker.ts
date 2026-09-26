@@ -3,11 +3,12 @@ import { SqliteStore } from './sqlite.ts'
 
 export type Request = Readonly<{ id: number } & (
   | { operation: 'read'; after: number }
+  | { operation: 'get'; sequence: number; ref: string }
   | { operation: 'append' | 'reset'; sequence: number; record: string }
   | { operation: 'initialize'; records: readonly Readonly<{ sequence: number; record: string }>[] }
   | { operation: 'close' }
 )>
-export type Reply = Readonly<{ id: number; records?: readonly string[]; error?: string }>
+export type Reply = Readonly<{ id: number; records?: readonly string[]; value?: string; error?: string }>
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
@@ -15,6 +16,11 @@ const store = new SqliteStore(workerData.path as string)
 port.postMessage({ id: 0 } satisfies Reply)
 port.on('message', (request: Request) => {
   try {
+    if (request.operation === 'get') {
+      const value = store.get(request.sequence, request.ref)
+      port.postMessage({ id: request.id, ...(value === undefined ? {} : { value }) } satisfies Reply)
+      return
+    }
     if (request.operation === 'read') {
       port.postMessage({ id: request.id, records: store.page(request.after) } satisfies Reply)
       return

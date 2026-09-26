@@ -60,39 +60,47 @@ export class Installations {
   #load: CompositionLoader | undefined
   readonly #installed = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
 
-  constructor(history: History, bindings: Bindings) {
+  private constructor(history: History, bindings: Bindings) {
     this.#history = history
     this.#bindings = bindings
-    for (const root of history.roots) {
-      const value = history.value(root)
-      if (!value || typeof value !== 'object' || !('implementation' in value) || value.implementation !== 'installation-v1') continue
-      const installed = readInstallation(value)
-      this.#installed.set(root, { installation: installed })
-    }
   }
 
-  bind(load: CompositionLoader): void {
-    if (this.#load) throw new Error('Composition loader is already configured')
-    const candidates = new Bindings(this.#bindings.implementations)
-    const observations = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
-    for (const [root, { installation }] of this.#installed) {
-      try {
-        for (const target of installation.bindings) if (target.kind === 'tool') {
-          const configured = candidates.get(target.id)
-          if (!configured || address(configured.target) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
-        }
-        const bound = load(ref => this.#history.value(ref), installation.composition.$ref, installation.permissions, candidates)
-        if (address(description(installation.composition.$ref, installation.permissions, bound)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
-        candidates.prepare(bound.bindings)()
-        observations.set(root, { installation })
-      } catch (error) {
-        if (!(error instanceof UnavailableBinding)) throw error
-        observations.set(root, { installation, reason: error.message })
-      }
+  static async open(history: History, bindings: Bindings): Promise<Installations> {
+    const installations = new Installations(history, bindings)
+    for (const root of history.roots) {
+      const value = await history.value(root)
+      if (!value || typeof value !== 'object' || !('implementation' in value) || value.implementation !== 'installation-v1') continue
+      const installed = readInstallation(value)
+      installations.#installed.set(root, { installation: installed })
     }
-    this.#bindings.prepare(candidates.implementations)()
-    for (const [root, observed] of observations) this.#installed.set(root, observed)
-    this.#load = load
+    return installations
+  }
+
+  async bind(load: CompositionLoader): Promise<void> {
+    await this.#history.transaction(async () => {
+      if (this.#load) throw new Error('Composition loader is already configured')
+      const candidates = new Bindings(this.#bindings.implementations)
+      const observations = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
+      for (const [root, { installation }] of this.#installed) {
+        try {
+          const content = await this.#history.load(installation.composition.$ref)
+          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, candidates)
+          const rebound = new Map(bound.bindings.map(binding => [binding.id, targetOf(binding)]))
+          for (const target of installation.bindings) {
+            if (!rebound.has(target.id) || address(rebound.get(target.id)) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
+          }
+          if (address(description(installation.composition.$ref, installation.permissions, bound)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
+          candidates.prepare(bound.bindings)()
+          observations.set(root, { installation })
+        } catch (error) {
+          if (!(error instanceof UnavailableBinding)) throw error
+          observations.set(root, { installation, reason: error.message })
+        }
+      }
+      this.#bindings.prepare(candidates.implementations)()
+      for (const [root, observed] of observations) this.#installed.set(root, observed)
+      this.#load = load
+    })
   }
 
   get entries() {

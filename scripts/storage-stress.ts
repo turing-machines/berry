@@ -31,6 +31,7 @@ const effects = new Set<string>(), writes: number[] = [], http: number[] = []
 function reference(): Store {
   const sqlite = new SqliteStore(path)
   return {
+    async get(sequence, ref) { return sqlite.get(sequence, ref) },
     async *read() {
       let after = -1
       for (;;) {
@@ -84,6 +85,7 @@ const bindings: readonly Binding[] = [{
 try {
   const inner = mainThread ? reference() : new FileStore(path)
   const store: Store = {
+    get: (sequence, ref) => inner.get(sequence, ref),
     read: () => inner.read(), initialize: records => inner.initialize(records),
     reset: (sequence, record) => inner.reset(sequence, record), close: () => inner.close(),
     async append(sequence, record) {
@@ -93,7 +95,7 @@ try {
     },
   }
   history = await History.open(store, () => 'storage-stress')
-  const clock = new SystemClock(), control = new Control(history, new Bindings(bindings), clock, concurrency)
+  const clock = new SystemClock(), control = (await Control.open(history, new Bindings(bindings), clock, concurrency))
   const machine = new Machine(control)
   server = new Server(machine, { entry: { target: 'stress', permissions: ['work'] }, token,
     limits: { calls, steps: calls + 2, concurrency: 4, timeout } }, clock)
@@ -143,24 +145,24 @@ try {
     assert.deepEqual(execution.outcome, { status: 'completed', content: expected })
     assert.equal(execution.calls.length, calls)
     assert.equal(execution.inbox.length, 0)
-    const records = machine.read(id, 0, 128).records
+    const records = (await machine.read(id, 0, 128)).records
     assert.equal(records.length, calls)
     assert.deepEqual(records.map(record => record.sequence), expected.map(index => index + 1))
   }
   assert.equal(effects.size, sessions * calls)
   assert.ok(peak > 1 && peak <= concurrency, 'Fan-out must run concurrently within the machine limit')
   assert.ok(queued <= 256)
-  const revision = history.revision, hashes = machine.export()
+  const revision = history.revision, hashes = (await machine.export())
   const memory = process.memoryUsage()
   await server.close()
   history = undefined
   const opening = performance.now()
   history = await History.open(new FileStore(path), () => 'must-not-change')
-  const recovered = new Control(history, new Bindings(bindings), clock, concurrency)
+  const recovered = (await Control.open(history, new Bindings(bindings), clock, concurrency))
   const reopenMs = performance.now() - opening
   assert.equal(recovered.machineId, 'storage-stress')
   assert.equal(recovered.revision, revision)
-  assert.deepEqual(recovered.export(), hashes)
+  assert.deepEqual((await recovered.export()), hashes)
   for (const id of ids) assert.deepEqual(recovered.view(id).outcome, { status: 'completed', content: expected })
   await recovered.pump()
   assert.equal(effects.size, sessions * calls, 'Reopening must not repeat effects')

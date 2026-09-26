@@ -84,8 +84,8 @@ function routine(descriptor: GenerationDescriptor, instructions: string, extra: 
 }
 
 async function open(path: string, composition: ReturnType<typeof assemble>): Promise<Control> {
-  return new Control((await History.open(new FileStore(path), randomUUID)),
-    new Bindings([...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)]), new SystemClock(), 2)
+  return (await Control.open((await History.open(new FileStore(path), randomUUID)),
+    new Bindings([...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)]), new SystemClock(), 2))
 }
 
 async function execute(composition: ReturnType<typeof assemble>, input: Json | undefined, restart = false) {
@@ -116,9 +116,9 @@ async function execute(composition: ReturnType<typeof assemble>, input: Json | u
         ? [{ target: call.target?.id ?? null, usage: content.usage!, metadata: content.metadata ?? null }] : []
     }))
     const state = control.view(id).state
-    return { outcome, executions, usage, path, state: state === null ? null : control.value(state),
-      prepared: control.view(id).calls.filter(call => call.target && available.has(call.target.id))
-        .map(call => call.args === null ? null : control.value(call.args)) }
+    return { outcome, executions, usage, path, state: state === null ? null : (await control.value(state)),
+      prepared: await Promise.all(control.view(id).calls.filter(call => call.target && available.has(call.target.id))
+        .map(async call => call.args === null ? null : (await control.value(call.args)))) }
   } finally { await control.close() }
 }
 
@@ -194,8 +194,8 @@ for (const descriptor of selected) {
     })}---\nCall read-token for alpha and beta in parallel: exactly two tool calls in your first response. These reads are independent. After both results, return their exact tokens as a JSON object with keys alpha and beta. Do not call any tool again.\n`)
     const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id])
     const path = join(directory, `${results.length}.sqlite`)
-    const control = new Control((await History.open(new FileStore(path), randomUUID)),
-      new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2)
+    const control = (await Control.open((await History.open(new FileStore(path), randomUUID)),
+      new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2))
     const id = await control.start(entry!.binding.id, 'Read both current tokens.', entry!.permissions,
       { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 45_000 })
     try {
@@ -222,7 +222,7 @@ for (const descriptor of selected) {
       const outcome = await control.run(id)
       assert.deepEqual(outcome, { status: 'completed', content: tokens }, 'The model must use both actual tool results')
       assert.equal(requests.length, 2, 'One batch must require exactly two model requests')
-      const state = control.value(control.view(id).state!) as { context: ContextState }
+      const state = (await control.value(control.view(id).state!)) as { context: ContextState }
       assert.deepEqual(state.context.turns[0]!.results.map(result => result.id), response.calls.map(call => call.id))
       return { path, outcome, events, modelCalls: response.calls,
         calls: control.view(id).calls.map(call => ({ id: call.id, target: call.target?.id ?? null, outcome: call.outcome })) }
@@ -249,7 +249,7 @@ for (const descriptor of selected) {
           if (mode === 'cancel' && page.records.length) await control.cancel(id)
         }
         const outcome = await running
-        const records = control.read(callId).records
+        const records = (await control.read(callId)).records
         if (mode === 'cancel') {
           assert.equal(outcome.status, 'cancelled', 'Cancellation after the first fragment must win')
           assert.ok(records.length > 0, 'Cancellation must follow actual model output')
@@ -409,7 +409,7 @@ for (const descriptor of selected) {
       assert.equal(requests.length, 2, 'Reopening must preserve the first generation and use one continuation')
       assert.deepEqual(control.view(id).ports[id]!.pending, [])
       const call = control.view(id).calls.at(-1)!
-      const prepared = control.value(call.args!) as { body: { messages: { role: string; content: Json }[] } }
+      const prepared = (await control.value(call.args!)) as { body: { messages: { role: string; content: Json }[] } }
       assert.deepEqual(prepared.body.messages.at(-1), { role: 'user', content: message.content })
       assert.equal(prepared.body.messages.filter(value => value.role === 'assistant').length, 1)
       const revision = control.revision

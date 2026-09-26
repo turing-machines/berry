@@ -4,6 +4,13 @@ The execution owns pending work. A context is a selected view of completed
 information supplied to a model. Changing that view does not change execution
 identity, permissions, calls, child executions, or original history.
 
+Context also retains optional explicit content references independently of the
+conversation window. [Addressed content](CONTENT.md) owns loading and native
+presentation; `Context.retain` adds or removes a reference without rewriting
+turns. `append` and `select` preserve these references. Native routines resolve
+them through their injected readable graph and supply labeled user content and
+already-granted interfaces in the prepared request.
+
 ## Names and boundary
 
 Anthropic calls the mechanism "Context editing" and describes keeping the

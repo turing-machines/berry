@@ -4,6 +4,7 @@ import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catal
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
+import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
@@ -269,7 +270,7 @@ test('native continuation survives restart after generation without repeating it
   assert.equal(generation.requests.length, 1)
   const revision = first.control.revision
   const before = first.control.view(id)
-  const prepared = first.history.value(before.calls[0]!.args!)
+  const prepared = (await first.history.value(before.calls[0]!.args!))
   assert.equal((prepared as { input: GenerationInput }).input.input, 'original')
   await first.control.close()
 
@@ -279,9 +280,9 @@ test('native continuation survives restart after generation without repeating it
   assert.equal(generation.requests.length, 2)
   assert.deepEqual(generation.requests[1]!.turns[0]!.response.continuation, { opaque: 'keep this exact value' })
   assert.deepEqual(generation.requests[1]!.turns[0]!.results.map(r => r.id), ['a', 'b'])
-  assert.deepEqual(restored.control.view(id, revision), before)
+  assert.deepEqual((await restored.control.view(id, revision)), before)
   assert.equal(new Set(restored.control.view(id).calls.map(c => c.id)).size, 4)
-  assert.throws(() => restored.control.view(id, 1), /did not exist/)
+  await assert.rejects(async () => (await restored.control.view(id, 1)), /did not exist/)
   await restored.control.close()
 })
 
@@ -370,7 +371,7 @@ test('composition rejects missing dependencies, duplicate IDs, ambiguous names a
   const alias = { ...echo, id: 'second' }
   assert.throws(() => composeRoutines([parseRoutine(source('tools: [echo, second]\n'))], model, [echo, alias],
     ['test-model', 'echo', 'second']), /ambiguous/)
-  assert.throws(() => composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']), /Invalid composition permissions/)
+  assert.throws(() => composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']), UnavailableBinding)
   assert.equal(generation.requests.length, 0)
 })
 
@@ -429,7 +430,7 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   await first.control.pump()
   await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
-  const state = first.control.value(first.control.view(id).state!) as { composition: { routines: unknown[] } }
+  const state = (await first.control.value(first.control.view(id).state!)) as { composition: { routines: unknown[] } }
   assert.equal(state.composition.routines.length, 2)
   await first.control.close()
   const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants)
@@ -466,7 +467,7 @@ test('context selection waits for every tool and attached child, survives reopen
   await flush()
   const before = first.control.view(id)
   const revision = first.control.revision
-  const pending = first.control.value(before.state!) as { pending: Omit<ContextTurn, 'results'>; context: ContextState }
+  const pending = (await first.control.value(before.state!)) as { pending: Omit<ContextTurn, 'results'>; context: ContextState }
   assert.equal(pending.context.turns.length, 0)
   assert.equal(pending.pending.response.calls.length, 2)
   assert.equal('results' in pending.pending, false)
@@ -481,14 +482,14 @@ test('context selection waits for every tool and attached child, survives reopen
   assert.deepEqual(selections, [0, 1])
   assert.equal(restored.control.executions.length, 2)
   assert.deepEqual(restored.control.view(child.id).permissions, ['test-model'])
-  assert.deepEqual(restored.control.view(id, revision), before)
-  assert.deepEqual(restored.control.value(before.state!), pending)
+  assert.deepEqual((await restored.control.view(id, revision)), before)
+  assert.deepEqual((await restored.control.value(before.state!)), pending)
   assert.equal(generation.requests.length, 3)
   const shown = generation.requests.at(-1)!
   assert.deepEqual(shown.turns, [])
   assert.equal(shown.summary, 'Both child and echo returned evidence.')
   assert.equal(shown.input, 'original parent input')
-  const saved = restored.control.value(restored.control.view(id).state!) as { pending: null; context: ContextState }
+  const saved = (await restored.control.value(restored.control.view(id).state!)) as { pending: null; context: ContextState }
   assert.equal(saved.pending, null)
   assert.equal(saved.context.turns[0]!.id, before.calls[0]!.id)
   assert.deepEqual(saved.context.turns[0]!.results.map(r => r.outcome.content), ['child evidence', 'original echo input'])
@@ -523,14 +524,14 @@ test('a committed selected request reopens without rerunning policy or repeating
   const before = first.control.view(id)
   const request = before.calls.at(-1)!
   assert.equal(request.dispatched, false)
-  const prepared = first.control.value(request.args!)
+  const prepared = (await first.control.value(request.args!))
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(store.read()))))
   assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'done' })
   assert.equal(selections, 2)
   assert.equal(tools, 1)
   assert.equal(generation.requests.length, 2)
-  assert.deepEqual(restored.control.value(request.args!), prepared)
+  assert.deepEqual((await restored.control.value(request.args!)), prepared)
   assert.equal(restored.control.view(id).calls.at(-1)!.id, request.id)
   await restored.control.close()
 })

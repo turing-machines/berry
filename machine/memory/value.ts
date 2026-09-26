@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto'
 
 export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json }
 
+// Only snapshots validated and deeply frozen here may be shared by owners.
+// Object.freeze supplied by a caller does not establish this invariant.
+const snapshots = new WeakSet<object>()
+
 // Reject lossy JSON conversions before a value can authorize an effect.
 export function encode(value: unknown): string {
   const seen = new Set<object>()
@@ -40,6 +44,7 @@ export function encode(value: unknown): string {
 }
 
 export function immutable<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && snapshots.has(value)) return value
   const copy: T = JSON.parse(encode(value))
   function freeze(item: unknown): void {
     if (item !== null && typeof item === 'object') {
@@ -48,6 +53,7 @@ export function immutable<T>(value: T): T {
     }
   }
   freeze(copy)
+  if (copy !== null && typeof copy === 'object') snapshots.add(copy)
   return copy
 }
 

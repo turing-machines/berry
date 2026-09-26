@@ -153,7 +153,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       const edits = machine.inspect(id).calls.filter(call => call.target?.id === 'edit_file' && call.outcome?.status === 'completed')
       assert.ok(edits.length)
     } else assert.equal(String(outcome.content).trim().toLowerCase().replace(/,\s+/g, ','), expected)
-    const page = machine.read(id)
+    const page = (await machine.read(id))
     await machine.close()
     machine = undefined
     const db = new DatabaseSync(state, { readOnly: true })
@@ -169,7 +169,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     machine = (await compose(state, assembly.bindings, 2))
     checkAssembly(machine, assembly)
     const before = attempts
-    assert.deepEqual(machine.read(id), page)
+    assert.deepEqual((await machine.read(id)), page)
     assert.deepEqual(await machine.run(id), outcome)
     assert.equal(attempts, before, 'Reopening completed work must not infer again')
     report = { ...report, status: 'passed', commits: records.length, completedReopen: 'same result and cursor, no inference' }

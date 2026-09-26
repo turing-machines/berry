@@ -1,0 +1,84 @@
+import { hasKeys } from '../utils/object.ts'
+import { compare } from '../utils/string.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
+import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
+import { bundleLimits } from '../machine/memory/bundle.ts'
+import { readContent } from '../machine/ports/content.ts'
+import type { Binding } from '../machine/control/step.ts'
+import type { Tool } from '../machine/control/tool.ts'
+import { validateInput } from '../machine/control/tool-definition.ts'
+
+export type ResourceContent = Readonly<{ uri: string; mimeType: string; blob: string }>
+export type Resource = Readonly<{ uri: string; mimeType: string; blob: Reference }>
+
+function validate(resource: ResourceContent): void {
+  if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || typeof resource.uri !== 'string') throw new Error('Invalid resource')
+  const uri = new URL(resource.uri)
+  if (uri.href !== resource.uri || uri.username || uri.password) throw new Error('Resource URI must be canonical and without credentials')
+  readContent({ parts: [{ mediaType: resource.mimeType, raw: resource.blob }] })
+}
+
+export function buildResources(memory: Memory, contents: readonly ResourceContent[]): readonly Resource[] {
+  if (!Array.isArray(contents) || contents.length > bundleLimits.values) throw new Error('Invalid resource list')
+  let bytes = 0
+  const resources = contents.map(content => {
+    validate(content)
+    bytes += content.blob.length
+    if (bytes > bundleLimits.bytes) throw new Error('Resource content exceeds bundle limit')
+    return { uri: content.uri, mimeType: content.mimeType, blob: reference(memory.put(content.blob)) }
+  }).sort((a, b) => compare(a.uri, b.uri))
+  if (new Set(resources.map(resource => resource.uri)).size !== resources.length) throw new Error('Duplicate resource URI')
+  return immutable(resources)
+}
+
+export function readResources(read: (ref: string) => Json, resources: readonly Resource[]): readonly ResourceContent[] {
+  if (!Array.isArray(resources) || !resources.length || resources.length > bundleLimits.values) throw new Error('Invalid composition resources')
+  const contents = resources.map(resource => {
+    if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || !isReference(resource.blob)) throw new Error('Invalid resource reference')
+    const blob = read(resource.blob.$ref)
+    if (typeof blob !== 'string') throw new Error('Resource blob must contain base64 text')
+    const content = { uri: resource.uri, mimeType: resource.mimeType, blob }
+    validate(content)
+    return content
+  })
+  if (contents.some((content, index) => index > 0 && compare(contents[index - 1]!.uri, content.uri) >= 0)) throw new Error('Resource URIs must be unique and sorted')
+  return immutable(contents)
+}
+
+// A URI selects admitted content. It never resolves a host path or fetches a URL.
+export class Resources implements Tool {
+  readonly definition
+  readonly #contents: ReadonlyMap<string, ResourceContent>
+  readonly #resources: readonly Resource[]
+
+  constructor(read: (ref: string) => Json, resources: readonly Resource[]) {
+    this.#resources = immutable(resources)
+    const contents = readResources(read, this.#resources)
+    this.#contents = new Map(contents.map(content => [content.uri, immutable(content)]))
+    this.definition = immutable({ name: 'read_resource', description: 'Read a packaged resource by URI. Use utf8 for text or JSON; base64 returns media content.',
+      input: { type: 'object' as const, properties: {
+        uri: { type: 'string' as const, enum: contents.map(content => content.uri) },
+        encoding: { type: 'string' as const, enum: ['utf8', 'base64'], description: 'Defaults to base64. UTF-8 decoding rejects invalid text.' },
+      }, required: ['uri'], additionalProperties: false }, output: { type: 'object' as const } })
+  }
+
+  binding(): Binding {
+    const version = address({ implementation: 'resources-v1', resources: this.#resources, definition: this.definition })
+    return { id: `${version}/read_resource`, version, tool: this }
+  }
+
+  async execute(args: unknown, call: Parameters<Tool['execute']>[1]) {
+    call.signal.throwIfAborted()
+    try {
+      validateInput(this.definition, args)
+      const { uri, encoding } = args as { uri: string; encoding?: string }
+      const resource = this.#contents.get(uri)!
+      const content = encoding === 'utf8'
+        ? { parts: [{ text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(resource.blob, 'base64')) }] }
+        : { parts: [{ mediaType: resource.mimeType, raw: resource.blob }] }
+      return { isError: false, content }
+    } catch (error) {
+      return { isError: true, content: { error: error instanceof Error ? error.message : 'Resource read failed' } }
+    }
+  }
+}

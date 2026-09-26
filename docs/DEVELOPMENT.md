@@ -4,7 +4,7 @@ Date: 2026-09-26.
 Status: native build, durable installation, bounded development requests,
 installed-agent execution, and recovery are implemented. Compatible installed
 agents can use the shared [Conversation UI](CLIENTS.md#agent-interfaces-product-direction).
-Skill activation remains later work.
+[Addressed content](CONTENT.md) uses the same installed library path.
 
 The [development agent](../bundles/development/main.md) knows the native source
 format and uses ordinary Tools. Its behavior belongs in that bundle. The same
@@ -56,8 +56,8 @@ a custom graphical UI requires its own interface contract; conversation is optio
 
 | Tool | Accepted work | Result |
 | --- | --- | --- |
-| `build_agent` | `sources` with diagnostic `path` and Markdown `content`; optional `entry`, `exports`, external `requirements`, and `imports` selecting accepted library installations. | Retained composition root. No inference, installation, host file lookup, or execution occurs within the build operation. |
-| `install_agent` | Retained composition root and optional permissions within the development grant. | Immutable installation root and callable exports. Models and required Tools bind on this machine. |
+| `build_agent` | `sources` with diagnostic `path` and Markdown `content`; optional `entry`, `exports`, external `requirements`, `imports` selecting accepted library installations, and `resources` with URI, MIME and base64 bytes. | Retained composition root. No inference, installation, host file lookup, or execution occurs within the build operation. |
+| `install_agent` | Retained composition root and optional permissions within the development grant. | Immutable installation root, callable exports, and public definition addresses in `content`. Models and required Tools bind on this machine. |
 | `start_agent` | Installation root, exported entry, and optional text input. | A start receipt containing an execution ID. |
 | `inspect_agent` | An execution ID created by `start_agent` under the permitted installation scope. | Current recorded outcome, or null while work is pending. |
 
@@ -118,13 +118,15 @@ external Tools. To import an installed library, pass:
 ```
 
 The digest stands for the actual installation root returned by `install_agent`.
-The caller declares `tools: [validate]`. Only the library's public callable
-exports are importable. The build tool checks the library installation against
+The caller declares `tools: [validate]` for a callable export. For a public
+instruction or callable export, `[[validate]]` renders its metadata and address;
+a generation routine declaring `tools: [load]` can read it and use its
+already-granted interfaces. Private definitions cannot
+be imported directly. The build tool checks the library installation against
 its development grant and embeds the referenced composition closure, without
 foreign installation permissions. The resulting bundle pins content and can bind
-to another receiving machine's resources. Metadata references and instruction
-inclusion currently resolve source definitions in the local build; imported
-callable aliases are not instruction-inclusion names.
+to another receiving machine's resources. Metadata references resolve local definitions and public import aliases.
+Instruction inclusion still resolves source definitions in the local build.
 
 `language: javascript` selects a code body exporting `function step(input)`;
 it replaces the model/instruction implementation, retaining the same callable
@@ -132,7 +134,38 @@ definition, tools, ports and execution rules. See the complete
 [code contract](TOOLS.md#portable-javascript-routines). Mixed compositions need
 no host-source registration. Other runtimes, direct Node/npm imports, custom
 graphical interfaces and external harness loading remain separate contracts.
-Instruction-only exports remain readable content rather than callable imports.
+Instruction-only exports remain non-callable content; [Content](CONTENT.md) owns
+addressed reads, optional tool interfaces, retained references and their lifetime.
+
+## Example: packaged data
+
+[The resource agent](../bundles/resources/main.md) reads a bundled table through
+`read_resource` and calculates `{items: 2, total: 15}` in JavaScript. Its
+[assembly](../assemblies/resources.yaml) explicitly selects the JSON file:
+
+```yaml
+resources:
+  - uri: file:///table.json
+    mimeType: application/json
+    path: ../bundles/resources/table.json
+```
+
+Run it without a model or credentials, or build a portable startup bundle:
+
+```sh
+npm run cli -- run /tmp/berry-resources.sqlite --assembly assemblies/resources.yaml
+npm run cli -- build assemblies/resources.yaml /tmp/berry-resources.bundle
+npm run cli -- run /tmp/berry-resources-built.sqlite --bundle /tmp/berry-resources.bundle
+```
+
+For creation inside the machine, `build_agent` accepts the same file as
+`resources: [{uri, mimeType, blob}]` where `blob` is canonical base64. A routine
+declares `tools: [read_resource]`, then calls
+`{uri: 'file:///table.json', encoding: 'utf8'}` and reads `content.parts[0].text`.
+For images and other media, omit `encoding` to receive ordinary media parts.
+`read_resource` is derived from packaged content, not an external requirement.
+An imported library reads its own files through the same scoped operation.
+[Bundles](BUNDLES.md#packaged-resources) owns the precise contract and limits.
 
 ## Example: model results through body code
 
@@ -211,6 +244,25 @@ records. A standalone composition export leaves receiver grants and installed
 bindings behind.
 
 ## Verification
+
+After the packaged-resource extension, `npm run check` passed both TypeScript
+checks, the architecture checker (101 source files, no cycles), and all 335 tests.
+[Resource tests](../tests/resources.test.ts) exercise builds, code execution,
+URI scope, malformed content, revisions, imported libraries, restart, transfer,
+development Tools and SDK image encoding. Existing unavailable-installation
+witnesses still pass after content-derived Tool rebinding.
+
+On 2026-09-26, independent CLI processes ran the resource report from assembly
+source, from a built bundle, and from restored history; each returned
+`{items: 2, total: 15}`. A live OpenRouter Haiku 4.5 prompt entry made two model
+calls around one `read_resource` call. The recorded result contained the exact
+packaged 32×32 PNG bytes, and the model identified its red color. It answered
+with a sentence instead of the requested single word, so strict output-format
+compliance did not pass. Reopening and whole-history restoration preserved the
+result and identical exported bytes without another inference. Artifacts are in
+`/tmp/berry-resources-live-xqFVUn/`; the independent verification log is
+`/tmp/berry-resources-verified.log`. This establishes this resource path, not
+general vision quality, large-file streaming or graphical interface delivery.
 
 After the imports and code-body extension, `npm run check` passed both TypeScript
 checks, the architecture checker (91 source files, no cycles), and all 295 tests. This

@@ -1,14 +1,16 @@
 import { immutable } from '../memory/value.ts'
+import { isReference, type Reference } from '../memory/memory.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
 
 export type ContextSelection = Readonly<{ start: number; summary?: string }>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
-export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection }>
+export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; references?: readonly Reference[] }>
 
 export class Context {
   readonly turns: readonly ContextTurn[]
   readonly selection: ContextSelection
+  readonly references: readonly Reference[]
 
   constructor(state: ContextState = { turns: [], selection: { start: 0 } }) {
     const saved = immutable(state)
@@ -36,15 +38,26 @@ export class Context {
     }
     this.turns = saved.turns
     this.selection = saved.selection
+    this.references = saved.references ?? Object.freeze([])
+    if (!Array.isArray(this.references) || this.references.some(ref => !isReference(ref))
+      || new Set(this.references.map(ref => ref.$ref)).size !== this.references.length) throw new Error('Invalid retained context references')
     Object.freeze(this)
   }
 
   append(turn: ContextTurn): Context {
-    return new Context({ turns: [...this.turns, turn], selection: this.selection })
+    return new Context({ ...this.state, turns: [...this.turns, turn] })
   }
 
   select(selection: ContextSelection): Context {
-    return new Context({ turns: this.turns, selection })
+    return new Context({ ...this.state, selection })
+  }
+
+  retain(ref: Reference, held = true): Context {
+    return new Context({ ...this.state, references: [...this.references.filter(item => item.$ref !== ref.$ref), ...(held ? [ref] : [])] })
+  }
+
+  get state(): ContextState {
+    return { turns: this.turns, selection: this.selection, ...(this.references.length ? { references: this.references } : {}) }
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {

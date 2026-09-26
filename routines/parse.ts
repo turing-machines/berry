@@ -20,7 +20,7 @@ export type RoutineDefinition = Readonly<{
   conversation?: true
 }>
 
-export type Instructions = Readonly<{ definition: Readonly<{ name: string; description: string }>; instructions: string }>
+export type Instructions = Readonly<{ definition: Readonly<{ name: string; description: string }>; instructions: string; tools?: readonly string[] }>
 export type CodeDefinition = Readonly<{
   definition: ToolDefinition
   language: 'javascript'
@@ -73,9 +73,10 @@ export function parseSource(source: string): SourceDefinition {
     const { language, tools = [], port, ...definition } = raw
     return readCode({ definition, language: language!, tools, code: match[2]!, ...(port === undefined ? {} : { port }) })
   }
-  if (!Object.hasOwn(raw, 'model')) return readInstructions({
-    definition: raw, instructions: match[2]!,
-  })
+  if (!Object.hasOwn(raw, 'model')) {
+    const { tools, ...definition } = raw
+    return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
+  }
   const { model, tools = [], questions, context, port, conversation, ...definition } = raw
   return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!,
     ...(questions === undefined ? {} : { questions }), ...(context === undefined ? {} : { context }),
@@ -85,10 +86,12 @@ export function parseSource(source: string): SourceDefinition {
 export function readInstructions(value: Json): Instructions {
   const data = immutable(value) as Instructions
   if (!isObject(data)
-    || !hasKeys(data, ['definition', 'instructions'])
+    || !hasKeys(data, ['definition', 'instructions', ...(data.tools === undefined ? [] : ['tools'])])
     || !data.definition || !hasKeys(data.definition, ['description', 'name'])
     || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
   validateDefinition(data.definition)
+  if (data.tools !== undefined && (!Array.isArray(data.tools) || data.tools.some(name => typeof name !== 'string' || !name)
+    || new Set(data.tools).size !== data.tools.length)) throw new Error('Instruction tools must be distinct binding IDs')
   return data
 }
 

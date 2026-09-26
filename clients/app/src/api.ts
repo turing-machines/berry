@@ -2,8 +2,8 @@ import { createParser } from 'eventsource-parser'
 import type { Machine } from '../../../machine/machine.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 
-export type Page = ReturnType<Machine['read']>
-export type Execution = ReturnType<Machine['inspect']>
+export type Page = Awaited<ReturnType<Machine['read']>>
+export type Execution = Awaited<ReturnType<Machine['inspect']>>
 export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string }>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>

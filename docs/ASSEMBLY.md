@@ -66,6 +66,13 @@ limits:
 - `exports` optionally selects additional source definitions to retain beyond
   those reachable from the entry. It can expose callable routines or reusable
   instructions. Native entries used by opaque host code must be selected here.
+- `resources` optionally packages explicit read-only files:
+  `[{uri: 'file:///table.json', mimeType: application/json, path: ./table.json}]`.
+  Paths resolve relative to the assembly file and are read only during build.
+  The bundle retains bytes and metadata, not physical paths. Native routines
+  declare `tools: [read_resource]`; the loader supplies that scoped Tool and its
+  dependency grant. It does not belong in external `components` or `permissions`.
+  See [packaged resources](BUNDLES.md#packaged-resources).
 - `entry` names one configured step: code or a native routine. A finite Tool
   cannot serve as the startup entry.
 - `permissions` is the explicit ceiling of callable binding IDs granted by this

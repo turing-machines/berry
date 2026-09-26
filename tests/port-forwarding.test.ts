@@ -29,12 +29,12 @@ test('explicit forwarding composes through children, isolates siblings and prese
     const data = { id: 'fragment', kind: 'message' as const, content: { parts: [{ mediaType: 'audio/wav', raw: 'AAAA' }] } }
     assert.equal(await endpoint.emit(data), 1)
     assert.equal(await endpoint.emit(data), 1)
-    for (const target of [id, child, call]) assert.deepEqual(control.read(target).records.map(r => r.content), [data.content])
+    for (const target of [id, child, call]) assert.deepEqual((await control.read(target)).records.map(r => r.content), [data.content])
     const unrelated = await control.start('private', undefined, ['echo'], limits)
     await control.pump()
     await endpoint.emit({ id: 'hidden', kind: 'message', content: 'private' })
-    assert.deepEqual(control.read(unrelated).records, [])
-    assert.equal(control.read(id).records.length, 1)
+    assert.deepEqual((await control.read(unrelated)).records, [])
+    assert.equal((await control.read(id)).records.length, 1)
     await control.cancel(id)
     await assert.rejects(async () => await control.send(id, { id: 'late', content: 'ignored' }))
   } finally { await control.close() }
@@ -56,8 +56,8 @@ test('forwarding respects caller bounds and does not record a source-only fragme
     const revision = history.revision
     await assert.rejects(async () => await endpoint.emitBatch([{ id: 'two', kind: 'message', content: 'two' }, { id: 'three', kind: 'message', content: 'three' }]))
     assert.equal(history.revision, revision)
-    assert.equal(control.read(id).records.length, 1)
-    assert.equal(control.read(call).records.length, 1)
+    assert.equal((await control.read(id)).records.length, 1)
+    assert.equal((await control.read(call)).records.length, 1)
     await control.cancel(id)
     await assert.rejects(async () => await endpoint.emit({ id: 'late', kind: 'message', content: 'late' }), /closed/)
   } finally { await control.close() }
@@ -82,8 +82,8 @@ test('lost forwarding acknowledgement restores both endpoints once and never rep
     await first.control.close()
     const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
-      assert.equal(restored.control.read(id).records.length, after ? 1 : 0)
-      assert.equal(restored.control.read(call).records.length, after ? 1 : 0)
+      assert.equal((await restored.control.read(id)).records.length, after ? 1 : 0)
+      assert.equal((await restored.control.read(call)).records.length, after ? 1 : 0)
       assert.equal((await restored.control.run(id)).status, 'unknown')
       assert.equal(dispatched, 1)
     } finally { await restored.control.close() }
@@ -100,8 +100,8 @@ test('child step output exceeding its caller quota fails finitely without a part
     const id = await control.start('main', undefined, ['child'], limits)
     assert.equal((await control.run(id)).status, 'failed')
     const childId = control.view(id).calls[0]!.childId!
-    assert.deepEqual(control.read(id).records, [])
-    assert.deepEqual(control.read(childId).records, [])
+    assert.deepEqual((await control.read(id)).records, [])
+    assert.deepEqual((await control.read(childId)).records, [])
     assert.equal(control.view(childId).outcome?.status, 'failed')
   } finally { await control.close() }
 })

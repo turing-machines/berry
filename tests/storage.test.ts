@@ -59,7 +59,7 @@ test('SIGKILL before, during and after the actual FileStore transaction preserve
       const recovered = await History.open(new FileStore(path), () => 'must-not-replace')
       assert.equal(recovered.machineId, 'crash-test')
       assert.equal(recovered.revision, mode === 'after' ? 3 : 2)
-      if (mode === 'after') assert.equal(recovered.value(recovered.commits[2]!.values[0]!.$ref), 'owned payload'.repeat(100_000))
+      if (mode === 'after') assert.equal((await recovered.value(recovered.commits[2]!.values[0]!.$ref)), 'owned payload'.repeat(100_000))
       await recovered.commit(recovered.revision, [{ type: 'continues-after-crash' }])
       await recovered.close()
     })

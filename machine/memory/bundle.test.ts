@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Memory, reference, references } from './memory.ts'
-import { exportBundle, importBundle } from './bundle.ts'
+import { exportBundle, importBundle, streamBundle } from './bundle.ts'
 import { address, encode, type Json } from './value.ts'
 
 const bytes = (value: unknown) => new TextEncoder().encode(encode(value))
@@ -21,8 +21,8 @@ test('memory publishes closed immutable batches and follows only explicit conten
   assert.equal(memory.has(address('must not leak')), false)
   const ordinary = { text: missing, schema: { $ref: '#/$defs/Thing' }, description: { $ref: missing, name: 'literal' } }
   assert.deepEqual(references(ordinary), [])
-  assert.deepEqual(memory.closure(memory.put(ordinary)), [address(ordinary)])
-  assert.deepEqual(memory.closure(address(parent)), [leafRef, address(parent)])
+  assert.deepEqual([...memory.closure(memory.put(ordinary))], [address(ordinary)])
+  assert.deepEqual([...memory.closure(address(parent))], [leafRef, address(parent)])
   assert.throws(() => reference('unaddressed'), /Invalid/)
 })
 
@@ -73,4 +73,28 @@ test('closure traversal handles long graphs and framing preserves the full value
   for (let index = 0; index < 128; index++) deep = [deep]
   const ref = memory.put(deep), imported = importBundle(exportBundle(memory, ref))
   assert.deepEqual(imported.memory.get(ref), deep)
+})
+
+test('streaming preserves canonical UTF-8 bytes and stops traversing when its budget is exhausted', () => {
+  class ObservedMemory extends Memory {
+    reads = 0
+    override get(ref: string): Json { this.reads++; return super.get(ref) }
+  }
+  const memory = new ObservedMemory()
+  const leaf = memory.put({ text: 'Document: 🫐 漢字\n\"quoted\"', zero: -0 })
+  const root = memory.put({ asset: reference(leaf) })
+  const expected = bytes({ root, values: [memory.get(leaf), memory.get(root)], version: 1 })
+  const allowance = { bytes: expected.byteLength, values: 2 }
+  assert.deepEqual(Buffer.concat([...streamBundle(memory, root, allowance)]), Buffer.from(expected))
+  assert.deepEqual(exportBundle(memory, root, allowance), expected)
+  assert.throws(() => [...streamBundle(memory, root, { ...allowance, bytes: allowance.bytes - 1 })], /byte limit/)
+  assert.deepEqual(importBundle(expected).memory.get(leaf), memory.get(leaf))
+  let chain = root
+  for (let i = 0; i < 100; i++) chain = memory.put({ previous: reference(chain) })
+  memory.reads = 0
+  assert.throws(() => [...streamBundle(memory, chain, { bytes: 1_000_000, values: 5 })], /value limit/)
+  assert.ok(memory.reads <= 5, 'A deep closure must stop before reading beyond its value budget')
+  memory.reads = 0
+  assert.throws(() => [...streamBundle(memory, chain, { bytes: 1, values: 1000 })], /byte limit/)
+  assert.equal(memory.reads, 0, 'A rejected frame must not traverse content')
 })

@@ -12,7 +12,7 @@ is listed here; unlisted capabilities in those trees remain planned.
 Implemented: `machine/{machine.ts,installations.ts,memory/,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files, finite native commands, bounded JavaScript evaluation and Playwright MCP browser tools, `routines/`,
-`assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,revision,workspace,context}/`, `composition/`, `utils/`, `clients/cli/main.ts`,
+`assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,revision,resources,loading,workspace,context}/`, `composition/`, `utils/`, `clients/cli/`,
 `server/{http.ts,resource.ts}`, `scripts/`, and `tests/`. The browser adapter supplies
 a shared browser resource in the client's right-hand dock. Desktop embeds native
 Electron guest views; the remote server supplies a screencast surface.
@@ -47,8 +47,8 @@ executions, conversations, interfaces, and host lifetimes. Computation, data,
 IO, and events are the foundation; an agent need not continuously infer.
 [Bundles](BUNDLES.md) owns implemented memory, closure, source compilation/linking,
 startup admission and native installation. [Development](DEVELOPMENT.md) describes
-the bounded in-machine creation journey. Skill discovery and activation remain
-subsequent work. Agent behavior belongs outside Control.
+the bounded in-machine creation journey. [Content](CONTENT.md) describes generic addressed reads and native interface
+presentation. Agent behavior belongs outside Control.
 
 The machine's identity and persisted state are independent of its host process.
 Local and server placement use the same contracts; composition and adapters
@@ -154,6 +154,8 @@ machine/
 ├── memory/
 │   ├── value.ts         canonical JSON encoding and content addresses
 │   ├── memory.ts        immutable values, explicit references and closure
+│   ├── closure.ts       shared bounded traversal over explicit edges
+│   ├── cache.ts         evictable immutable payloads with byte and entry bounds
 │   ├── link.ts          symbolic content dependency resolution during build
 │   └── bundle.ts        common closure byte encoding and validation
 │
@@ -181,11 +183,13 @@ machine/
 | `Machine` | Public lifecycle and access to the assembled machine: startup, input, observation, and shutdown. Receives its collaborators explicitly. |
 | `Control` | Coordinates events, transitions, and dispatch through generic execution contracts. Does not interpret prompts or select application flows. |
 | `Execution` | Owns the invariants of one execution: admissible events, outstanding calls, and legal completion. Other objects do not rewrite its internal fields. |
-| `Memory` | Owns immutable addressed content and explicit reference closure. The same contract serves standalone builds and History's derived index. |
-| `History` | Owns bounded asynchronous admission, durable acknowledgement and publication ordering, graph admission and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
+| `Memory` | Owns a build's scoped immutable addressed content. Value preparation and closure traversal are shared with durable History. |
+| `ValueCache` | Owns bounded, evictable immutable payloads; it is derived from accepted storage and has no persistence or authority. |
+| `History` | Owns bounded asynchronous admission, durable acknowledgement and publication, content metadata, demand reads, graph admission and restoration over injected persistence; execution-event meaning belongs to Control. |
 | `Bindings` | Owns configured implementations; one identity cannot change its declared meaning. Control resolves calls through this owner. |
 | `Installations` | Projects accepted roots from History, observes per-installation availability during rebinding, and publishes new bindings only after durable admission. Native interpretation is injected from `routines/`. |
 | Compiler, linker and build | Source semantics live in `routines/compile.ts`; generic content resolution in `machine/memory/link.ts`; `routines/build.ts` orchestrates the reusable composition build. Assembly and development use that same build. |
+| `Resources` | `routines/resources.ts` validates packaged-file descriptors and owns a read-only URI map exposed through an ordinary scoped Tool. The composition root owns the bytes through content references. |
 | Calls and events | Explicit values and lifecycle representations. They need classes only where behavior or invariants justify them. |
 | Step, permission, limit, and context algorithms | Procedures where the responsibility is a transformation or check over explicit inputs. |
 
@@ -281,6 +285,7 @@ routines/
 ├── names.ts             shared source and authored-call name resolution
 ├── code.ts              native code runtime contract and byte allowance
 ├── build.ts             composition root and shared compiler/linker build
+├── resources.ts         packaged content validation and scoped read_resource Tool
 ├── load.ts              native installation binding to catalog and granted Tools
 ├── development.ts       build/install/start/inspect Tools using Machine
 ├── compose.ts           dependency resolution, snapshots, and delegated permissions
@@ -329,8 +334,9 @@ tools, or supplied by an external harness. It need not correspond to one file,
 one model call, or one execution. Keep the agent's behavioral composition
 distinct from the machine's resource configuration. The common bundle packages
 native definitions and declared requirements. Native installation now retains
-the graph and binds immutable callable exports. General distribution manifests,
-skill activation, and the external harness protocol remain open. The
+the graph and binds immutable callable exports. Addressed reads use `machine/content.ts`; native interface interpretation lives
+in `routines/content.ts`. General distribution manifests and external harnesses
+remain open. The
 native directory format accepts model instructions, reusable instructions, and
 JavaScript routine bodies. Pinned imports connect public exports from other
 composition closures. The host supplies ordinary Tools and an optional code
@@ -427,7 +433,9 @@ composition/
 └── models.ts            validate model declarations and connect selected adapters
 
 clients/
-├── cli/main.ts          bundle build/load, execution, history export and restoration
+├── cli/                 bundle build/load, execution, history export and restoration
+│   ├── main.ts          commands and explicit archive budgets
+│   └── export.ts        streamed file output and complete, exclusive publication
 ├── app/                 shared graphical client and platform facilities
 └── desktop/             native backend lifecycle, resident tray and packaging
 ```

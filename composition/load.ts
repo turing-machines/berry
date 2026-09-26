@@ -1,8 +1,33 @@
 import { compare } from '../utils/string.ts'
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs'
 import { join } from 'node:path'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import type { Source } from '../routines/compile.ts'
+import type { ResourceContent } from '../routines/resources.ts'
+
+export function loadResources(files: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]): readonly ResourceContent[] {
+  let bytes = 0
+  if (files.length > bundleLimits.values) throw new Error('Resource count exceeds bundle limit')
+  return files.map(file => {
+    if (!lstatSync(file.path).isFile()) throw new Error('Resource must be a regular file')
+    const fd = openSync(file.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd)
+      if (!stat.isFile()) throw new Error('Resource must be a regular file')
+      bytes += 4 * Math.ceil(stat.size / 3)
+      if (bytes > bundleLimits.bytes) throw new Error('Resource content exceeds bundle limit')
+      const content = Buffer.alloc(stat.size + 1)
+      let offset = 0
+      while (offset < content.length) {
+        const count = readSync(fd, content, offset, content.length - offset, null)
+        if (!count) break
+        offset += count
+      }
+      if (offset !== stat.size) throw new Error('Resource size changed during build')
+      return { uri: file.uri, mimeType: file.mimeType, blob: content.subarray(0, offset).toString('base64') }
+    } finally { closeSync(fd) }
+  })
+}
 
 export function loadSources(path: string): readonly Source[] {
   const sources: Source[] = []

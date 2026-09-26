@@ -12,6 +12,7 @@ import { validateDefinition, validateInput, validateOutput } from './tool-defini
 import type { ToolResult } from './tool.ts'
 import { appendMessage, consumeMessages, validateMessage, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
+import type { BundleLimits } from '../memory/bundle.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
@@ -34,21 +35,36 @@ export class Control {
   #closed = false
   #fault: unknown = null
 
-  constructor(history: History, bindings: Bindings, clock: Clock, capacity: number) {
+  private constructor(history: History, bindings: Bindings, clock: Clock, capacity: number) {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
     this.#capacity = capacity
     this.#bindings = bindings
+  }
+
+  static async open(history: History, bindings: Bindings, clock: Clock, capacity: number): Promise<Control> {
+    const control = new Control(history, bindings, clock, capacity)
+    await control.#restore()
+    return control
+  }
+
+  async #restore(): Promise<void> {
+    const history = this.#history
     const available = new Set<string>()
-    const read = (ref: string): Json => {
+    const exists = (ref: string): void => {
       if (!available.has(ref)) throw new Error('Event references a value not yet committed')
+    }
+    const read = async (ref: string): Promise<Json> => {
+      exists(ref)
       return history.value(ref)
     }
     for (const commit of history.commits) {
       for (const ref of commit.values) available.add(ref.$ref)
       available.add(address(commit))
-      this.#apply(commit.events.filter(value => contentRoot(value) === undefined).map(value => readEvent(value, read)), read)
+      const events: Event[] = []
+      for (const value of commit.events) if (contentRoot(value) === undefined) events.push(await readEvent(value, read))
+      this.#publish(events, await this.#prepare(events, read, exists))
     }
   }
 
@@ -64,13 +80,21 @@ export class Control {
       return Object.freeze({ executionId, call: this.view(executionId).calls.find(call => call.id === id)!, inFlight: this.#inFlight.has(id) })
     })
   }
-  view(id: string, revision?: number): ExecutionView {
-    if (revision === undefined) return this.#execution(id).view
+  view(id: string): ExecutionView
+  view(id: string, revision: number): Promise<ExecutionView>
+  view(id: string, revision?: number): ExecutionView | Promise<ExecutionView> {
+    return revision === undefined ? this.#execution(id).view : this.#historical(id, revision)
+  }
+
+  async #historical(id: string, revision: number): Promise<ExecutionView> {
     if (!Number.isSafeInteger(revision) || revision <= this.generation || revision > this.revision) throw new Error('Invalid history revision')
     let execution: Execution | undefined
     const available = new Set<string>()
-    const read = (ref: string): Json => {
+    const exists = (ref: string): void => {
       if (!available.has(ref)) throw new Error('Historical event references a later value')
+    }
+    const read = async (ref: string): Promise<Json> => {
+      exists(ref)
       return this.#history.value(ref)
     }
     for (const commit of this.#history.commits) {
@@ -79,17 +103,18 @@ export class Control {
       available.add(address(commit))
       for (const value of commit.events) {
         if (contentRoot(value) !== undefined) continue
-        const event = readEvent(value, read)
+        const event = await readEvent(value, read)
         if (event.executionId !== id) continue
         if (event.type === 'execution.started') execution = new Execution(event)
-        else execution?.apply(event, read)
+        else await execution?.apply(event, read, exists)
       }
     }
     if (!execution) throw new Error('Execution did not exist at this revision')
     return execution.view
   }
-  value(ref: string): Json { return this.#history.value(ref) }
-  export(root?: string): Uint8Array { return this.#history.export(root) }
+  value(ref: string): Promise<Json> { return this.#history.value(ref) }
+  export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
+  exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#history.exportStream(root, allowance) }
 
   async send(id: string, message: Message): Promise<number> {
     return (await this.sendBatch(id, [message]))[0]!
@@ -104,19 +129,26 @@ export class Control {
     })
   }
 
-  read(id: string, after = 0, limit = 64) {
+  #page(id: string, after: number, limit: number) {
     const { execution, call, port } = this.#endpoint(id)
     if (!Number.isSafeInteger(after) || after < 0 || after > port.records.length
       || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error('Invalid port page')
-    const records = port.records.slice(after, after + limit).map(record => ({ ...record, content: this.value(record.content) }))
+    const records = port.records.slice(after, after + limit)
     const cursor = records.at(-1)?.sequence ?? after
     return immutable({ records, cursor, more: cursor < port.records.length, outcome: call ? call.outcome : execution.outcome })
+  }
+
+  async read(id: string, after = 0, limit = 64) {
+    const page = this.#page(id, after, limit)
+    const records = []
+    for (const record of page.records) records.push({ ...record, content: await this.value(record.content) })
+    return immutable({ ...page, records })
   }
 
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
     this.#available()
     const after = options.after ?? 0, limit = options.limit ?? 64
-    this.read(id, after, limit)
+    this.#page(id, after, limit)
     const deadline = this.#endpoint(id).execution.limits.deadline
     return new Subscription(async cursor => {
       this.#available()
@@ -197,17 +229,20 @@ export class Control {
       || permissions === undefined && address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
     const granted = permissions ?? previous.permissions
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
-    validateInput(binding.target.definition, previous.input === null ? undefined : this.value(previous.input))
+    const input = previous.input === null ? undefined : await this.value(previous.input)
+    const retained = previous.state === null ? null : await this.value(previous.state)
+    const messages = []
+    for (const messageId of previous.ports[id]!.pending) {
+      const record = previous.ports[id]!.records.find(record => record.id === messageId)!
+      messages.push({ id: messageId, content: await this.value(record.content) })
+    }
+    validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
-    const state = binding.implementation.resume({ state: previous.state === null ? null : this.value(previous.state),
-      input: previous.input === null ? undefined : this.value(previous.input), outcome: previous.outcome,
+    const state = binding.implementation.resume({ state: retained, input, outcome: previous.outcome,
       calls: previous.calls,
       results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
-      messages: previous.ports[id]!.pending.map(id => {
-        const record = previous.ports[previous.id]!.records.find(record => record.id === id)!
-        return { id, content: this.value(record.content) }
-      }) })
+      messages })
     const next = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [
       { type: 'execution.started', executionId: next, at, target: binding.target, input: previous.input,
@@ -263,13 +298,14 @@ export class Control {
       if (this.#occupied() >= this.#capacity) break
       for (const planned of this.#execution(id).view.calls) {
         if (planned.outcome || planned.childId || planned.dispatched) continue
+        const args = planned.args === null ? undefined : await this.value(planned.args)
         const available = await this.#history.transaction(async transaction => {
           this.#available()
           const execution = this.#execution(id).view
           const call = execution.calls.find(value => value.id === planned.id)!
           if (execution.outcome || call.outcome || call.dispatched || execution.limits.deadline <= this.#clock.now()) return true
           if (this.#occupied() >= this.#capacity || this.#occupied(execution.rootId) >= execution.limits.concurrency) return false
-          await this.#dispatch(transaction, execution, call)
+          await this.#dispatch(transaction, execution, call, args)
           if (this.#active.delete(id)) this.#active.add(id)
           return true
         })
@@ -347,16 +383,17 @@ export class Control {
     let step: Step
     const updates: PortRecord[] = []
     try {
-      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({
-        state: execution.state === null ? null : this.value(execution.state),
-        input: execution.input === null ? undefined : this.value(execution.input),
-        calls: execution.calls,
+      const messages = []
+      if (!computed) for (const id of execution.ports[execution.id]?.pending ?? []) {
+        const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
+        messages.push({ id, content: await this.value(record.content) })
+      }
+      const state = computed || execution.state === null ? null : await this.value(execution.state)
+      const input = computed || execution.input === null ? undefined : await this.value(execution.input)
+      this.#available()
+      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls,
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
-        messages: immutable((execution.ports[execution.id]?.pending ?? []).map(id => {
-          const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
-          return { id, content: this.value(record.content) }
-        })),
-      }))
+        messages: immutable(messages) }))
       if (proposal instanceof Promise) return { execution, proposal }
       step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
@@ -447,7 +484,7 @@ export class Control {
     }
   }
 
-  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call): Promise<void> {
+  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined): Promise<void> {
     const binding = call.target ? this.#bindings.get(call.target.id) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
@@ -467,7 +504,7 @@ export class Control {
     this.#inFlight.set(call.id, controller)
     let work: Promise<ToolResult>
     try {
-      work = binding.implementation.tool.execute(call.args === null ? undefined : this.value(call.args), { id: call.id, signal: controller.signal,
+      work = binding.implementation.tool.execute(args, { id: call.id, signal: controller.signal,
         ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
     } catch { work = Promise.reject(new Error('Tool failed')) }
     void Promise.resolve(work).then(result => {
@@ -569,9 +606,10 @@ export class Control {
     const next = port.pending[0]
     if (next === undefined) return null
     const record = port.records.find(record => record.direction === 'input' && record.id === next)!
+    const content = await this.value(record.content)
     await this.#commit(transaction, [{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
     await this.#portOpen(transaction, id)
-    return Object.freeze({ id: next, content: this.value(record.content) })
+    return Object.freeze({ id: next, content })
   }
 
   async #deliverInput(transaction: Transaction, id: string): Promise<void> {
@@ -630,9 +668,12 @@ export class Control {
     this.#available()
     const payloads: Json[] = [...values, ...events.flatMap(event => 'outcome' in event ? [event.outcome as Json] : [])]
     const added = new Map(payloads.map(value => [address(value), immutable(value)]))
-    const read = (ref: string): Json => added.has(ref) ? added.get(ref)! : this.value(ref)
+    const read = async (ref: string): Promise<Json> => added.has(ref) ? added.get(ref)! : this.value(ref)
+    const exists = (ref: string): void => {
+      if (!added.has(ref) && !this.#history.has(ref)) throw new Error(`Unknown value: ${ref}`)
+    }
     const frozen = immutable(this.#forward(events))
-    const projections = this.#prepare(frozen, read)
+    const projections = await this.#prepare(frozen, read, exists)
     try { await transaction.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
       this.#fault = error
@@ -671,15 +712,11 @@ export class Control {
     return expanded
   }
 
-  #apply(events: readonly Event[], read: (ref: string) => Json): void {
-    this.#publish(events, this.#prepare(events, read))
-  }
-
-  #prepare(events: readonly Event[], read: (ref: string) => Json): Map<string, Execution> {
+  async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<Map<string, Execution>> {
     const changed = new Map<string, Execution>()
     const unresolved = new Set(this.#unresolved)
     for (const event of events) {
-      readEvent(eventJson(event), read)
+      await readEvent(eventJson(event), read)
       if (event.type === 'call.reconciled' && !unresolved.has(event.callId)) throw new Error('Call has no unresolved attempt')
       if (event.type === 'call.dispatched') unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed'
@@ -701,7 +738,7 @@ export class Control {
           || event.parentCallId !== null || event.rootId !== event.executionId || this.#requests.has(event.requestId)
           || [...changed.values()].some(execution => execution.view.requestId === event.requestId))) throw new Error('Invalid or duplicate start receipt')
         validateDefinition(event.target.definition)
-        if (event.input !== null) read(event.input)
+        if (event.input !== null) exists(event.input)
         changed.set(event.executionId, new Execution(event))
       } else {
         let execution = changed.get(event.executionId)
@@ -709,7 +746,7 @@ export class Control {
           execution = new Execution(this.view(event.executionId))
           changed.set(event.executionId, execution)
         }
-        execution.apply(event, read)
+        await execution.apply(event, read, exists)
       }
     }
     return changed

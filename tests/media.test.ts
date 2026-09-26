@@ -122,7 +122,7 @@ test('native initial media and queued media compile through the SDK, survive reo
       const compile = connection.startsWith('openrouter') ? openrouter : anthropic
       assert.deepEqual(user.map((m: { content: Json }) => m.content), [compile(image, ['text', 'image']), compile(additional, ['text', 'image', 'audio'])])
       assert.equal(restored.control.view(id).ports[id]!.pending.length, 0)
-      assert.deepEqual(restored.control.value(restored.control.view(id).input!), image)
+      assert.deepEqual((await restored.control.value(restored.control.view(id).input!)), image)
       const requestCommit = restored.history.commits.find(c => c.events.some(e => (e as { consumeMessages?: string[] }).consumeMessages?.includes('media-1')))!
       assert.ok(requestCommit.events.some(e => (e as { calls?: unknown[] }).calls?.length === 1))
     } finally { await restored.control.close() }

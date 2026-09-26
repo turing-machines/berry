@@ -4,6 +4,8 @@ import { mkdtempSync, writeFileSync, readFileSync, unlinkSync, rmSync, existsSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { readdir } from 'node:fs/promises'
+import { writeBundle } from '../clients/cli/export.ts'
 import { stringify } from 'yaml'
 import { Memory, reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
@@ -31,7 +33,7 @@ test('history exports the latest closed prefix, restores its identity, and never
   const store = new FaultStore(), history = await History.open(store, () => 'bundle-history')
   const leaf = 'retained', parent = { dependency: reference(address(leaf)) }
   await history.commit(1, [{ type: 'first' }], [parent, leaf])
-  const snapshot = history.export()
+  const snapshot = (await history.export())
   const imported = importBundle(snapshot)
   assert.equal(imported.root, address(history.commits.at(-1)!))
   assert.deepEqual(imported.memory.get(address(parent)), parent)
@@ -39,25 +41,58 @@ test('history exports the latest closed prefix, restores its identity, and never
   assert.equal(importBundle(exportBundle(imported.memory, origin)).memory.size, 1)
   await history.commit(2, [{ type: 'second' }], ['later private content'])
   assert.equal(imported.memory.has(address('later private content')), false)
-  const restored = await History.open(new MemoryStore(), () => { throw new Error('Must preserve identity') }, snapshot)
+  const restored = await History.open(new MemoryStore(), () => { throw new Error('Must preserve identity') }, { bundle: snapshot })
   assert.equal(restored.machineId, history.machineId)
   assert.equal(restored.revision, 2)
-  assert.deepEqual(restored.export(), snapshot)
+  assert.deepEqual((await restored.export()), snapshot)
   await restored.commit(2, [{ type: 'continued' }])
   await restored.reset(restored.generation)
-  const reset = await History.open(new MemoryStore(), () => 'unused', restored.export())
+  const reset = await History.open(new MemoryStore(), () => 'unused', { bundle: await restored.export() })
   assert.equal(reset.generation, 3)
   assert.equal(reset.machineId, history.machineId)
-  assert.equal(importBundle(reset.export()).memory.size, 1)
+  assert.equal(importBundle((await reset.export())).memory.size, 1)
   await reset.commit(reset.revision, [{ type: 'after reset' }])
-  assert.throws(() => reset.value(address(leaf)), /Unknown/)
+  await assert.rejects(async () => (await reset.value(address(leaf))), /Unknown/)
   await reset.close()
   store.failAt = history.revision
   await assert.rejects(async () => await history.commit(history.revision, [{}], ['uncommitted']), /failure/)
-  assert.throws(() => history.value(address('uncommitted')), /Unknown/)
-  assert.throws(() => history.export(), /unavailable/)
+  await assert.rejects(async () => (await history.value(address('uncommitted'))), /Unknown/)
+  await assert.rejects(async () => (await history.export()), /unavailable/)
   await history.close()
   await restored.close()
+})
+
+test('a streamed history pins its prefix and budget before later commits and restores with an explicit allowance', async t => {
+  const history = await History.open(new MemoryStore(), () => 'streamed-history')
+  t.after(() => history.close())
+  await history.commit(history.revision, [{ type: 'first' }], ['retained'])
+  const expected = (await history.export()), allowance = { bytes: expected.length, values: 3 }
+  const stream = history.exportStream(undefined, allowance)
+  allowance.bytes = 1
+  await history.commit(history.revision, [{ type: 'later' }], ['excluded'])
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(stream)), Buffer.from(expected))
+  await assert.rejects(History.open(new MemoryStore(), () => 'unused', { bundle: expected, capacity: 256, bundleLimits: { bytes: expected.length - 1, values: 3 } }), /byte limit/)
+  const restored = await History.open(new MemoryStore(), () => 'unused', { bundle: expected, capacity: 256, bundleLimits: { bytes: expected.length, values: 3 } })
+  t.after(() => restored.close())
+  assert.deepEqual((await restored.export()), expected)
+  await assert.rejects(async () => (await restored.value(address('excluded'))), /Unknown/)
+})
+
+test('streamed file export publishes only complete content and preserves existing destinations', async t => {
+  const dir = directory(t), path = join(dir, 'history.bundle'), abort = new AbortController()
+  const chunk = Uint8Array.of(1, 2, 3)
+  function* failure() { yield chunk; throw new Error('Export failed') }
+  await assert.rejects(writeBundle(path, failure(), abort.signal), /Export failed/)
+  assert.deepEqual(await readdir(dir), [])
+  function* cancelled() { yield chunk; abort.abort(); yield chunk }
+  await assert.rejects(writeBundle(path, cancelled(), abort.signal), /abort/i)
+  assert.deepEqual(await readdir(dir), [])
+  const signal = new AbortController().signal
+  await writeBundle(path, [chunk], signal)
+  assert.deepEqual(readFileSync(path), Buffer.from(chunk))
+  await assert.rejects(writeBundle(path, [Uint8Array.of(9)], signal), /EEXIST/)
+  assert.deepEqual(readFileSync(path), Buffer.from(chunk))
+  assert.deepEqual(await readdir(dir), ['history.bundle'])
 })
 
 test('invalid restoration leaves storage empty; an existing history cannot be overwritten', async t => {
@@ -65,16 +100,16 @@ test('invalid restoration leaves storage empty; an existing history cannot be ov
   const memory = new Memory()
   const origin = memory.put({ version: 1, machineId: 'import-test', sequence: 0, previous: null, events: [], values: [] })
   const invalid = memory.put({ version: 1, machineId: 'import-test', sequence: 2, previous: reference(origin), events: [{}], values: [] })
-  await assert.rejects(async () => await History.open(new FileStore(path), () => 'unused', exportBundle(memory, invalid)), /Corrupt/)
+  await assert.rejects(async () => await History.open(new FileStore(path), () => 'unused', { bundle: exportBundle(memory, invalid) }), /Corrupt/)
   const empty = new FileStore(path)
   assert.deepEqual(await Array.fromAsync(empty.read()), [])
   await empty.close()
   const history = await History.open(new FileStore(path), () => 'existing')
-  const snapshot = history.export()
+  const snapshot = (await history.export())
   await history.close()
-  await assert.rejects(async () => await History.open(new FileStore(path), () => 'unused', snapshot), /empty storage/)
+  await assert.rejects(async () => await History.open(new FileStore(path), () => 'unused', { bundle: snapshot }), /empty storage/)
   const reopened = await History.open(new FileStore(path), () => 'unused')
-  assert.deepEqual(reopened.export(), snapshot)
+  assert.deepEqual((await reopened.export()), snapshot)
   await reopened.close()
   const malformed = memory.put({ version: 1, machineId: 'import-test', sequence: 1,
     previous: reference(origin), events: [{ type: 'unknown-event' }], values: [] })
@@ -98,10 +133,10 @@ test('restoring dispatched work retains uncertainty and cannot repeat its extern
   const id = await first.control.start('main', undefined, ['echo'], executionLimits)
   await first.control.pump()
   assert.equal(effects, 1)
-  const view = first.control.view(id), snapshot = first.history.export()
+  const view = first.control.view(id), snapshot = (await first.history.export())
   await first.control.close()
-  const history = await History.open(new MemoryStore(), () => 'unused', snapshot)
-  const restored = new Control(history, new Bindings(bindings), new TestClock(), 1)
+  const history = await History.open(new MemoryStore(), () => 'unused', { bundle: snapshot })
+  const restored = (await Control.open(history, new Bindings(bindings), new TestClock(), 1))
   try {
     assert.deepEqual(restored.view(id), view)
     await restored.run(id)
@@ -146,7 +181,7 @@ test('native startup runs from built definitions after source removal, using rec
   const id = (await startAssembly(machine, assembly, Date.now()))!
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Hello from the bundle' })
   assert.equal(calls, 1)
-  const view = machine.inspect(id), snapshot = machine.export()
+  const view = machine.inspect(id), snapshot = (await machine.export())
   assert.equal(new TextDecoder().decode(snapshot).includes('receiver-only-key'), false)
   await machine.close()
   const restored = await compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, { bundle: snapshot })
@@ -189,6 +224,15 @@ test('CLI builds, runs, exports and restores without access to the assembly sour
   const completed = JSON.parse(run('run', state, 'One two three', '--bundle', bundle))
   assert.deepEqual(completed.outcome, { status: 'completed', content: 'Words: 3' })
   run('export', state, exported)
+  const refused = join(dir, 'refused.bundle')
+  const limited = spawnSync(process.execPath, ['clients/cli/main.ts', 'export', state, refused, '--max-bytes', '1'], { encoding: 'utf8', timeout: 10_000 })
+  assert.equal(limited.status, 1, limited.stderr)
+  assert.match(limited.stderr, /byte limit/)
+  assert.equal(existsSync(refused), false)
+  const denied = join(dir, 'denied.sqlite')
+  const restoreLimit = spawnSync(process.execPath, ['clients/cli/main.ts', 'restore', exported, denied, '--max-values', '1'], { encoding: 'utf8', timeout: 10_000 })
+  assert.equal(restoreLimit.status, 1, restoreLimit.stderr)
+  assert.equal(existsSync(denied), false)
   run('restore', exported, restored)
   assert.equal(run('inspect', state), run('inspect', restored))
   const rejection = spawnSync(process.execPath, ['clients/cli/main.ts', 'restore', exported, restored], { encoding: 'utf8', timeout: 10_000 })
@@ -210,7 +254,7 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
     const root = memory.put({ implementation: 'assembly-v1', components: [], composition: reference(composition), entry: 'bad', permissions: [], limits })
     assert.throws(() => loadBundle(exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
     const history = await History.open(new MemoryStore(), () => 'wrong-root')
-    assert.throws(() => loadBundle(history.export(), [], {}, noNetwork), /not an assembly/)
+    await assert.rejects(async () => loadBundle((await history.export()), [], {}, noNetwork), /not an assembly/)
     await history.close()
     assert.throws(() => importBundle(new TextEncoder().encode(encode({ version: 1, root, values: [memory.get(root)] }))), /Unresolved/)
   } finally { await installed.close() }

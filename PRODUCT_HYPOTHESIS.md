@@ -17,6 +17,13 @@ current primary evidence; this one owns the demand and business tests. The
 analogy does not establish market timing, inevitable adoption, or who captures
 economic value.
 
+The dated [market trajectory research](docs/MARKET_TRAJECTORY_2026_09.md) traces
+primary-source reference points from ChatGPT's 2022 launch through 2026-09-26,
+separates commercial evidence from product announcements, and sets conditional
+forecasts for March and September 2027. Its competitive findings and proposed
+tests inform this hypothesis; they do not establish demand or change the
+accepted implementation priorities.
+
 ## Core hypothesis
 
 Berry should be a personal environment for installing, creating, and adapting

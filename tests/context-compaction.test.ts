@@ -84,7 +84,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
     assert.equal(shown.summary, 'Summary 2')
     assert.deepEqual(shown.turns.map(turn => turn.results[0]!.outcome.content), ['gamma'])
     assert.equal(shown.tools.some(tool => tool.name === 'summarize'), false)
-    const state = control.value(control.view(id).state!) as any
+    const state = (await control.value(control.view(id).state!)) as any
     assert.deepEqual(state.context.turns.map((turn: any) => turn.results[0].outcome.content), ['alpha', 'beta', 'gamma'])
     assert.equal(state.context.selection.start, 2)
     assert.equal(control.view(id).calls.length, 9)
@@ -126,7 +126,7 @@ test('accepted summary and undispatched continuation each reopen without repeati
       await assert.rejects(async () => await first.control.pump(), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
-      prepared = first.control.value(call.args!)
+      prepared = (await first.control.value(call.args!))
     }
     await first.control.close()
     const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
@@ -135,7 +135,7 @@ test('accepted summary and undispatched continuation each reopen without repeati
       assert.equal(f.model.inputs.length, 3)
       assert.equal(f.model.inputs.at(-1)!.summary, 'Recorded summary')
       assert.equal(restored.control.executions.length, 2)
-      if (prepared) assert.deepEqual(restored.control.value(restored.control.view(id).calls.at(-1)!.args!), prepared)
+      if (prepared) assert.deepEqual((await restored.control.value(restored.control.view(id).calls.at(-1)!.args!)), prepared)
     } finally { await restored.control.close() }
   }
 })

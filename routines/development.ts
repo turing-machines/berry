@@ -5,8 +5,10 @@ import type { Tool } from '../machine/control/tool.ts'
 import { validateInput, type Schema } from '../machine/control/tool-definition.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
-import { buildComposition } from './build.ts'
+import { buildComposition, readComposition, exportedReference } from './build.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
+import type { ResourceContent } from './resources.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'install_agent', 'start_agent', 'inspect_agent'])
 
@@ -45,22 +47,32 @@ export function developmentTools(machine: Machine, permissions: readonly string[
         required: ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
       exports: strings, requirements: strings,
+      resources: { type: 'array', items: { type: 'object', properties: {
+        uri: { type: 'string' }, mimeType: { type: 'string' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
+      }, required: ['uri', 'mimeType', 'blob'], additionalProperties: false } },
       imports: { type: 'array', items: { type: 'object', properties: {
         name: { type: 'string' }, root: { type: 'string', description: 'Accepted library installation root.' }, export: { type: 'string' },
       }, required: ['name', 'root', 'export'], additionalProperties: false } },
     }, ['sources'], async args => ({ root: await machine.admit(buildComposition(args.sources as readonly Source[],
       args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
       args.requirements as readonly string[] | undefined ?? [],
-      (args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(item => ({
-        name: item.name, export: item.export, bundle: machine.export(authorized(item.root).composition.$ref),
-      })))) })),
-    binding('install_agent', 'Bind a retained composition to permitted machine resources. Returns an immutable installation and its callable exports.', {
+      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
+        name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
+      }))), args.resources as readonly ResourceContent[] | undefined ?? [])) })),
+    binding('install_agent', 'Bind a retained composition to permitted machine resources. Returns an immutable installation, callable exports, and public content addresses.', {
       root: { type: 'string' }, permissions: strings,
     }, ['root'], async args => {
       const requested = args.permissions as readonly string[] | undefined ?? defaultGrants
       if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
-      const root = await machine.install(machine.export(args.root as string), requested)
-      return { root, exports: machine.installations.find(item => item.root === root)!.installation.exports }
+      const bytes = await machine.export(args.root as string)
+      const content = importBundle(bytes)
+      const source = readComposition(ref => content.memory.get(ref), content.root)
+      const exports = [...source.exports, ...source.routines.filter(value => value.definition.name === source.definition.entry)]
+      const values = [...new Map(exports.map(value => [value.definition.name, value])).values()]
+        .map(value => ({ address: exportedReference(source, value.definition.name)!, ...value.definition }))
+      const root = await machine.install(bytes, requested)
+      return { root, exports: machine.installations.find(item => item.root === root)!.installation.exports,
+        content: values }
     }),
     binding('start_agent', 'Start an installed export as separate bounded work. Returns immediately; inspect its execution to obtain the result.', {
       root: { type: 'string' }, entry: { type: 'string' },

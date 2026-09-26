@@ -134,7 +134,7 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   const id = await first.control.start('main', undefined, ['exec'], { calls: 1, steps: 3, concurrency: 1, deadline: 10000 })
   await first.control.pump()
   const call = first.control.view(id).calls[0]!.id
-  await waitFor(() => first.control.read(call).records.length > 0)
+  await waitFor(async () => (await first.control.read(call)).records.length > 0)
   const records = await Array.fromAsync(first.store.read())
   await first.control.close()
   await f.exec.close()
@@ -148,7 +148,7 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   } } }], new MemoryStore(records))
   t.after(async () => await recovered.control.close())
   assert.deepEqual(await recovered.control.run(id), { status: 'completed', content: ['unknown'] })
-  assert.equal(recovered.control.read(call).records.length, 1)
+  assert.equal((await recovered.control.read(call)).records.length, 1)
   assert.equal(dispatches, 0)
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), observed)
   assert.equal(observed, 'x')

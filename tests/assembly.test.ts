@@ -229,7 +229,7 @@ test('desktop entry replacement retires old work but does not renew work or infe
   assert.equal(machine.inspect(active).target.version, '1')
   const next = await machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
   assert.equal(machine.inspect(next).target.version, '2')
-  assert.equal(machine.value(machine.inspect(next).state!), 'retained')
+  assert.equal((await machine.value(machine.inspect(next).state!)), 'retained')
   assert.equal(machine.inspect(next).calls.length, 0)
   assert.equal(machine.inspect(next).waitingInput, true)
 })
@@ -247,7 +247,7 @@ test('preflight compares outstanding Tool targets and their ports before recover
     } },
   })
   const assembly = f.load(installed)
-  const control = new Control((await History.open(new FileStore(f.state), () => 'assembly-test')), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const control = (await Control.open((await History.open(new FileStore(f.state), () => 'assembly-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const id = await control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   await control.pump()
@@ -274,14 +274,14 @@ test('selected code ports remain usable through the public machine API', async t
       : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
   f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
   const assembly = f.load([binding])
-  const control = new Control((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2)
+  const control = (await Control.open((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const machine = new Machine(control)
   t.after(async () => await machine.close())
   checkAssembly(machine, assembly)
   const id = await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   await control.pump()
-  assert.equal(machine.read(id).records[0]!.content, 'Which format?')
+  assert.equal((await machine.read(id)).records[0]!.content, 'Which format?')
   await machine.send(id, { id: 'answer', content: 'Plain text' })
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Plain text' })
 })

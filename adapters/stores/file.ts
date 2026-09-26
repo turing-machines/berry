@@ -54,6 +54,9 @@ export class FileStore implements Store {
   async append(sequence: number, record: string): Promise<void> {
     await this.#request({ operation: 'append', sequence, record })
   }
+  async get(sequence: number, ref: string): Promise<string | undefined> {
+    return (await this.#request({ operation: 'get', sequence, ref })).value
+  }
   async reset(sequence: number, record: string): Promise<void> {
     await this.#request({ operation: 'reset', sequence, record })
   }

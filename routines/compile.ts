@@ -37,7 +37,8 @@ export class Compiler {
     }
   }
 
-  compile(entry: string | null, exports: readonly string[], external: readonly string[]): Readonly<{
+  compile(entry: string | null, exports: readonly string[], external: readonly string[],
+    imports: ReadonlyMap<string, Readonly<{ ref: string; source: SourceDefinition }>> = new Map()): Readonly<{
     entry: string | null; routines: readonly string[]; exports: readonly string[]; requirements: readonly string[];
     values: ReadonlyMap<string, PendingValue>
   }> {
@@ -100,7 +101,7 @@ export class Compiler {
             const end = line.indexOf(']]', cursor + 2)
             if (end < 0) throw new Error(`Unclosed source reference in ${this.#sources.get(name)!.path}`)
             const target = resolve(line.slice(cursor + 2, end).trim(), name)
-            source(target)
+            if (!imports.has(target)) source(target)
             append(line.slice(start, cursor))
             append({ name: target })
             cursor = end + 2
@@ -115,24 +116,27 @@ export class Compiler {
     const selected = new Set<string>(), values = new Map<string, PendingValue>(), requirements = new Set<string>()
     const compile = (name: string): SourceDefinition => {
       const definition = source(name), parts = 'code' in definition ? [] : expand(name, [])
-      const dependencies = [...new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))].sort()
+      const references = [...new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))].sort()
+      const dependencies = references.filter(name => !imports.has(name))
       for (const dependency of dependencies) selected.add(dependency)
       const normalized = 'model' in definition ? readRoutine({ ...definition,
         tools: definition.tools.map(id => resolve(id, name)),
         ...(definition.context?.summary ? { context: { ...definition.context, summary: resolve(definition.context.summary, name) } } : {}),
-      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(id => resolve(id, name)) }) : definition
+      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(id => resolve(id, name)) })
+        : readInstructions({ ...definition, ...(definition.tools ? { tools: definition.tools.map(id => resolve(id, name)) } : {}) })
       values.set(name, { dependencies, value: addresses => {
         let size = 0
         const instructions = parts.map(part => {
-          const metadata = typeof part === 'string' ? undefined : source(part.name).definition
+          const imported = typeof part === 'string' ? undefined : imports.get(part.name)
+          const metadata = typeof part === 'string' ? undefined : (imported?.source ?? source(part.name)).definition
           const text = typeof part === 'string' ? part
-            : `${metadata!.name} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${addresses.get(part.name)!})`
+            : `${metadata!.name} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${imported?.ref ?? addresses.get(part.name)!})`
           size += new TextEncoder().encode(text).length
           if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
           return text
         }).join('')
         return immutable({ source: 'code' in normalized ? normalized : { ...normalized, instructions },
-          references: [...new Set(addresses.values())].sort().map(reference) })
+          references: [...new Set([...addresses.values(), ...references.flatMap(name => imports.has(name) ? [imports.get(name)!.ref] : [])])].sort().map(reference) })
       } })
       return normalized
     }
@@ -149,7 +153,7 @@ export class Compiler {
     // Iteration observes newly selected dependencies; call cycles need no recursive hashes.
     for (const name of selected) {
       const definition = compile(name)
-      if (isCallable(definition)) for (const dependency of [...definition.tools,
+      for (const dependency of [...(definition.tools ?? []),
         ...('context' in definition && definition.context?.summary ? [definition.context.summary] : [])]) {
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }
         if (!isCallable(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)

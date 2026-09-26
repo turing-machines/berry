@@ -28,7 +28,7 @@ const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [
 const child = routines.find(r => r.binding.id === 'classify-text')!
 const parent = routines.find(r => r.binding.id === 'triage')!
 const history = await History.open(new FileStore(path), () => 'classification-http-witness')
-const control = new Control(history, new Bindings([...catalog.bindings, child.binding, parent.binding]), new SystemClock(), 2)
+const control = (await Control.open(history, new Bindings([...catalog.bindings, child.binding, parent.binding]), new SystemClock(), 2))
 try {
   const permissions = parent.permissions
   const id = mode === 'start' ? (await control.start(parent.binding.id, 'My payment failed today.', permissions,

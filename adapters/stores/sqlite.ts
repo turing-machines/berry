@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync } from 'node:fs'
+import { reference } from '../../machine/memory/memory.ts'
 
 const applicationId = 0x42455259
 
@@ -36,6 +37,18 @@ export class SqliteStore {
 
   append(sequence: number, record: string): void {
     this.#write(sequence, record, false)
+  }
+
+  get(sequence: number, ref: string): string | undefined {
+    if (!Number.isSafeInteger(sequence) || sequence < 0) throw new Error('Invalid journal sequence')
+    reference(ref)
+    // -> preserves JSON null, booleans and number spelling; ->> would coerce
+    // them into SQL types. Only the selected value crosses the worker boundary.
+    const row = this.#db.prepare('SELECT record -> ? AS value FROM commits WHERE sequence = ?')
+      .get(`$.values."${ref}"`, sequence)
+    if (!row || row['value'] === null) return undefined
+    if (typeof row['value'] !== 'string') throw new Error('Invalid stored value')
+    return row['value']
   }
 
   page(after: number): readonly string[] {

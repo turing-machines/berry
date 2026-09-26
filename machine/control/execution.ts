@@ -44,7 +44,7 @@ export class Execution {
   get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.inbox.length > 0
     || this.#view.waitingInput && (this.#view.ports[this.#view.id]?.pending.length ?? 0) > 0) }
 
-  apply(event: Event, value: (ref: string) => Json): void {
+  async apply(event: Event, value: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<void> {
     const current = this.#view
     if (event.executionId !== current.id) throw new Error('Wrong execution')
     if (event.type === 'execution.started') throw new Error('Execution already exists')
@@ -69,14 +69,14 @@ export class Execution {
         || event.type === 'port.message' && call && event.message.direction === 'output' && !call.dispatched) {
         throw new Error('Tool port requires a dispatched call')
       }
-      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, value(event.message.content))
+      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, await value(event.message.content))
         : consumeMessages(port, event.messages)
       this.#view = immutable({ ...current, ports: { ...current.ports, [event.portId]: next } })
       return
     }
     if (event.type === 'execution.stepped') {
       if (current.outcome) throw new Error('Execution is terminal')
-      value(event.state)
+      exists(event.state)
       if (new Set(event.consume).size !== event.consume.length || event.consume.some(id => !current.inbox.includes(id))) {
         throw new Error('Result was not available for consumption')
       }
@@ -95,7 +95,7 @@ export class Execution {
           throw new Error('Invalid output forwarding')
         }
         ids.add(call.id)
-        if (call.args !== null) value(call.args)
+        if (call.args !== null) exists(call.args)
         if (call.target?.port && !call.childId) {
           validatePort(call.target.port)
           ports[call.id] = emptyPort()
