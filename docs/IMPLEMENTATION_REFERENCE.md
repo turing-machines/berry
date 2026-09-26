@@ -1,6 +1,7 @@
 # Language Machine: Implementation Reference
 
-Status: design baseline with the first History, Control, and CLI implementation.
+Status: design baseline with History, Control, graph bundles, native installation,
+and the CLI development journey implemented.
 Model integrations and the remaining stages are identified below.
 Date: 2026-09-24.
 Updated: 2026-09-26.
@@ -51,8 +52,8 @@ The callable description, Tool interface, and call/result rules are in
 - **Build the startup bundle before loading its selected agent.** The main entry
   is declared data. Its behavior and supporting agents belong to the bundle,
   while the machine provides common contracts. [Assembly](ASSEMBLY.md) implements
-  the current path through common bundle build and admission; dynamic installation
-  and source linking remain subsequent work.
+  startup through common bundle build and admission. [Development](DEVELOPMENT.md)
+  uses the same compiler/linker for native installation and bounded iteration.
 - **A routine is the native reusable computation; an agent is a complete
   composition.** An agent can compose Berry routines, code, tools, data access,
   and its own interface or execute through an external harness. Its behavior
@@ -143,6 +144,9 @@ boundaries remain to be designed.
 | Routine definition | Native instructions, model settings, available tools, and callable input/output. |
 | Agent composition | Complete behavior, including optional interfaces and deterministic code, assembled from reusable capabilities or supplied through an external harness. |
 | Machine assembly | Available components, their concrete connections, exposed ports, and the initial agent. |
+| Memory and bundle encoding | Immutable content identities, explicit reference closure, generic content linking, and validated byte exchange; independent of agent interpretation. |
+| History | Atomic acceptance and ordering of execution changes and admitted content through one injected Store. |
+| Installations and Bindings | Accepted installation projection and configured implementation identities; native resource binding is injected from `routines/`. |
 | Control unit | Execution lifecycle, routing addressed events and results to executions, dispatch, waiting, cancellation, and enforcement of granted resources. |
 | Tool definition and implementation | The callable description and its implementation through the Tool boundary; control owns the invocation lifecycle. |
 | Model contract | The operation's inputs, results, supported interaction modes, and constraints. |
@@ -171,14 +175,15 @@ Target startup sequence, extending the implemented [assembly path](ASSEMBLY.md):
    selections and settings through the catalog; for external harnesses, validate
    only capabilities their integrations actually expose.
 3. Construct the common machine and check its recorded active bindings before
-   dispatch. Credentials, user history, and physical storage stay outside the
+   dispatch, including accepted installations. Admit the built startup closure
+   through History. Credentials, user history, and physical storage stay outside the
    startup bundle. A separate history bundle may explicitly restore the recorded
    state. Source or compatibility errors must not start agent work.
 4. Apply declared startup policy to the main entry. Reopening respects retained
    work and the [assistant continuation contract](ASSISTANT.md).
 5. Admit subsequent input, calls, results, and completion through Control. A
-   development agent can later build and install further capabilities using the
-   same build rules; dynamic installation remains to be specified.
+   development agent can build and install further native capabilities using the
+   same build rules and explicit host grants, as implemented in [Development](DEVELOPMENT.md).
 
 An unavailable requested model or unsupported parameter should produce an
 explicit failure. Any fallback should be declared by the program or assembly,
@@ -450,19 +455,19 @@ The user's corrected 2026-09-26 priority is memory, closures, bundles, and loadi
 Process and resource-lifecycle work is deferred. The implementation now provides
 immutable content memory, explicit references, canonical closure exchange, atomic
 history restoration, and source build through the same loader as built startup.
-The remaining gates proceed upward:
+The subsequent [foundation work](FOUNDATION_REVIEW.md#order-of-work-and-completion-witnesses)
+separates compilation and linking, retains admitted content, separates reusable
+compositions from assemblies, and implements native installation. Scoped source
+names, inclusion, rendered references, exports, logical call recursion, and
+immutable revisions have behavioral witnesses.
 
-1. Extend [source composition](BUNDLES.md#source-composition-requirements) with
-   scoped linking, inline instructions, metadata rendering and explicit exports.
-   Preserve recursive calls and distinguish them from inclusion cycles.
-2. Establish installed bindings, activation and update ownership over those
-   immutable artifacts. Preserve grants, retained work, and accepted targets.
-3. Prove one in-machine development session: create, build, test, install, run,
-   reopen and iterate, using the same build/loading contracts as initial startup.
-
-This does not make dynamic installation, managed hosting, or arbitrary interfaces
-implemented. The
-external-harness postponement remains in force. The stage table below records
+The [development journey](DEVELOPMENT.md) passed build/install/start/inspect and
+revision with a real model, separate-process reopening, and history restoration.
+Its current product surface is a bounded CLI request. Shared Conversation UI
+access to compatible agents, skill discovery/activation, cross-installation native
+imports, arbitrary packaged code/interfaces, and automatic updates remain work.
+Binary-content encoding needs a demonstrated asset journey before a codec change.
+Managed hosting and external harnesses remain deferred. The stage table below records
 the earlier foundation gates rather than moving a harness ahead of this work.
 
 | Stage | Decisions required | Deliverable and acceptance |
@@ -486,9 +491,10 @@ before the first working machine.
 OpenRouter text generation now connects through these shared ports; its configured
 interaction and witnesses are in [Model Catalog](MODEL_CATALOG.md#streaming-generation).
 Later work includes additional provider/media streams and resumable external sessions, untrusted extension
-isolation, detached work, dynamic installation/reconciliation, automatic catalog
-synchronization, cost optimization, branching, full machine transfer/cloning, partial
-exports, retention, and persisted indexes. Scaling across hosts and machine
+isolation, managed detached work, installation reconciliation/removal, automatic catalog
+synchronization, cost optimization, branching, full machine transfer/cloning,
+selective history export, retention, and persisted indexes. Selected content roots
+already export through the common closure mechanism. Scaling across hosts and machine
 networking/federation follow the framing above; no protocol or distributed
 storage architecture has been selected. These features must not be advertised
 as implemented.

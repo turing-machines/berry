@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type { Limits } from '../machine/control/limits.ts'
-import { immutable, type Json } from '../machine/history/value.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { Resource } from './resource.ts'
 

@@ -9,12 +9,13 @@ import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { Machine } from '../machine/machine.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Server } from '../server/http.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
-import { address } from '../machine/history/value.ts'
+import { address } from '../machine/memory/value.ts'
 
 test('reset retains identity, deletes values and files, and never reuses execution or revision identities', t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-'))
@@ -25,7 +26,7 @@ test('reset retains identity, deletes values and files, and never reuses executi
   writeFileSync(join(directory, 'host.json'), 'keep configuration')
   const secret = 'unique-private-history-marker-4272'
   const clock = new SystemClock()
-  const first = new Machine(new Control(new History(new FileStore(state), () => 'reset-test'), [ask], clock, 2))
+  const first = new Machine(new Control(new History(new FileStore(state), () => 'reset-test'), new Bindings([ask]), clock, 2))
   const id = first.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
   first.send(id, { id: 'private', content: secret })
   const revision = first.revision
@@ -44,7 +45,7 @@ test('reset retains identity, deletes values and files, and never reuses executi
   assert.equal(history.generation, revision)
   assert.throws(() => history.value(address(secret)), /Unknown value/)
   assert.throws(() => history.reset(0), /generation changed/)
-  const second = new Machine(new Control(history, [ask], clock, 2))
+  const second = new Machine(new Control(history, new Bindings([ask]), clock, 2))
   const next = second.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
   assert.notEqual(next, id)
   assert.throws(() => second.inspect(id))
@@ -85,7 +86,7 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const values = new Map<string, string>()
   let server: Server, url: string, generation = 0, posts = 0
   const start = async (port = 0) => {
-    const machine = new Machine(new Control(new History(new FileStore(state), () => 'http-reset'), [ask], clock, 2))
+    const machine = new Machine(new Control(new History(new FileStore(state), () => 'http-reset'), new Bindings([ask]), clock, 2))
     generation = machine.generation
     const executionId = machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
     server = new Server(machine, { ...configuration, executionId }, clock, [], () => reset.request(machine.id, machine.generation))

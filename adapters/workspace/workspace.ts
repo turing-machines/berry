@@ -1,7 +1,7 @@
 import { constants, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, mkdtemp, link, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { digest, encode } from '../../machine/history/value.ts'
+import { digest, encode } from '../../machine/memory/value.ts'
 
 // Refusals precede publication. Other IO failures may have an uncertain effect.
 export class Refusal extends Error {}

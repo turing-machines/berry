@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { stringify } from 'yaml'
-import { Memory, reference } from '../machine/history/memory.ts'
-import { exportBundle, importBundle } from '../machine/history/bundle.ts'
-import { address, encode } from '../machine/history/value.ts'
+import { Memory, reference } from '../machine/memory/memory.ts'
+import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
+import { address, encode } from '../machine/memory/value.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { buildAssembly, loadBundle, startAssembly, checkAssembly } from '../composition/assembly.ts'
@@ -78,7 +79,7 @@ test('invalid restoration leaves storage empty; an existing history cannot be ov
   const malformed = memory.put({ version: 1, machineId: 'import-test', sequence: 1,
     previous: reference(origin), events: [{ type: 'unknown-event' }], values: [] })
   const destination = join(dir, 'invalid-machine.sqlite')
-  assert.throws(() => compose(destination, [], 1, exportBundle(memory, malformed)))
+  assert.throws(() => compose(destination, [], 1, { bundle: exportBundle(memory, malformed) }))
   assert.equal(existsSync(destination), false)
 })
 
@@ -100,7 +101,7 @@ test('restoring dispatched work retains uncertainty and cannot repeat its extern
   const view = first.control.view(id), snapshot = first.history.export()
   first.control.close()
   const history = new History(new MemoryStore(), () => 'unused', snapshot)
-  const restored = new Control(history, bindings, new TestClock(), 1)
+  const restored = new Control(history, new Bindings(bindings), new TestClock(), 1)
   try {
     assert.deepEqual(restored.view(id), view)
     await restored.run(id)
@@ -147,7 +148,7 @@ test('native startup runs from built definitions after source removal, using rec
   const view = machine.inspect(id), snapshot = machine.export()
   assert.equal(new TextDecoder().decode(snapshot).includes('receiver-only-key'), false)
   machine.close()
-  const restored = compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, snapshot)
+  const restored = compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, { bundle: snapshot })
   t.after(() => restored.close())
   assert.deepEqual(restored.inspect(id), view)
   checkAssembly(restored, assembly)
@@ -203,8 +204,9 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
   try {
     const memory = new Memory(), data = memory.put('ordinary data')
     assert.throws(() => loadBundle(exportBundle(memory, data), installed.bindings, {}, noNetwork), /not an assembly/)
-    const invalid = memory.put({ definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' })
-    const root = memory.put({ implementation: 'assembly-v1', components: [], routines: [reference(invalid)], entry: 'bad', permissions: [], limits })
+    const invalid = memory.put({ source: { definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' }, references: [] })
+    const composition = memory.put({ implementation: 'composition-v1', routines: [reference(invalid)], exports: [], requirements: [], entry: 'bad' })
+    const root = memory.put({ implementation: 'assembly-v1', components: [], composition: reference(composition), entry: 'bad', permissions: [], limits })
     assert.throws(() => loadBundle(exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
     const history = new History(new MemoryStore(), () => 'wrong-root')
     assert.throws(() => loadBundle(history.export(), [], {}, noNetwork), /not an assembly/)

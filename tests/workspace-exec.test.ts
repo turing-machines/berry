@@ -8,7 +8,7 @@ import { Workspace } from '../adapters/workspace/workspace.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Port } from '../machine/ports/port.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { setup, program } from './helpers.ts'
 

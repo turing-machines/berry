@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Browser } from '../adapters/browser/browser.ts'
 import { readContent } from '../machine/ports/content.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 
 test('browser uses real pages, returns images, preserves a profile and stops cancelled work', { timeout: 90000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-browser-'))

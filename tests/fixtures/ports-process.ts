@@ -1,9 +1,10 @@
 import { FileStore } from '../../adapters/stores/file.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { Control } from '../../machine/control/control.ts'
+import { Bindings } from '../../machine/control/bindings.ts'
 import type { Binding } from '../../machine/control/step.ts'
 import { History } from '../../machine/history/history.ts'
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 import { Machine } from '../../machine/machine.ts'
 import type { PortDefinition } from '../../machine/ports/port.ts'
 
@@ -53,7 +54,7 @@ const main: Binding = { id: 'main', version: '1', definition: { name: 'main', de
     ? { state: 'working', consume: [], calls: [{ target: 'worker', args: 'Prepare a report' }] }
     : { state: 'done', consume: results.map(r => r.id), calls: [], result: results[0]!.outcome },
 }
-const control = new Control(new History(new FileStore(path), () => 'ports-witness'), [ask, worker, main], new SystemClock(), 1)
+const control = new Control(new History(new FileStore(path), () => 'ports-witness'), new Bindings([ask, worker, main]), new SystemClock(), 1)
 const machine = new Machine(control)
 try {
   const native = mode.startsWith('native-')

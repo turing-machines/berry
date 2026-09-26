@@ -5,7 +5,7 @@ import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine, type RoutineDefinition } from '../routines/parse.ts'
 import { Machine } from '../machine/machine.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
 

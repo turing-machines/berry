@@ -12,6 +12,7 @@ import { compose } from '../composition/compose.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -137,6 +138,7 @@ test('assembly paths are relative to their file; selected connections retain por
   assert.deepEqual(assembly.entry.permissions, ['openrouter-haiku-stream', 'word-count'])
   assert.throws(() => f.load(), /no credentials/)
   f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
+    exports: ['language-report'],
     permissions: [...data.permissions, 'text-report', 'language-report'] })
   const mixed = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork)
   assert.equal(mixed.entry.target, 'text-report')
@@ -188,6 +190,19 @@ test('changed active targets and revoked grants refuse continuation without rewr
   assert.deepEqual(continued.inspect(id).limits, original.limits)
 })
 
+test('startup refuses an assembly that does not match the configured machine before admitting content', t => {
+  const f = fixture(t)
+  f.write(base)
+  const original = f.load()
+  const machine = compose(f.state, original.bindings, original.limits.concurrency)
+  t.after(() => machine.close())
+  const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
+  const revision = machine.revision
+  assert.throws(() => startAssembly(machine, changed, Date.now()), /Assembly binding.*changed/)
+  assert.equal(machine.revision, revision)
+  assert.equal(machine.executions.length, 0)
+})
+
 test('desktop entry replacement retires old work but does not renew work or infer before a new message', async t => {
   const f = fixture(t)
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },
@@ -232,7 +247,7 @@ test('preflight compares outstanding Tool targets and their ports before recover
     } },
   })
   const assembly = f.load(installed)
-  const control = new Control(new History(new FileStore(f.state), () => 'assembly-test'), assembly.bindings, new SystemClock(), 2)
+  const control = new Control(new History(new FileStore(f.state), () => 'assembly-test'), new Bindings(assembly.bindings), new SystemClock(), 2)
   const id = control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   control.pump()
@@ -259,7 +274,7 @@ test('selected code ports remain usable through the public machine API', async t
       : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
   f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
   const assembly = f.load([binding])
-  const control = new Control(new History(new FileStore(f.state), () => 'port-test'), assembly.bindings, new SystemClock(), 2)
+  const control = new Control(new History(new FileStore(f.state), () => 'port-test'), new Bindings(assembly.bindings), new SystemClock(), 2)
   const machine = new Machine(control)
   t.after(() => machine.close())
   checkAssembly(machine, assembly)

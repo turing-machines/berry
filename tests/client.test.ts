@@ -7,6 +7,7 @@ import { Server } from '../server/http.ts'
 import { Machine } from '../machine/machine.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -34,7 +35,7 @@ async function until(condition: () => boolean, timeout = 2000) {
 async function fixture(t: TestContext, request: typeof fetch = fetch) {
   const clock = new SystemClock()
   const history = new History(new MemoryStore(), () => 'client-machine')
-  const machine = new Machine(new Control(history, [chat], clock, 2))
+  const machine = new Machine(new Control(history, new Bindings([chat]), clock, 2))
   const id = machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
   const server = new Server(machine, { token, executionId: id, entry: { target: 'chat', permissions: [] },
     limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)

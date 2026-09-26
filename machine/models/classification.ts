@@ -1,4 +1,4 @@
-import { encode, immutable, type Json } from '../history/value.ts'
+import { encode, immutable, type Json } from '../memory/value.ts'
 import type { Tool } from '../control/tool.ts'
 
 export type Question = Readonly<{ instructions: Json }> & (

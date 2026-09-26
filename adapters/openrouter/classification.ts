@@ -1,5 +1,5 @@
 import { TypeSafeClient, APIError, type SystemOneRequestPayload } from '@typesafe-ai/sdk'
-import { immutable, type Json } from '../../machine/history/value.ts'
+import { immutable, type Json } from '../../machine/memory/value.ts'
 import { validateValue, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'

@@ -10,6 +10,7 @@ import { components } from '../composition/components.ts'
 import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -27,7 +28,7 @@ if (mode === 'worker') {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
     return fetch(url, init)
   })
-  const control = new Control(new History(new FileStore(state), () => 'context-live'), assembly.bindings, new SystemClock(), 2)
+  const control = new Control(new History(new FileStore(state), () => 'context-live'), new Bindings(assembly.bindings), new SystemClock(), 2)
   const machine = new Machine(control)
   try {
     checkAssembly(machine, assembly)

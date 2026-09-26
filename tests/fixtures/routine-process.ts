@@ -4,6 +4,7 @@ import { FileStore } from '../../adapters/stores/file.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { History } from '../../machine/history/history.ts'
 import { Control } from '../../machine/control/control.ts'
+import { Bindings } from '../../machine/control/bindings.ts'
 import { WordCount } from '../../bundles/text/word-count.ts'
 import { models } from '../../composition/models.ts'
 import { composeRoutines } from '../../routines/compose.ts'
@@ -21,7 +22,7 @@ const policy: ContextPolicy = { version: 'witness-summary-1', select: context =>
 const routine = composeRoutines([parseRoutine(readFileSync('bundles/text/report.md', 'utf8'))], catalog, [count],
   ['openrouter-haiku', 'word-count'], contextMode === 'summary' ? new Map([['language-report', policy]]) : undefined)[0]!
 const history = new History(new FileStore(path), () => 'http-witness')
-const control = new Control(history, [...catalog.bindings, count, routine.binding], new SystemClock(), 2)
+const control = new Control(history, new Bindings([...catalog.bindings, count, routine.binding]), new SystemClock(), 2)
 try {
   const id = mode === 'start' ? control.start(routine.binding.id, 'one two three', routine.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 20_000 }) : executionId!

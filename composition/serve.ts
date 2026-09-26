@@ -27,7 +27,7 @@ try {
   }
   const assembly = bundlePath ? loadBundle(readFileSync(bundlePath), installed.bindings, keys, fetch)
     : loadAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), installed.bindings, keys, fetch)
-  const machine = compose(state, assembly.bindings, assembly.limits.concurrency)
+  const machine = compose(state, assembly.bindings, assembly.limits.concurrency, { load: assembly.load })
   let executionId: string | undefined
   try {
     executionId = startAssembly(machine, assembly, Date.now())

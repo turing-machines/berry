@@ -8,7 +8,7 @@ import { stringify } from 'yaml'
 import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
 import { components } from '../composition/components.ts'
 import { compose } from '../composition/compose.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import type { Outcome } from '../machine/control/call.ts'
 
 // Paid, finite whole-assembly acceptance. ffmpeg is a fixture-generation tool,

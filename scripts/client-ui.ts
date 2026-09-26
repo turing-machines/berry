@@ -8,6 +8,7 @@ import { Server } from '../server/http.ts'
 import { Machine } from '../machine/machine.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -38,7 +39,7 @@ const chat: Binding = {
     updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : 'Attachments received.' } } })),
   }),
 }
-const machine = new Machine(new Control(new History(new MemoryStore(), () => 'client-ui'), [chat], clock, 2))
+const machine = new Machine(new Control(new History(new MemoryStore(), () => 'client-ui'), new Bindings([chat]), clock, 2))
 const id = machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 180000 })
 const cdp = process.env.BERRY_CLIENT_CDP
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)

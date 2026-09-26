@@ -1,5 +1,5 @@
 import { parseDocument } from 'yaml'
-import { immutable, type Json } from '../machine/history/value.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
 import { readQuestions, type Questions } from '../machine/models/classification.ts'
@@ -17,7 +17,16 @@ export type RoutineDefinition = Readonly<{
   conversation?: true
 }>
 
+export type Instructions = Readonly<{ definition: Readonly<{ name: string; description: string }>; instructions: string }>
+export type SourceDefinition = RoutineDefinition | Instructions
+
 export function parseRoutine(source: string): RoutineDefinition {
+  const definition = parseSource(source)
+  if (!('model' in definition)) throw new Error('Routine requires a model')
+  return definition
+}
+
+export function parseSource(source: string): SourceDefinition {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
   if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
   const document = parseDocument(match[1]!, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
@@ -27,10 +36,23 @@ export function parseRoutine(source: string): RoutineDefinition {
     || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation'].includes(k))) {
     throw new Error('Unsupported routine field')
   }
+  if (!Object.hasOwn(raw, 'model')) return readInstructions({
+    definition: raw, instructions: match[2]!,
+  })
   const { model, tools = [], questions, context, port, conversation, ...definition } = raw
   return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!,
     ...(questions === undefined ? {} : { questions }), ...(context === undefined ? {} : { context }),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
+}
+
+export function readInstructions(value: Json): Instructions {
+  const data = immutable(value) as Instructions
+  if (!data || typeof data !== 'object' || Array.isArray(data)
+    || Object.keys(data).sort().join() !== 'definition,instructions'
+    || !data.definition || Object.keys(data.definition).sort().join() !== 'description,name'
+    || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
+  validateDefinition(data.definition)
+  return data
 }
 
 export function readRoutine(value: Json): RoutineDefinition {

@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native'
 import { readContent } from '../../../../machine/ports/content.ts'
-import type { Json } from '../../../../machine/history/value.ts'
+import type { Json } from '../../../../machine/memory/value.ts'
 import { Gallery, type MediaPart } from './attachments.tsx'
 import { useTheme } from '../theme.tsx'
 

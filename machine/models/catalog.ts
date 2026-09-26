@@ -1,4 +1,4 @@
-import { address, immutable, type Json } from '../history/value.ts'
+import { address, immutable, type Json } from '../memory/value.ts'
 import { validateSchema, validateValue, type Schema } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
 import type { Generation } from './generation.ts'

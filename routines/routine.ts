@@ -1,4 +1,4 @@
-import { address, immutable, type Json } from '../machine/history/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
 import type { Call, Outcome, Target } from '../machine/control/call.ts'
@@ -37,7 +37,8 @@ export class Routine {
   readonly #summary: Dependency | undefined
 
   constructor(source: RoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
-    composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency) {
+    composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
+    id = source.definition.name) {
     this.#source = immutable(source)
     this.#tools = new Map(tools.map(dependency => [dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
@@ -46,7 +47,7 @@ export class Routine {
     this.#context = context === undefined ? undefined : Object.freeze({ version: context.version, select: context.select })
     this.#summary = summary === undefined ? undefined : immutable(summary)
     this.permissions = Object.freeze([...permissions])
-    this.binding = Object.freeze({ id: source.definition.name,
+    this.binding = Object.freeze({ id,
       version: address(this.#composition),
       ...(source.port === undefined ? {} : { port: this.#source.port! }),
       ...(source.conversation ? { resume: (input: StepInput & { outcome: Outcome }) => this.#resume(input) } : {}),

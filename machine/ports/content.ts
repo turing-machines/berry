@@ -1,4 +1,4 @@
-import type { Json } from '../history/value.ts'
+import type { Json } from '../memory/value.ts'
 
 // A2A Part vocabulary, with explicit MIME types for binary content. This is
 // a content convention, not a transport or a closed list of media modalities.

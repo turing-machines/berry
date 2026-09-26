@@ -1,4 +1,4 @@
-import { immutable } from '../history/value.ts'
+import { immutable } from '../memory/value.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
 

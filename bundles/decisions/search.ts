@@ -1,4 +1,4 @@
-import { address, immutable, type Json } from '../../machine/history/value.ts'
+import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../../machine/control/step.ts'
 import type { Target } from '../../machine/control/call.ts'
 import { validateValue, type Schema } from '../../machine/control/tool-definition.ts'

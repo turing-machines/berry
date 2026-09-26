@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { models } from '../../composition/models.ts'
 import { readGeneration, type GenerationInput } from '../../machine/models/generation.ts'
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 
 const selection = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5', effort: 'low', max_output_tokens: 2048 }
 const needs = { operation: 'generation' as const, tools: true, structured_output: false }

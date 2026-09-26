@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import type { GenerationInput, GenerationTurn } from '../machine/models/generation.ts'
 import { Context } from '../machine/context/context.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const input: GenerationInput = { instructions: 'Answer.', input: 'hello', tools: [], turns: [] }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Tool } from '../machine/control/tool.ts'
-import { address } from '../machine/history/value.ts'
+import { address } from '../machine/memory/value.ts'
 import type { Port, PortDefinition } from '../machine/ports/port.ts'
 import { FaultStore, flush, limits, setup, TestClock } from './helpers.ts'
 

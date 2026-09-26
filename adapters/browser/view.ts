@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Page } from 'playwright-core'
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 
 type Tab = { id: string; page: Page; title: string }
 type Invoke = (name: string, args: Json, signal: AbortSignal) => Promise<void>

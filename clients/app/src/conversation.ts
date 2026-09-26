@@ -1,5 +1,5 @@
 import { Api, ApiError, type Execution, type Page } from './api.ts'
-import type { Json } from '../../../machine/history/value.ts'
+import type { Json } from '../../../machine/memory/value.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 
 export interface Storage {

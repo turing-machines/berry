@@ -13,9 +13,10 @@ Startup uses the common [bundle contract](BUNDLES.md#implemented-memory-and-bund
 `buildAssembly` reads source into a closed graph; `loadBundle` admits those bytes
 and binds receiver resources. `loadAssembly` composes these two operations, so
 source startup and artifact startup cannot drift into separate implementations.
-The built assembly root owns `entry`. Dynamic installation and activation remain
-subsequent layers; longer-lived resource ownership is direction in
-[Resources](RESOURCES.md).
+The built assembly root owns the startup `entry` and references a reusable
+composition root. Durable native installation is implemented through the
+[same build mechanism](DEVELOPMENT.md); skill activation and longer-lived resource
+ownership remain subsequent work under [Bundles](BUNDLES.md) and [Resources](RESOURCES.md).
 
 ## Vocabulary
 
@@ -51,12 +52,15 @@ limits:
 - `components` lists installed code binding IDs, including code steps and Tools.
   It is optional and defaults to an empty list. Implementations and versions come
   from explicit host dependencies, never YAML import paths.
-- `routines` lists files or shallow directories in the existing native format.
+- `routines` lists files or recursive Markdown directories in the existing native format.
   It is optional and defaults to an empty list. Sources are loaded and composed
   before opening runtime storage. Duplicate names are errors.
   Code steps can coexist with native routines in one assembly. The native
   composer still accepts external Tools and native routine dependencies; it does
   not infer permissions or continuations for calls into arbitrary code steps.
+- `exports` optionally selects additional source definitions to retain beyond
+  those reachable from the entry. It can expose callable routines or reusable
+  instructions. Native entries used by opaque host code must be selected here.
 - `entry` names one configured step: code or a native routine. A finite Tool
   cannot serve as the startup entry.
 - `permissions` is the explicit ceiling of callable binding IDs granted by this
@@ -96,13 +100,18 @@ does not introduce port aliases or a routing language.
 2. Import and validate the root closure. Resolve installed components, credentials,
    models and native dependencies into existing bindings. The loader does not
    read the original source files.
-3. Open the host-supplied state file and construct the ordinary Machine.
+3. Open the host-supplied state file and construct the ordinary Machine. Rebuild
+   accepted installations from History and validate their recorded resource
+   bindings with the configured native loader.
 4. Before running, check active recorded executions and outstanding calls against
    the supplied bindings and permission ceiling. Reject incompatibility without
    changing history or dispatching anything. Compare full Target identities,
    including version, definition and declared ports. Check recorded permissions
    are still available and granted.
-5. `run` starts a new root with the entry, argument and current limits. `resume`
+5. Admit the built assembly graph through the machine's journal. Repeating the
+   same admission is a no-op. Compiled content is then available by address after
+   restart. This creates neither an execution nor an inference request.
+6. `run` starts a new root with the entry, argument and current limits. `resume`
    continues a named recorded execution without creating another root or resetting
    its deadline, consumed budget or permissions. The server calls `startAssembly`
    after preflight for declarations with `startup: true`; inspection and ordinary
@@ -126,14 +135,21 @@ code or account. Uncalled future Tools in code programs are not version-pinned
 by this preflight; native composition already pins its declared dependencies.
 
 Machine identity continues to come from its history, not the assembly name or
-file path. The YAML declaration itself is not a new history record. Accepted
+file path. The built assembly root and its content are retained through a
+`content.added` record; the source YAML and physical paths are absent. Accepted
 execution targets, grants and limits keep the existing recording contract.
 The [local server](SERVER.md) uses this same assembly and active-binding preflight.
 Its entrypoint is `composition/serve.ts`, launched by `npm start`; the default
 assembly is the [personal assistant](ASSISTANT.md). It exposes the startup
 execution ID and resumes accepted roots. Additional HTTP starts require explicit
 request IDs. Persistent full configuration revisions,
-hot reconfiguration, installation, remote hosting and federation are later work.
+hot reconfiguration, remote hosting and federation are later work.
+
+Startup native routines retain declared IDs for the existing continuation
+contract. Dynamically installed native IDs include their bound composition
+address. Multiple revisions can therefore coexist without changing an accepted
+execution's target. Installation binds models from the same selected catalog;
+it does not import the creator's credentials or machine assembly.
 
 Desktop explicitly enables startup-entry replacement when installing an updated
 application. A changed resumable startup composition is cancelled before execution,
@@ -149,6 +165,9 @@ entry replacement.
 `--assembly <yaml-path>` is the single CLI assembly selector. It replaces the
 old independent routine, entry and catalog flags. The default assembly is the
 supplied code word-count report. State paths and keys remain host inputs.
+The explicit `develop` and `run-installed` commands instead default to
+`assemblies/development.yaml`; they enable the development Tools through host
+composition. [Development](DEVELOPMENT.md) specifies that bounded CLI journey.
 
 Acceptance requires two assemblies using the same implementation, strict failure
 before runtime state creation, exact model selection, real port preservation,
@@ -161,7 +180,8 @@ remain separate from deterministic lifecycle witnesses.
 
 The [loader](../composition/assembly.ts) prepares existing bindings; the
 [composition root](../composition/compose.ts) constructs the ordinary machine.
-Control, History, native continuation and port contracts were not changed.
+It shares Bindings and installation ownership with ordinary execution. History
+retains admitted content; native continuation and port contracts remain unchanged.
 The [assembly witnesses](../tests/assembly.test.ts) cover strict loading before
 state creation, exact model selection, absent credentials, relative paths,
 mixed code/native installations, port preservation, changed active targets and

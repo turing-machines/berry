@@ -30,11 +30,17 @@ Provider SDKs, credentials, commands and SQLite stay outside the renderer.
 
 ## Agent interfaces: product direction
 
-The [product frame](../PRODUCT_FRAME.md) allows a created agent to include its
-own visual interface, conversation, or background behavior. A development agent
-can have a separate work conversation while the main assistant retains its one
-continuing chat. This does not authorize a New conversation action for the
-personal assistant or claim that the current client installs arbitrary views.
+The [product frame](../PRODUCT_FRAME.md) allows any agent to support Conversation
+UI, its own graphical UI, both, or no human-facing UI. Conversation UI is a shared
+client capability selected by the agent's supported interaction, independently
+of its role. The development agent is one consumer of that mechanism; development
+does not require a special chat implementation or a role-specific client route.
+
+Each agent's conversation remains independent of the personal assistant's one
+continuing chat. That assistant policy does not define the interaction of every
+agent or authorize a New conversation action for the assistant. The current
+client attaches to the startup assistant; general agent selection, Conversation
+UI attachment, and arbitrary graphical view installation remain product direction.
 
 The target journey includes building and launching a site or an agent with a
 web UI inside Berry. Interface source and assets belong to its

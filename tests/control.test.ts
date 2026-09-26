@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { address } from '../machine/history/value.ts'
+import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 

@@ -4,7 +4,7 @@ import { StringDecoder } from 'node:string_decoder'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { validateInput } from '../../machine/control/tool-definition.ts'
 import type { Clock } from '../../machine/control/clock.ts'
-import { digest, encode } from '../../machine/history/value.ts'
+import { digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from './workspace.ts'
 
 export class Exec implements Tool {

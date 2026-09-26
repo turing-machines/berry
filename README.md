@@ -4,8 +4,9 @@ Berry is a machine beneath agent compositions: configured resources, IO, and
 common execution guarantees. The current implementation includes durable history,
 Control, attached executions, finite Tools, YAML routines, a configured model
 catalog, Anthropic/OpenRouter text generation, and Jev classification through
-OpenRouter, YAML machine assemblies built into portable bundles, history export
-and restoration, and bounded text/JSON ports with live subscriptions. OpenRouter text
+OpenRouter, YAML machine assemblies built into portable bundles, durable native
+installation, a bounded development agent, history export and restoration, and
+bounded text/JSON ports with live subscriptions. OpenRouter text
 generation streams through output-enabled native routines; media input accepts
 text and MIME-typed parts, compiled separately by provider adapters. Local
 files support version-checked mutations. A local HTTP server exposes the same
@@ -16,7 +17,8 @@ The [product direction](PRODUCT_FRAME.md) is an environment for creating,
 installing, and using agents and libraries, including deterministic behavior and
 dedicated interfaces. [Resources](docs/RESOURCES.md) defines the foundation beneath
 them; [Bundles](docs/BUNDLES.md) defines implemented memory, closure, and startup
-contracts and the remaining source-linking and in-machine development path.
+contracts, source linking, and installation. [Development](docs/DEVELOPMENT.md)
+describes the implemented in-machine build/install/run journey.
 
 ## Start the personal assistant
 
@@ -157,6 +159,30 @@ exclusively, so an existing bundle is not overwritten. The journal envelope has
 been replaced during v1 development: earlier files are rejected without automatic
 conversion or reset. Existing user histories are not rewritten by this change.
 
+## Create an agent inside the machine
+
+With `OPENROUTER_API_KEY` configured, use a separate temporary development history:
+
+```sh
+npm run cli -- develop /tmp/berry-development.sqlite "Create an agent named greeting that replies with Hello, build it, install it, start it, and inspect the result."
+npm run cli -- run-installed /tmp/berry-development.sqlite <installation-root> greeting "Hello again"
+```
+
+The bundled developer uses the same native compiler, linker, and bundle encoder
+as startup. It receives explicit build/install/start/inspect Tools; created agents
+use the host's model catalog and granted Tools. CLI output includes immutable
+installation roots and exported entries. Revisions coexist, survive restart, and
+travel with whole-history export. A standalone composition export leaves the
+receiver's grants and bindings behind.
+
+The default development assembly bounds each execution to 64 calls, 192 steps,
+and three minutes. `start_agent` launches independent bounded work and returns
+its execution receipt; ordinary native calls still create attached children.
+This is a finite CLI development request. Shared Conversation UI access for
+compatible agents and general skill activation remain later work. Agents may
+also provide only a graphical UI; development has no special chat mechanism. See
+[Development](docs/DEVELOPMENT.md) for contracts and verified limits.
+
 ## Run a language routine
 
 Set `OPENROUTER_API_KEY` in the process environment or the
@@ -198,7 +224,8 @@ npm run cli -- run /tmp/berry-support.sqlite "My payment failed today" --assembl
 npm run cli -- resume /tmp/berry-support.sqlite <execution-id> --assembly assemblies/support.yaml
 ```
 
-The loader reads immediate Markdown files only. Each file defines a routine;
+The loader recursively reads Markdown files from selected directories. Each file
+defines a routine or reusable instructions;
 `tools` names the routines or host Tools it may call. The supplied support agent
 is instructed to call a classifier, then a response routine with an explicit structured argument.
 Each child receives only the permissions its dependencies require. Missing names,
@@ -207,7 +234,7 @@ Code Tools are installed by the host; files in the directory cannot import code.
 
 Self and mutual calls are supported under the same shared budgets. A complete
 composition snapshot pins sources, resolved models, settings, and dependencies.
-Use the same files and connection declaration to resume; editing any loaded
+Use the same files and connection declaration to resume; editing any selected
 routine changes the composition version. File paths and enumeration order do not.
 The assembly always declares its startup entry explicitly.
 
@@ -288,6 +315,11 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
 ## What is implemented
 
 - Content-addressed immutable JSON values and an ordered atomic journal.
+- Shared source compilation and content linking, scoped names, included
+  instructions, rendered metadata references, and explicit exports/requirements.
+- One closure encoding for startup, compositions, data, and history. Journaled
+  graph admission and native installation retain content and exact receiver
+  bindings; immutable revisions coexist without retargeting accepted calls.
 - One SQLite main file, exclusive ownership, recovery and integrity checks.
 - Recorded program continuations, distinct calls, attached children, and pinned
   binding versions. Ordinary Tools return data without receiving all of History.
@@ -339,6 +371,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Product frame](PRODUCT_FRAME.md): agents, libraries, the personal assistant, and the language machine's product scope.
 - [Resources](docs/RESOURCES.md): computer capabilities, distinct lifetimes, and proposed scenario checks.
 - [Bundles](docs/BUNDLES.md): build, startup, installation, activation, and the legacy comparison.
+- [Development](docs/DEVELOPMENT.md): native creation Tools, installation authority, revisions and restart.
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.

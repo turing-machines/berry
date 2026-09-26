@@ -1,5 +1,6 @@
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import type { Binding, StepHandler } from '../machine/control/step.ts'
 import type { Tool } from '../machine/control/tool.ts'
 import type { Store } from '../machine/history/store.ts'
@@ -30,7 +31,7 @@ export const batch: StepHandler = ({ state, results }) => {
 
 export function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
   const history = new History(store, () => 'test-machine')
-  const control = new Control(history, bindings, clock, capacity)
+  const control = new Control(history, new Bindings(bindings), clock, capacity)
   return { store, clock, history, control }
 }
 

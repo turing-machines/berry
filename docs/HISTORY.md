@@ -352,7 +352,7 @@ connection's buffer are outside accepted history.
 ## 7. Implemented initial format
 
 The current sources are [History](../machine/history/history.ts),
-[JSON values](../machine/history/value.ts), the [Store port](../machine/history/store.ts),
+[JSON values](../machine/memory/value.ts), the [Store port](../machine/history/store.ts),
 and the [file adapter](../adapters/stores/file.ts).
 
 **Values.** The first encoding accepts JSON: null, booleans, finite numbers,
@@ -376,7 +376,7 @@ version:   1
 machineId: persistent machine identity
 sequence:  monotonically increasing machine journal position
 previous:  { $ref: previous commit address }, or null at origin
-events:    accepted execution events
+events:    accepted execution and content-admission events
 values:    sorted array of { $ref: address } for newly introduced JSON values
 ```
 
@@ -410,7 +410,24 @@ the in-memory indexes. A storage exception makes subsequent commits unavailable.
 `value(address)` returns a frozen value. Control validates event meaning and
 references before this recording boundary; History owns encoding and integrity.
 
-History uses [Memory](../machine/history/memory.ts) for both values and commits.
+**Content admission.** `History.admit(bytes)` validates the common bundle in
+isolated graph memory and records `{type: 'content.added', root: {$ref: address}}`
+with its new values in one ordinary commit. Repeating an admitted root is
+idempotent. `roots` is a projection of those records. Control validates and
+skips these non-execution events during replay and historical inspection; they
+do not consume execution steps or dispatch effects. The root reference retains
+the graph in whole-history exports even if no execution has used it yet.
+
+`History.export(root)` selects an existing content closure; omitting the root
+selects the latest history tip. Generic graph operations and encoding now live
+in `machine/memory/`; History adds ordered acceptance and physical persistence.
+There is still one Store and no independently writable installation database.
+Installation interpretation and binding are owned by
+[Installations](../machine/installations.ts), as specified in [Bundles](BUNDLES.md).
+An uncertain content append makes the same History unavailable to Control until
+reopening, just as an uncertain execution append does.
+
+History uses [Memory](../machine/memory/memory.ts) for both values and commits.
 Preparing a commit validates all explicit content edges before IO; publication
 follows the storage acknowledgement. The physical envelope carries precisely
 the new values named by the commit. Reopening verifies their addresses and

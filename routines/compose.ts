@@ -1,4 +1,4 @@
-import { address, immutable } from '../machine/history/value.ts'
+import { address, immutable } from '../machine/memory/value.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
@@ -6,7 +6,7 @@ import type { RoutineDefinition } from './parse.ts'
 import { Routine, type ContextPolicy } from './routine.ts'
 
 export function composeRoutines(definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
-  bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map()): readonly Routine[] {
+  bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false): readonly Routine[] {
   if (!definitions.length) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('Native composition accepts external Tools; code steps require explicit composition')
   const external = [...catalog.bindings, ...bindings]
@@ -67,11 +67,14 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     tools: [...targets.values()].filter(target => referenced.has(target.id)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   })
   const version = address(composition)
-  for (const source of sources) targets.set(source.definition.name, immutable({ id: source.definition.name,
+  const identity = (name: string): string => scoped && names.has(name) ? `${version}/${name}` : name
+  const granted = (name: string): readonly string[] => (required.get(name) ?? []).map(identity)
+  for (const source of sources) targets.set(source.definition.name, immutable({ id: identity(source.definition.name),
     version, kind: 'step', definition: source.definition,
     ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
   return Object.freeze(nodes.map(({ source, model }) => new Routine(source, model, composition,
-    source.tools.map(id => ({ target: targets.get(id)!, permissions: required.get(id) ?? [] })),
-    required.get(source.definition.name)!, policies.get(source.definition.name), source.context?.summary
-      ? { target: targets.get(source.context.summary)!, permissions: required.get(source.context.summary)! } : undefined)))
+    source.tools.map(id => ({ target: targets.get(id)!, permissions: granted(id) })),
+    granted(source.definition.name), policies.get(source.definition.name), source.context?.summary
+      ? { target: targets.get(source.context.summary)!, permissions: granted(source.context.summary) } : undefined,
+    identity(source.definition.name))))
 }

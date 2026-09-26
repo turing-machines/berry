@@ -1,4 +1,4 @@
-import { address, type Json } from '../history/value.ts'
+import { address, type Json } from '../memory/value.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Limits } from './limits.ts'
 import type { PortRecord } from '../ports/port.ts'

@@ -1,4 +1,4 @@
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 
 // Host resources have disposable observations, unlike recorded execution ports.
 export interface Resource {

@@ -1,4 +1,4 @@
-import { encode, type Json } from '../../machine/history/value.ts'
+import { encode, type Json } from '../../machine/memory/value.ts'
 import { validateInput, validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 
 // Both HTTP protocols require object-shaped tool arguments and JSON output.

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { models } from '../../composition/models.ts'
 import type { GenerationInput } from '../../machine/models/generation.ts'
 import { readGeneration } from '../../machine/models/generation.ts'
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
 const input: GenerationInput = { instructions: 'Count words.', input: 'one two',

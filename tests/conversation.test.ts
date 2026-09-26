@@ -5,7 +5,7 @@ import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
 
 const port = 'port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}\n'

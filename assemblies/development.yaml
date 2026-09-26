@@ -1,0 +1,7 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku]
+components: [text-report, word-count]
+entry: text-report
+permissions: [openrouter-haiku, word-count]
+limits: {calls: 64, steps: 192, concurrency: 2, timeout: 180000}

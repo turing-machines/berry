@@ -9,10 +9,10 @@ This document gives the responsibilities in the
 The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
-Implemented: `machine/{machine.ts,control/,history/,models/,context/,ports/}`, storage and clock
+Implemented: `machine/{machine.ts,installations.ts,memory/,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files, finite native commands and Playwright MCP browser tools, `routines/`,
-`assemblies/*.yaml`, `bundles/{assistant,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
+`assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,workspace,context}/`, `composition/`, `clients/cli/main.ts`,
 `server/{http.ts,resource.ts}`, `scripts/`, and `tests/`. The browser adapter supplies
 a shared browser resource in the client's right-hand dock. Desktop embeds native
 Electron guest views; the remote server supplies a screencast surface.
@@ -45,9 +45,10 @@ both sit above that common foundation.
 The [resource direction](RESOURCES.md) separates installed agents, bounded
 executions, conversations, interfaces, and host lifetimes. Computation, data,
 IO, and events are the foundation; an agent need not continuously infer.
-[Bundles](BUNDLES.md) owns the implemented memory, closure and startup build/load
-path and subsequent source linking, installation, and activation. These requirements do not create
-new implemented directories or permission to put agent behavior in Control.
+[Bundles](BUNDLES.md) owns implemented memory, closure, source compilation/linking,
+startup admission and native installation. [Development](DEVELOPMENT.md) describes
+the bounded in-machine creation journey. Skill discovery and activation remain
+subsequent work. Agent behavior belongs outside Control.
 
 The machine's identity and persisted state are independent of its host process.
 Local and server placement use the same contracts; composition and adapters
@@ -86,6 +87,7 @@ berry/
 │   ├── STRUCTURE.md
 │   ├── RESOURCES.md     resource foundation and agent/host lifecycle requirements
 │   ├── BUNDLES.md       build, startup, installation and activation requirements
+│   ├── DEVELOPMENT.md   native creation, installation, revisions and restart
 │   ├── CLIENTS.md       shared graphical client direction and platform boundaries
 │   ├── TOOLS.md         callable definitions, Tool interface, calls, and results
 │   ├── MODEL_CATALOG.md model descriptors, settings, selection, and pricing
@@ -114,9 +116,11 @@ above assigns architectural responsibilities; it is not an exhaustive listing.
 ```text
 machine/
 ├── machine.ts           public Machine object
+├── installations.ts     accepted composition roots and callable export projection
 │
 ├── control/
 │   ├── control.ts       execution coordination
+│   ├── bindings.ts      configured implementations with immutable identities
 │   ├── execution.ts     one execution's state and transition rules
 │   ├── call.ts          call identity and lifecycle representation
 │   ├── step.ts          construction and validation of a transition
@@ -126,10 +130,13 @@ machine/
 │   ├── permissions.ts   authority representation and checks
 │   └── limits.ts        resource-limit rules
 │
-├── history/
+├── memory/
 │   ├── value.ts         canonical JSON encoding and content addresses
 │   ├── memory.ts        immutable values, explicit references and closure
-│   ├── bundle.ts        common closure byte encoding and admission
+│   ├── link.ts          symbolic content dependency resolution during build
+│   └── bundle.ts        common closure byte encoding and validation
+│
+├── history/
 │   ├── history.ts       atomic commit journal, export and restoration
 │   └── store.ts         physical persistence contract
 │
@@ -154,7 +161,10 @@ machine/
 | `Control` | Coordinates events, transitions, and dispatch through generic execution contracts. Does not interpret prompts or select application flows. |
 | `Execution` | Owns the invariants of one execution: admissible events, outstanding calls, and legal completion. Other objects do not rewrite its internal fields. |
 | `Memory` | Owns immutable addressed content and explicit reference closure. The same contract serves standalone builds and History's derived index. |
-| `History` | Owns the journal's atomic recording boundary and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
+| `History` | Owns the journal's atomic recording boundary, graph admission and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
+| `Bindings` | Owns configured implementations; one identity cannot change its declared meaning. Control resolves calls through this owner. |
+| `Installations` | Projects accepted installation roots from History, validates rebinding, and publishes prepared bindings only after durable admission. Native interpretation is injected from `routines/`. |
+| Compiler, linker and build | Source semantics live in `routines/compile.ts`; generic content resolution in `machine/memory/link.ts`; `routines/build.ts` orchestrates the reusable composition build. Assembly and development use that same build. |
 | Calls and events | Explicit values and lifecycle representations. They need classes only where behavior or invariants justify them. |
 | Step, permission, limit, and context algorithms | Procedures where the responsibility is a transformation or check over explicit inputs. |
 
@@ -246,6 +256,10 @@ there is no assistant loop inside Control.
 ```text
 routines/
 ├── parse.ts             frontmatter and body parsing
+├── compile.ts           source scopes, inclusion and rendered metadata
+├── build.ts             composition root and shared compiler/linker build
+├── load.ts              native installation binding to catalog and granted Tools
+├── development.ts       build/install/start/inspect Tools using Machine
 ├── compose.ts           dependency resolution, snapshots, and delegated permissions
 ├── context.ts           usage trigger and inputs for the declared summary routine
 └── routine.ts           native routine execution support
@@ -272,8 +286,9 @@ available connections, credentials, and selection policy. Routine `input` and
 `output` remain separate argument/result contracts. Descriptor responsibilities
 and proposed syntax are in [Model Catalog and Selection](MODEL_CATALOG.md).
 The implemented frontmatter and composition contracts are specified in
-[Tools](TOOLS.md#11-native-composition-contract). The first loader accepts a file
-or one directory's immediate Markdown files, with an entry selected by name.
+[Tools](TOOLS.md#11-native-composition-contract). The source loader accepts a file
+or a recursive Markdown directory; the compiler selects an entry and explicit
+exports by logical name. Source paths are diagnostic and absent from built content.
 The support example in `bundles/support/` composes generation, classification,
 and response routines; `composition/load.ts` reads their source, while
 `routines/compose.ts` resolves names and models without filesystem access.
@@ -290,8 +305,9 @@ An agent is the complete configured behavior assembled from these routines and
 tools, or supplied by an external harness. It need not correspond to one file,
 one model call, or one execution. Keep the agent's behavioral composition
 distinct from the machine's resource configuration. The common bundle packages
-native definitions and declared requirements. General library manifests,
-dynamic installation, and the external harness protocol remain open. The
+native definitions and declared requirements. Native installation now retains
+the graph and binds immutable callable exports. General distribution manifests,
+skill activation, and the external harness protocol remain open. The
 initial native directory format loads instructions only; host code explicitly
 supplies ordinary Tools. Code-driven compositions can use the existing step
 contract rather than an executable configuration language.

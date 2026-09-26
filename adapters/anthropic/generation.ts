@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { immutable, encode, type Json } from '../../machine/history/value.ts'
+import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'

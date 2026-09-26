@@ -1,6 +1,6 @@
 import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from './workspace.ts'
 
 const text: Schema = { type: 'string' }

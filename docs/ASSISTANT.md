@@ -61,8 +61,8 @@ not erase the conversation or disable the composer. The next explicit user
 message can request a successor with fresh host-defined work limits.
 
 This is the personal assistant's interaction policy. The
-[product frame](../PRODUCT_FRAME.md) also permits another agent's separate
-development conversation, dedicated visual interface, or background work. Those
+[product frame](../PRODUCT_FRAME.md) also permits any compatible agent to use
+the shared Conversation UI, a dedicated graphical interface, or background work. Those
 target experiences do not turn the assistant into multiple chats or require
 every installed agent to remain in an active conversation execution. General
 lifetime requirements are in [Resources](RESOURCES.md#separate-lifetimes).

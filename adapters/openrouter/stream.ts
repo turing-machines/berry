@@ -1,5 +1,5 @@
 import type OpenAI from 'openai'
-import { encode, type Json } from '../../machine/history/value.ts'
+import { encode, type Json } from '../../machine/memory/value.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 

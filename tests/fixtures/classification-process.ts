@@ -4,6 +4,7 @@ import { FileStore } from '../../adapters/stores/file.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { History } from '../../machine/history/history.ts'
 import { Control } from '../../machine/control/control.ts'
+import { Bindings } from '../../machine/control/bindings.ts'
 import { models } from '../../composition/models.ts'
 import { composeRoutines } from '../../routines/compose.ts'
 import { parseRoutine } from '../../routines/parse.ts'
@@ -27,7 +28,7 @@ const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [
 const child = routines.find(r => r.binding.id === 'classify-text')!
 const parent = routines.find(r => r.binding.id === 'triage')!
 const history = new History(new FileStore(path), () => 'classification-http-witness')
-const control = new Control(history, [...catalog.bindings, child.binding, parent.binding], new SystemClock(), 2)
+const control = new Control(history, new Bindings([...catalog.bindings, child.binding, parent.binding]), new SystemClock(), 2)
 try {
   const permissions = parent.permissions
   const id = mode === 'start' ? control.start(parent.binding.id, 'My payment failed today.', permissions,

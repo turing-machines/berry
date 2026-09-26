@@ -11,9 +11,10 @@ import { Cascade } from '../bundles/decisions/cascade.ts'
 import { Search, candidatesSchema } from '../bundles/decisions/search.ts'
 import { models } from '../composition/models.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
-import { address, type Json } from '../machine/history/value.ts'
+import { address, type Json } from '../machine/memory/value.ts'
 import { readModelDescriptor } from '../machine/models/catalog.ts'
 
 // Paid, sequential evaluations. Retrieval is explicitly a local corpus fixture.
@@ -62,7 +63,7 @@ async function execute(app: { binding: Binding; permissions: readonly string[] }
   const path = join(directory, `${results.length}.sqlite`)
   detail = { path }
   const open = () => new Control(new History(new FileStore(path), randomUUID),
-    [...catalog.bindings, ...extra, app.binding], new SystemClock(), 1)
+    new Bindings([...catalog.bindings, ...extra, app.binding]), new SystemClock(), 1)
   let control = open()
   const id = control.start(app.binding.id, input, app.permissions,
     { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 60_000 })

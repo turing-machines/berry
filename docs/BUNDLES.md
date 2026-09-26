@@ -1,9 +1,9 @@
 # Bundles: graph closure, exchange, and loading
 
 Date: 2026-09-26.
-Status: immutable graph memory, common v1 bundle encoding, history restoration,
-and assembly build/load are implemented. Source linking, dynamic installation,
-and activation remain subsequent work, explicitly separated below.
+Status: graph memory, common v1 encoding, source compilation/linking, history
+restoration, assembly build/load, and durable native installation are implemented.
+Skill discovery and activation remain separate subsequent work.
 
 The [product frame](../PRODUCT_FRAME.md) owns the user experience.
 [Resources](RESOURCES.md) owns the resource and lifecycle requirements beneath
@@ -12,6 +12,14 @@ build, source linking, startup, installation, and activation. [History](HISTORY.
 owns the meaning of history and state exports. [Assembly](ASSEMBLY.md) remains
 the startup contract. YAML is its authoring format; the built root is its
 portable representation.
+
+[Terminology and storage layers](TERMINOLOGY.md) compares package, plugin,
+library and bundle with current agent ecosystems and classical platforms. It
+locates graph memory above host persistence and below root interpretation;
+distribution names remain recommendations rather than extra runtime containers.
+[Long-term foundation](FOUNDATION_REVIEW.md) evaluates the code and industry
+evidence behind these boundaries. [Development](DEVELOPMENT.md) specifies the
+implemented build/install/start journey and its current limits.
 
 ## Composition, closure, and bytes
 
@@ -80,8 +88,8 @@ encoding uses explicit content references and canonical JSON framing below.
 
 ## Implemented memory and bundle contract
 
-[Memory](../machine/history/memory.ts) owns immutable JSON values indexed by
-the existing [value address](../machine/history/value.ts): SHA-256 of canonical
+[Memory](../machine/memory/memory.ts) owns immutable JSON values indexed by
+the existing [value address](../machine/memory/value.ts): SHA-256 of canonical
 UTF-8 JSON. It does not own execution, authority, or a second persistent journal.
 History uses this same memory as its rebuildable value index; a standalone builder
 uses a separate instance for the content being built.
@@ -109,7 +117,7 @@ prepares and publishes one value for standalone construction. Equal values
 deduplicate. Closure traversal is iterative, visits each dependency once, sorts
 outgoing addresses, and emits dependencies before their referring value.
 
-[Bundle encoding](../machine/history/bundle.ts) is UTF-8 canonical JSON with
+[Bundle encoding](../machine/memory/bundle.ts) is UTF-8 canonical JSON with
 exactly three fields: `{"root": address, "values": [...], "version": 1}`.
 The values array is exactly that traversal from the root, with the root last.
 Each value retains the normal 128-level depth allowance independently of the
@@ -127,15 +135,19 @@ hashing establishes content identity, not author authentication.
 `buildAssembly(path)` reads the assembly YAML, selected catalog descriptors,
 and native sources without credentials or provider calls. It creates an
 `assembly-v1` root containing `entry`, optional `startup: true`, `permissions`,
-`limits`, installed `components` IDs, optional `models` reference, and `routines`
-references. Each native definition is validated and addressed; source paths are
-absent. Catalog preference is retained within the declared connection selection.
-All explicitly listed routines are included, sorted by name; dependency pruning
-and library exports are later source-composition work.
+`limits`, installed `components` IDs, optional `models` reference, and a
+`composition` reference. The separate `composition-v1` root contains
+`entry` (native name or null), `routines`, `exports`, and external Tool
+`requirements`. It does not contain machine model connections or permissions.
+The source compiler selects definitions reachable from the entry and explicit
+exports, normalizes them, and retains rendered-reference edges. Selected callable
+definitions are sorted by name; source paths are absent.
+Catalog preference is retained within the declared connection selection.
 
 `loadBundle(bytes, installed, keys, send)` checks that root, reads its definitions,
 connects selected models with receiver credentials, resolves installed components,
-and validates native dependencies, grants, callable contracts and entry. Loading
+and validates native dependencies, grants, callable contracts and entry. Exported
+and textually referenced definitions are validated too. Loading
 does not invoke the entry. Code implementations remain installed host dependencies;
 the bundle contains their required IDs, not executable JavaScript or a sandbox.
 The receiving bindings supply versions, schemas and ports, which accepted calls
@@ -146,6 +158,58 @@ desktop source startup therefore use the same bundle admission path. The CLI and
 server can also load already built bytes. Entry selection has one owner: the
 assembly root. Source YAML is not a competing runtime declaration. Native
 composition identity remains `routine-v1`.
+
+The host constructs the machine, checks its configured and active bindings, and
+admits the built assembly closure before startup. `Machine.value(address)` can
+then read compiled definitions, including rendered references, after restart.
+Pure loading validates and prepares bindings; durable admission belongs to the
+machine's journal. Neither step dispatches the entry by itself.
+
+### Build stages and installed compositions
+
+[Compiler.compile](../routines/compile.ts) resolves source semantics and emits
+pending values with symbolic content dependencies. [link](../machine/memory/link.ts)
+resolves addresses and publishes the complete validated batch into builder
+memory. It has no knowledge of routines, models, or grants. This intermediate
+form exists only during build. [buildComposition](../routines/build.ts) orchestrates
+both stages and emits the common bundle. Assembly build and the development
+Tools use this same function.
+
+`Machine.admit(bytes)` accepts a graph without making it executable. It records
+`content.added` with an explicit root reference and its new dependencies through
+History's existing atomic append. Repeated admission of the same root is a
+no-op. `Machine.export(root)` exports that content closure; `Machine.export()`
+exports the history tip, including previously admitted content. There is one
+journal and one immutable value index.
+
+`Machine.install(bytes, permissions)` validates a `composition-v1` root, binds
+its native routines to the receiving catalog and granted Tools, and constructs
+an `installation-v1` root. That root contains the composition reference, grants,
+effective Target snapshots, and callable exports with their required permissions.
+It contains no credentials or implementation objects. Instruction-only exports
+remain readable content. The native loader lives in [routines/load.ts](../routines/load.ts),
+outside generic memory and Control.
+
+[Installations](../machine/installations.ts) derives accepted installations from
+History's admitted roots. It prepares bindings, durably admits the installation
+closure, then publishes callable bindings. A failed or uncertain append publishes
+none and stops the live machine; reopening reconstructs what actually committed.
+Generic admission refuses installation roots, which require binding and grants.
+On execution-capable reopening, the loader must reproduce recorded targets from
+explicit host resources. Changed or missing resources fail before dispatch.
+
+[Bindings](../machine/control/bindings.ts) owns configured implementations and
+forbids changing an existing ID's meaning. Installed native IDs include the bound
+composition address and local name. A new revision therefore coexists with the
+old one; pending calls retain their original targets. Startup keeps its declared
+entry IDs and existing conversation compatibility checks. `startInstalled`
+selects an accepted export and uses ordinary Control execution and limits.
+There is no second scheduler or installation database.
+
+Native libraries can be combined in a source build and selected through exports.
+Cross-installation native imports, packaged arbitrary host code, and skill
+activation are subsequent contracts. The implemented development journey and
+authority boundaries are in [Development](DEVELOPMENT.md).
 
 ### History root and restoration
 
@@ -162,7 +226,7 @@ before running the restored machine. Resume still requires compatible bindings,
 original limits, and ordinary uncertain-effect recovery. This is history
 restoration, not a snapshot of arbitrary host resources.
 
-Tests in [bundle storage](../machine/history/bundle.test.ts) and
+Tests in [bundle storage](../machine/memory/bundle.test.ts) and
 [bundle journeys](../tests/bundles.test.ts) cover shared graph dependencies,
 corrupt and incomplete payloads, bounded admission, restoration rollback, two
 different startup entries, native model execution after source deletion, and
@@ -226,7 +290,7 @@ dependency rules. The first build is performed by host tooling; an installed
 development agent can invoke the same capability through granted tools later.
 The machine does not need an already running development agent to start.
 
-The complete source-composition target, extending the implemented path, is:
+The implemented native composition path is:
 
 ```text
 source and selected dependencies
@@ -240,8 +304,9 @@ source and selected dependencies
 An agent bundle can include routines, supporting code, libraries, interface
 assets, and evaluations. A library can expose reusable capabilities without a
 startup action. A startup bundle must identify the main entry unambiguously.
-Entry selection has one owner in the current assembly root. General library
-exports and installation metadata still need their contracts.
+The assembly selects the main entry; reusable composition roots declare their
+own optional entry and exports. Supporting arbitrary packaged code and interfaces
+remains a product requirement beyond the implemented native loader.
 
 Machine assembly provides the selected resources and permission ceiling. A
 bundle declares requirements; installation checks and binds them. A declaration
@@ -250,6 +315,56 @@ resolve through the shared catalog; execution records the effective selection.
 Portable source and host-specific resolved bindings have different purposes.
 
 ## Source composition requirements
+
+### Selected source build contract
+
+The implementation uses the existing `name` and `description` vocabulary.
+MCP explicitly permits dotted tool names, including `admin.tools.list`
+([Tool Names](https://modelcontextprotocol.io/specification/2025-11-25/server/tools#tool-names),
+checked 2026-09-26). Agent Skills names instruction bodies and metadata separately
+([specification](https://agentskills.io/specification), checked 2026-09-26).
+These references establish vocabulary; Berry source linking has its own rules.
+
+Definition names are explicit logical identities, independent of file paths.
+Dots introduce scopes: `quality.task` resolves bare `check` as `quality.check`
+first, then an exact global name, then a unique leaf name. Ambiguity is an error.
+Two libraries may have `quality.check` and `nutrition.check`. Qualified references
+select exactly; source paths are retained for diagnostics and never become runtime
+IDs. Host binding names must not collide with source identities.
+
+Source files use YAML frontmatter followed by instructions. A definition with
+`model` is a native routine. A definition with only `name` and `description` is
+reusable instructions and cannot be invoked. Both have exactly one identity.
+Physical loading reads explicitly selected files or recursive Markdown directories;
+it refuses symlinks and keeps non-Markdown files outside this source mechanism.
+
+The two selected authoring forms reuse the legacy spellings as explicit Berry
+syntax: a standalone `{{name}}` includes only the target's instruction body;
+`[[name]]` renders its name, description and immutable compiled-definition address.
+Fenced code, same-line inline code and escaped markers remain literal. Included references
+resolve in the included definition's scope. Neither operation inherits tools,
+models or grants. Missing or ambiguous dependencies fail during build.
+
+Assembly `entry` and optional `exports` select the source roots. Follow native
+tools, summary routines, and textual references to choose the definitions needed
+for those roots. Inline-only instructions are copied into their consumer; their
+unused callable dependencies do not become requirements. Additional native entries
+used by opaque host code must be explicit exports. Unreachable definitions are
+excluded, so changing one does not change built bytes or accepted native versions.
+
+A compiled definition contains its normalized `source` and a `references` array
+of explicit content edges for rendered references. The rendered address identifies
+this compiled definition; it does not claim to be a resolved runtime Target.
+Model selection and external binding versions are pinned by native composition
+on the receiver. The composition root contains all selected callable definitions
+and explicit exports. Native call references remain logical names within that
+closed composition, supporting self and mutual calls without recursive hashes.
+
+Inlining and rendered-reference cycles fail deterministically. Runtime call
+cycles remain legal and bounded by Control. Compilation bounds dependency depth
+and expanded text before allocating an unbounded result. Source build and bundle
+load use the same normalized-definition validators; the previous direct-definition
+artifact reader is replaced, keeping markers at v1.
 
 Keep source paths and definition identity long enough to resolve dependencies
 and diagnose errors. Libraries need scoped definitions and explicit exports so
@@ -271,9 +386,8 @@ printed address does not grant authority. Source resolution must diagnose
 missing references and inclusion cycles before work starts. Code examples need
 an explicit literal boundary so their illustrative references remain text.
 
-Instruction-only guidance should be reusable without requiring an inference
-just to load it. Decide its source representation alongside native definitions;
-do not invent an executable language in YAML. Real code expresses exact control
+Instruction-only guidance is reusable without requiring an inference just to
+load it, using the definition form specified above. Real code expresses exact control
 flow, and instructions express model-directed behavior.
 
 Select the content required by declared entries and explicit library exports,
@@ -282,9 +396,12 @@ must not accidentally discard those deferred dependencies. Pin the resulting
 composition and accepted call targets. Preserve supported recursive routine
 calls; an inclusion cycle and a runtime call cycle are different problems.
 
-The source linking notation remains open. The legacy spelling below
-is evidence, not an implemented extension to the current parser. Keep development
-markers at v1, including `routine-v1`; this work does not authorize version bumps.
+The source compiler implements the selected notation above; parsing a definition
+alone does not expand its instructions. [Source tests](../tests/source.test.ts)
+cover scoped selection, deterministic output, inclusion, rendered dependencies,
+literal forms, ambiguity, call recursion, rejected content cycles, and failed
+publication. General discovery and activation remain separate work. Development
+markers stay at v1, including `routine-v1`.
 
 ## Installation, activation, and invocation
 
@@ -306,25 +423,25 @@ restart, and explicit deactivation. An ordinary file read must not silently
 install executable code. Calls to activated capabilities still use Control's
 single scheduling and concurrency boundary, including complete parallel batches.
 
-An update makes a new built composition available for subsequent work. Define
-how it affects existing installations, retained data, active executions, and
-host resources before enabling updates. Accepted calls keep their recorded
-targets. Existing assembly compatibility checks are not a general live-update
-mechanism, and development iterations do not authorize rewriting user history.
+An iteration installs a distinct immutable composition for subsequent work.
+Previous installations and accepted calls retain their recorded targets and
+data. Selecting a replacement is explicit; automatic update, removal, migration,
+and host-resource retirement require their own contracts. Development iterations
+do not authorize rewriting user history.
 
-## Legacy evidence and the current gap
+## Legacy evidence and current boundaries
 
 The source paths in this section were inspected on 2026-09-26. The protected
 legacy remains a read-only reference, not an implementation dependency.
 
 | Boundary | Legacy evidence | Current native path |
 | --- | --- | --- |
-| Source library | [Source reader](../berry/composition/source.ts) recursively collects definitions with container paths; a file may hold several definitions. | [Loader](../composition/load.ts) reads one file or a shallow directory into strings; [parser](../routines/parse.ts) reads one definition followed by literal instructions. |
-| Inline instructions | [Compiler](../berry/compiler/compile.ts) expands a standalone `{{selector}}`, resolves included references relative to their source, and preserves fenced examples. | The instruction body is passed unchanged into [Routine](../routines/routine.ts) and its prepared model input. |
-| Rendered reference | The compiler turns `[[selector]]` into `name`, `description`, and the compiled descriptor address; it also retains a graph dependency. | [Composer](../routines/compose.ts) resolves declared tools and summary dependencies, not textual references. |
-| Bundle | [Seed build](../berry/composition/seed.ts) selects a root closure, compiles, links, and exports it through [bundle storage](../berry/memory/bundle.ts). | [Assembly build/load](../composition/assembly.ts) packages definitions through the common closure encoder. Native composition then pins effective model settings and resolved tools. Dynamic installation is subsequent work. |
+| Source library | [Source reader](../berry/composition/source.ts) recursively collects definitions with container paths; a file may hold several definitions. | [Loader](../composition/load.ts) recursively reads Markdown sources; [parser](../routines/parse.ts) reads one definition per file. The compiler resolves explicit logical names. |
+| Inline instructions | [Compiler](../berry/compiler/compile.ts) expands a standalone `{{selector}}`, resolves included references relative to their source, and preserves fenced examples. | [Compiler](../routines/compile.ts) expands instruction bodies in their logical source scope without inheriting callable requirements. |
+| Rendered reference | The compiler turns `[[selector]]` into `name`, `description`, and the compiled descriptor address; it also retains a graph dependency. | The compiler renders normalized metadata; the generic linker resolves its address. Admission retains the referenced definition for lookup after restart. |
+| Bundle | [Seed build](../berry/composition/seed.ts) selects a root closure, compiles, links, and exports it through [bundle storage](../berry/memory/bundle.ts). | The same native build and closure encoder serve [assembly](../composition/assembly.ts) and dynamic [installation](../machine/installations.ts). Resource binding pins effective model settings and tools. |
 | Activation | [Descriptor loading](../berry/processor/compile.ts) presents instructions and adds the descriptor's direct callable interface while its read receipt remains in context. | Routine instructions and offered tools are fixed at construction. Reading Markdown does not change that interface. |
-| Creation during execution | [Build](../berry/composition/build.ts) compiles visible source into an immediately callable descriptor. | An equivalent installation path was not found in the inspected [components](../composition/components.ts), [assembly loader](../composition/assembly.ts), or [Machine API](../machine/machine.ts). |
+| Creation during execution | [Build](../berry/composition/build.ts) compiles visible source into an immediately callable descriptor. | [Development Tools](../routines/development.ts) build, install, start, and inspect through the ordinary machine contracts. Accepted exports remain callable after reopening. |
 
 In the legacy rendered reference, the metadata fields are `name` and
 `description`; there is no separate `title` field in that
@@ -341,35 +458,35 @@ are not the new machine's contract.
 The audit ran [build tests](../berry/tests/build.test.ts) and
 [descriptor-load tests](../berry/tests/descriptor-load.test.ts): 13 passed with
 controlled models. They cover source resolution, reproducibility, creation and
-immediate invocation, and activation lifetime. A separate comparison of legacy
-compilation and current model-input preparation confirmed literal markers in
-the current path, acceptance of a textual missing reference as literal text,
-and changed composition identity after adding an unrelated routine. These
-checks made no provider requests and do not establish task quality.
+immediate invocation, and activation lifetime. The earlier comparison identified
+literal markers, unresolved textual references, and unpruned routine selection
+in the previous new source path. Source compilation now addresses those gaps;
+durable admission addresses the additional gap identified in
+[the foundation review](FOUNDATION_REVIEW.md#the-material-gap). These legacy checks made
+no provider requests and do not establish task quality.
 
 ## Ownership and remaining decisions
 
 | Responsibility | Boundary |
 | --- | --- |
-| Immutable content, references, closure and byte framing | `machine/history/memory.ts`, `value.ts`, and `bundle.ts`; History adds journal semantics. |
-| Native source parsing, linking, metadata rendering, composition snapshots, and activation behavior | `routines/`, using public machine contracts. |
+| Immutable content, references, closure, linking and byte framing | `machine/memory/`; History adds journal acceptance and ordering. |
+| Native source semantics, metadata rendering, composition build and resource binding | `routines/`, using public machine contracts. |
 | Physical source access, code execution, serving assets, and isolation | Adapters implementing declared resource contracts. |
 | Host construction, startup resource selection, and cleanup wiring | `composition/`; declarations remain data. |
 | Agent discovery and development instructions, semantic trigger policy | Installed agents and libraries. |
-| Accepted installation state and resource lifetime | Explicit machine-facing ownership to be specified with [Resources](RESOURCES.md); not an ad hoc registry in a prompt or client. |
+| Accepted installation state | `machine/installations.ts`, projected from History; `machine/control/bindings.ts` owns configured implementations. Host-resource lifetime remains later work under [Resources](RESOURCES.md). |
 | Invocation scheduling, accepted state, grants, limits, and recovery | Existing Control and History boundaries. |
 
-The lower foundation is memory, closure, bundle admission, and loading. Process
-and hosting work is deferred by the user's 2026-09-26 correction. Next settle
-source scopes and exports, linking and inline metadata, installation state,
-code isolation, activation retention, and update behavior before implementing
-those higher layers.
-Give each fact one owner; do not implement a second scheduler or execution store.
+The implemented foundation covers memory, closure, compilation/linking, common
+bundles, startup admission, native installation and a bounded development journey.
+Binary-content encoding, code isolation, skill discovery/activation, automatic
+updates, and process/resource lifetimes remain separate work. Existing v1 markers
+remain unchanged; actual user history and protected legacy are not migrated.
 
-Acceptance must include two different startup bundles on the same machine
-implementation, source errors rejected before execution, deterministic metadata
-rendering, shared library use, and deferred activation within grants. Complete
-one in-machine creation journey with build, test, installation, invocation,
-reopening, and another iteration. Show that ordinary UI use and idle availability
-do not create inference requests, that changed content does not retarget pending
-calls, and that an unavailable host dependency is reported explicitly.
+[Source](../tests/source.test.ts), [bundle](../tests/bundles.test.ts), and
+[installation](../tests/installations.test.ts) witnesses cover deterministic
+builds, source rejection, two startup entries, shared definitions, revisions,
+receiver-specific catalog bindings, restart, and failed admission. The native
+development journey also passed with an actual provider, including two revisions,
+separate-process reopening, and history restoration; details and limits are in
+[Development](DEVELOPMENT.md#verification). Deferred activation is not verified.

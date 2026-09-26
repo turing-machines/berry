@@ -6,17 +6,34 @@ import { Control } from '../machine/control/control.ts'
 import { History } from '../machine/history/history.ts'
 import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
+import { Bindings } from '../machine/control/bindings.ts'
+import { Installations, type CompositionLoader } from '../machine/installations.ts'
 
-export function compose(path: string, bindings: readonly Binding[], capacity: number, bundle?: Uint8Array): Machine {
+type Options = Readonly<{
+  bundle?: Uint8Array
+  load?: CompositionLoader
+  tools?: (machine: Machine) => readonly Binding[]
+}>
+
+export function compose(path: string, bindings: readonly Binding[], capacity: number, options: Options = {}): Machine {
+  const { bundle } = options
+  const assemble = (history: History): Machine => {
+    const resources = new Bindings(bindings)
+    const installations = new Installations(history, resources)
+    const machine = new Machine(new Control(history, resources, new SystemClock(), capacity), installations)
+    if (options.tools) resources.prepare(options.tools(machine))()
+    if (options.load) installations.bind(options.load)
+    return machine
+  }
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {
     const candidate = new History(new MemoryStore(), randomUUID, bundle)
-    try { new Control(candidate, bindings, new SystemClock(), capacity).close() }
+    try { assemble(candidate).close() }
     finally { candidate.close() }
   }
   const history = new History(new FileStore(path), randomUUID, bundle)
   try {
-    return new Machine(new Control(history, bindings, new SystemClock(), capacity))
+    return assemble(history)
   } catch (error) {
     history.close()
     throw error

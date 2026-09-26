@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseDocument } from 'yaml'
-import { address, immutable } from '../machine/history/value.ts'
-import { Memory, reference, isReference, type Reference } from '../machine/history/memory.ts'
-import { exportBundle, importBundle } from '../machine/history/bundle.ts'
+import { address, immutable } from '../machine/memory/value.ts'
+import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
+import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
 import { validateDefinition, validateInput } from '../machine/control/tool-definition.ts'
@@ -11,15 +11,18 @@ import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { validatePort } from '../machine/ports/port.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
-import { parseRoutine, readRoutine } from '../routines/parse.ts'
+import { buildComposition, readComposition } from '../routines/build.ts'
+import { compositionLoader } from '../routines/load.ts'
+import type { CompositionLoader } from '../machine/installations.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { loadRoutines } from './load.ts'
+import { loadSources } from './load.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
   components?: readonly string[]
   routines?: readonly string[]
+  exports?: readonly string[]
   entry: string
   startup?: true
   permissions: readonly string[]
@@ -27,6 +30,9 @@ type Declaration = Readonly<{
 }>
 
 export type Assembly = Readonly<{
+  bundle: Uint8Array
+  catalog: ModelCatalog
+  load: CompositionLoader
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[] }>
   startup?: true
@@ -38,7 +44,7 @@ type AssemblyDefinition = Readonly<{
   implementation: 'assembly-v1'
   models?: Reference
   components: readonly string[]
-  routines: readonly Reference[]
+  composition: Reference
   entry: string
   startup?: true
   permissions: readonly string[]
@@ -61,9 +67,10 @@ export function buildAssembly(path: string): Uint8Array {
   if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
   const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
   if (!data || typeof data !== 'object' || Array.isArray(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.components !== undefined && !strings(data.components)
-    || data.routines !== undefined && !strings(data.routines)) throw new Error('Invalid assembly declaration')
+    || data.routines !== undefined && !strings(data.routines)
+    || data.exports !== undefined && !strings(data.exports)) throw new Error('Invalid assembly declaration')
   validateConfiguration(data)
   if (data.models !== undefined && (!data.models || Object.keys(data.models).sort().join() !== 'catalog,connections'
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
@@ -71,13 +78,15 @@ export function buildAssembly(path: string): Uint8Array {
 
   const memory = new Memory()
   const relative = (file: string) => resolve(dirname(path), file)
-  const definitions = (data.routines ?? []).flatMap(file => loadRoutines(relative(file))).map(parseRoutine)
-    .sort((a, b) => a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0)
-  if (new Set(definitions.map(item => item.definition.name)).size !== definitions.length) throw new Error('Duplicate routine name')
+  const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections) : undefined
+  const composition = importBundle(buildComposition((data.routines ?? []).flatMap(file => loadSources(relative(file))),
+    data.entry, data.exports ?? [], [...(data.components ?? []), ...(catalog?.models.map(model => model.connection) ?? [])]))
+  memory.prepare(composition.memory.closure(composition.root).map(ref => composition.memory.get(ref))).publish()
+  const entry = readComposition(ref => memory.get(ref), composition.root).definition.entry ?? data.entry
   const root = memory.put({ implementation: 'assembly-v1',
-    ...(data.models ? { models: reference(memory.put(parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections))) } : {}),
-    components: data.components ?? [], routines: definitions.map(definition => reference(memory.put(definition))),
-    entry: data.entry, ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
+    ...(catalog ? { models: reference(memory.put(catalog)) } : {}),
+    components: data.components ?? [], composition: reference(composition.root), entry,
+    ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
   return exportBundle(memory, root)
 }
 
@@ -89,8 +98,8 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   const { memory, root } = importBundle(bytes)
   const data = memory.get(root) as AssemblyDefinition
   if (!data || typeof data !== 'object' || Array.isArray(data) || data.implementation !== 'assembly-v1'
-    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'routines', 'entry', 'startup', 'permissions', 'limits'].includes(key))
-    || !strings(data.components) || !Array.isArray(data.routines) || data.routines.some(ref => !isReference(ref))
+    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'composition', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || !strings(data.components) || !isReference(data.composition)
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
   validateConfiguration(data)
 
@@ -102,7 +111,7 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
     return binding
   })
   const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true) : new ModelCatalog([])
-  const definitions = data.routines.map(ref => readRoutine(memory.get(ref.$ref)))
+  const definitions = readComposition(ref => memory.get(ref), data.composition.$ref).routines
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const routines = definitions.length ? composeRoutines(definitions, catalog, code.filter(binding => 'tool' in binding),
@@ -119,7 +128,7 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   if (data.permissions.some(id => !targets.has(id))) throw new Error('Assembly permission names an unavailable binding')
   if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
   if (data.startup) validateInput(targets.get(data.entry)!.definition, undefined)
-  return Object.freeze({ bindings: Object.freeze(bindings),
+  return Object.freeze({ bundle: bytes.slice(), catalog, load: compositionLoader(catalog, data.permissions), bindings: Object.freeze(bindings),
     entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions }),
     permissions: data.permissions, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
@@ -137,6 +146,7 @@ export function startAssembly(machine: Machine, assembly: Assembly, now: number,
     }
   }
   checkAssembly(machine, assembly)
+  machine.admit(assembly.bundle)
   if (!assembly.startup) return undefined
   const existing = machine.executions.findLast(execution => execution.parentCallId === null
     && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId) && execution.target.id === assembly.entry.target)
@@ -152,7 +162,10 @@ export function startAssembly(machine: Machine, assembly: Assembly, now: number,
 
 // Check before the first reconciliation pass. Refusal must leave history intact.
 export function checkAssembly(machine: Machine, assembly: Assembly): void {
-  const targets = new Map(assembly.bindings.map(binding => [binding.id, address(targetOf(binding))]))
+  const targets = new Map(machine.targets.map(target => [target.id, address(target)]))
+  for (const binding of assembly.bindings) {
+    if (targets.get(binding.id) !== address(targetOf(binding))) throw new Error(`Assembly binding is unavailable or changed: ${binding.id}`)
+  }
   const granted = new Set(assembly.permissions)
   const check = (target: Target) => {
     if (targets.get(target.id) !== address(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
@@ -160,8 +173,11 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
   for (const execution of machine.executions) {
     if (execution.outcome) continue
     check(execution.target)
+    const installed = machine.installations.find(item => item.installation.bindings.some(target =>
+      target.id === execution.target.id && address(target) === address(execution.target)))?.installation
+    const permitted = installed ? new Set(installed.bindings.map(target => target.id)) : granted
     for (const id of execution.permissions) {
-      if (!targets.has(id) || !granted.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
+      if (!targets.has(id) || !permitted.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
     }
     for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
   }

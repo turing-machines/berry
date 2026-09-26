@@ -1,4 +1,4 @@
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 
 // A missing counter is unknown. Cached inputs are distinct Anthropic buckets,
 // but are already included in OpenRouter prompt_tokens.

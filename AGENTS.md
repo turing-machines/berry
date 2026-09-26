@@ -74,14 +74,23 @@ Bundle and development clarification (2026-09-26): build the startup bundle
 before loading its declared main agent. Assistant, development, and reflection
 behavior belongs in bundles, not Control. Use the same build mechanism for
 startup and for an installed development agent that knows the format and lets
-the user create, test, install, run, and iterate on agents inside Berry. Its
-separate development conversation does not replace the assistant's one continuing
-chat. A created agent may have its own web UI and use catalog models under its
+the user create, test, install, run, and iterate on agents inside Berry. When it
+supports conversation, it uses the shared Conversation UI independently of the
+assistant's one continuing chat. A created agent may have its own web UI and use catalog models under its
 grants. Source linking, inline instructions, rendered metadata, installation,
 and activation requirements are in [Bundles](docs/BUNDLES.md). These are design
 requirements, not delivered APIs. User data, history, and credentials remain
 separate from built content. Keep existing v1 markers and postpone external
 harness integration as previously directed.
+
+Agent interface clarification (2026-09-26): Conversation UI is a general
+interaction mode for any agent that supports conversation. It is not a special
+development chat or a mechanism owned by the development agent. An agent may
+instead provide only a graphical UI, combine graphical and conversational
+interfaces, or work without a human-facing UI. Interface support is independent
+of the agent's role. The assistant's one-chat policy remains specific to that
+agent. [Clients](docs/CLIENTS.md#agent-interfaces-product-direction) owns the
+shared client direction; do not present it as an already implemented generic UI.
 
 Bundle identity clarification (2026-09-26): use a bundle as the common unit for
 building, exchanging, and loading compositions, including startup content.
@@ -101,6 +110,13 @@ from a built bundle. The user explicitly deferred process/resource-lifecycle wor
 for this stage. Keep one byte admission path for source startup and built startup,
 and use the same closure encoding for history. Remove superseded representations;
 do not retain old readers, bump v1 markers, or rewrite existing user state.
+
+Foundation implementation direction (2026-09-26): the user approved the ordered
+work in [Foundation review](docs/FOUNDATION_REVIEW.md): explicit content ownership,
+separate compilation and content linking, durable admission, reusable composition
+exports and requirements, and in-machine build/install/run/revision. Keep the v1
+canonical encoding for this stage. [Bundles](docs/BUNDLES.md) and
+[Development](docs/DEVELOPMENT.md) specify the implemented boundaries and limits.
 
 Machine scope clarified by the user on 2026-09-25: the language machine has its
 own identity, configuration, state, resources, and multimodal IO ports. Keep
@@ -330,9 +346,11 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
 | `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
+| `machine/memory/` | Generic immutable values, explicit references, graph linking, closure and canonical bundle encoding, independent of execution and History. |
+| `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
-| `routines/` | YAML parsing, composition snapshots and permissions, and durable generation/classification execution. |
+| `routines/` | Native source compilation, composition build/load, explicit development Tools, composition snapshots and permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
@@ -340,8 +358,9 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
-| `composition/` | Assembly source build and bundle loading, installed host resources and cleanup, machine construction and history restoration, active-binding preflight, declared entry and server startup. |
-| `clients/cli/` | Bundle build, startup, inspection, resume, cancellation, history export and restoration. |
+| `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |
+| `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
+| `clients/cli/` | Bundle build, startup, bounded development requests, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |

@@ -1,4 +1,4 @@
-import { encode, type Json } from '../history/value.ts'
+import { encode, type Json } from '../memory/value.ts'
 
 export type Schema = Readonly<{
   type: 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'array' | 'object'

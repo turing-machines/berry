@@ -1,6 +1,6 @@
 import { createParser } from 'eventsource-parser'
 import type { Machine } from '../../../machine/machine.ts'
-import type { Json } from '../../../machine/history/value.ts'
+import type { Json } from '../../../machine/memory/value.ts'
 
 export type Page = ReturnType<Machine['read']>
 export type Execution = ReturnType<Machine['inspect']>

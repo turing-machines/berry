@@ -132,7 +132,7 @@ These are proposed acceptance scenarios, not completed tests.
 1. **A site created inside Berry.** The development agent writes and builds
    source, starts hosting through an owned resource, and opens the result inside
    the environment. Ordinary page reads work with zero model calls. Closing the
-   development conversation preserves or stops hosting according to its declared
+   development agent's interface preserves or stops hosting according to its declared
    policy. Stop, host restart, and unavailable dependencies have visible outcomes.
 2. **A nutrition tracker.** Its interface reads and edits retained records without
    inference. Adding a photograph invokes a permitted vision-capable model through

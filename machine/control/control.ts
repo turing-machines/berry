@@ -1,14 +1,15 @@
-import { History } from '../history/history.ts'
-import { address, immutable, type Json } from '../history/value.ts'
-import type { Call, Outcome, Target } from './call.ts'
+import { History, contentRoot } from '../history/history.ts'
+import { address, immutable, type Json } from '../memory/value.ts'
+import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, type Event } from './events.ts'
 import { Execution, type ExecutionView } from './execution.ts'
 import { validateLimits, type Limits } from './limits.ts'
-import { targetOf, type Binding, type Step } from './step.ts'
+import { type Step } from './step.ts'
+import { Bindings } from './bindings.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult } from './tool.ts'
-import { appendMessage, consumeMessages, validateMessage, validatePort, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
+import { appendMessage, consumeMessages, validateMessage, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
@@ -16,7 +17,7 @@ const failure = (content: string): Outcome => ({ status: 'failed', content })
 export class Control {
   readonly #history: History
   readonly #clock: Clock
-  readonly #bindings = new Map<string, Readonly<{ target: Target; implementation: Binding }>>()
+  readonly #bindings: Bindings
   readonly #executions = new Map<string, Execution>()
   readonly #active = new Set<string>()
   readonly #callOwners = new Map<string, string>()
@@ -30,18 +31,12 @@ export class Control {
   #closed = false
   #fault: unknown = null
 
-  constructor(history: History, bindings: readonly Binding[], clock: Clock, capacity: number) {
+  constructor(history: History, bindings: Bindings, clock: Clock, capacity: number) {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
     this.#capacity = capacity
-    for (const binding of bindings) {
-      if (!binding.id || !binding.version || this.#bindings.has(binding.id)) throw new Error('Invalid or duplicate binding')
-      const target = immutable(targetOf(binding))
-      validateDefinition(target.definition)
-      if (target.port) validatePort(target.port)
-      this.#bindings.set(binding.id, { target, implementation: binding })
-    }
+    this.#bindings = bindings
     const available = new Set<string>()
     const read = (ref: string): Json => {
       if (!available.has(ref)) throw new Error('Event references a value not yet committed')
@@ -50,15 +45,16 @@ export class Control {
     for (const commit of history.commits) {
       for (const ref of commit.values) available.add(ref.$ref)
       available.add(address(commit))
-      this.#apply(commit.events.map(value => readEvent(value, read)), read)
+      this.#apply(commit.events.filter(value => contentRoot(value) === undefined).map(value => readEvent(value, read)), read)
     }
   }
 
   get machineId(): string { return this.#history.machineId }
-  get available(): boolean { return !this.#closed && this.#fault === null }
+  get available(): boolean { return !this.#closed && this.#fault === null && this.#history.available }
   get revision(): number { return this.#history.revision }
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return [...this.#executions.values()].map(execution => execution.view) }
+  get targets() { return this.#bindings.targets }
   view(id: string, revision?: number): ExecutionView {
     if (revision === undefined) return this.#execution(id).view
     if (!Number.isSafeInteger(revision) || revision <= this.generation || revision > this.revision) throw new Error('Invalid history revision')
@@ -73,6 +69,7 @@ export class Control {
       for (const ref of commit.values) available.add(ref.$ref)
       available.add(address(commit))
       for (const value of commit.events) {
+        if (contentRoot(value) !== undefined) continue
         const event = readEvent(value, read)
         if (event.executionId !== id) continue
         if (event.type === 'execution.started') execution = new Execution(event)
@@ -83,7 +80,7 @@ export class Control {
     return execution.view
   }
   value(ref: string): Json { return this.#history.value(ref) }
-  export(): Uint8Array { return this.#history.export() }
+  export(root?: string): Uint8Array { return this.#history.export(root) }
 
   send(id: string, message: Message): number {
     return this.sendBatch(id, [message])[0]!
@@ -220,6 +217,9 @@ export class Control {
         if (execution.limits.deadline <= this.#clock.now()) break
         if (this.#occupied() >= this.#capacity || this.#occupied(execution.rootId) >= execution.limits.concurrency) continue
         this.#dispatch(execution, call)
+        // A polling agent must not monopolize a single machine slot while the
+        // independent work it observes remains queued. Scheduling stays here.
+        if (this.#active.delete(id)) this.#active.add(id)
       }
     }
   }
@@ -659,5 +659,6 @@ export class Control {
   #available(): void {
     if (this.#closed) throw new Error('Control is closed')
     if (this.#fault !== null) throw new Error('Control stopped after a storage failure; reopen to reconcile', { cause: this.#fault })
+    if (!this.#history.available) throw new Error('History is unavailable; reopen to reconcile')
   }
 }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { History } from './history.ts'
-import { address, encode } from './value.ts'
+import { address, encode } from '../memory/value.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
 
 test('canonical immutable values deduplicate without merging commits', () => {

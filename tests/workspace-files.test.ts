@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
 import { components } from '../composition/components.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 
 const signal = new AbortController().signal
 async function fixture(t: TestContext) {

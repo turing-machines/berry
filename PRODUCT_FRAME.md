@@ -78,7 +78,7 @@ architecture. Library and meta-harness are user-selected product terms.
 | Personal assistant | The main agent for everyday work and for using, creating, and extending capabilities in the machine. |
 | Routine | A reusable callable unit of native behavior with explicit input and output. A routine can participate in several agent compositions. |
 | Library | Reusable routines and supporting code, tool definitions, and evaluations that an agent can use. Its distribution format remains to be specified. |
-| Bundle | A transferable byte representation of a selected graph closure. Its root determines whether the content describes an agent, library, data, or history. The common byte format remains to be specified. |
+| Bundle | A transferable byte representation of a selected graph closure. Its root determines whether the content describes an agent, library, data, or history. [Bundles](docs/BUNDLES.md) specifies the implemented common v1 encoding. |
 | Skill | Instructions and supporting resources an agent can discover and activate when needed. A routine or library can be made available through a skill. |
 | Model catalog | The machine's configured model capabilities across providers, available to agents under their requirements and permissions. |
 | Tool | A callable capability for computation, observation, or action. |
@@ -100,7 +100,9 @@ The user's boot-image analogy describes the bundle's role. Machine identity,
 user data, history, credentials, and physical host resources remain separate.
 Changing the bundle changes the available behavior without implicitly replacing
 the person's accumulated environment. Startup and later development use the
-same build mechanism, specified as requirements in [Bundles](docs/BUNDLES.md).
+same build mechanism, specified in [Bundles](docs/BUNDLES.md). The current bounded
+native creation journey is documented in [Development](docs/DEVELOPMENT.md);
+shared Conversation UI for compatible agents remains part of this product direction.
 The same bundle mechanism is the unit of exchange with another compatible
 machine. A composition's receiver supplies and authorizes local resources;
 transferring behavior does not implicitly transfer private data or a running
@@ -112,6 +114,13 @@ under their own access and restoration contracts.
 An agent can present a conversation, a dedicated visual interface, a callable
 entry, background behavior, or a combination. A reflection agent's background
 role and a tracker's visual interface do not require separate product categories.
+
+Conversation UI is a shared interaction mode for any agent that supports it.
+An agent's role does not select or own a special chat mechanism: the personal
+assistant, a development agent, and a tutor can use the same conversation
+interface. Another agent may provide only a graphical UI, combine both, or work
+without a human-facing interface. Supported interaction capabilities determine
+how the client presents an agent; conversation is not mandatory for an agent.
 
 Separate reusable definition, installed capability, concrete execution, retained
 conversation, interface, and host resource. An installed tracker can remain
@@ -268,9 +277,11 @@ in the environment. A development agent supplied by the startup bundle knows
 the native format, available libraries, build tools, and machine contracts.
 Authors can also work directly with the native format and code.
 
-Opening that agent starts a separate development conversation or work session,
-like opening an IDE in the user's analogy. It does not replace the personal
-assistant's one continuing chat. The target journey is:
+Opening that agent uses its supported interface. If it supports conversation,
+the shared Conversation UI presents its conversation independently of the
+personal assistant's continuing chat. Development does not require a special
+chat mechanism. The IDE comparison is the user's analogy for entering a work
+session. The target journey is:
 
 1. Open the development agent and describe the desired outcome and constraints.
 2. Reuse available libraries and create the needed routines, code, and interface.

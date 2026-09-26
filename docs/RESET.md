@@ -7,7 +7,9 @@ erasing retained history and the dedicated machine workspace. The host then
 boots the configured assistant with no prior conversation.
 
 Machine identity, assembly and model configuration, API credentials, browser
-sign-ins, appearance and dock width survive. Browser tabs are closed. Attachments
+sign-ins, appearance and dock width survive. Browser tabs are closed. Admitted
+content and installed compositions are retained in History and are erased by
+this whole-machine reset; configured startup content is built again. Attachments
 recorded in history and files in the owned workspace are removed; originals
 elsewhere on the user's computer are untouched. This is not a promise of forensic
 erasure from backups, storage hardware, provider records or websites.

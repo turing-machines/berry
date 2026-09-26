@@ -1,4 +1,4 @@
-import { address, immutable, type Json } from '../../machine/history/value.ts'
+import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../../machine/control/step.ts'
 import type { ClassificationConnection, GenerationConnection } from '../../machine/models/catalog.ts'
 import { readClassification, readQuestions } from '../../machine/models/classification.ts'

@@ -9,12 +9,13 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { WordCount } from '../bundles/text/word-count.ts'
 import { models } from '../composition/models.ts'
-import { loadRoutines } from '../composition/load.ts'
+import { loadSources } from '../composition/load.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import { parseRoutine, type RoutineDefinition } from '../routines/parse.ts'
@@ -84,7 +85,7 @@ function routine(descriptor: GenerationDescriptor, instructions: string, extra: 
 
 function open(path: string, composition: ReturnType<typeof assemble>): Control {
   return new Control(new History(new FileStore(path), randomUUID),
-    [...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)], new SystemClock(), 2)
+    new Bindings([...catalog.bindings, wordCount, ...composition.routines.map(routine => routine.binding)]), new SystemClock(), 2)
 }
 
 async function execute(composition: ReturnType<typeof assemble>, input: Json | undefined, restart = false) {
@@ -194,7 +195,7 @@ for (const descriptor of selected) {
     const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id])
     const path = join(directory, `${results.length}.sqlite`)
     const control = new Control(new History(new FileStore(path), randomUUID),
-      [...catalog.bindings, lookup, entry!.binding], new SystemClock(), 2)
+      new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2)
     const id = control.start(entry!.binding.id, 'Read both current tokens.', entry!.permissions,
       { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 45_000 })
     try {
@@ -334,7 +335,7 @@ for (const descriptor of selected) {
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
   await check(descriptor, 'directory-composition', async () => {
-    const sources = loadRoutines('bundles/support').map(parseRoutine).map(source => source.questions ? source : {
+    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => source.questions ? source : {
       ...source, model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
         ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
     })

@@ -7,7 +7,7 @@ import { targetOf, type Binding } from '../machine/control/step.ts'
 import { ModelCatalog, type ClassificationConnection, type GenerationConnection } from '../machine/models/catalog.ts'
 import type { ClassificationInput, ClassificationResult, Answer } from '../machine/models/classification.ts'
 import type { GenerationInput } from '../machine/models/generation.ts'
-import { immutable, type Json } from '../machine/history/value.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import { flush, limits, setup } from './helpers.ts'
 
 function judgments(input: ClassificationInput, values: Readonly<Record<string, string | number>>): ClassificationResult {

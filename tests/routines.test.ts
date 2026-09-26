@@ -4,7 +4,7 @@ import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catal
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
-import { address, immutable, type Json } from '../machine/history/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
 import { setup, limits, flush, tool, FaultStore } from './helpers.ts'

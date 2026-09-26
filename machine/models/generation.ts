@@ -1,4 +1,4 @@
-import type { Json } from '../history/value.ts'
+import type { Json } from '../memory/value.ts'
 import type { Outcome } from '../control/call.ts'
 import type { Tool } from '../control/tool.ts'
 import type { Schema, ToolDefinition } from '../control/tool-definition.ts'

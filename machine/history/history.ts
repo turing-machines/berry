@@ -1,7 +1,7 @@
-import { address, encode, immutable, type Json } from './value.ts'
+import { address, encode, immutable, type Json } from '../memory/value.ts'
 import type { Store } from './store.ts'
-import { Memory, reference, isReference, type Reference } from './memory.ts'
-import { exportBundle, importBundle } from './bundle.ts'
+import { Memory, reference, isReference, type Reference } from '../memory/memory.ts'
+import { exportBundle, importBundle } from '../memory/bundle.ts'
 
 export type Commit = Readonly<{
   version: 1
@@ -14,9 +14,18 @@ export type Commit = Readonly<{
 
 type RecordValue = Readonly<{ commit: Commit; hash: string; values: Readonly<Record<string, Json>> }>
 
+// Content admission shares the journal with execution. It carries no execution
+// or authority semantics; interpreters own the accepted root's meaning.
+export function contentRoot(event: Json): string | undefined {
+  if (!event || typeof event !== 'object' || !('type' in event) || event.type !== 'content.added') return undefined
+  if (Object.keys(event).sort().join() !== 'root,type' || !('root' in event) || !isReference(event.root!)) throw new Error('Invalid content admission event')
+  return event.root.$ref
+}
+
 export class History {
   readonly #store: Store
   readonly #commits: Commit[] = []
+  readonly #roots = new Set<string>()
   #memory = new Memory()
   #hash: string | null = null
   #closed = false
@@ -62,6 +71,16 @@ export class History {
   get generation(): number { return this.#commits[0]!.sequence }
   get revision(): number { return (this.#commits.at(-1)?.sequence ?? -1) + 1 }
   get commits(): readonly Commit[] { return this.#commits.slice() }
+  get roots(): readonly string[] { return [...this.#roots] }
+  get available(): boolean { return !this.#closed && !this.#failed }
+
+  admit(bytes: Uint8Array): string {
+    this.#available()
+    const { memory, root } = importBundle(bytes)
+    if (!this.#roots.has(root)) this.commit(this.revision, [{ type: 'content.added', root: reference(root) }],
+      memory.closure(root).map(ref => memory.get(ref)))
+    return root
+  }
 
   // The host must stop execution and join resource cleanup before replacing history.
   reset(generation: number): void {
@@ -75,20 +94,22 @@ export class History {
     try { this.#store.reset(commit.sequence, encode({ commit, hash, values: {} })) }
     catch (error) { this.#failed = true; throw error }
     this.#commits.length = 0
+    this.#roots.clear()
     this.#memory = memory
     this.#publish(commit, hash)
   }
 
   value(ref: string): Json { return this.#memory.get(ref) }
-  export(): Uint8Array {
+  export(root?: string): Uint8Array {
     this.#available()
-    return exportBundle(this.#memory, this.#hash!)
+    return exportBundle(this.#memory, root ?? this.#hash!)
   }
 
   commit(expected: number, events: readonly Json[], values: readonly Json[] = []): Commit {
     this.#available()
     if (expected !== this.revision) throw new Error('Stale history revision')
-    if (events.length === 0) throw new Error('An execution commit requires events')
+    if (events.length === 0) throw new Error('A commit requires events')
+    for (const event of events) contentRoot(event)
     const added: Record<string, Json> = Object.create(null)
     for (const value of values) {
       const ref = address(value)
@@ -141,6 +162,7 @@ export class History {
     for (const [ref, value] of Object.entries(values)) {
       if (address(value) !== ref || this.#memory.has(ref)) throw new Error('Invalid immutable value')
     }
+    for (const event of commit.events) contentRoot(event)
     this.#memory.prepare([...Object.values(values), commit]).publish()
     this.#publish(immutable(commit), hash)
   }
@@ -148,5 +170,9 @@ export class History {
   #publish(commit: Commit, hash: string): void {
     this.#commits.push(commit)
     this.#hash = hash
+    for (const event of commit.events) {
+      const root = contentRoot(event)
+      if (root !== undefined) this.#roots.add(root)
+    }
   }
 }

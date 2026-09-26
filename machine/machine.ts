@@ -1,16 +1,19 @@
 import { Control } from './control/control.ts'
-import type { Json } from './history/value.ts'
+import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type { Message } from './ports/port.ts'
+import type { Installations } from './installations.ts'
 
 export class Machine {
   readonly #control: Control
-  constructor(control: Control) { this.#control = control }
+  readonly #installations: Installations | undefined
+  constructor(control: Control, installations?: Installations) { this.#control = control; this.#installations = installations }
   get id(): string { return this.#control.machineId }
   get available(): boolean { return this.#control.available }
   get revision(): number { return this.#control.revision }
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
+  get targets() { return this.#control.targets }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): string {
     return this.#control.start(target, input, permissions, limits, requestId)
   }
@@ -25,6 +28,17 @@ export class Machine {
   }
   inspect(id: string, revision?: number) { return this.#control.view(id, revision) }
   value(ref: string): Json { return this.#control.value(ref) }
-  export(): Uint8Array { return this.#control.export() }
+  export(root?: string): Uint8Array { return this.#control.export(root) }
+  get installations() { return this.#installations?.entries ?? [] }
+  admit(bytes: Uint8Array): string { return this.#content().admit(bytes) }
+  install(bytes: Uint8Array, permissions: readonly string[]): string { return this.#content().install(bytes, permissions) }
+  startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): string {
+    const accepted = this.#content().entry(root, entry)
+    return this.start(accepted.target, input, accepted.permissions, limits, requestId)
+  }
   close(): void { this.#control.close() }
+  #content(): Installations {
+    if (!this.available || !this.#installations) throw new Error('Machine content admission is unavailable')
+    return this.#installations
+  }
 }

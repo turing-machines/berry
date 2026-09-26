@@ -8,15 +8,16 @@ import { Machine } from '../machine/machine.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FaultStore } from './helpers.ts'
 import { Control } from '../machine/control/control.ts'
+import { Bindings } from '../machine/control/bindings.ts'
 import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
-import type { Json } from '../machine/history/value.ts'
+import type { Json } from '../machine/memory/value.ts'
 import type { Resource } from '../server/resource.ts'
 
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly Resource[] = []) {
   const history = new History(store ?? new MemoryStore(), () => 'server-test')
-  const control = new Control(history, [ask], new SystemClock(), 2)
+  const control = new Control(history, new Bindings([ask]), new SystemClock(), 2)
   const machine = new Machine(control)
   const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
   const url = await server.listen()
@@ -230,11 +231,11 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
 test('a stalled socket is disconnected within the write bound without cancelling computation', { timeout: 16000 }, async t => {
   const content = 'x'.repeat(1_048_576)
   const history = new History(new MemoryStore(), () => 'slow-observer')
-  const control = new Control(history, [{ ...ask,
+  const control = new Control(history, new Bindings([{ ...ask,
     port: { input: true, output: true, limits: { messages: 16, bytes: 16_777_216, pending: 1 } },
     step: () => ({ state: 'done', consume: [], calls: [],
       updates: Array.from({ length: 12 }, () => ({ kind: 'message', content })), result: { status: 'completed', content: [] } }),
-  }], new SystemClock(), 2)
+  }]), new SystemClock(), 2)
   const machine = new Machine(control)
   const server = new Server(machine, configuration, new SystemClock())
   t.after(() => server.close())

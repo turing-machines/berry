@@ -3,7 +3,7 @@ import { AnthropicGeneration } from '../adapters/anthropic/generation.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { OpenRouterClassification } from '../adapters/openrouter/classification.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor } from '../machine/models/catalog.ts'
-import { immutable, type Json } from '../machine/history/value.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }>

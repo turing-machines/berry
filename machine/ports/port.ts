@@ -1,4 +1,4 @@
-import { encode, immutable, type Json } from '../history/value.ts'
+import { encode, immutable, type Json } from '../memory/value.ts'
 
 export type PortDefinition = Readonly<{
   input: boolean

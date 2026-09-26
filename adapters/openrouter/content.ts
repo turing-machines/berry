@@ -1,4 +1,4 @@
-import type { Json } from '../../machine/history/value.ts'
+import type { Json } from '../../machine/memory/value.ts'
 import { readContent, modality } from '../../machine/ports/content.ts'
 import { inputText } from '../models/format.ts'
 

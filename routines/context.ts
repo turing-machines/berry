@@ -1,4 +1,4 @@
-import { encode, immutable, type Json } from '../machine/history/value.ts'
+import { encode, immutable, type Json } from '../machine/memory/value.ts'
 import { Context } from '../machine/context/context.ts'
 import { readContent } from '../machine/ports/content.ts'
 

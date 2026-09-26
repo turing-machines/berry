@@ -1,4 +1,4 @@
-import type { Json } from '../history/value.ts'
+import type { Json } from '../memory/value.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { PortDefinition } from '../ports/port.ts'
 
