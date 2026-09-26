@@ -36,3 +36,17 @@ test('structured arguments validate required fields, nested items, enums and ext
     assert.throws(() => validateInput(definition, value))
   }
 })
+
+test('schema diagnostics identify nested fields and derive corrections from the declared constraints', () => {
+  const schema: Schema = { type: 'object', required: ['items'], additionalProperties: false, properties: {
+    items: { type: 'array', items: { type: 'integer', minimum: 2, maximum: 4 } },
+    mode: { type: 'string', enum: ['short', 'full'] },
+  } }
+  for (const [value, message] of [
+    [{}, '$: missing items (expected array)'],
+    [{ items: ['2'] }, '$.items[0]: expected integer'],
+    [{ items: [5] }, '$.items[0]: expected >= 2 and <= 4'],
+    [{ items: [], mode: 'other' }, '$.mode: expected one of ["short","full"]'],
+    [{ items: [], extra: true }, '$: unexpected extra; allowed fields: items, mode'],
+  ] as const) assert.throws(() => validateValue(value, schema), { message })
+})

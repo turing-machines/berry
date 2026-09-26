@@ -462,7 +462,9 @@ export class Control {
         }
         validateInput(target.definition, request.args)
         if (request.output && (!target.port?.output || !execution.target.port?.output)) throw new Error('Output forwarding requires both output ports')
-      } catch { rejection = 'Call was rejected before dispatch' }
+      } catch (error) {
+        rejection = `Call was rejected before dispatch: ${error instanceof Error ? error.message : 'Invalid call'}`
+      }
       const childId = rejection === null && target?.kind === 'step' ? `${id}/execution` : null
       const call: Call = { id, target, args: request.args === undefined ? null : address(request.args), childId, dispatched: false, outcome: null,
         ...(rejection === null && request.output ? { output: true } : {}) }

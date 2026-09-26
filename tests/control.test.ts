@@ -252,7 +252,7 @@ test('admitted arguments and definitions are frozen snapshots; absent, null and 
   const absent = await control.start('main', undefined, ['object-tool'], limits)
   const empty = await control.start('main', '', ['object-tool'], limits)
   assert.notEqual(control.view(absent).input, control.view(empty).input)
-  await assert.rejects(async () => await control.start('main', null, [], limits), /optional text/)
+  await assert.rejects(async () => await control.start('main', null, [], limits), /expected string/)
   await control.pump()
   data.text = 'changed outside'
   assert.deepEqual(supplied, { text: 'original' })

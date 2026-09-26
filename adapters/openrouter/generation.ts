@@ -8,7 +8,7 @@ import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion } from './stream.ts'
-import { toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText } from '../models/format.ts'
 import { userContent } from './content.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
@@ -108,7 +108,7 @@ export class OpenRouterGeneration implements Generation {
     if (typeof text !== 'string') throw new Error('Unsupported model content')
     const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
-    const calls: { id: string; name: string; args?: Json }[] = []
+    const calls: GenerationResult['calls'][number][] = []
     if (status === 'tool_calls') {
       if (!Array.isArray(message.tool_calls)) throw new Error('Malformed tool calls')
       for (const value of message.tool_calls) {
@@ -117,12 +117,7 @@ export class OpenRouterGeneration implements Generation {
         if (!native || native.type !== 'function' || typeof native.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') {
           throw new Error('Malformed tool call')
         }
-        const tool = request.tools.find(tool => tool.name === fn.name)
-        if (!tool) return { isError: true, content: 'Model requested a tool that was not offered' }
-        let args: Json | undefined
-        try { args = toolArgs(tool, JSON.parse(fn.arguments) as Json) }
-        catch { return { isError: true, content: 'Model tool arguments do not match the offered schema' } }
-        calls.push({ id: native.id, name: fn.name, ...(args === undefined ? {} : { args }) })
+        calls.push(toolCall(native.id, fn.name, request.tools, () => JSON.parse(fn.arguments as string) as Json))
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
       throw new Error('Inconsistent generation completion')

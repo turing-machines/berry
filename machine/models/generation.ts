@@ -7,7 +7,7 @@ import type { Message } from '../ports/port.ts'
 export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
   text: string
-  calls: readonly Readonly<{ id: string; name: string; args?: Json }>[]
+  calls: readonly Readonly<{ id: string; name: string; args?: Json; error?: string }>[]
   continuation: Json
   usage: Json
   metadata: Json
@@ -44,6 +44,9 @@ export function readGeneration(value: Json): GenerationResult {
   for (const call of result.calls) {
     if (!call || typeof call.id !== 'string' || !call.id || ids.has(call.id) || typeof call.name !== 'string' || !call.name) {
       throw new Error('Invalid model tool call')
+    }
+    if (call.error !== undefined && (typeof call.error !== 'string' || !call.error.trim() || Object.hasOwn(call, 'args'))) {
+      throw new Error('Invalid model tool call error')
     }
     ids.add(call.id)
   }

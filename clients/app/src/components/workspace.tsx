@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, View, useWindowDimensions } from 'react-native'
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import { useTheme, type ThemeMode } from '../theme.tsx'
 import type { Conversation } from '../conversation.ts'
 import type { Environment } from '../platform/environment.ts'
@@ -39,6 +40,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   }, [dockWidth, resizing, environment])
   useEffect(() => { setPanel(undefined); setConfirmReset(false) }, [state.generation])
   const agent = state.agents?.find(agent => agent.id === state.agentId)
+  const opened = (state.agents ?? []).filter(item => item.executionId || item.id === state.agentId && state.executionId)
   useEffect(() => {
     setPanel(undefined)
     following.current = true
@@ -80,16 +82,35 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} dock={!!isDock} environment={environment} close={() => setPanel(undefined)}
     onIndex={index => setPanel({ ...panel, index })} onDock={() => setPanel({ ...panel, dock: !panel.dock })} /> : undefined
   return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: color.ground }}>
-    <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10 }}>
-      <View style={{ alignItems: 'center' }}><Button label="Chat" icon="chatbubble-ellipses-outline" compact disabled={!!agent && !agent.conversation} selected={place === 'chat'} onPress={() => setPlace('chat')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'chat' ? color.accent : color.muted }}>Chat</Text></View>
-      <View style={{ gap: 12 }}>
+    <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', paddingVertical: 10 }}>
+      <ScrollView style={{ flex: 1, width: '100%' }} contentContainerStyle={{ alignItems: 'center', gap: 8, paddingBottom: 16 }}>
+        {opened.map(item => {
+          const peers = opened.filter(other => other.name === item.name)
+          const label = peers.length > 1 ? `${item.name} ${peers.findIndex(other => other.id === item.id) + 1}` : item.name
+          const selected = place === 'chat' && item.id === state.agentId
+          const disabled = !item.available || !!state.resetting
+          return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Switch to ${label}`}
+            accessibilityHint={item.reason ?? item.description} accessibilityState={{ selected, disabled }} disabled={disabled}
+            aria-current={selected ? 'page' : undefined}
+            onPress={() => {
+              if (item.id === state.agentId) setPlace('chat')
+              else void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') })
+            }}
+            style={({ pressed }) => ({ width: 58, minHeight: 58, paddingVertical: 9, paddingHorizontal: 3, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 5,
+              backgroundColor: selected ? color.accentSoft : 'transparent', opacity: disabled ? 0.4 : pressed ? 0.65 : 1 })}>
+            <Ionicons name="sparkles-outline" size={21} color={selected ? color.accent : color.secondary} />
+            <Text numberOfLines={2} style={{ maxWidth: '100%', fontSize: 10, fontWeight: '600', textAlign: 'center', color: selected ? color.accent : color.muted }}>{label}</Text>
+          </Pressable>
+        })}
+      </ScrollView>
+      <View style={{ gap: 12, paddingTop: 8 }}>
         <View style={{ alignItems: 'center' }}><Button label="Agents" icon="grid-outline" compact selected={place === 'agents'} onPress={() => { setPlace('agents'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'agents' ? color.accent : color.muted }}>Agents</Text></View>
         <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
       </View>
     </View>
     {place === 'agents' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Agents</Text>
-      <Text style={{ color: color.secondary, lineHeight: 21 }}>Choose an agent to continue working with.</Text>
+      <Text style={{ color: color.secondary, lineHeight: 21 }}>Open an agent. Switch between open agents in the sidebar.</Text>
       {(state.agents ?? []).map(item => <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{item.name}</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>

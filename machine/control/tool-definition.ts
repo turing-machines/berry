@@ -63,7 +63,6 @@ export function validateSchema(schema: Schema): void {
 }
 
 export function validateValue(value: unknown, schema: Schema, path = '$'): void {
-  if (schema.enum && !schema.enum.some(candidate => encode(candidate) === encode(value))) throw new Error(`${path}: invalid enum value`)
   const valid = schema.type === 'null' ? value === null
     : schema.type === 'array' ? Array.isArray(value)
     : schema.type === 'object' ? isObject(value)
@@ -71,24 +70,34 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     : schema.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
     : typeof value === schema.type
   if (!valid) throw new Error(`${path}: expected ${schema.type}`)
+  if (schema.enum && !schema.enum.some(candidate => encode(candidate) === encode(value))) {
+    throw new Error(`${path}: expected one of ${encode(schema.enum)}`)
+  }
   if (typeof value === 'number' && (schema.minimum !== undefined && value < schema.minimum
-    || schema.maximum !== undefined && value > schema.maximum)) throw new Error(`${path}: outside numeric bounds`)
+    || schema.maximum !== undefined && value > schema.maximum)) {
+    throw new Error(`${path}: expected ${[schema.minimum === undefined ? '' : `>= ${schema.minimum}`,
+      schema.maximum === undefined ? '' : `<= ${schema.maximum}`].filter(Boolean).join(' and ')}`)
+  }
   if (schema.type === 'array') (value as readonly unknown[]).forEach((item, i) => validateValue(item, schema.items!, `${path}[${i}]`))
   if (schema.type === 'object') {
     const object = value as Record<string, unknown>
-    for (const key of schema.required ?? []) if (!Object.hasOwn(object, key)) throw new Error(`${path}: missing ${key}`)
+    for (const key of schema.required ?? []) if (!Object.hasOwn(object, key)) {
+      const child = schema.properties?.[key]
+      throw new Error(`${path}: missing ${key}${child ? ` (expected ${child.type})` : ''}`)
+    }
     for (const [key, item] of Object.entries(object)) {
       const child = Object.hasOwn(schema.properties ?? {}, key) ? schema.properties![key] : undefined
       if (child) validateValue(item, child, `${path}.${key}`)
-      else if (schema.additionalProperties === false) throw new Error(`${path}: unexpected ${key}`)
+      else if (schema.additionalProperties === false) {
+        throw new Error(`${path}: unexpected ${key}; allowed fields: ${Object.keys(schema.properties ?? {}).join(', ') || '(none)'}`)
+      }
     }
   }
 }
 
 export function validateInput(definition: ToolDefinition, args: unknown): void {
   if (args !== undefined) encode(args)
-  if (definition.input) validateValue(args, definition.input)
-  else if (args !== undefined && typeof args !== 'string') throw new Error('Default input is optional text')
+  if (definition.input || args !== undefined) validateValue(args, definition.input ?? { type: 'string' })
 }
 
 export function validateOutput(definition: ToolDefinition, value: unknown): void {

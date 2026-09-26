@@ -113,12 +113,12 @@ test('output publication and outgoing intent recover atomically before commit an
   }
 })
 
-test('blank commentary, input-only ports, refusals and invalid calls do not publish output', async () => {
+test('blank commentary, input-only ports, refusals and rejected proposals do not publish output', async () => {
   const cases = [
     { responses: [reply(' \n', ['echo']), reply('done')], extra: port, outcome: 'completed' },
     { responses: [reply('Checking.', ['echo']), reply('done')], extra: port.replace('input: false, output: true', 'input: true, output: false'), outcome: 'completed' },
     { responses: [{ choices: [{ finish_reason: 'content_filter', message: { role: 'assistant', content: 'refusal' } }] }], extra: port, outcome: 'failed' },
-    { responses: [reply('Unaccepted proposal.', ['unoffered'])], extra: port, outcome: 'failed' },
+    { responses: [reply('Unaccepted proposal.', ['unoffered']), reply('done')], extra: port, outcome: 'completed' },
   ]
   for (const value of cases) {
     const f = fixture(value.responses, value.extra), { control } = await setup(f.bindings)

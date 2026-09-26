@@ -18,13 +18,17 @@ type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; c
   contextChanged?: true }>
 
 function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
-  // The generation call precedes its atomically admitted batch. Control owns
-  // every outcome; arrival order never changes the provider's call/result pairs.
+  // Only executable proposals enter Control. Adapter rejections stay in the
+  // recorded model response; merge them with admitted outcomes in request order.
   const start = calls.findIndex(call => call.id === turn.id) + 1
   const batch = calls.slice(start)
-  if (start === 0 || batch.length !== turn.response.calls.length) throw new Error('Recorded tool batch does not match the model response')
+  if (start === 0 || batch.length !== turn.response.calls.filter(call => call.error === undefined).length) {
+    throw new Error('Recorded tool batch does not match the model response')
+  }
   if (batch.some(call => call.outcome === null)) return undefined
-  return { ...turn, results: batch.map((call, index) => ({ id: turn.response.calls[index]!.id, outcome: call.outcome! })) }
+  let index = 0
+  return { ...turn, results: turn.response.calls.map(call => ({ id: call.id, outcome: call.error === undefined
+    ? batch[index++]!.outcome! : { status: 'failed', content: call.error } })) }
 }
 
 export class Routine {
@@ -227,10 +231,15 @@ export class Routine {
         return finish({ status: 'completed', content: value })
       }
       const offered = this.#offered(new Context(saved.context))
-      if (response.calls.some(call => !offered.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
+      const executable = response.calls.filter(call => call.error === undefined)
+      if (executable.some(call => !offered.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
       const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response,
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
-      return { state: next, consume, calls: response.calls.map(call => {
+      if (!executable.length) {
+        const context = new Context(saved.context).append(completedTurn(next.pending!, calls)!)
+        return this.#request({ ...next, pending: null, context: context.state }, consume, input, messages)
+      }
+      return { state: next, consume, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target.id, permissions: binding.permissions,
           ...(call.args === undefined ? {} : { args: call.args }) }

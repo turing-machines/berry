@@ -21,7 +21,5 @@ clients/desktop/.downloads/
 # private research and docs stay local
 research/
 docs/
-# New implementation documentation at the repository root is versioned.
-!/docs/
 # a second machine's directory (a federation peer on this host) is machine-lived state too
 .berry-b/

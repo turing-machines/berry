@@ -5,7 +5,7 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { toolSchema, toolArgs, outputSchema, outputText } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText } from '../models/format.ts'
 import { userContent } from './content.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
@@ -86,18 +86,14 @@ export class AnthropicGeneration implements Generation {
     }
     if (!body || !Array.isArray(body.content) || typeof body.stop_reason !== 'string') throw new Error('Malformed model response')
     let text = ''
-    const calls: { id: string; name: string; args?: Json }[] = []
+    const calls: GenerationResult['calls'][number][] = []
     for (const value of body.content) {
       const block = value as Record<string, Json>
       if (!block || typeof block.type !== 'string') throw new Error('Malformed model content')
       if (block.type === 'text' && typeof block.text === 'string') text += block.text
       else if (block.type === 'tool_use') {
         if (typeof block.id !== 'string' || typeof block.name !== 'string') throw new Error('Malformed tool call')
-        const tool = request.tools.find(tool => tool.name === block.name)
-        if (!tool) return { isError: true, content: 'Model requested a tool that was not offered' }
-        let args: Json | undefined
-        try { args = toolArgs(tool, block.input) } catch { return { isError: true, content: 'Model tool arguments do not match the offered schema' } }
-        calls.push({ id: block.id, name: block.name, ...(args === undefined ? {} : { args }) })
+        calls.push(toolCall(block.id, block.name, request.tools, () => block.input))
       } else if (block.type !== 'thinking' && block.type !== 'redacted_thinking') throw new Error('Unsupported model content')
     }
     const status: GenerationResult['status'] = body.stop_reason === 'end_turn' ? 'completed'

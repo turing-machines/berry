@@ -61,7 +61,11 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
   const selected = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ choices: [{ finish_reason: 'tool_calls',
     message: { role: 'assistant', content: null, tool_calls: [{ type: 'function', id: 'broken', function: { name: 'echo', arguments: '{broken' } }] } }] }))
     .resolve(selection, needs)
-  assert.equal((await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)).isError, true)
+  const malformed = await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)
+  assert.equal(malformed.isError, false)
+  const proposal = readGeneration(malformed.content).calls[0]!
+  assert.match(proposal.error!, /Expected valid JSON/)
+  assert.equal(Object.hasOwn(proposal, 'args'), false)
   const errors = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ error: { message: 'fixture-key' } })).resolve(selection, needs)
   assert.deepEqual(await errors.generation.execute(errors.generation.prepare(input, errors.settings), call),
     { isError: true, content: 'OpenRouter returned a generation error' })
