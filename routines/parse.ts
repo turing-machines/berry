@@ -1,4 +1,5 @@
 import { parseDocument } from 'yaml'
+import { parse } from 'acorn'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
@@ -18,7 +19,39 @@ export type RoutineDefinition = Readonly<{
 }>
 
 export type Instructions = Readonly<{ definition: Readonly<{ name: string; description: string }>; instructions: string }>
-export type SourceDefinition = RoutineDefinition | Instructions
+export type CodeDefinition = Readonly<{
+  definition: ToolDefinition
+  language: 'javascript'
+  code: string
+  tools: readonly string[]
+  port?: PortDefinition
+}>
+export type CallableDefinition = RoutineDefinition | CodeDefinition
+export type SourceDefinition = CallableDefinition | Instructions
+
+export function isCallable(source: SourceDefinition): source is CallableDefinition {
+  return 'model' in source || 'code' in source
+}
+
+export function readCode(value: Json): CodeDefinition {
+  const raw = immutable(value) as CodeDefinition
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port'].includes(key))
+    || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()
+    || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
+    || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
+  validateDefinition(raw.definition)
+  if (raw.port !== undefined) validatePort(raw.port)
+  if (new TextEncoder().encode(raw.code).length > 1024 * 1024) throw new Error('JavaScript source limit exceeded')
+  const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
+  if (program.body.some(node => node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
+    || node.type === 'ExportNamedDeclaration' && node.source)) throw new Error('JavaScript modules use routine imports, not host imports')
+  if (!program.body.some(node => node.type === 'ExportNamedDeclaration' && node.declaration?.type === 'FunctionDeclaration'
+    && node.declaration.id?.name === 'step' && !node.declaration.async && !node.declaration.generator)) {
+    throw new Error('JavaScript module must export a synchronous function step(input)')
+  }
+  return raw
+}
 
 export function parseRoutine(source: string): RoutineDefinition {
   const definition = parseSource(source)
@@ -33,8 +66,12 @@ export function parseSource(source: string): SourceDefinition {
   if (document.errors.length || document.warnings.length) throw new Error('Invalid routine YAML')
   const raw = immutable(document.toJS({ maxAliasCount: 0 })) as Record<string, Json>
   if (!raw || Array.isArray(raw) || typeof raw !== 'object'
-    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation'].includes(k))) {
+    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation', 'language'].includes(k))) {
     throw new Error('Unsupported routine field')
+  }
+  if (Object.hasOwn(raw, 'language')) {
+    const { language, tools = [], port, ...definition } = raw
+    return readCode({ definition, language: language!, tools, code: match[2]!, ...(port === undefined ? {} : { port }) })
   }
   if (!Object.hasOwn(raw, 'model')) return readInstructions({
     definition: raw, instructions: match[2]!,

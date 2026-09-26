@@ -34,9 +34,10 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
     || ['machine/machine.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
-  if (from.startsWith('routines/')) return to === 'yaml' || to.startsWith('routines/')
+  if (from.startsWith('routines/')) return to === 'yaml' || from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
+    || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)

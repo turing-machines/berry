@@ -219,7 +219,7 @@ export class Control {
   async #pump(): Promise<void> {
     this.#available()
     for (const id of [...this.#active]) {
-      await this.#history.transaction(async transaction => {
+      const pending = await this.#history.transaction(async transaction => {
         this.#available()
         let execution = this.#execution(id)
         if (execution.view.outcome) return
@@ -233,8 +233,19 @@ export class Control {
           }
         }
         execution = this.#execution(id)
-        if (execution.ready) await this.#advance(transaction, execution.view)
+        if (execution.ready) return this.#advance(transaction, execution.view)
       })
+      if (pending) {
+        // Pure computation may finish outside journal admission. Concurrent
+        // input, cancellation or results invalidate the snapshot, never effects.
+        let computed: () => Step
+        try { const step = await pending.proposal; computed = () => step }
+        catch (error) { computed = () => { throw error } }
+        await this.#history.transaction(async transaction => {
+          this.#available()
+          if (address(this.#execution(id).view) === address(pending.execution)) await this.#advance(transaction, pending.execution, computed)
+        })
+      }
     }
     for (const id of [...this.#active]) {
       if (this.#occupied() >= this.#capacity) break
@@ -286,7 +297,7 @@ export class Control {
     return this.#closing
   }
 
-  async #advance(transaction: Transaction, execution: ExecutionView): Promise<void> {
+  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<Readonly<{ execution: ExecutionView; proposal: Promise<Step> }> | void> {
     const configured = this.#bindings.get(execution.target.id)
     if (!configured || address(configured.target) !== address(execution.target) || !('step' in configured.implementation)) {
       await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
@@ -301,7 +312,7 @@ export class Control {
     let step: Step
     const updates: PortRecord[] = []
     try {
-      step = immutable(configured.implementation.step(Object.freeze({
+      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({
         state: execution.state === null ? null : this.value(execution.state),
         input: execution.input === null ? undefined : this.value(execution.input),
         calls: execution.calls,
@@ -310,7 +321,9 @@ export class Control {
           const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
           return { id, content: this.value(record.content) }
         })),
-      })))
+      }))
+      if (proposal instanceof Promise) return { execution, proposal }
+      step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
       if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait'].includes(key))
         || new Set(step.consume).size !== step.consume.length || step.consume.some(id => !execution.inbox.includes(id))) {

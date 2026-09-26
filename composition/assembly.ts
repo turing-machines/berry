@@ -12,9 +12,9 @@ import { validatePort } from '../machine/ports/port.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { buildComposition, readComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
+import { compositionLoader, loadComposition } from '../routines/load.ts'
 import type { CompositionLoader } from '../machine/installations.ts'
-import { composeRoutines } from '../routines/compose.ts'
+import { javascript } from '../adapters/code/javascript.ts'
 import { loadSources } from './load.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 
@@ -23,6 +23,7 @@ type Declaration = Readonly<{
   components?: readonly string[]
   routines?: readonly string[]
   exports?: readonly string[]
+  imports?: readonly Readonly<{ name: string; bundle: string; export: string }>[]
   entry: string
   startup?: true
   permissions: readonly string[]
@@ -67,11 +68,15 @@ export function buildAssembly(path: string): Uint8Array {
   if (document.errors.length || document.warnings.length) throw new Error('Invalid assembly YAML')
   const data = immutable(document.toJS({ maxAliasCount: 0 })) as Declaration
   if (!data || typeof data !== 'object' || Array.isArray(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'imports', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.components !== undefined && !strings(data.components)
     || data.routines !== undefined && !strings(data.routines)
     || data.exports !== undefined && !strings(data.exports)) throw new Error('Invalid assembly declaration')
   validateConfiguration(data)
+  if (data.imports !== undefined && (!Array.isArray(data.imports) || data.imports.some(item => !item
+    || Object.keys(item).sort().join() !== 'bundle,export,name' || [item.name, item.bundle, item.export].some(value => typeof value !== 'string' || !value)))) {
+    throw new Error('Invalid assembly imports')
+  }
   if (data.models !== undefined && (!data.models || Object.keys(data.models).sort().join() !== 'catalog,connections'
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
     || !strings(data.models.connections) || !data.models.connections.length)) throw new Error('Invalid assembly model selection')
@@ -80,7 +85,8 @@ export function buildAssembly(path: string): Uint8Array {
   const relative = (file: string) => resolve(dirname(path), file)
   const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections) : undefined
   const composition = importBundle(buildComposition((data.routines ?? []).flatMap(file => loadSources(relative(file))),
-    data.entry, data.exports ?? [], [...(data.components ?? []), ...(catalog?.models.map(model => model.connection) ?? [])]))
+    data.entry, data.exports ?? [], [...(data.components ?? []), ...(catalog?.models.map(model => model.connection) ?? [])],
+    (data.imports ?? []).map(item => ({ ...item, bundle: readFileSync(relative(item.bundle)) }))))
   memory.prepare(composition.memory.closure(composition.root).map(ref => composition.memory.get(ref))).publish()
   const entry = readComposition(ref => memory.get(ref), composition.root).definition.entry ?? data.entry
   const root = memory.put({ implementation: 'assembly-v1',
@@ -114,9 +120,9 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   const definitions = readComposition(ref => memory.get(ref), data.composition.$ref).routines
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
-  const routines = definitions.length ? composeRoutines(definitions, catalog, code.filter(binding => 'tool' in binding),
-    data.permissions.filter(id => !steps.has(id))) : []
-  const bindings = [...code, ...catalog.bindings, ...routines.map(routine => routine.binding)]
+  const native = loadComposition(ref => memory.get(ref), data.composition.$ref, catalog, code.filter(binding => 'tool' in binding),
+    data.permissions.filter(id => !steps.has(id)), javascript, false)
+  const bindings = [...code, ...catalog.bindings, ...native.bindings.filter(binding => !('tool' in binding))]
   const targets = new Map<string, Target>()
   for (const binding of bindings) {
     if (!binding.id || !binding.version || targets.has(binding.id)) throw new Error('Invalid or duplicate assembly binding')
@@ -128,10 +134,11 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
   if (data.permissions.some(id => !targets.has(id))) throw new Error('Assembly permission names an unavailable binding')
   if (targets.get(data.entry)?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
   if (data.startup) validateInput(targets.get(data.entry)!.definition, undefined)
-  return Object.freeze({ bundle: bytes.slice(), catalog, load: compositionLoader(catalog, data.permissions), bindings: Object.freeze(bindings),
-    entry: immutable({ target: data.entry, permissions: routines.find(routine => routine.binding.id === data.entry)?.permissions ?? data.permissions,
-      ...(definitions.find(source => source.definition.name === data.entry)?.conversation ? { conversation: true as const } : {}) }),
-    permissions: data.permissions, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
+  return Object.freeze({ bundle: bytes.slice(), catalog, load: compositionLoader(catalog, data.permissions, javascript), bindings: Object.freeze(bindings),
+    entry: immutable({ target: data.entry, permissions: native.exports.find(entry => entry.target === data.entry)?.permissions ?? data.permissions,
+      ...(definitions.some(source => source.definition.name === data.entry && 'conversation' in source && source.conversation) ? { conversation: true as const } : {}) }),
+    permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],
+    limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.

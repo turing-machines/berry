@@ -22,6 +22,7 @@
     "test": "node scripts/test.ts",
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
+    "test:imports": "node --env-file-if-exists=.env scripts/imports-live.ts",
     "test:workspace": "node --env-file-if-exists=.env scripts/workspace-live.ts",
     "test:context": "node --env-file-if-exists=.env scripts/context-live.ts",
     "test:assembly": "node --env-file-if-exists=.env scripts/assembly-live.ts",
@@ -39,8 +40,10 @@
     "@modelcontextprotocol/sdk": "1.30.1",
     "@playwright/mcp": "0.0.82",
     "@typesafe-ai/sdk": "0.6.0",
+    "acorn": "8.18.0",
     "openai": "7.23.0",
     "playwright-core": "1.64.0-alpha-1789764292000",
+    "quickjs-emscripten": "0.32.0",
     "yaml": "2.9.1"
   }
 }

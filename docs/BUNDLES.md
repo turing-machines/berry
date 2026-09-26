@@ -148,9 +148,10 @@ Catalog preference is retained within the declared connection selection.
 connects selected models with receiver credentials, resolves installed components,
 and validates native dependencies, grants, callable contracts and entry. Exported
 and textually referenced definitions are validated too. Loading
-does not invoke the entry. Code implementations remain installed host dependencies;
-the bundle contains their required IDs, not executable JavaScript or a sandbox.
-The receiving bindings supply versions, schemas and ports, which accepted calls
+does not invoke the entry. Native JavaScript routines carry their code in the
+composition and bind to the receiver's code runtime. External host Tools remain
+resource requirements: the bundle carries their IDs, not their implementations.
+Receiving bindings supply versions, schemas and ports, which accepted calls
 then pin. A component ID alone does not promise portable code behavior.
 
 `loadAssembly(path, ...)` is only build followed by this loader. CLI, server, and
@@ -209,10 +210,29 @@ entry IDs and existing conversation compatibility checks. `startInstalled`
 selects an accepted export and uses ordinary Control execution and limits.
 There is no second scheduler or installation database.
 
-Native libraries can be combined in a source build and selected through exports.
-Cross-installation native imports, packaged arbitrary host code, and skill
-activation are subsequent contracts. The implemented development journey and
-authority boundaries are in [Development](DEVELOPMENT.md).
+Native libraries can be combined in a source build or imported through their
+public callable exports. An optional composition `imports` array contains
+`{name, composition: Reference, export}`. The alias is local to the caller;
+the explicit composition reference retains the library's closure in the same
+bundle. A private routine cannot be selected as an import. Imported composition
+scopes remain separate, so equal local names do not collide. Nested imports and
+diamonds use the same bound dependency identity, with a 128-level load bound.
+
+`build_agent` resolves an accepted installation to its composition content before
+building an import. It does not copy that installation's grants, model connections,
+or execution state. Loading binds every dependency under the receiving grant.
+The effective dependency targets and required child permissions participate in
+the caller's identity. Updating a library therefore cannot change a previously
+built caller. A standalone consumer bundle includes the declared dependency
+closures and can be installed without separately installing its libraries first.
+Reusing a separately installed library on the same resources shares its binding.
+
+JavaScript routines carry source under `language: javascript` and implement the
+existing Step contract. They can call local or imported routines and declared
+Tools; model routines can call them. [Tools](TOOLS.md#portable-javascript-routines)
+owns their execution bounds. Arbitrary host modules, native binaries, other code
+runtimes, and skill activation remain separate contracts. The development journey
+and authority boundaries are in [Development](DEVELOPMENT.md).
 
 ### History root and restoration
 
@@ -308,7 +328,7 @@ An agent bundle can include routines, supporting code, libraries, interface
 assets, and evaluations. A library can expose reusable capabilities without a
 startup action. A startup bundle must identify the main entry unambiguously.
 The assembly selects the main entry; reusable composition roots declare their
-own optional entry and exports. Supporting arbitrary packaged code and interfaces
+own optional entry and exports. Supporting additional packaged code runtimes and interfaces
 remains a product requirement beyond the implemented native loader.
 
 Machine assembly provides the selected resources and permission ceiling. A
@@ -481,9 +501,10 @@ no provider requests and do not establish task quality.
 | Invocation scheduling, accepted state, grants, limits, and recovery | Existing Control and History boundaries. |
 
 The implemented foundation covers memory, closure, compilation/linking, common
-bundles, startup admission, native installation and a bounded development journey.
-Binary-content encoding, code isolation, skill discovery/activation, automatic
-updates, and process/resource lifetimes remain separate work. Existing v1 markers
+bundles, startup admission, native installation, pinned library imports, bounded
+JavaScript bodies, and a bounded development journey. Binary-content encoding,
+other code runtimes, skill discovery/activation, automatic updates, and
+process/resource lifetimes remain separate work. Existing v1 markers
 remain unchanged; actual user history and protected legacy are not migrated.
 
 [Source](../tests/source.test.ts), [bundle](../tests/bundles.test.ts), and

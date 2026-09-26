@@ -1,22 +1,31 @@
 import { address, immutable } from '../machine/memory/value.ts'
-import { targetOf, type Binding } from '../machine/control/step.ts'
+import { targetOf, type Binding, type CodeRuntime } from '../machine/control/step.ts'
 import type { Target } from '../machine/control/call.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
-import type { RoutineDefinition } from './parse.ts'
+import type { CallableDefinition } from './parse.ts'
 import { Routine, type ContextPolicy } from './routine.ts'
+import { resolveName } from './compile.ts'
 
-export function composeRoutines(definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
-  bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false): readonly Routine[] {
+export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
+export type ImportedRoutine = CompiledRoutine & Readonly<{ source: CallableDefinition }>
+
+export function composeRoutines(definitions: readonly CallableDefinition[], catalog: ModelCatalog,
+  bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
+  imports: ReadonlyMap<string, ImportedRoutine> = new Map(), code?: CodeRuntime): readonly CompiledRoutine[] {
   if (!definitions.length) throw new Error('Composition requires at least one routine')
-  if (bindings.some(binding => !('tool' in binding))) throw new Error('Native composition accepts external Tools; code steps require explicit composition')
+  if (bindings.some(binding => !('tool' in binding))) throw new Error('External steps require explicit imported exports and permissions')
   const external = [...catalog.bindings, ...bindings]
   const targets = new Map(external.map(binding => [binding.id, immutable(targetOf(binding))]))
   if (targets.size !== external.length) throw new Error('Duplicate external binding ID')
+  for (const [name, imported] of imports) {
+    if (targets.has(name) || 'tool' in imported.binding) throw new Error('Invalid imported routine')
+    targets.set(name, immutable(targetOf(imported.binding)))
+  }
   const sources = [...definitions].map(immutable).sort((a, b) => a.definition.name < b.definition.name ? -1 : a.definition.name > b.definition.name ? 1 : 0)
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
   const policies = new Map(context)
-  const dependencies = (source: RoutineDefinition) => source.context?.summary
+  const dependencies = (source: CallableDefinition) => 'context' in source && source.context?.summary
     ? [...source.tools, source.context.summary] : source.tools
   for (const [name, policy] of policies) {
     if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
@@ -24,16 +33,22 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     }
   }
   const grants = new Set(permissions)
-  if (grants.size !== permissions.length || permissions.some(id => !targets.has(id) && !names.has(id))) throw new Error('Invalid composition permissions')
+  const importedPermissions = new Set([...imports.values()].flatMap(item => [item.binding.id, ...item.permissions]))
+  if (grants.size !== permissions.length || permissions.some(id => !targets.has(id) && !names.has(id) && !importedPermissions.has(id))) throw new Error('Invalid composition permissions')
   const nodes = sources.map(source => {
+    for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
+    if ('code' in source) {
+      if (!code) throw new Error('JavaScript runtime is unavailable')
+      if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
+      return { source, compiled: code.compile(source.code) }
+    }
     if (source.questions !== undefined && policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
     if (source.context && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
     if (source.context?.summary) {
-      const summary = sources.find(candidate => candidate.definition.name === source.context!.summary)
-      if (!summary || summary.questions || summary.tools.length || summary.context || summary.port || summary.definition.input || summary.definition.output
+      const summary = sources.find(candidate => candidate.definition.name === source.context!.summary) ?? imports.get(source.context.summary)?.source
+      if (!summary || !('model' in summary) || summary.questions || summary.tools.length || summary.context || summary.port || summary.definition.input || summary.definition.output
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
-    for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
     const model = source.questions === undefined
       ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined })
       : catalog.resolve(source.model, { operation: 'classification' })
@@ -50,31 +65,52 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
       if (visited.has(name)) continue
       visited.add(name)
       const current = byName.get(name)!
-      needed.add(current.model.descriptor.connection)
+      if (current.model) needed.add(current.model.descriptor.connection)
       for (const id of dependencies(current.source)) {
-        needed.add(id)
+        const imported = imports.get(id)
+        if (imported) for (const permission of [imported.binding.id, ...imported.permissions]) needed.add(permission)
+        else needed.add(id)
         if (byName.has(id)) pending.push(id)
       }
     }
     for (const id of needed) if (!grants.has(id)) throw new Error(`Routine dependency is not granted: ${id}`)
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
-  const referenced = new Set(nodes.flatMap(node => [node.model.descriptor.connection, ...dependencies(node.source)]))
+  const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1',
-    routines: nodes.map(({ source, model }) => ({ source, model: model.descriptor, settings: model.settings,
+    routines: nodes.map(({ source, model }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
-    tools: [...targets.values()].filter(target => referenced.has(target.id)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: targetOf(item.binding), permissions: item.permissions }))
+      .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0) } : {}),
   })
   const version = address(composition)
-  const identity = (name: string): string => scoped && names.has(name) ? `${version}/${name}` : name
-  const granted = (name: string): readonly string[] => (required.get(name) ?? []).map(identity)
+  const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : name)
+  const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? (required.get(name) ?? []).map(identity)
   for (const source of sources) targets.set(source.definition.name, immutable({ id: identity(source.definition.name),
     version, kind: 'step', definition: source.definition,
     ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
-  return Object.freeze(nodes.map(({ source, model }) => new Routine(source, model, composition,
-    source.tools.map(id => ({ target: targets.get(id)!, permissions: granted(id) })),
+  return Object.freeze(nodes.map(({ source, model, compiled }) => {
+    if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
+      id: identity(source.definition.name), version, definition: source.definition,
+      ...(source.port ? { port: source.port } : {}),
+      step: async (input: Parameters<typeof compiled>[0]) => {
+        const step = await compiled(input)
+        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript step proposal')
+        return { ...step, calls: step.calls.map(call => {
+          if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
+          const name = resolveName(call.target, new Set(source.tools), source.definition.name)
+          return { ...call, target: targets.get(name)!.id, permissions: granted(name) }
+        }) }
+      },
+    }) })
+    if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
+    return new Routine(source, model, composition,
+    source.tools.map(id => ({ target: targets.get(id)!, permissions: granted(id), ...(imports.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.context?.summary
       ? { target: targets.get(source.context.summary)!, permissions: granted(source.context.summary) } : undefined,
-    identity(source.definition.name))))
+    identity(source.definition.name))
+  }))
 }

@@ -14,7 +14,7 @@ export type ContextPolicy = Readonly<{ version: string; select: (context: Contex
 
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[] }>
-type Dependency = Readonly<{ target: Target; permissions: readonly string[] }>
+type Dependency = Readonly<{ target: Target; permissions: readonly string[]; name?: string }>
 
 function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
   // The generation call precedes its atomically admitted batch. Control owns
@@ -40,7 +40,7 @@ export class Routine {
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name) {
     this.#source = immutable(source)
-    this.#tools = new Map(tools.map(dependency => [dependency.target.definition.name, immutable(dependency)]))
+    this.#tools = new Map(tools.map(dependency => [dependency.name ?? dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
     this.#model = model
     this.#composition = immutable(composition)
@@ -87,7 +87,7 @@ export class Routine {
       // Check compilation before admitting an updated continuation, without IO.
       this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
         ...(input === undefined ? {} : { input }), messages: interrupted,
-        tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
+        tools: [...this.#tools].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
       }), this.#model.settings, true)
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
@@ -119,7 +119,7 @@ export class Routine {
     const retained = [...state.messages, ...messages]
     const prepared = context.compile({ instructions: source.instructions, ...(input === undefined ? {} : { input }),
       ...(retained.length ? { messages: retained } : {}),
-      tools: [...this.#tools.values()].map(dependency => dependency.target.definition),
+      tools: [...this.#tools].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
     let args: Json
     try { args = this.#model.generation.prepare(prepared, this.#model.settings, changed) }

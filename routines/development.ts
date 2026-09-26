@@ -45,9 +45,15 @@ export function developmentTools(machine: Machine, permissions: readonly string[
         required: ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
       exports: strings, requirements: strings,
+      imports: { type: 'array', items: { type: 'object', properties: {
+        name: { type: 'string' }, root: { type: 'string', description: 'Accepted library installation root.' }, export: { type: 'string' },
+      }, required: ['name', 'root', 'export'], additionalProperties: false } },
     }, ['sources'], async args => ({ root: await machine.admit(buildComposition(args.sources as readonly Source[],
       args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
-      args.requirements as readonly string[] | undefined ?? [])) })),
+      args.requirements as readonly string[] | undefined ?? [],
+      (args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(item => ({
+        name: item.name, export: item.export, bundle: machine.export(authorized(item.root).composition.$ref),
+      })))) })),
     binding('install_agent', 'Bind a retained composition to permitted machine resources. Returns an immutable installation and its callable exports.', {
       root: { type: 'string' }, permissions: strings,
     }, ['root'], async args => {

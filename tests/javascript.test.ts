@@ -1,0 +1,52 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { evaluator as javascript } from '../adapters/code/evaluate.ts'
+import { javascript as worker } from '../adapters/code/javascript.ts'
+import { parseSource } from '../routines/parse.ts'
+
+const input = { state: null, input: 'hello', calls: [], results: [], messages: [] }
+const completed = (expression: string) => `export function step(input) {
+  return {state: null, consume: [], calls: [], result: {status: 'completed', content: ${expression}}}
+}`
+
+test('portable JavaScript evaluates real code with lossless input and no hidden state between steps', () => {
+  const step = javascript.compile(`let counter = 0
+    export function step({input}) { return {state: ++counter, consume: [], calls: [], result: {status: 'completed', content: input}} }`)
+  assert.equal(step(input).state, 1)
+  assert.equal(step(input).state, 1)
+  const value = JSON.parse('{"__proto__":{"data":true},"text":"Unicode: 日本語"}')
+  assert.deepEqual(step({ ...input, input: value }).result?.content, value)
+  assert.deepEqual(javascript.compile(completed('typeof input.input'))({ ...input, input: undefined }).result?.content, 'undefined')
+  assert.throws(() => parseSource('---\nname: invalid\ndescription: Invalid code\nlanguage: javascript\n---\nexport function step('))
+  assert.throws(() => javascript.compile('export function step() { return Promise.resolve({}) }')(input))
+})
+
+test('guest code has no host capabilities, time or randomness and cannot load host modules', () => {
+  const step = javascript.compile(completed('[typeof process, typeof require, typeof fetch, typeof Date, typeof Math.random].join(",")'))
+  assert.equal(step(input).result?.content, 'undefined,undefined,undefined,undefined,undefined')
+  assert.throws(() => parseSource('---\nname: invalid\ndescription: Invalid import\nlanguage: javascript\n---\nimport fs from "node:fs"; export function step() { return fs }'))
+  assert.throws(() => javascript.compile(completed('({}).constructor.constructor("return process")()'))(input))
+})
+
+test('infinite computation and excessive allocation are bounded; the next step still works', async () => {
+  await assert.rejects(Promise.resolve(worker.compile('export function step() { while (true) {} }')(input)))
+  await assert.rejects(Promise.resolve(worker.compile('export function step() { const a = []; for (;;) a.push("x".repeat(100000)) }')(input)))
+  assert.equal((await worker.compile(completed('input.input.toUpperCase()'))(input)).result?.content, 'HELLO')
+})
+
+test('guest proposals reject lossy JSON, cycles, accessors and hidden properties before admission', () => {
+  for (const expression of ['undefined', 'NaN', 'Infinity', '1n', '(() => {const a = {}; a.x = a; return a})()',
+    'Object.defineProperty({}, "secret", {value: 1})', '({get x() {return 1}})', '[,1]']) {
+    assert.throws(() => javascript.compile(completed(expression))(input), expression)
+  }
+})
+
+test('authored computation runs outside the server event loop and a failed worker request does not poison later work', async () => {
+  assert.equal((await worker.compile(completed('"ready"'))(input)).result?.content, 'ready')
+  const pending = Promise.resolve(worker.compile('export function step() { while (true) {} }')(input))
+  const failed = assert.rejects(pending, /resource limit/)
+  const observed = await Promise.race([pending.then(() => 'computed', () => 'computed'), new Promise(resolve => setImmediate(() => resolve('responsive')))])
+  assert.equal(observed, 'responsive')
+  await failed
+  assert.equal((await worker.compile(completed('"still available"'))(input)).result?.content, 'still available')
+})

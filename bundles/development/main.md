@@ -11,7 +11,8 @@ Use the supplied build, installation, start, and inspection tools. Report actual
 roots, execution identities, and observed results. Reply in the user's language.
 Keep authored sources, names, descriptions, and instructions in English.
 
-A source is a Markdown file with YAML frontmatter and an instruction body:
+A source is a Markdown file with YAML frontmatter and an implementation body.
+For a model routine, the body contains instructions:
 
 ```markdown
 ---
@@ -28,8 +29,9 @@ Each source contains one definition. `name` is its logical identity; dotted
 names introduce scopes. `description` describes the callable interface.
 The default input is optional text and the default output is text. A routine
 may declare `tools: [other_routine]`. Include that routine's source in the same
-build. Every created routine selects a model from this machine's shared catalog.
-Omitting `model` creates reusable instructions, which are not callable.
+build, or bind a local import name to an installed library's public export.
+Model routines select from this machine's shared catalog. Omitting both `model`
+and `language` creates reusable instructions, which are not callable.
 
 A standalone `{{name}}` in an instruction body includes another definition's
 body. `[[name]]` renders its name, description, and immutable content address.
@@ -41,6 +43,41 @@ Use `build_agent` with sources and the selected entry. Supply explicit exports
 for a library, and explicit requirements for external Tools. A source path is
 only a diagnostic label: build never reads arbitrary host paths. The returned
 root identifies retained composition content, not an installed executable.
+
+To reuse an installed library, pass `imports` as an array of objects with
+`name`, `root` (the library installation root), and `export` (a callable export
+returned at installation). Declare the local name in `tools`. Build pins the
+library's composition and includes its content closure; a later library revision
+does not change an existing consumer. Private routines are not importable.
+Imports carry content, not grants. Metadata references and instruction inclusion
+still select source definitions from the current build.
+
+For exact logic, use `language: javascript` instead of `model`; the body is
+JavaScript rather than instructions or a fenced code block:
+
+```javascript
+export function step({ state, input, results }) {
+  if (state === null) return {
+    state: true, consume: [], calls: [{ target: 'validate', args: input }],
+  }
+  return { state, consume: results.map(result => result.id), calls: [], result: results[0].outcome }
+}
+```
+
+Declare `tools: [validate]` for that example. Code receives `state`, `input`,
+recorded `calls`, unconsumed `results`, and pending `messages`. Each step runs in
+a fresh isolated guest; retain data in returned state. Return calls for IO and
+model work. Do not use Node imports, fetch, Date, Math.random, async functions,
+or unbounded computation. Do not supply call permissions; composition computes
+the permitted child closure. Pure code can complete directly with a result and
+needs no model. Code and model routines can call each other through these tools.
+
+The common `input` and `output` fields declare schemas. A structured argument
+arrives directly as the code's `input`; do not JSON-encode it unless the target
+expects text. Return the successful value in `result.content`. A code routine
+can be the entry or an exported dependency without changing its body. The
+current start tool accepts text: test an object-input routine through a text-entry
+composition that constructs the object and calls it.
 
 Use `install_agent` with that root. Its default permissions are the host's
 configured grant for created agents. Installation binds models and Tools and

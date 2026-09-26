@@ -376,8 +376,14 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   Native context accepts text and supported media. Hot instruction changes remain
   future work.
 
-This version runs trusted code. It cannot preempt synchronous JavaScript or
-prove that a remote action stopped. Unresolved attempts after a process crash
+Portable JavaScript routines run in a bounded QuickJS worker and can import
+installed library exports through the [same bundle path](docs/DEVELOPMENT.md).
+The [revision example](bundles/revision/main.md) composes generation,
+classification, structured JavaScript transformation, and generation again;
+[its assembly](assemblies/revision.yaml) runs through the ordinary CLI.
+Host adapters and explicitly configured host bindings remain trusted code; the
+machine cannot preempt arbitrary synchronous host code or prove that a remote
+action stopped. Unresolved attempts after a process crash
 retain capacity; an operator reconciliation API is not implemented yet.
 The current machine API is for its trusted owner, not a multi-user access boundary.
 

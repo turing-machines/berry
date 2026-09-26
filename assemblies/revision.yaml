@@ -1,0 +1,8 @@
+models:
+  catalog: models.yaml
+  connections: [openrouter-haiku, openrouter-jev]
+routines: [../bundles/revision]
+entry: revise
+exports: [prepare_revision]
+permissions: [generator, classify, prepare_revision, openrouter-haiku, openrouter-jev]
+limits: {calls: 12, steps: 24, concurrency: 2, timeout: 60000}

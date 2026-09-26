@@ -199,9 +199,9 @@ these responsibilities.
 Logical cancellation does not prove that a worker has stopped. Retain accounting
 for unresolved attempts and physical work until the binding establishes their
 outcome; do not reclaim capacity solely because local waiting ended. Narrow
-interfaces and AbortSignal do not sandbox arbitrary in-process code. The initial
-implementation runs trusted code; untrusted extensions require isolation before
-claiming enforceable restrictions on their direct IO.
+interfaces and AbortSignal do not sandbox arbitrary in-process code. Host
+bindings run trusted code. Portable body code uses the separately bounded guest
+runtime described below; its direct IO restrictions do not extend to host Tools.
 
 Connection ownership and registration belong to assembly and the connection
 lifecycle, rather than optional `connection` or `connects` flags on every Tool.
@@ -387,15 +387,20 @@ patterns, and full JSON Schema compatibility are not implemented. Numeric bounds
 follow the inclusive [JSON Schema definitions](https://json-schema.org/understanding-json-schema/reference/numeric).
 
 A [Binding](../machine/control/step.ts) has `id`, `version`, and either an ordinary
-Tool or a definition plus synchronous `step` procedure. This second form supplies
+Tool or a definition plus a pure `step` procedure. This second form supplies
 the persisted continuation for a program; it is not a second effect-execution
 interface. Both are callable through the same admitted call path. Starting a
 root selects a step binding; calling one starts an attached child. A Tool call
 does not allocate a child.
 
 Mutation and scheduling methods are asynchronous: callers await durable starts,
-input, cancellation, resume, and reconciliation passes. The step procedure stays
-synchronous and computes a proposal from accepted facts. Control serializes
+input, cancellation, resume, and reconciliation passes. A step computes a proposal
+from accepted facts, either directly or through a Promise for isolated computation.
+Asynchronous computation waits outside History admission. Before accepting its
+proposal, Control rechecks the execution snapshot, binding, deadline and shared
+allowance. New input, call results or cancellation invalidate the old snapshot;
+the next pass computes from current recorded facts. No effects occur in that wait.
+Control serializes
 admission and publication through History, while external Tool Promises and
 attached executions remain eligible for concurrent work. Repeated `pump()` calls
 join the current pass. A full concurrency allowance leaves subsequent calls
@@ -408,6 +413,100 @@ Missing or changed bindings fail before further computation or dispatch.
 Version is an assembly author's explicit code/connection version, not a proof
 or automatic hash of executable code. A deployment must change it when behavior,
 account, or connection identity changes. Arbitrary code upgrades are not replayed.
+
+### Portable JavaScript routines
+
+A native source can select `language: javascript` instead of `model`. Its body
+is an ECMAScript 2023 module exporting a synchronous `function step(input)`.
+The frontmatter retains `name`, `description`, input/output schemas, `tools`, and
+optional ports. The body is ordinary JavaScript.
+
+`input` and `output` have the same meaning for model and code routines. An
+omitted schema keeps the ordinary optional-text input and text output. An
+object schema validates an object argument before execution; `step({ input })`
+receives that value, not the schema or a JSON-encoded string. Successful results
+are checked against `output`. Call state, results and messages are execution
+context, separate from the author's argument. The same routine can be selected
+as an entry/export or called as a tool dependency without changing its body.
+
+For example, this body delegates to a declared dependency:
+
+```javascript
+export function step({ state, input, results }) {
+  if (state === null) return {
+    state: { phase: 'checking' }, consume: [],
+    calls: [{ target: 'validate', args: input }],
+  }
+  return {
+    state, consume: results.map(result => result.id), calls: [],
+    result: results[0].outcome,
+  }
+}
+```
+
+The frontmatter for this body declares `tools: [validate]`. That name can select
+a local routine, an imported public export, or a granted external Tool. Code
+calls use declared names; composition resolves their exact targets and narrows
+permissions. The code cannot supply its own `permissions` override. Arrays of
+calls use Control's existing fan-out, attached children and shared budgets.
+
+Input is the ordinary StepInput: retained `state`, optional invocation `input`,
+recorded `calls`, unconsumed `results`, and pending `messages`. Return the
+ordinary Step fields: `state`, `consume`, `calls`, optional `result`,
+`consumeMessages`, `updates`, or `wait`. Pending results can be consumed across
+several steps, and call identity/request order remains the join key. Schemas and
+port rules are checked by Control. JavaScript routines do not currently declare
+the native continuing-conversation policy; model routines still own that policy.
+
+The source reader uses Acorn for syntax and entry validation without evaluating
+module initialization. Imported host modules are rejected. The runtime is
+explicitly injected into composition; generic memory and Control do not import
+a JavaScript engine. Hosts without it reject code-containing compositions.
+Existing v1 markers and ordinary model-only composition identities remain intact.
+
+The supplied adapter uses QuickJS in WebAssembly inside a Node worker. Every
+proposal gets a fresh guest heap; globals and module variables do not retain
+state between steps. Host APIs and modules are not exposed, and guest Date and
+Math.random are removed. Requests for IO or model work must return calls.
+Async guest functions, suspended promises, Node/npm modules, other languages,
+and arbitrary native binaries are outside this contract. A long-lived host
+process has separate ownership, IO and lifetime requirements under
+[Resources](RESOURCES.md); it is not a suspended JavaScript step.
+
+The [revision example](../bundles/revision/main.md) uses code to call a generator,
+a classifier, [prepare_revision](../bundles/revision/prepare_revision.md), and
+the generator again. The preparation routine receives the classification as a
+nested object and returns the generator's structured argument. The entry's
+`state` and `calls` specify the order; neither the `tools` list nor the bundle's
+dependency graph schedules this sequence. Exporting `prepare_revision` also
+makes the same definition available for a direct structured-input start.
+
+Guest source, input and output each have a 1 MiB limit; the guest runtime has
+16 MiB allocation and 512 KiB stack limits, and 256 interrupt callbacks of
+compute allowance. These are runtime limits, not total host-process memory or
+an instruction-count promise. A bounded worker transport admits at most 32
+requests and terminates the worker after a two-second request deadline, including
+queue/startup time. Idle workers terminate after one second. Failure rejects
+pending computations; subsequent work can create another worker. Runtime and
+limit identity participate in the accepted composition's version.
+
+The worker returns data only. A late proposal after cancellation or input cannot
+dispatch calls. Uncommitted computation can be repeated after restart because
+it has no external effects; committed calls retain ordinary recovery semantics.
+Trusted host bindings remain outside this guest isolation boundary.
+
+Dependency decision, checked 2026-09-26: Acorn describes itself as a
+"JavaScript parser" and reports syntax errors without executing code.
+[Acorn](https://raw.githubusercontent.com/acornjs/acorn/master/acorn/README.md)
+QuickJS documents that "no host functionality is exposed" by default and
+provides memory, stack and interrupt limits.
+[QuickJS](https://github.com/justjake/quickjs-emscripten)
+Node explicitly says its VM module "is not a security mechanism".
+[Node VM](https://nodejs.org/api/vm.html)
+These dependencies provide parsing and isolated execution, not provider protocol
+implementations. The inspected QuickJS 0.32.0 `compileOnly` path returned an
+undefined error for a valid module containing a loop; parsing is therefore kept
+in Acorn rather than evaluating authored initialization to validate a build.
 
 ### Continuations and authority
 
@@ -466,9 +565,10 @@ step after its prerequisites return. A routine must not add another scheduler
 or turn an already proposed batch into a sequence of separately issued calls.
 
 This version does not expose revocation, separate child quotas, detachment,
-retries, monetary reservations, resumable external Tool sessions, or
-untrusted code isolation. In-process steps must terminate cooperatively; a
-deadline cannot preempt synchronous code that blocks the JavaScript thread.
+retries, monetary reservations, or resumable external Tool sessions. Trusted
+in-process steps must terminate cooperatively; a deadline cannot preempt their
+synchronous code. Portable JavaScript routines execute in the bounded worker
+described above.
 
 ### Recorded events and outcomes
 
@@ -722,9 +822,10 @@ routines outside that ceiling do not automatically become callable.
 A routine call delegates exactly the child's computed closure. Sibling-only
 tools and the parent's model do not pass to a child unless that child needs
 them. Ordinary Tools receive no execution authority. The initial native composer
-accepts ordinary external Tools and native routines; code programs can call the
-resulting bindings through Control, but additional code-step dependencies are
-not inferred by this loader. Child input is the supplied argument, with no
+accepts ordinary external Tools and local or explicitly imported model and
+JavaScript routines. An imported export supplies its exact target and computed
+permission closure. Opaque host steps still need explicit host composition;
+the loader does not infer their private dependencies. Child input is the supplied argument, with no
 implicit parent context. Shared limits and cancellation remain Control's rules.
 
 The composition snapshot contains all loaded definitions, their resolved model

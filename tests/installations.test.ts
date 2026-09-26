@@ -20,6 +20,7 @@ import { buildComposition, readComposition } from '../routines/build.ts'
 import { compositionLoader } from '../routines/load.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
+import { javascript } from '../adapters/code/javascript.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'controlled', id: 'generation', operation: 'generation',
@@ -224,4 +225,40 @@ test('data admission and history exchange preserve content without treating a ro
   await assert.rejects(async () => await restored.startInstalled(root, 'anything', undefined, liveLimits()), /loader/)
   const empty = buildComposition([], null, [])
   assert.equal(readComposition(ref => importBundle(empty).memory.get(ref), importBundle(empty).root).definition.entry, null)
+})
+
+test('model calls import aliases in one batch, and portable code calls the same model-backed library export', async t => {
+  const m = model(input => {
+    if (input.instructions === 'Caller' && !input.turns.length) return { ...answer(''), status: 'tool_calls', calls: [
+      { id: 'first', name: 'validate', args: 'first' }, { id: 'second', name: 'validate', args: 'second' },
+    ] }
+    if (input.instructions === 'Reviewer' && !input.turns.length) return call('normalize', String(input.input))
+    return answer(input.turns.at(-1)!.results.map(result => String(result.outcome.content)).join(' | '))
+  })
+  const code = (name: string, body: string, extra = '') => ({ path: `${name}.md`,
+    content: `---\nname: ${name}\ndescription: Portable code\nlanguage: javascript\n${extra}---\n${body}` })
+  const library = buildComposition([source('review', 'Reviewer', 'tools: [normalize]\n'),
+    code('normalize', `export function step({input}) {
+      return {state: null, consume: [], calls: [], result: {status: 'completed', content: input.toUpperCase()}}
+    }`)], null, ['review'])
+  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 4,
+    { load: compositionLoader(m.catalog, ['model'], javascript) })
+  try {
+    const installed = await machine.install(library, ['model'])
+    const imports = [{ name: 'validate', bundle: library, export: 'review' }]
+    const modelAgent = await machine.install(buildComposition([source('agent', 'Caller', 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
+    const codeAgent = await machine.install(buildComposition([code('agent', `export function step({state, input, results}) {
+      if (state === null) return {state: true, consume: [], calls: [{target: 'validate', args: input}]}
+      return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
+    }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
+    const first = await machine.startInstalled(modelAgent, 'agent', 'Run both', liveLimits())
+    assert.deepEqual(await machine.run(first), { status: 'completed', content: 'FIRST | SECOND' })
+    const second = await machine.startInstalled(codeAgent, 'agent', 'third', liveLimits())
+    assert.deepEqual(await machine.run(second), { status: 'completed', content: 'THIRD' })
+    const target = machine.installations.find(item => item.root === installed)!.installation.exports[0]!.target
+    assert.equal(machine.inspect(first).calls.filter(call => call.target?.id === target).length, 2)
+    assert.equal(machine.inspect(second).calls[0]!.target!.id, target)
+    assert.equal(m.requests.filter(request => request.instructions === 'Caller')[0]!.tools[0]!.name, 'validate')
+    assert.ok(machine.executions.filter(execution => execution.parentCallId).every(execution => execution.rootId === first || execution.rootId === second))
+  } finally { await machine.close() }
 })

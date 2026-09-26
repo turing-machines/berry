@@ -42,6 +42,7 @@ test('inclusion copies only instructions and resolves included metadata in the i
   ], 'quality.task')
   assert.equal(result.definitions.length, 1)
   const routine = result.definitions[0]!
+  assert.ok('instructions' in routine)
   assert.deepEqual('tools' in routine && routine.tools, [])
   const compiled = readCompiledSource(result.memory.get(result.built.routines[0]!.$ref))
   assert.equal(compiled.references.length, 1)
@@ -56,7 +57,9 @@ test('inclusion copies only instructions and resolves included metadata in the i
 test('fenced examples, same-line code spans and escaped reference markers remain literal', () => {
   const body = ['```text', '{{missing}}', '[[missing]]', '```', '~~~', '[[missing]]', '~~~',
     '`[[missing]]` and ``a ` [[missing]]``', '\\[[missing]]', '\\{{missing}}'].join('\n')
-  assert.equal(build([source('task', body)], 'task').definitions[0]!.instructions, body)
+  const definition = build([source('task', body)], 'task').definitions[0]!
+  assert.ok('instructions' in definition)
+  assert.equal(definition.instructions, body)
 })
 
 test('source diagnostics reject ambiguity, collisions, non-callable entries and duplicate exports', () => {

@@ -1,27 +1,59 @@
-import { readComposition } from './build.ts'
-import { composeRoutines } from './compose.ts'
+import { readComposition, exportedRoutine } from './build.ts'
+import { composeRoutines, type ImportedRoutine } from './compose.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
-import type { CompositionLoader } from '../machine/installations.ts'
-import { targetOf } from '../machine/control/step.ts'
+import type { BoundComposition, CompositionLoader } from '../machine/installations.ts'
+import { targetOf, type Binding, type CodeRuntime } from '../machine/control/step.ts'
+import type { Json } from '../machine/memory/value.ts'
 
-export function compositionLoader(catalog: ModelCatalog, ceiling: readonly string[]): CompositionLoader {
+export function compositionLoader(catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime): CompositionLoader {
   const granted = Object.freeze([...ceiling])
   return (read, root, permissions, resources) => {
     if (new Set(permissions).size !== permissions.length || permissions.some(id => !granted.includes(id))) throw new Error('Installation permissions exceed the machine grant')
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
     const tools = resources.implementations.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
-    const source = readComposition(read, root)
+    return loadComposition(read, root, catalog, tools, permissions, code)
+  }
+}
+
+// Imports pin content, not another installation's authority. Each dependency
+// binds under this receiver's grants; a diamond shares one effective binding.
+export function loadComposition(read: (ref: string) => Json, root: string, catalog: ModelCatalog,
+  tools: readonly Binding[], permissions: readonly string[], code?: CodeRuntime, scoped = true): BoundComposition {
+  const loaded = new Map<string, BoundComposition>(), active = new Set<string>()
+  function load(ref: string, scoped: boolean): BoundComposition {
+    const known = loaded.get(ref)
+    if (known) return known
+    if (active.has(ref) || active.size >= 128) throw new Error('Composition import cycle or depth exceeds 128 levels')
+    active.add(ref)
+    const source = readComposition(read, ref)
     for (const id of source.definition.requirements) if (!permissions.includes(id)) throw new Error(`Composition requirement is not granted: ${id}`)
+    const imports = new Map<string, ImportedRoutine>(), dependencies = new Map<string, Binding>()
+    for (const item of source.definition.imports ?? []) {
+      const definition = exportedRoutine(readComposition(read, item.composition.$ref), item.export)
+      if (!definition) throw new Error(`Import is not a callable export: ${item.export}`)
+      const dependency = load(item.composition.$ref, true)
+      const entry = dependency.exports.find(entry => entry.name === item.export)!
+      const binding = dependency.bindings.find(binding => binding.id === entry.target)!
+      imports.set(item.name, { binding, permissions: entry.permissions, source: definition })
+      for (const binding of dependency.bindings) dependencies.set(binding.id, binding)
+    }
     const names = source.routines.map(routine => routine.definition.name)
+    const granted = [...new Set([...permissions, ...(scoped ? names : []),
+      ...[...imports.values()].flatMap(item => [item.binding.id, ...item.permissions])])]
     const routines = source.routines.length ? composeRoutines(source.routines, catalog, tools,
-      [...permissions, ...names], new Map(), true) : []
+      granted, new Map(), scoped, imports, code) : []
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))
-    bindings.push(...routines.map(routine => routine.binding))
+    bindings.push(...dependencies.values(), ...routines.map(routine => routine.binding))
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
-    return { bindings, exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
+    const result = { bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
-      ...(source.routines.find(item => item.definition.name === targetOf(routine.binding).definition.name)?.conversation ? { conversation: true as const } : {}),
+      ...(source.routines.some(item => item.definition.name === targetOf(routine.binding).definition.name && 'conversation' in item && item.conversation)
+        ? { conversation: true as const } : {}),
     })) }
+    active.delete(ref)
+    loaded.set(ref, result)
+    return result
   }
+  return load(root, scoped)
 }

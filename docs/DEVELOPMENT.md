@@ -56,7 +56,7 @@ a custom graphical UI requires its own interface contract; conversation is optio
 
 | Tool | Accepted work | Result |
 | --- | --- | --- |
-| `build_agent` | `sources` with diagnostic `path` and Markdown `content`; optional `entry`, `exports`, and external `requirements`. | Retained composition root. No inference, installation, host file lookup, or execution occurs within the build operation. |
+| `build_agent` | `sources` with diagnostic `path` and Markdown `content`; optional `entry`, `exports`, external `requirements`, and `imports` selecting accepted library installations. | Retained composition root. No inference, installation, host file lookup, or execution occurs within the build operation. |
 | `install_agent` | Retained composition root and optional permissions within the development grant. | Immutable installation root and callable exports. Models and required Tools bind on this machine. |
 | `start_agent` | Installation root, exported entry, and optional text input. | A start receipt containing an execution ID. |
 | `inspect_agent` | An execution ID created by `start_agent` under the permitted installation scope. | Current recorded outcome, or null while work is pending. |
@@ -110,11 +110,71 @@ binding. Existing executions and calls keep the prior identities. Both revisions
 can remain callable under their own installation roots; there is no mutable
 `latest` alias or automatic replacement of accepted work.
 
-Native composition currently combines local routines with external Tools.
-Cross-installation imports of native routines, arbitrary packaged host code,
-and external harness loading need their own contracts; ordinary source libraries
-can already be combined in one build and selected through explicit exports.
-Instruction-only exports can be retained and inspected without invocation.
+Native composition combines local and imported model or JavaScript routines with
+external Tools. To import an installed library, pass:
+
+```json
+{"imports":[{"name":"validate","root":"sha256:INSTALLATION_DIGEST","export":"check"}]}
+```
+
+The digest stands for the actual installation root returned by `install_agent`.
+The caller declares `tools: [validate]`. Only the library's public callable
+exports are importable. The build tool checks the library installation against
+its development grant and embeds the referenced composition closure, without
+foreign installation permissions. The resulting bundle pins content and can bind
+to another receiving machine's resources. Metadata references and instruction
+inclusion currently resolve source definitions in the local build; imported
+callable aliases are not instruction-inclusion names.
+
+`language: javascript` selects a code body exporting `function step(input)`;
+it replaces the model/instruction implementation, retaining the same callable
+definition, tools, ports and execution rules. See the complete
+[code contract](TOOLS.md#portable-javascript-routines). Mixed compositions need
+no host-source registration. Other runtimes, direct Node/npm imports, custom
+graphical interfaces and external harness loading remain separate contracts.
+Instruction-only exports remain readable content rather than callable imports.
+
+## Example: model results through body code
+
+The [revision composition](../bundles/revision/main.md) contains four ordinary
+routine sources. Its code entry calls [generator](../bundles/revision/generator.md),
+[classify](../bundles/revision/classify.md),
+[prepare_revision](../bundles/revision/prepare_revision.md), then generator again.
+The generator returns text; the classifier returns a structured assessment;
+the preparation code converts it into the next generator's object argument.
+The frontmatter declares input/output schemas, while the body holds either
+model instructions or JavaScript. Invocation validates the argument, and a
+successful return validates the result, through the common callable boundary.
+
+Run the supplied [assembly](../assemblies/revision.yaml), with an OpenRouter key
+in the environment or root `.env`:
+
+```sh
+npm run cli -- run /tmp/berry-revision.sqlite 'Give two practical tips for planning a weekly menu.' --assembly assemblies/revision.yaml
+```
+
+For example, inside an explicitly constructed host using the configured native
+loader, build and install those sources with:
+
+```typescript
+const sources = ['main', 'generator', 'classify', 'prepare_revision'].map(name => ({
+  path: `${name}.md`,
+  content: readFileSync(`bundles/revision/${name}.md`, 'utf8'),
+}))
+const bytes = buildComposition(sources, 'revise', ['prepare_revision'])
+const root = await machine.install(bytes, grants)
+const execution = await machine.startInstalled(root, 'revise', 'Plan a weekly menu.', limits)
+const result = await machine.run(execution)
+```
+
+Here `grants` and `limits` are that host's configured authority and bounded
+execution allowance. `prepare_revision` is also an exported entry of the same
+installation. Starting it through `Machine.startInstalled` accepts an object
+with `request`, `draft`, and `quality: {choice: 'ready' | 'revise'}` and returns
+the prepared object without inference. Calling it from another routine uses
+the same schema and implementation. The current `start_agent` development Tool
+and CLI positional argument still expose text input; general machine starts
+and routine calls accept values according to the selected entry's schema.
 
 ## Persistence and reopening
 
@@ -139,9 +199,30 @@ bindings behind.
 
 ## Verification
 
-After implementation, `npm run check` passed both TypeScript checks, the
-architecture checker (86 source files, no cycles), and all 268 tests. This
+After the imports and code-body extension, `npm run check` passed both TypeScript
+checks, the architecture checker (91 source files, no cycles), and all 295 tests. This
 validates the source tree; a new packaged desktop delivery was not built here.
+
+[Code routine tests](../tests/code-routines.test.ts) exercise the complete revision
+composition with controlled generation and classification, both assessment
+branches, structured input/output validation, and the same code definition as
+entry and child. [Import tests](../tests/composition-imports.test.ts) cover public
+exports, nested and diamond dependencies, receiver grants, revisions, transferred
+bundles, and startup without source files. [Worker tests](../tests/javascript.test.ts)
+and [asynchronous step tests](../tests/async-step.test.ts) cover bounded computation,
+server responsiveness, cancellation and stale-proposal rejection.
+
+On 2026-09-26, `npm run test:imports` passed against OpenRouter Haiku and Jev
+with exactly eight provider requests. A model agent called the same imported
+classifier-backed export twice in one batch and returned `DONE,PENDING`; a code
+agent reused it and returned `DONE`. The revision composition then completed
+generation → classification → code preparation → generation. Its standalone code
+export reproduced the child's object result without inference. The live assessment
+selected `ready`; both `ready` and `revise` are covered by controlled tests.
+SQLite reopening and whole-history restoration produced identical bundle bytes.
+Temporary receipts, composition bundles and history are in
+`/tmp/berry-imports-live-su9eiy/`. This verifies that bounded interaction and
+recording path, not general answer quality or arbitrary host-code execution.
 
 [Installation tests](../tests/installations.test.ts) cover closed admission,
 idempotence, persistent lookup and rebinding, revisions, scoped call identities,

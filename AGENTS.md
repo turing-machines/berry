@@ -152,6 +152,26 @@ exports and requirements, and in-machine build/install/run/revision. Keep the v1
 canonical encoding for this stage. [Bundles](docs/BUNDLES.md) and
 [Development](docs/DEVELOPMENT.md) specify the implemented boundaries and limits.
 
+Composition reuse direction (2026-09-26): the user requested both imports from
+installed native libraries and portable authored code. Imports pin public exports
+and composition content, never another installation's authority. The receiving
+machine checks transitive resource grants. Model and JavaScript routines share
+Step, calls, child executions and budgets. Guest code runs in a bounded worker;
+asynchronous proposals wait outside History admission and must match the current
+execution before acceptance. Keep parsing, guest execution and Control separate.
+[Tools](docs/TOOLS.md#portable-javascript-routines) and
+[Development](docs/DEVELOPMENT.md) own the current contract and limits.
+
+Routine body clarification (2026-09-26): frontmatter declares the common callable
+contract; the body contains model instructions or JavaScript selected by
+`language: javascript`. The `input` schema describes the invocation argument;
+the caller supplies a matching value, available as `step`'s `input`. The output
+schema describes the successful result. State and call results belong to the
+execution context, not the author's input schema. The same definition can be
+an entry or a dependency exposed as a tool; neither role requires a separate
+agent/tool implementation. Code routines may compose other routines through
+Control. Keep bounded code computation separate from future host processes.
+
 Machine scope clarified by the user on 2026-09-25: the language machine has its
 own identity, configuration, state, resources, and multimodal IO ports. Keep
 these independent of a particular process, host, or provider. Local/server
@@ -379,6 +399,7 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `docs/DIRECTION.md` | Long-term open-machine thesis, IBM PC analogy and its limits, architectural decision criteria, and primary evidence. |
 | `docs/` | New implementation references, selected design contracts, and supporting reviews. |
 | `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
+| `docs/EXTERNAL_HARNESSES.md` | Revisable reference for deferred harness integration: inspected kagent mechanisms, proposed Berry boundaries, and future acceptance scenarios; not a delivered API. |
 | `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `machine/memory/` | Generic immutable values, explicit references, graph linking, closure and canonical bundle encoding, independent of execution and History. |
@@ -386,12 +407,14 @@ protected legacy tree or erasing or rewriting the user's runtime history.
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
-| `routines/` | Native source compilation, composition build/load, explicit development Tools, composition snapshots and permissions, and durable generation/classification execution. |
+| `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
+| `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, development Tools, composition permissions, and durable generation/classification execution. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
+| `bundles/revision/` | Portable body-code example: generation, classification, a reusable structured-input JS routine, and final generation. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/context/` | A plain text summary routine used by declared context policies. |
 | `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |

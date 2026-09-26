@@ -23,7 +23,10 @@ export type Step = Readonly<{
 }>
 
 // A step computes a proposal from recorded facts. IO belongs in outgoing calls.
-export type StepHandler = (input: StepInput) => Step
+export type StepHandler = (input: StepInput) => Step | Promise<Step>
+// A host supplies the implementation and resource bounds of portable code.
+// Compilation cannot perform IO or run the authored step.
+export type CodeRuntime = Readonly<{ version: string; compile: (source: string) => StepHandler }>
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
   | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json }>

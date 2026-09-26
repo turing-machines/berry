@@ -2,11 +2,24 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import type { PendingValue } from '../machine/memory/link.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import { parseSource, readInstructions, readRoutine, type SourceDefinition } from './parse.ts'
+import { parseSource, readInstructions, readRoutine, readCode, isCallable, type SourceDefinition } from './parse.ts'
 
 export type Source = Readonly<{ path: string; content: string }>
 export type CompiledSource = Readonly<{ source: SourceDefinition; references: readonly Reference[] }>
 type Part = string | Readonly<{ name: string }>
+
+// Source declarations and authored calls resolve the same names. Code bodies
+// remain literal, so a local call keeps working after its tools are qualified.
+export function resolveName(name: string, names: ReadonlySet<string>, from?: string, external: readonly string[] = []): string {
+  if (!name.includes('.') && from?.includes('.')) {
+    const local = from.slice(0, from.lastIndexOf('.') + 1) + name
+    if (names.has(local)) return local
+  }
+  if (names.has(name) || external.includes(name)) return name
+  const found = name.includes('.') ? [] : [...names].filter(id => id.split('.').at(-1) === name)
+  if (found.length === 1) return found[0]!
+  throw new Error(found.length ? `Ambiguous source reference: ${name}; use ${found.sort().join(' or ')}` : `Unresolved source reference: ${name}`)
+}
 
 export function readCompiledSource(value: Json): CompiledSource {
   const data = immutable(value) as CompiledSource
@@ -14,7 +27,8 @@ export function readCompiledSource(value: Json): CompiledSource {
     || !data.source || typeof data.source !== 'object' || Array.isArray(data.source)
     || !Array.isArray(data.references) || data.references.some(ref => !isReference(ref))
     || new Set(data.references.map(ref => ref.$ref)).size !== data.references.length) throw new Error('Invalid compiled source')
-  return immutable({ source: 'model' in data.source ? readRoutine(data.source) : readInstructions(data.source), references: data.references })
+  return immutable({ source: 'model' in data.source ? readRoutine(data.source)
+    : 'code' in data.source ? readCode(data.source) : readInstructions(data.source), references: data.references })
 }
 
 export class Compiler {
@@ -39,16 +53,10 @@ export class Compiler {
     values: ReadonlyMap<string, PendingValue>
   }> {
     if (external.some(id => this.#sources.has(id))) throw new Error('Source and external binding IDs collide')
+    const names = new Set(this.#sources.keys())
     const resolve = (name: string, from?: string): string => {
-      if (!name.includes('.') && from?.includes('.')) {
-        const local = from.slice(0, from.lastIndexOf('.') + 1) + name
-        if (this.#sources.has(local)) return local
-      }
-      if (this.#sources.has(name) || external.includes(name)) return name
-      const found = name.includes('.') ? [] : [...this.#sources.keys()].filter(id => id.split('.').at(-1) === name)
-      if (found.length === 1) return found[0]!
-      const where = from ? ` in ${this.#sources.get(from)!.path}` : ''
-      throw new Error(found.length ? `Ambiguous source reference: ${name}${where}; use ${found.sort().join(' or ')}` : `Unresolved source reference: ${name}${where}`)
+      try { return resolveName(name, names, from, external) }
+      catch (error) { throw new Error(`${error instanceof Error ? error.message : 'Invalid source reference'}${from ? ` in ${this.#sources.get(from)!.path}` : ''}`) }
     }
     const source = (name: string): SourceDefinition => {
       const found = this.#sources.get(name)
@@ -67,7 +75,9 @@ export class Compiler {
         if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
         parts.push(part)
       }
-      const lines = source(name).instructions.split('\n')
+      const definition = source(name)
+      if ('code' in definition) throw new Error('JavaScript source cannot be included as instructions')
+      const lines = definition.instructions.split('\n')
       for (const [index, line] of lines.entries()) {
         if (index) append('\n')
         const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
@@ -115,13 +125,13 @@ export class Compiler {
     }
     const selected = new Set<string>(), values = new Map<string, PendingValue>(), requirements = new Set<string>()
     const compile = (name: string): SourceDefinition => {
-      const definition = source(name), parts = expand(name, [])
+      const definition = source(name), parts = 'code' in definition ? [] : expand(name, [])
       const dependencies = [...new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))].sort()
       for (const dependency of dependencies) selected.add(dependency)
       const normalized = 'model' in definition ? readRoutine({ ...definition,
         tools: definition.tools.map(id => resolve(id, name)),
         ...(definition.context?.summary ? { context: { ...definition.context, summary: resolve(definition.context.summary, name) } } : {}),
-      }) : definition
+      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(id => resolve(id, name)) }) : definition
       values.set(name, { dependencies, value: addresses => {
         let size = 0
         const instructions = parts.map(part => {
@@ -132,7 +142,7 @@ export class Compiler {
           if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
           return text
         }).join('')
-        return immutable({ source: { ...normalized, instructions },
+        return immutable({ source: 'code' in normalized ? normalized : { ...normalized, instructions },
           references: [...new Set(addresses.values())].sort().map(reference) })
       } })
       return normalized
@@ -141,7 +151,7 @@ export class Compiler {
     try { resolvedEntry = entry === null ? null : resolve(entry) }
     catch (error) { throw new Error(`Assembly entry: ${error instanceof Error ? error.message : 'Invalid source reference'}`) }
     if (resolvedEntry !== null && this.#sources.has(resolvedEntry)) {
-      if (!('model' in source(resolvedEntry))) throw new Error('Assembly entry requires a callable routine')
+      if (!isCallable(source(resolvedEntry))) throw new Error('Assembly entry requires a callable routine')
       selected.add(resolvedEntry)
     }
     const exposed = exports.map(name => resolve(name))
@@ -150,14 +160,15 @@ export class Compiler {
     // Iteration observes newly selected dependencies; call cycles need no recursive hashes.
     for (const name of selected) {
       const definition = compile(name)
-      if ('model' in definition) for (const dependency of [...definition.tools, ...(definition.context?.summary ? [definition.context.summary] : [])]) {
+      if (isCallable(definition)) for (const dependency of [...definition.tools,
+        ...('context' in definition && definition.context?.summary ? [definition.context.summary] : [])]) {
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }
-        if (!('model' in source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)
+        if (!isCallable(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)
         selected.add(dependency)
       }
     }
     return Object.freeze({ entry: resolvedEntry,
-      routines: Object.freeze([...selected].filter(name => 'model' in source(name)).sort()),
+      routines: Object.freeze([...selected].filter(name => isCallable(source(name))).sort()),
       exports: Object.freeze([...exposed].sort()), requirements: Object.freeze([...requirements].sort()), values })
   }
 }

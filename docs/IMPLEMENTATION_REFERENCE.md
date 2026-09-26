@@ -458,6 +458,11 @@ The user postponed external harness work on 2026-09-25. Assembly loading, startu
 and the first workspace adapter are implemented intervening steps; the harness
 stage remains an eventual foundation check.
 
+[External harness integration](EXTERNAL_HARNESSES.md) preserves inspected kagent
+mechanisms, proposed Berry boundaries, and future acceptance scenarios. It is a
+revisable reference for that deferred stage, not an approved API or implemented
+integration.
+
 Close subsequent stages' decisions in their owning documents before implementing
 their behavior; illustrative trees and sketches do not replace those contracts.
 
@@ -475,8 +480,11 @@ The [development journey](DEVELOPMENT.md) passed build/install/start/inspect and
 revision with a real model, separate-process reopening, and history restoration.
 Its current product surface is a bounded CLI request. Shared Conversation UI
 now opens compatible startup entries and installed exports using the existing
-native `conversation` parameter. Skill discovery/activation, cross-installation native
-imports, arbitrary packaged code/interfaces, and automatic updates remain work.
+native `conversation` parameter. Native library imports now pin exported
+composition closures; JavaScript routines provide portable exact logic under
+the same Step and call contracts. [Tools](TOOLS.md#portable-javascript-routines)
+owns the bounded code runtime. Skill discovery/activation, other packaged code
+runtimes, custom interfaces, and automatic updates remain work.
 Binary-content encoding needs a demonstrated asset journey before a codec change.
 Managed hosting and external harnesses remain deferred. The stage table below records
 the earlier foundation gates rather than moving a harness ahead of this work.

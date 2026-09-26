@@ -55,9 +55,14 @@ limits:
 - `routines` lists files or recursive Markdown directories in the existing native format.
   It is optional and defaults to an empty list. Sources are loaded and composed
   before opening runtime storage. Duplicate names are errors.
-  Code steps can coexist with native routines in one assembly. The native
-  composer still accepts external Tools and native routine dependencies; it does
-  not infer permissions or continuations for calls into arbitrary code steps.
+  Model and portable JavaScript routines use the same build/load path. Opaque
+  host steps can coexist but still require explicit host dependency composition.
+- `imports` optionally selects public callable exports from composition bundle
+  files: `[{name: validate, bundle: ./checks.bundle, export: check}]`. Paths are
+  relative to the assembly file. The build embeds each pinned content closure;
+  the source and dependency files are unnecessary when loading built bytes.
+  Imported scopes are independent of startup names. Their derived internal
+  bindings do not grant additional host Tools or model connections.
 - `exports` optionally selects additional source definitions to retain beyond
   those reachable from the entry. It can expose callable routines or reusable
   instructions. Native entries used by opaque host code must be selected here.
@@ -66,7 +71,8 @@ limits:
 - `permissions` is the explicit ceiling of callable binding IDs granted by this
   assembly. Installation and permission are separate. Native dependency checks
   and child narrowing remain in routine composition. A native startup receives
-  its computed dependency subset; a code startup receives this explicit list.
+  its computed dependency subset, including imported child dependencies; an
+  opaque host-code startup receives this explicit list.
 - `limits` is required. Calls may be zero; steps, concurrency and timeout must
   be positive safe integers. Timeout is in milliseconds and becomes an absolute
   recorded deadline only when starting a new execution. Concurrency bounds both
