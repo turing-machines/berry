@@ -10,7 +10,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-agents-ui-'))
 console.log(`Agent UI acceptance: ${directory}`)
-const fixture = await agentFixture(join(directory, 'machine.sqlite'))
+const fixture = await agentFixture(join(directory, 'machine.sqlite'), true)
 const desktop = process.env.BERRY_DESKTOP_EXECUTABLE
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = desktop ? undefined : await serveAssets(resolve('clients/app/dist'), 0)

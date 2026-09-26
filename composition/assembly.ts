@@ -175,6 +175,11 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
   }
   for (const execution of machine.executions) {
     if (execution.outcome) continue
+    const root = machine.inspect(execution.rootId)
+    // Control terminates these trees before dispatch, preserving old outcomes
+    // and unresolved attempts. An absent installation must not block its peers.
+    if (machine.installations.some(item => !item.available && item.installation.bindings.some(target =>
+      target.id === root.target.id && address(target) === address(root.target)))) continue
     check(execution.target)
     const installed = machine.installations.find(item => item.installation.bindings.some(target =>
       target.id === execution.target.id && address(target) === address(execution.target)))?.installation

@@ -184,7 +184,7 @@ machine/
 | `Memory` | Owns immutable addressed content and explicit reference closure. The same contract serves standalone builds and History's derived index. |
 | `History` | Owns bounded asynchronous admission, durable acknowledgement and publication ordering, graph admission and history restoration, using Memory and injected persistence; execution-event meaning belongs to Control. |
 | `Bindings` | Owns configured implementations; one identity cannot change its declared meaning. Control resolves calls through this owner. |
-| `Installations` | Projects accepted installation roots from History, validates rebinding, and publishes prepared bindings only after durable admission. Native interpretation is injected from `routines/`. |
+| `Installations` | Projects accepted roots from History, observes per-installation availability during rebinding, and publishes new bindings only after durable admission. Native interpretation is injected from `routines/`. |
 | Compiler, linker and build | Source semantics live in `routines/compile.ts`; generic content resolution in `machine/memory/link.ts`; `routines/build.ts` orchestrates the reusable composition build. Assembly and development use that same build. |
 | Calls and events | Explicit values and lifecycle representations. They need classes only where behavior or invariants justify them. |
 | Step, permission, limit, and context algorithms | Procedures where the responsibility is a transformation or check over explicit inputs. |

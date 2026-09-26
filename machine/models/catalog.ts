@@ -1,4 +1,5 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
+import { UnavailableBinding } from '../control/bindings.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { validateSchema, validateValue, type Schema } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
@@ -101,9 +102,9 @@ export class ModelCatalog {
       } catch { continue }
       candidates.push({ ...connection, settings })
     }
-    if (candidates.length === 0) throw new Error('No configured model satisfies the selection, settings, and required capabilities')
+    if (candidates.length === 0) throw new UnavailableBinding('No configured model satisfies the selection, settings, and required capabilities')
     const preferred = this.#preference.map(name => candidates.find(c => c.descriptor.connection === name)).find(c => c !== undefined)
-    if (candidates.length > 1 && !preferred) throw new Error('Model selection is ambiguous; declare a connection preference')
+    if (candidates.length > 1 && !preferred) throw new UnavailableBinding('Model selection is ambiguous; declare a connection preference')
     return preferred ?? candidates[0]!
   }
 }

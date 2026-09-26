@@ -417,6 +417,13 @@ the in-memory indexes. A storage exception makes subsequent commits unavailable.
 `value(address)` returns a frozen value. Control validates event meaning and
 references before this recording boundary; History owns encoding and integrity.
 
+Owner reconciliation is a separate `call.reconciled` fact with a reason, never
+a replacement Tool result. Control releases attempt accounting only after its
+durable acknowledgement. When the original dispatch has no terminal result,
+its `unknown` outcome and the owner decision share one commit. A lost
+acknowledgement is recovered by ordinary replay. Accepted results and consumed
+inboxes are not rewritten. See [Tools](TOOLS.md#recorded-events-and-outcomes).
+
 **Asynchronous acceptance.** `History.open(store, identity, bundle?, capacity?)`
 restores and validates history before returning it. Store reads are an
 `AsyncIterable<string>`; initialize, append, reset, and close return Promises.

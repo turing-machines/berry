@@ -17,6 +17,40 @@ async function until(condition: () => boolean) {
   assert.fail('Conversation did not reach its expected state')
 }
 
+test('unavailable installed agent remains discoverable without preventing healthy conversations', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-unavailable-ui-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'), true)
+  const server = new Server(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  const url = await server.listen(), api = new Api({ url, token }, fetch), signal = AbortSignal.timeout(5000)
+  t.after(async () => { await server.close(); rmSync(dir, { recursive: true, force: true }) })
+  const before = fixture.machine.revision
+  const info = await api.info(signal), unavailable = info.agents.find(agent => agent.name === 'unavailable')!
+  assert.equal(unavailable.available, false)
+  assert.match(unavailable.reason!, /retired/)
+  assert.equal(unavailable.conversation, true, 'interface support is independent of availability')
+  await assert.rejects(api.openAgent(unavailable.id, signal), /retired/)
+  assert.equal(fixture.machine.revision, before)
+  assert.equal(fixture.requests.length, 0)
+  const id = await api.openAgent(fixture.tutor.target, signal)
+  assert.equal(fixture.machine.inspect(id).target.id, fixture.tutor.target)
+  const scope = `${url}/${fixture.machine.id}`
+  const saved = new Map([[`${scope}/selected-agent`, unavailable.id],
+    [`${scope}/agents/${unavailable.id}`, JSON.stringify({ draft: { text: 'Preserve unavailable draft', attachments: [] } })]])
+  const client = new Conversation(api, { read: async key => saved.get(key) ?? null, write: async (key, value) => { saved.set(key, value) } }, () => 'unused')
+  t.after(() => client.close())
+  await client.connect()
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.snapshot().agentId, unavailable.id)
+  assert.equal(client.snapshot().draft.text, 'Preserve unavailable draft')
+  const unchanged = fixture.machine.revision
+  await client.send()
+  assert.equal(fixture.machine.revision, unchanged)
+  assert.equal(client.snapshot().draft.text, 'Preserve unavailable draft')
+  await client.select(fixture.entry.target)
+  await client.select(unavailable.id)
+  assert.equal(client.snapshot().agentId, fixture.entry.target)
+})
+
 test('native conversation metadata drives generic selection, isolated drafts, receipts, continuation and reopening', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-agent-ui-')), path = join(dir, 'machine.sqlite')
   let fixture = await agentFixture(path)

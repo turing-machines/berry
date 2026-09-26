@@ -21,10 +21,10 @@ async function main(): Promise<void> {
   if (assemblyPath && bundlePath) throw new Error('Select an assembly source or a built bundle')
   if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
   const [command, path, ...args] = raw
-  if (!path || !['build', 'export', 'restore', 'run', 'develop', 'run-installed', 'inspect', 'resume', 'cancel'].includes(command ?? '')) {
-    throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | develop <history> <request> | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
+  if (!path || !['build', 'export', 'restore', 'run', 'develop', 'run-installed', 'inspect', 'resume', 'cancel', 'reconcile'].includes(command ?? '')) {
+    throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | develop <history> <request> | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> | reconcile <history> <call-id> <reason> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
   }
-  if (!['run', 'develop', 'run-installed'].includes(command!) && args.length !== (command === 'inspect' ? 0 : 1)) throw new Error('Unexpected or missing command argument')
+  if (!['run', 'develop', 'run-installed'].includes(command!) && args.length !== (command === 'inspect' ? 0 : command === 'reconcile' ? 2 : 1)) throw new Error('Unexpected or missing command argument')
   if (command === 'run-installed' && args.length < 2) throw new Error('run-installed requires an installation root and exported entry')
   if (command === 'develop' && !args.length) throw new Error('develop requires a creation request')
   const executes = ['run', 'resume', 'develop', 'run-installed'].includes(command!)
@@ -49,7 +49,7 @@ async function main(): Promise<void> {
   const assembly = executes ? (bundlePath ? loadBundle(readFileSync(bundlePath), installed!.bindings, keys, fetch, installed!.code)
     : loadAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'develop' || command === 'run-installed'
       ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url)), installed!.bindings, keys, fetch, installed!.code)) : undefined
-  if (command === 'export') statSync(path)
+  if (command === 'export' || command === 'reconcile') statSync(path)
   const development = command === 'develop' || command === 'run-installed' ? (await develop(path, assembly!)) : undefined
   const machine = development?.machine ?? (await compose(path, assembly?.bindings ?? [], assembly?.limits.concurrency ?? 1,
     assembly ? { load: assembly.load } : {}))
@@ -63,7 +63,12 @@ async function main(): Promise<void> {
       if (command === 'run') await machine.admit(assembly.bundle)
     }
     if (command === 'export') writeFileSync(args[0]!, machine.export(), { flag: 'wx', mode: 0o600 })
-    else if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions }, null, 2))
+    else if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions,
+      unresolvedCalls: machine.unresolvedCalls, installations: machine.installations }, null, 2))
+    else if (command === 'reconcile') {
+      await machine.reconcile(args[0]!, args[1]!)
+      console.log(JSON.stringify({ machineId: machine.id, unresolvedCalls: machine.unresolvedCalls }, null, 2))
+    }
     else if (command === 'cancel') {
       await machine.cancel(args[0]!)
       console.log(JSON.stringify(machine.inspect(args[0]!), null, 2))

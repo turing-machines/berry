@@ -162,9 +162,17 @@ application. A changed resumable startup composition is cancelled before executi
 including its outstanding descendants. Its terminal chat remains the startup tip;
 opening the application does not infer, create a successor or renew allowances.
 The next explicit message requests a continuation with the host's current grants.
-The native routine checks retained-state compatibility. Other active roots retain
-the strict preflight rule. The general server and CLI do not implicitly opt into
+The native routine checks retained-state compatibility. Other active assembly
+roots retain the strict preflight rule. The general server and CLI do not implicitly opt into
 entry replacement.
+
+Installed compositions have a separate compatibility boundary. Their immutable
+roots remain in History while their current availability is observed by
+Installations. An unavailable installed root and its descendants do not prevent
+startup of an otherwise compatible assembly. Control terminates that incompatible
+work before dispatch, without substituting resources or releasing unresolved
+external attempts. Newly supplied startup components and active assembly work
+still undergo the full preflight. See [Development](DEVELOPMENT.md#persistence-and-reopening).
 
 ## CLI and acceptance
 
@@ -178,7 +186,7 @@ composition. [Development](DEVELOPMENT.md) specifies that bounded CLI journey.
 Acceptance requires two assemblies using the same implementation, strict failure
 before runtime state creation, exact model selection, real port preservation,
 native dependency narrowing and continuation across processes. A changed active
-binding or narrowed permission ceiling must refuse reopening for execution while
+assembly binding or narrowed assembly permission ceiling must refuse reopening for execution while
 leaving history available for inspection and cancellation. Live model checks
 remain separate from deterministic lifecycle witnesses.
 

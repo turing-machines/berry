@@ -263,9 +263,12 @@ npm run cli -- run /tmp/berry-stream.sqlite "One two three four" --assembly asse
 ```
 
 The CLI still prints the final result. Streamed fragments remain accessible
-through the model call's common port. Active binding or permission mismatches
-refuse execution before reconciliation and leave history unchanged. `inspect`
-and `cancel` use only the state file, with no assembly or provider credentials.
+through the model call's common port. Active assembly binding or permission
+mismatches refuse execution before reconciliation and leave history unchanged.
+An incompatible installed composition remains listed as unavailable; other
+installations can run. Its unfinished work fails before dispatch.
+`inspect`, `cancel`, and `reconcile` use only the state file, with no assembly
+or provider credentials.
 New runs use current assembly limits; resumed runs retain their recorded limits.
 
 ## Serve a machine locally
@@ -383,8 +386,17 @@ classification, structured JavaScript transformation, and generation again;
 [its assembly](assemblies/revision.yaml) runs through the ordinary CLI.
 Host adapters and explicitly configured host bindings remain trusted code; the
 machine cannot preempt arbitrary synchronous host code or prove that a remote
-action stopped. Unresolved attempts after a process crash
-retain capacity; an operator reconciliation API is not implemented yet.
+action stopped. Unresolved attempts after a process crash retain capacity until
+the owner explicitly reconciles them. This releases accounting without changing
+accepted outcomes or retrying effects. Stop the old host and check the external
+operation before using the offline CLI:
+
+```sh
+npm run cli -- inspect /path/to/state.sqlite
+npm run cli -- reconcile /path/to/state.sqlite '<call-id>' 'Checked external operation; previous worker stopped.'
+```
+
+For a running server, use the authenticated [owner HTTP API](docs/SERVER.md).
 The current machine API is for its trusted owner, not a multi-user access boundary.
 
 ## Design and verification

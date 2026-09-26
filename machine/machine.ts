@@ -14,11 +14,13 @@ export class Machine {
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
   get targets() { return this.#control.targets }
+  get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
     return this.#control.start(target, input, permissions, limits, requestId)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
+  reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
   sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }

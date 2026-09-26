@@ -3,7 +3,7 @@ import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
-import { eventJson, readEvent, type Event } from './events.ts'
+import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
 import { Execution, type ExecutionView } from './execution.ts'
 import { validateLimits, type Limits } from './limits.ts'
 import { type Step } from './step.ts'
@@ -58,6 +58,12 @@ export class Control {
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return [...this.#executions.values()].map(execution => execution.view) }
   get targets() { return this.#bindings.targets }
+  get unresolvedCalls() {
+    return [...this.#unresolved].map(id => {
+      const executionId = this.#callOwners.get(id)!
+      return Object.freeze({ executionId, call: this.view(executionId).calls.find(call => call.id === id)!, inFlight: this.#inFlight.has(id) })
+    })
+  }
   view(id: string, revision?: number): ExecutionView {
     if (revision === undefined) return this.#execution(id).view
     if (!Number.isSafeInteger(revision) || revision <= this.generation || revision > this.revision) throw new Error('Invalid history revision')
@@ -228,6 +234,11 @@ export class Control {
           await this.#finishTree(transaction, id, { status: 'deadline', content: 'Execution deadline reached' })
           return
         }
+        const configured = this.#bindings.get(execution.view.target.id)
+        if (!configured || address(configured.target) !== address(execution.view.target)) {
+          await this.#finishTree(transaction, id, failure('Recorded program binding is unavailable or changed'))
+          return
+        }
         for (const call of execution.view.calls) {
           if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
             await this.#settle(transaction, call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
@@ -286,6 +297,29 @@ export class Control {
     return this.#history.transaction(async transaction => {
       this.#available()
       if (!this.view(id).outcome) await this.#finishTree(transaction, id, { status: 'cancelled', content: 'Execution cancelled; external effects may remain unresolved' })
+    })
+  }
+
+  // The owner accepts releasing accounting after checking the external system.
+  // This is not evidence of a Tool result and must never replay its effect.
+  reconcile(callId: string, reason: string): Promise<void> {
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      validateReconciliation(reason)
+      const executionId = this.#callOwners.get(callId)
+      if (!executionId) throw new Error('Unknown call')
+      const call = this.view(executionId).calls.find(call => call.id === callId)!
+      if (call.reconciliation) {
+        if (call.reconciliation.reason !== reason) throw new Error('Call was reconciled with a different reason')
+        return
+      }
+      if (this.#inFlight.has(callId)) throw new Error('Cannot reconcile a Tool still running in this process')
+      if (!this.#unresolved.has(callId)) throw new Error('Call has no unresolved attempt')
+      const at = this.#clock.now(), events: Event[] = []
+      if (!call.outcome) events.push({ type: 'call.completed', executionId, callId, at, observed: false,
+        outcome: { status: 'unknown', content: 'Dispatch was recorded but no result was committed' } })
+      events.push({ type: 'call.reconciled', executionId, callId, at, reason })
+      await this.#commit(transaction, events)
     })
   }
 
@@ -643,8 +677,13 @@ export class Control {
 
   #prepare(events: readonly Event[], read: (ref: string) => Json): Map<string, Execution> {
     const changed = new Map<string, Execution>()
+    const unresolved = new Set(this.#unresolved)
     for (const event of events) {
       readEvent(eventJson(event), read)
+      if (event.type === 'call.reconciled' && !unresolved.has(event.callId)) throw new Error('Call has no unresolved attempt')
+      if (event.type === 'call.dispatched') unresolved.add(event.callId)
+      else if (event.type === 'call.reconciled' || event.type === 'call.observed'
+        || event.type === 'call.completed' && event.observed) unresolved.delete(event.callId)
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
@@ -690,7 +729,7 @@ export class Control {
         for (const call of event.calls) this.#callOwners.set(call.id, event.executionId)
       } else if (event.type === 'execution.completed') this.#active.delete(event.executionId)
       else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
-      else if (event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
+      else if (event.type === 'call.reconciled' || event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
     const endpoints = new Set(events.flatMap(event => event.type === 'port.message' ? [event.portId]
       : event.type === 'call.completed' ? [event.callId] : event.type === 'execution.completed' ? [event.executionId] : []))

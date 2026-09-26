@@ -5,11 +5,13 @@ import type { BoundComposition, CompositionLoader } from '../machine/installatio
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { CodeRuntime } from './code.ts'
 import type { Json } from '../machine/memory/value.ts'
+import { UnavailableBinding } from '../machine/control/bindings.ts'
 
 export function compositionLoader(catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime): CompositionLoader {
   const granted = Object.freeze([...ceiling])
   return (read, root, permissions, resources) => {
-    if (new Set(permissions).size !== permissions.length || permissions.some(id => !granted.includes(id))) throw new Error('Installation permissions exceed the machine grant')
+    if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
+    if (permissions.some(id => !granted.includes(id))) throw new UnavailableBinding('Installation permissions exceed the machine grant')
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
     const tools = resources.implementations.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
     return loadComposition(read, root, catalog, tools, permissions, code)

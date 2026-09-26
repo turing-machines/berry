@@ -21,6 +21,10 @@ import { compositionLoader } from '../routines/load.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
+import { checkAssembly, loadAssembly } from '../composition/assembly.ts'
+import { writeFileSync } from 'node:fs'
+import { tool, program, flush } from './helpers.ts'
+import type { ToolResult } from '../machine/control/tool.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
@@ -56,6 +60,137 @@ function directory(t: TestContext) {
   return dir
 }
 const liveLimits = () => ({ ...limits, deadline: Date.now() + 10000 })
+
+test('missing or changed resources isolate an installation, preserve history, and recover when restored', async t => {
+  for (const scenario of ['missing', 'changed', 'revoked'] as const) {
+    const dir = directory(t), path = join(dir, 'state.sqlite'), m = model()
+    const options = { load: compositionLoader(m.catalog, ['model'], javascript) }
+    const machine = await compose(path, m.catalog.bindings, 1, options)
+    t.after(() => machine.close())
+    const old = await machine.install(buildComposition([source()], 'agent'), ['model'])
+    const healthy = await machine.install(buildComposition([{ path: 'healthy.md', content: `---
+name: healthy
+description: Independent deterministic routine
+language: javascript
+---
+export function step() { return {state: null, consume: [], calls: [], result: {status: 'completed', content: 'Healthy'}} }
+` }], 'healthy'), [])
+    const unfinished = await machine.startInstalled(old, 'agent', 'Retained input', liveLimits())
+    const snapshot = machine.export(), accepted = machine.inspect(unfinished)
+    await machine.close()
+    const catalog = scenario === 'missing' ? new ModelCatalog([]) : scenario === 'changed'
+      ? model(undefined, { ...descriptor, version: '2' }).catalog : m.catalog
+    const reopened = await compose(path, catalog.bindings, 1, { load: compositionLoader(catalog, scenario === 'revoked' ? [] : ['model'], javascript) })
+    t.after(() => reopened.close())
+    assert.deepEqual(reopened.export(), snapshot, 'binding observations never rewrite history')
+    assert.deepEqual(reopened.inspect(unfinished), accepted)
+    assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
+    assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
+    await assert.rejects(async () => await reopened.startInstalled(old, 'agent', undefined, liveLimits()), /unavailable|grant/)
+    assert.deepEqual(reopened.export(), snapshot)
+    assert.ok(!reopened.targets.some(target => target.id === accepted.target.id))
+    // Real startup preflight still verifies the current assembly, while the
+    // incompatible installed root is left to Control's terminal transition.
+    const yaml = join(dir, 'assembly.yaml')
+    writeFileSync(yaml, 'components: [echo]\nentry: echo\npermissions: []\nlimits: {calls: 0, steps: 1, concurrency: 1, timeout: 10000}\n')
+    const echo = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Startup' },
+      step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed' as const, content: 'Startup' } }) }
+    await reopened.close()
+    const assembly = loadAssembly(yaml, [echo], {}, fetch, javascript)
+    const host = await compose(path, [...catalog.bindings, ...assembly.bindings], 1,
+      { load: compositionLoader(catalog, scenario === 'revoked' ? [] : ['model'], javascript) })
+    t.after(() => host.close())
+    assert.doesNotThrow(() => checkAssembly(host, assembly))
+    const next = await host.startInstalled(healthy, 'healthy', undefined, liveLimits())
+    assert.deepEqual(await host.run(next), { status: 'completed', content: 'Healthy' })
+    assert.equal(host.inspect(unfinished).outcome!.status, 'failed')
+    assert.equal(host.inspect(unfinished).calls.length, 0, 'unavailable work cannot dispatch under replacement resources')
+    assert.equal(m.requests.length, 0)
+    const after = host.export()
+    await host.close()
+    const restored = await compose(path, m.catalog.bindings, 1, options)
+    t.after(() => restored.close())
+    assert.ok(restored.installations.every(item => item.available))
+    assert.deepEqual(restored.export(), after)
+    const fresh = await restored.startInstalled(old, 'agent', 'Fresh explicit work', liveLimits())
+    assert.equal((await restored.run(fresh)).status, 'completed')
+    assert.equal(m.requests.length, 1)
+    await restored.close()
+  }
+})
+
+test('changed Tools and absent code runtimes are unavailable; unexpected loader errors remain fatal', async t => {
+  const path = join(directory(t), 'state.sqlite'), echo = tool(async () => ({ isError: false, content: 'echo' })), catalog = new ModelCatalog([])
+  const machine = await compose(path, [echo], 1, { load: compositionLoader(catalog, ['echo'], javascript) })
+  t.after(() => machine.close())
+  const bytes = buildComposition([{ path: 'code.md', content: `---
+name: code
+description: Uses a host tool
+language: javascript
+tools: [echo]
+---
+export function step({state, results}) {
+  if (state === null) return {state: true, consume: [], calls: [{target: 'echo', args: 'Hello'}]}
+  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
+}
+` }], 'code', [], ['echo'])
+  const root = await machine.install(bytes, ['echo']), snapshot = machine.export()
+  await machine.close()
+  for (const [bindings, runtime, pattern] of [[[ { ...echo, version: '2' } ], javascript, /echo/], [[echo], undefined, /JavaScript/]] as const) {
+    const reopened = await compose(path, bindings, 1, { load: compositionLoader(catalog, ['echo'], runtime) })
+    t.after(() => reopened.close())
+    assert.equal(reopened.installations[0]!.available, false)
+    assert.match(reopened.installations[0]!.reason!, pattern)
+    assert.deepEqual(reopened.export(), snapshot)
+    await assert.rejects(async () => await reopened.startInstalled(root, 'code', '', liveLimits()), pattern)
+    await reopened.close()
+  }
+  await assert.rejects(compose(path, [echo], 1, { load: () => { throw new Error('Broken loader') } }), /Broken loader/)
+})
+
+test('a revoked installation cannot dispatch a previously planned Tool even when that Tool remains configured', async t => {
+  let effects = 0, finish!: (result: ToolResult) => void
+  const echo = tool(async () => { effects++; return { isError: false, content: 'effect' } })
+  const holder = program(({ state }) => ({ state: true, consume: [], calls: state === null ? [{ target: 'hold', args: '' }] : [] }))
+  const resources = new Bindings([holder, echo, tool(() => new Promise(resolve => { finish = resolve }), 'hold')])
+  const history = await History.open(new MemoryStore(), () => 'revoked-installation')
+  const control = new Control(history, resources, new TestClock(), 1)
+  const installations = new Installations(history, resources), catalog = new ModelCatalog([])
+  installations.bind(compositionLoader(catalog, ['echo'], javascript))
+  const machine = new Machine(control, installations)
+  t.after(() => machine.close())
+  const held = await machine.start('main', undefined, ['hold'], limits)
+  await control.pump()
+  const root = await machine.install(buildComposition([{ path: 'agent.md', content: `---
+name: agent
+description: Deferred effect
+language: javascript
+tools: [echo]
+---
+export function step() { return {state: true, consume: [], calls: [{target: 'echo', args: 'work'}]} }
+` }], 'agent', [], ['echo']), ['echo'])
+  const id = await machine.startInstalled(root, 'agent', undefined, limits)
+  await control.pump()
+  assert.equal(machine.inspect(id).calls.length, 1)
+  assert.equal(machine.inspect(id).calls[0]!.dispatched, false)
+  finish({ isError: false, content: 'finished' })
+  await flush()
+  await machine.cancel(held)
+  const snapshot = machine.export()
+  await machine.close()
+  const nextHistory = await History.open(new MemoryStore(), () => 'unused', snapshot)
+  const nextResources = new Bindings([echo]), nextInstalled = new Installations(nextHistory, nextResources)
+  nextInstalled.bind(compositionLoader(catalog, [], javascript))
+  const next = new Control(nextHistory, nextResources, new TestClock(), 1)
+  t.after(() => next.close())
+  assert.equal(nextInstalled.entries[0]!.available, false)
+  assert.ok(nextResources.has('echo'), 'host resources need not disappear when an installation loses its grants')
+  await next.pump()
+  await flush()
+  assert.equal(effects, 0)
+  assert.equal(next.view(id).calls[0]!.dispatched, false)
+  assert.equal(next.view(id).outcome!.status, 'failed')
+})
 
 test('generic linking rejects a later missing dependency without publishing an earlier valid leaf', () => {
   const memory = new Memory()

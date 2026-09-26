@@ -113,7 +113,7 @@ export class Conversation {
       // draft/receipt when its execution predates the retained machine origin.
       const sequence = saved.executionId?.split('/execution/')[1]
       this.#saved = info.generation > 0 && (sequence === undefined || Number(sequence) <= info.generation) ? { draft: empty } : saved
-      const id = agent.conversation ? agent.executionId ?? (open ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined
+      const id = agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined
       lifetime.signal.throwIfAborted()
       this.#saved = { ...this.#saved, executionId: id }
       await this.#write(`${scope}/selected-agent`, agent.id)
@@ -146,7 +146,7 @@ export class Conversation {
   }
 
   async select(id: string): Promise<void> {
-    if (this.#snapshot.resetting || !this.#snapshot.agents?.some(agent => agent.id === id && agent.conversation)) return
+    if (this.#snapshot.resetting || !this.#snapshot.agents?.some(agent => agent.id === id && agent.conversation && agent.available)) return
     this.#selected = id
     await this.connect(true)
   }
@@ -192,7 +192,7 @@ export class Conversation {
   async send(): Promise<void> {
     let id = this.#snapshot.executionId
     const agent = this.#snapshot.agents?.find(agent => agent.id === this.#snapshot.agentId)
-    if (!agent?.conversation || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
+    if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
     const signal = this.#lifetime.signal
     try {
       let pending = this.#saved.pending

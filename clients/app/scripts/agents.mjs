@@ -35,6 +35,8 @@ try {
   await expect(page.getByText('finite', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Open finite', exact: true })).toHaveCount(0)
   await expect(page.getByText('internal', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Open unavailable', exact: true })).toBeDisabled()
+  await expect(page.getByText('Unavailable: Installed resource is unavailable or changed: retired', { exact: true })).toBeVisible()
   await page.screenshot({ path: join(config.artifacts, 'agents.png') })
   await page.getByRole('button', { name: 'Open tutor', exact: true }).click()
   await expect(composer).toHaveValue('')
@@ -70,7 +72,7 @@ try {
   await page.screenshot({ path: join(config.artifacts, 'tutor.png') })
   assert.deepEqual(errors, [])
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({ status: 'passed', delivery: config.executable ? 'installed Windows renderer' : 'exported web renderer',
-    scenario: 'Two native conversation agents through one UI; private and finite entries cannot open as chats; isolated drafts, continuation, reload.', errors }, null, 2))
+    scenario: 'Unavailable installation remains visible and disabled; two healthy conversations retain isolated drafts, continuation and reload.', errors }, null, 2))
 } catch (error) {
   if (page && !page.isClosed()) {
     await page.screenshot({ path: join(config.artifacts, 'failure.png') }).catch(() => {})

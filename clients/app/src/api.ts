@@ -5,7 +5,7 @@ import type { Json } from '../../../machine/memory/value.ts'
 export type Page = ReturnType<Machine['read']>
 export type Execution = ReturnType<Machine['inspect']>
 export type Connection = Readonly<{ url: string; token: string }>
-export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; executionId?: string }>
+export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string }>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 
 export class ApiError extends Error {
@@ -55,6 +55,7 @@ export class Api {
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
     if (typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
       || typeof agent.id !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
+      || typeof agent.available !== 'boolean' || agent.reason !== undefined && typeof agent.reason !== 'string'
       || typeof agent.conversation !== 'boolean' || agent.executionId !== undefined && typeof agent.executionId !== 'string')
       || new Set(value.agents.map(agent => agent.id)).size !== value.agents.length) throw new Error('Invalid agent listing')
     if (value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.some(name => typeof name !== 'string'))) throw new Error('Invalid machine resources')

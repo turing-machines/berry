@@ -510,7 +510,7 @@ before the first working machine.
 OpenRouter text generation now connects through these shared ports; its configured
 interaction and witnesses are in [Model Catalog](MODEL_CATALOG.md#streaming-generation).
 Later work includes additional provider/media streams and resumable external sessions, untrusted extension
-isolation, managed detached work, installation reconciliation/removal, automatic catalog
+isolation, managed detached work, hot resource reconfiguration and installation removal, automatic catalog
 synchronization, cost optimization, branching, full machine transfer/cloning,
 selective history export, retention, and persisted indexes. Selected content roots
 already export through the common closure mechanism. Scaling across hosts and machine

@@ -93,7 +93,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       {(state.agents ?? []).map(item => <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{item.name}</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
-        {item.conversation ? <View style={{ alignItems: 'flex-start' }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={state.status !== 'connected' || !!state.resetting}
+        {!item.available && <Text style={{ color: color.danger, lineHeight: 21 }}>Unavailable: {item.reason}</Text>}
+        {item.conversation ? <View style={{ alignItems: 'flex-start' }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting}
           onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} /></View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
       </View>)}

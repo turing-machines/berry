@@ -4,7 +4,7 @@ import { History } from './history/history.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
 import { exportBundle, importBundle } from './memory/bundle.ts'
-import { Bindings } from './control/bindings.ts'
+import { Bindings, UnavailableBinding } from './control/bindings.ts'
 import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
 import { validateDefinition } from './control/tool-definition.ts'
@@ -58,7 +58,7 @@ export class Installations {
   readonly #history: History
   readonly #bindings: Bindings
   #load: CompositionLoader | undefined
-  readonly #installed = new Map<string, Installation>()
+  readonly #installed = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
 
   constructor(history: History, bindings: Bindings) {
     this.#history = history
@@ -67,24 +67,39 @@ export class Installations {
       const value = history.value(root)
       if (!value || typeof value !== 'object' || !('implementation' in value) || value.implementation !== 'installation-v1') continue
       const installed = readInstallation(value)
-      this.#installed.set(root, installed)
+      this.#installed.set(root, { installation: installed })
     }
   }
 
   bind(load: CompositionLoader): void {
     if (this.#load) throw new Error('Composition loader is already configured')
     const candidates = new Bindings(this.#bindings.implementations)
-    for (const [root, installed] of this.#installed) {
-      const bound = load(ref => this.#history.value(ref), installed.composition.$ref, installed.permissions, candidates)
-      if (address(description(installed.composition.$ref, installed.permissions, bound)) !== root) throw new Error('Installed composition bindings are unavailable or changed')
-      candidates.prepare(bound.bindings)()
+    const observations = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
+    for (const [root, { installation }] of this.#installed) {
+      try {
+        for (const target of installation.bindings) if (target.kind === 'tool') {
+          const configured = candidates.get(target.id)
+          if (!configured || address(configured.target) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
+        }
+        const bound = load(ref => this.#history.value(ref), installation.composition.$ref, installation.permissions, candidates)
+        if (address(description(installation.composition.$ref, installation.permissions, bound)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
+        candidates.prepare(bound.bindings)()
+        observations.set(root, { installation })
+      } catch (error) {
+        if (!(error instanceof UnavailableBinding)) throw error
+        observations.set(root, { installation, reason: error.message })
+      }
     }
     this.#bindings.prepare(candidates.implementations)()
+    for (const [root, observed] of observations) this.#installed.set(root, observed)
     this.#load = load
   }
 
-  get entries(): readonly Readonly<{ root: string; installation: Installation }>[] {
-    return [...this.#installed].map(([root, installation]) => Object.freeze({ root, installation }))
+  get entries() {
+    return [...this.#installed].map(([root, observed]) => {
+      const reason = this.#load ? observed.reason : 'Composition loader is not configured'
+      return Object.freeze({ root, installation: observed.installation, available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
+    })
   }
 
   async admit(bytes: Uint8Array): Promise<string> {
@@ -103,18 +118,19 @@ export class Installations {
       const { memory, root } = importBundle(held)
       const bound = this.#load(ref => memory.get(ref), root, grants, this.#bindings)
       const installed = description(root, grants, bound), id = memory.put(installed)
-      if (this.#installed.has(id)) return id
       const publish = this.#bindings.prepare(bound.bindings)
-      await transaction.admit(exportBundle(memory, id))
+      if (!this.#installed.has(id)) await transaction.admit(exportBundle(memory, id))
       publish()
-      this.#installed.set(id, installed)
+      this.#installed.set(id, { installation: installed })
       return id
     })
   }
 
   entry(root: string, name: string): Entry {
     if (!this.#load) throw new Error('Installed execution requires a configured composition loader')
-    const entry = this.#installed.get(root)?.exports.find(entry => entry.name === name)
+    const installed = this.#installed.get(root)
+    if (installed?.reason !== undefined) throw new UnavailableBinding(installed.reason)
+    const entry = installed?.installation.exports.find(entry => entry.name === name)
     if (!entry) throw new Error('Unknown installed export')
     return entry
   }

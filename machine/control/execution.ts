@@ -48,6 +48,13 @@ export class Execution {
     const current = this.#view
     if (event.executionId !== current.id) throw new Error('Wrong execution')
     if (event.type === 'execution.started') throw new Error('Execution already exists')
+    if (event.type === 'call.reconciled') {
+      const call = current.calls.find(call => call.id === event.callId)
+      if (!call?.dispatched || !call.outcome || call.childId || call.reconciliation) throw new Error('Reconciliation requires an unreconciled terminal Tool call')
+      this.#view = immutable({ ...current, calls: current.calls.map(item => item.id === call.id
+        ? { ...item, reconciliation: { at: event.at, reason: event.reason } } : item) })
+      return
+    }
     if (event.type === 'call.observed') {
       if (!current.calls.some(call => call.id === event.callId && call.outcome)) throw new Error('Observation requires a terminal call')
       return
@@ -83,7 +90,7 @@ export class Execution {
         ports[current.id] = consumeMessages(port, event.consumeMessages)
       }
       for (const call of event.calls) {
-        if (ids.has(call.id) || call.dispatched || call.outcome) throw new Error('Invalid new call')
+        if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined) throw new Error('Invalid new call')
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
         }

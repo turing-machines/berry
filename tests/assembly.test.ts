@@ -88,7 +88,7 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
     f.write(data)
     const child = spawnSync(process.execPath, ['clients/cli/main.ts', 'run', f.state, 'Input', '--assembly', f.path],
       { encoding: 'utf8', timeout: 5000 })
-    assert.equal(child.status, 1, child.stderr)
+    assert.equal(child.status, 1, `${child.stderr}\n${child.error?.message ?? ''}\nSignal: ${child.signal ?? 'none'}`)
     assert.equal(existsSync(f.state), false)
   })
   writeFileSync(f.path, stringify(base) + 'entry: text-report\n')

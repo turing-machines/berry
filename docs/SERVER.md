@@ -66,13 +66,15 @@ Successful JSON responses and SSE pages use `Cache-Control: no-store`.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `GET /machine` | — | Machine ID, generation, revision, reset availability, startup entry/optional execution ID, and available agents with conversation eligibility and current execution IDs. |
+| `GET /machine` | — | Machine ID, generation, revision, reset availability, startup entry/optional execution ID, and agents with availability, optional reason, conversation eligibility and current execution IDs. |
 | `POST /agents/{target}/open` | `{}` | HTTP 202 with `{machineId, executionId}` for the entry's existing conversation or newly accepted idle root. |
 | `POST /reset` | `{generation}` | HTTP 202 after persisting reset intent, only when host composition supplies reset. See [Reset](RESET.md). |
 | `POST /executions` | `{requestId, input?}` | HTTP 202 with `{machineId, executionId}` after durable acceptance. |
 | `GET /executions/{id}` | — | The existing execution view, including terminal outcome. |
 | `POST /executions/{id}/cancel` | `{}` | The resulting execution view. |
 | `POST /executions/{id}/resume` | `{}` | HTTP 202 with the single recorded successor `{machineId, executionId}`. |
+| `GET /calls` | — | Unresolved attempts: execution ID, recorded call, and local `inFlight` observation. |
+| `POST /calls/{id}/reconcile` | `{reason}` | Remaining unresolved attempts after durable owner reconciliation. |
 | `GET /values/{address}` | — | One addressed JSON value. |
 | `POST /ports/{id}/messages` | `{messages: [{id, content}, ...]}` | Accepted `sequences`, in submission order. |
 | `GET /ports/{id}?after=0&limit=64` | — | The existing bounded port page. |
@@ -82,8 +84,17 @@ The agent listing is derived from the configured startup entry and accepted
 installation exports, with metadata from their Targets. Native `conversation`
 metadata comes from the existing routine parameter; generic HTTP never parses
 native sources. Finite exports remain listed without conversation support.
+Unavailable installations retain recorded names and interface metadata, with
+`available: false` and a reason; opening or resuming them returns HTTP 409.
 Private routines and attached child executions are outside the open/resume
 surface. Continuation uses the selected export's accepted grants and host limits.
+
+Call reconciliation uses the same trusted-owner bearer authority. It is not
+registered as an agent Tool. It releases accounting after an explicit owner
+decision without resubmitting an external action or replacing an accepted outcome.
+Conflicting decisions or known local work are rejected. See
+[Tools](TOOLS.md#recorded-events-and-outcomes) for the external-operation checks
+the owner must perform first.
 
 Opening is an explicit user action. A deterministic start receipt for that entry
 prevents duplicate roots after lost acknowledgements; subsequent opens follow

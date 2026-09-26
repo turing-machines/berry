@@ -93,3 +93,50 @@ graphical client. Electron `.mjs` files and tooling are outside that import-grap
 check. A packaged desktop build and mobile acceptance were not performed here;
 the change updates backend packaging inputs, not the graphical interface.
 These boundaries must not be reported as broader verification.
+
+## Recovery follow-up
+
+The two subsequent reliability blockers are now addressed through the existing
+owners. Control journals explicit owner reconciliation of an unresolved attempt;
+Installations observes compatibility per accepted installation. Neither adds a
+second journal, replaces accepted outcomes, or substitutes new bindings for old
+work. Contracts are in [Tools](TOOLS.md#recorded-events-and-outcomes) and
+[Development](DEVELOPMENT.md#persistence-and-reopening).
+
+Verification on 2026-09-26:
+
+- Final `npm run check`: 306 passing tests, both TypeScript projects, and 97
+  source files passing dependency and cycle checks. Log:
+  `/tmp/berry-recovery-check-final.log`.
+- Recovery witnesses cover lost acknowledgement, capacity one, duplicate owner
+  decisions, failed publication, live-work rejection, and exact history replay.
+  Installation witnesses cover missing/changed resources, withdrawn grants,
+  unavailable JavaScript, independent healthy work, and resource restoration.
+- Three isolated mutations were detected: retaining reconciled capacity,
+  restoring whole-machine rejection for one unavailable installation, and
+  allowing a revoked installation's already planned Tool to dispatch. The last
+  mutation caused an actual extra controlled effect. Reports:
+  `/tmp/berry-recovery-mutation-yKgQM9/witness.log` and `revoked-witness.log`.
+- Separate CLI processes restored real SQLite history, reconciled a call,
+  repeated the same decision with byte-identical exports, and completed new work
+  with concurrency one. The old call remained unknown. Report:
+  `/tmp/berry-recovery-live-zA5gi1/report.json`.
+- Full Windows build and delivery replaced 12,348 distribution files in
+  `C:\Berry`. Hashes of the installed executable, renderer archive, Node runtime,
+  and recovery sources matched the staged distribution. Metro now includes
+  `utils/`; the first build exposed its omission after the utility refactor.
+- Installed Windows UI acceptance passed with a visible disabled unavailable
+  agent and two healthy conversations, separate drafts, stop/continue and reload.
+  Report and screenshots: `/tmp/berry-agents-ui-bCBjhp/`.
+- The installed Windows Node and backend exercised a lost SQLite dispatch
+  acknowledgement, explicit reconciliation, fresh successful work and reopening.
+  Exactly one actual Tool effect occurred; the earlier call remained unknown.
+  Report: `%LOCALAPPDATA%\Temp\berry-recovery-packaged-1uM1DM\report.json`.
+
+One intermediate full run had a child CLI process exit without an exit code;
+its cause was not captured. The final full run after desktop delivery passed.
+The witness now reports child errors and termination signals for diagnosis.
+
+Provider-specific automatic reconciliation, hot resource reconfiguration and
+mobile acceptance remain outside this change. No paid model or storage stress
+run was added. Existing v1 markers and user history were preserved.

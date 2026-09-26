@@ -70,9 +70,13 @@ export class Server {
 
   // Public entries are a view of accepted configuration, not an agent registry.
   #entries() {
-    const entries = new Map([[this.#configuration.entry.target, this.#configuration.entry]])
-    for (const { installation } of this.#machine.installations) for (const entry of installation.exports) {
-      if (!entries.has(entry.target)) entries.set(entry.target, entry)
+    const entries = new Map<string, Configuration['entry'] & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string }>>()
+    const startup = this.#machine.targets.find(target => target.id === this.#configuration.entry.target)
+    if (startup) entries.set(startup.id, { ...this.#configuration.entry, definition: startup.definition, available: true })
+    for (const { installation, available, reason } of this.#machine.installations) for (const entry of installation.exports) {
+      if (!entries.get(entry.target)?.available) entries.set(entry.target, { ...entry,
+        definition: installation.bindings.find(target => target.id === entry.target)!.definition, available,
+        ...(reason === undefined ? {} : { reason }) })
     }
     return entries
   }
@@ -86,13 +90,11 @@ export class Server {
   }
 
   #agents() {
-    const targets = new Map(this.#machine.targets.map(target => [target.id, target]))
-    return [...this.#entries().values()].flatMap(entry => {
-      const target = targets.get(entry.target)
-      if (!target) return []
+    return [...this.#entries().values()].map(entry => {
       const executionId = this.#conversation(entry.target)
-      return [{ id: entry.target, name: target.definition.name, description: target.definition.description,
-        conversation: entry.conversation === true, ...(executionId ? { executionId } : {}) }]
+      return { id: entry.target, name: entry.definition.name, description: entry.definition.description,
+        available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        conversation: entry.conversation === true, ...(executionId ? { executionId } : {}) }
     })
   }
 
@@ -235,12 +237,23 @@ export class Server {
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
           revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#configuration.entry.target, agents: this.#agents(),
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'calls' && path.length === 1 && request.method === 'GET') {
+        json(this.#machine.unresolvedCalls)
+      } else if (resource === 'calls' && id && action === 'reconcile' && request.method === 'POST') {
+        const data = object(await body(request), ['reason'])
+        if (typeof data['reason'] !== 'string') throw new HTTPError(400, 'Reconciliation requires a reason')
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        await this.#machine.reconcile(id, data['reason'])
+        json({ unresolvedCalls: this.#machine.unresolvedCalls })
+        this.#drive()
       } else if (resource === 'agents' && id && action === 'open' && request.method === 'POST') {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const entry = this.#entries().get(id)
         if (!entry?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
+        if (!entry.available) throw new HTTPError(409, entry.reason ?? 'Agent is unavailable')
         const { timeout, ...limits } = this.#configuration.limits
         const executionId = this.#conversation(id) ?? (await this.#machine.start(id, undefined, entry.permissions,
           { ...limits, deadline: this.#clock.now() + timeout }, `conversation:${address(id).slice(7)}`))
@@ -292,6 +305,7 @@ export class Server {
         const previous = this.#machine.inspect(id)
         const entry = this.#entries().get(previous.target.id)
         if (!entry?.conversation || previous.parentCallId !== null) throw new HTTPError(403, 'Continuation is outside the exposed conversations')
+        if (!entry.available) throw new HTTPError(409, entry.reason ?? 'Agent is unavailable')
         const { timeout, ...limits } = this.#configuration.limits
         const executionId = await this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout }, entry.permissions)
         json({ machineId: this.#machine.id, executionId }, 202)

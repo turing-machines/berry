@@ -14,6 +14,7 @@ export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'call.dispatched'; callId: string }>
   | Readonly<{ type: 'call.completed'; callId: string; outcome: Outcome; observed: boolean }>
   | Readonly<{ type: 'call.observed'; callId: string; outcome: Outcome }>
+  | Readonly<{ type: 'call.reconciled'; callId: string; reason: string }>
   | Readonly<{ type: 'execution.completed'; outcome: Outcome }>
 )
 
@@ -25,7 +26,7 @@ export function readEvent(value: Json, read: (ref: string) => Json): Event {
   if (!isObject(value)) throw new Error('Invalid execution event')
   const event = value as unknown as Event
   if (typeof event.executionId !== 'string' || !Number.isSafeInteger(event.at)
-    || !['execution.started', 'execution.stepped', 'call.dispatched', 'call.completed', 'call.observed', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
+    || !['execution.started', 'execution.stepped', 'call.dispatched', 'call.completed', 'call.observed', 'call.reconciled', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
     throw new Error('Invalid execution event envelope')
   }
   const fields: Record<Event['type'], readonly string[]> = {
@@ -37,14 +38,20 @@ export function readEvent(value: Json, read: (ref: string) => Json): Event {
     'call.dispatched': ['callId'],
     'call.completed': ['callId', 'outcome', 'observed'],
     'call.observed': ['callId', 'outcome'],
+    'call.reconciled': ['callId', 'reason'],
   }
   if (!hasKeys(value, ['type', 'executionId', 'at', ...fields[event.type]])) {
     throw new Error('Invalid execution event fields')
   }
+  if (event.type === 'call.reconciled') validateReconciliation(event.reason)
   if ('outcome' in event) {
     const ref = (value as Record<string, Json>)['outcome']
     if (typeof ref !== 'string') throw new Error('Invalid outcome reference')
     return { ...event, outcome: read(ref) as Outcome }
   }
   return event
+}
+
+export function validateReconciliation(reason: string): void {
+  if (typeof reason !== 'string' || !reason.trim() || reason.length > 4096) throw new Error('Reconciliation requires a reason of 1–4096 characters')
 }

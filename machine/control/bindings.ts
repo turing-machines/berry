@@ -6,6 +6,10 @@ import type { Target } from './call.ts'
 
 type Configured = Readonly<{ target: Target; implementation: Binding }>
 
+// A valid composition can outlive its configured resources. Keep this expected
+// host mismatch distinct from malformed content or a broken loader.
+export class UnavailableBinding extends Error {}
+
 // A configured identity never changes meaning. Installations add distinct
 // identities; recorded calls continue resolving to their accepted target.
 export class Bindings {

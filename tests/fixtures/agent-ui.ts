@@ -5,7 +5,7 @@ import { buildComposition } from '../../routines/build.ts'
 import { compositionLoader } from '../../routines/load.ts'
 
 // Real native source, loader, SDK, and journal; only provider responses are controlled.
-export async function agentFixture(path: string) {
+export async function agentFixture(path: string, unavailable = false) {
   const requests: { messages: { role: string; content: unknown }[] }[] = []
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
     const request = JSON.parse(init!.body as string) as typeof requests[number]
@@ -22,6 +22,14 @@ model: {select: {operation: generation}}
 tools: ${JSON.stringify(tools)}
 ${conversation ? 'conversation: true\nport: {input: true, output: true, limits: {messages: 64, bytes: 1048576, pending: 8}}\n' : ''}---
 ${name}` })
+  if (unavailable) {
+    const retired = { id: 'retired', version: '1', tool: { definition: { name: 'retired', description: 'Removed fixture resource' },
+      async execute() { throw new Error('Unavailable agent must not execute') } } }
+    const previous = await compose(path, [...catalog.bindings, retired], 2,
+      { load: compositionLoader(catalog, ['openrouter-haiku', 'retired']) })
+    try { await previous.install(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), ['openrouter-haiku', 'retired']) }
+    finally { await previous.close() }
+  }
   const machine = await compose(path, catalog.bindings, 2, { load: compositionLoader(catalog, ['openrouter-haiku']) })
   const root = await machine.install(buildComposition([source('assistant', true, ['internal']), source('tutor', true), source('finite'), source('internal')],
     'assistant', ['tutor', 'finite']), ['openrouter-haiku'])

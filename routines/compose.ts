@@ -7,6 +7,7 @@ import { ModelCatalog } from '../machine/models/catalog.ts'
 import type { CallableDefinition } from './parse.ts'
 import { Routine, type ContextPolicy } from './routine.ts'
 import { resolveName } from './names.ts'
+import { UnavailableBinding } from '../machine/control/bindings.ts'
 
 export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedRoutine = CompiledRoutine & Readonly<{ source: CallableDefinition }>
@@ -40,7 +41,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
   const nodes = sources.map(source => {
     for (const id of source.tools) if (!names.has(id) && !targets.has(id)) throw new Error(`Routine tool is unavailable: ${id}`)
     if ('code' in source) {
-      if (!code) throw new Error('JavaScript runtime is unavailable')
+      if (!code) throw new UnavailableBinding('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
       return { source, compiled: code.compile(source.code) }
     }

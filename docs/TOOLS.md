@@ -198,7 +198,8 @@ these responsibilities.
 
 Logical cancellation does not prove that a worker has stopped. Retain accounting
 for unresolved attempts and physical work until the binding establishes their
-outcome; do not reclaim capacity solely because local waiting ended. Narrow
+outcome or the owner explicitly accepts release after checking the external
+operation. Do not reclaim capacity solely because local waiting ended. Narrow
 interfaces and AbortSignal do not sandbox arbitrary in-process code. Host
 bindings run trusted code. Portable body code uses the separately bounded guest
 runtime described below; its direct IO restrictions do not extend to host Tools.
@@ -591,6 +592,7 @@ addresses refer to values recorded atomically with the events:
 | `call.dispatched` | A durable attempt marker recorded immediately before invoking an ordinary Tool. |
 | `call.completed` | One accepted outcome address and whether a live Tool completion was observed. |
 | `call.observed` | Late Tool evidence, or confirmation a deadline prevented sending, without reopening or redelivering the terminal call. |
+| `call.reconciled` | Owner's explicit reason for releasing unresolved attempt accounting; neither a Tool result nor permission to retry. |
 | `execution.completed` | Terminal outcome address; a child's parent-call completion is in the same commit. |
 
 An outcome value is `{ status, content }`. Status is `completed`, `failed`,
@@ -608,10 +610,33 @@ directly. Control checks deadlines again after durable dispatch recording; if
 the write consumed the remaining time, it records that no Tool was invoked.
 Cancellation and deadline outcomes retain unresolved attempt accounting;
 a live late completion can release that attempt's capacity. After a process
-loss, unresolved capacity stays reserved. There is no operator reconciliation
-API yet; this deliberately favors refusing further effects over assuming an
-external worker stopped. A returned Tool promise establishes adapter completion,
+loss, unresolved capacity stays reserved until the owner uses
+`Machine.reconcile(callId, reason)`. A returned Tool promise establishes adapter completion,
 not necessarily the completion of work a remote system started independently.
+
+`Machine.unresolvedCalls` reports the execution, recorded call, and whether its
+Tool is still running locally. Reconciliation refuses a locally running Tool,
+an undispatched call, a child execution, or an already observed attempt. The
+owner must first stop any previous host and check the external operation. A
+nonblank reason, at most 4096 characters, records that decision. `unknown`,
+`cancelled`, and other accepted outcomes remain unchanged. If recovery has not
+yet recorded an outcome, `unknown` and the reconciliation commit together; the
+dependent step receives that unknown once. Terminal executions stay terminal.
+Repeated identical decisions reuse the existing receipt; a different reason
+conflicts. A failed write stops Control without publishing the release; reopening
+replays whichever decision actually committed. There is no automatic Tool retry.
+
+This is a trusted-owner operation, exposed through CLI and authenticated HTTP,
+not a model-facing Tool. Per-provider automatic reconciliation remains future
+work. The name follows the existing Control reconciliation vocabulary and the
+Kubernetes [Reconciler](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/reconcile)
+contract: "compare the state specified in an object by a user against the actual
+cluster state" (checked 2026-09-26). Berry's explicit owner decision is its own
+policy; it does not claim an observation by the external executor.
+
+[Reconciliation witnesses](../tests/reconciliation.test.ts) cover capacity one,
+lost dispatch acknowledgement, admission failure, repeated decisions, live work,
+terminal outcomes, history replay, and HTTP owner authority.
 
 The [Control tests](../tests/control.test.ts) cover equal calls, failure and lost
 acknowledgement at each recording boundary, cancellation/late evidence, deadline

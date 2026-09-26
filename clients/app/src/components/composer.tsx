@@ -16,7 +16,8 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const ended = !!state.execution?.outcome
   const busy = !ended && !!state.execution?.calls.some(call => !call.outcome)
   const editable = !!state.machineId && state.status !== 'closed'
-  const canSend = editable && state.status === 'connected' && state.agents?.some(agent => agent.id === state.agentId && agent.conversation) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
+  const agent = state.agents?.find(agent => agent.id === state.agentId)
+  const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
     pickingRef.current = true; setPicking(true); setError('')
@@ -50,6 +51,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 11, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
+      {agent && !agent.available && <Text style={{ color: color.danger, fontSize: 13 }}>Unavailable: {agent.reason}</Text>}
       {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, fontSize: 13 }}>{error}</Text>}
     </View>
   </View>

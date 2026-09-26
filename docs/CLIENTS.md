@@ -207,6 +207,20 @@ draft separation, stop/continue, selection persistence, and server reopening.
 `npm run test:agents:ui` checks the same journey in exported Chromium or the
 installed Windows renderer against an isolated fixture machine.
 
+The listing includes unavailable installations with their retained names,
+interface metadata and current reason. Their Open buttons are disabled, while
+healthy agents remain usable. A previously selected unavailable conversation can
+still display its retained history and editable draft after reconnect; sending
+is disabled until its resources are available again. Availability comes from the
+machine listing, not an independent client registry.
+
+The installed Windows availability witness passed on 2026-09-26 after a full
+build and delivery. It checks the disabled unavailable entry and two healthy
+agents, including isolated drafts and reload. Artifacts:
+`/tmp/berry-agents-ui-bCBjhp/`. Metro includes the shared `utils/` directory;
+TypeScript alone had not caught that packaging omission. Full recovery evidence
+is in the [audit follow-up](ARCHITECTURE_AUDIT.md#recovery-follow-up).
+
 On 2026-09-26, `npm run check` passed 270 tests, both TypeScript projects and
 dependency checks. The delayed-selection witness fails in an isolated copy when
 selection writes bypass the existing storage queue. Exported Chromium acceptance

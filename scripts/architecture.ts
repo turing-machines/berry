@@ -31,7 +31,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
     || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
-    'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
+    'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')

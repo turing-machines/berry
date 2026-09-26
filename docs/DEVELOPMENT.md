@@ -186,11 +186,24 @@ the live machine, and reopening reconstructs whichever root actually committed.
 
 Startup construction rebuilds the installation projection from admitted roots.
 The native loader rebinds resources and compares the result with recorded target
-identities before the machine becomes available. It refuses changed or missing
-resources. There is no compatibility reader or silent rewriting of user state.
+identities before publishing each installation's bindings. Missing or changed
+Tools/models, withdrawn grants, unavailable JavaScript, and incompatible resource
+selection make that installation unavailable with a reason. Other compatible
+installations still publish. No partial binding from the unavailable installation
+is published. These observations are recomputed from accepted roots and current
+resources; they are not a second persistent registry and do not rewrite history.
+Unexpected loader failures and invalid installation records still fail loading.
 
-Opening a development history for execution requires the same development
-capabilities and compatible grants; `develop` and `run-installed` supply them.
+Unavailable exports remain discoverable and cannot start or resume through the
+installed-agent API. Control terminates incompatible unfinished executions before
+dispatch; it does not substitute another target or resume them automatically.
+Unresolved external attempts keep their accounting until observed or explicitly
+[reconciled by the owner](TOOLS.md#recorded-events-and-outcomes). Restoring the
+original resources on a later load makes the same installation available for new
+explicit work. There is no compatibility reader or silent migration of user state.
+
+Executing the installed developer requires its development capabilities and
+compatible grants; `develop` and `run-installed` supply them.
 A plain host that does not configure those capabilities can still inspect or
 export the history without dispatching work, but cannot resume the developer.
 Whole-history export and restoration retain admitted compositions and installation
@@ -244,8 +257,9 @@ development Tool calls and two worker outcomes: `FOUNDATION_ONE` and
 ran again through `run-installed` in a separate process and returned its original
 answer. Whole-history restoration retained all five executions and three
 installations; exporting the restored history produced identical bundle bytes.
-Reopening the same temporary history with a changed model binding or revoked
-grants failed without changing its revision or issuing any provider request.
+Current per-installation availability, including changed resources and withdrawn
+grants without inference or history rewriting, is covered by the controlled
+[installation witnesses](../tests/installations.test.ts).
 Local artifacts are in `/tmp/berry-development-live-Nps8sA/`. This is evidence for
 that bounded native creation journey, not general agent quality. Shared
 Conversation UI has separate acceptance under [Clients](CLIENTS.md).

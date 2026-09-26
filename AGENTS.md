@@ -172,6 +172,16 @@ an entry or a dependency exposed as a tool; neither role requires a separate
 agent/tool implementation. Code routines may compose other routines through
 Control. Keep bounded code computation separate from future host processes.
 
+Recovery implementation (2026-09-26): installation availability is observed from
+accepted content and current resources, never a second persistent registry.
+An incompatible installed composition must not prevent healthy installations
+from loading; recorded work must not silently switch bindings. Owner call
+reconciliation records an explicit decision to release unresolved accounting,
+not a successful external result or permission to retry. Keep this operation
+outside ordinary agent Tools, preserve accepted outcomes, and refuse release of
+locally running work. [Tools](docs/TOOLS.md#recorded-events-and-outcomes) and
+[Development](docs/DEVELOPMENT.md#persistence-and-reopening) own these contracts.
+
 Machine scope clarified by the user on 2026-09-25: the language machine has its
 own identity, configuration, state, resources, and multimodal IO ports. Keep
 these independent of a particular process, host, or provider. Local/server
