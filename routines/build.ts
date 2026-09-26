@@ -62,11 +62,6 @@ export function exportedReference(composition: Composition, name: string): strin
     && (composition.definition.exports.some(item => item.$ref === ref) || composition.definition.entry === name))?.[0]
 }
 
-export function exportedSource(composition: Composition, name: string): SourceDefinition | undefined {
-  const ref = exportedReference(composition, name)
-  return ref ? composition.sources.get(ref)!.source : undefined
-}
-
 export function readComposition(read: (ref: string) => Json, root: string): Composition {
   const definition = immutable(read(root)) as CompositionDefinition
   if (!definition || !hasKeys(definition, ['entry', 'exports', 'implementation', 'requirements', 'routines',
@@ -110,13 +105,12 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
   }
   if ([...imported].some(name => names.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting composition import identity')
   const required = new Set<string>(), sources = new Map<string, CompiledSource>()
-  const pending = [...definition.routines, ...definition.exports], visited = new Set<string>()
+  const pending = [...definition.routines, ...definition.exports]
   const callable = new Set(definition.routines.map(ref => ref.$ref)), identities = new Map<string, string>()
   while (pending.length) {
     const ref = pending.pop()!.$ref
     if (foreign.has(ref) && !definition.routines.some(item => item.$ref === ref) && !definition.exports.some(item => item.$ref === ref)) continue
-    if (visited.has(ref)) continue
-    visited.add(ref)
+    if (sources.has(ref)) continue
     const compiled = readCompiledSource(read(ref)), name = compiled.source.definition.name
     if (identities.has(name) && identities.get(name) !== ref) throw new Error('Conflicting composition definition identity')
     identities.set(name, ref)

@@ -30,7 +30,7 @@ function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[
 export class Routine {
   readonly binding: Binding
   readonly permissions: readonly string[]
-  readonly content?: ContentBindings
+  readonly #content: ContentBindings | undefined
   readonly #source: RoutineDefinition
   readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
@@ -42,7 +42,7 @@ export class Routine {
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name, content?: ContentBindings) {
     this.#source = immutable(source)
-    if (content) this.content = content
+    this.#content = content
     this.#tools = new Map(tools.map(dependency => [dependency.name ?? dependency.target.definition.name, immutable(dependency)]))
     if (this.#tools.size !== tools.length) throw new Error('Offered tool names are ambiguous')
     this.#model = model
@@ -76,7 +76,7 @@ export class Routine {
       const turn = completedTurn(saved.pending, calls)
       if (!turn) throw new Error('Terminated routine has an unfinished tool batch')
       context = context.append(turn)
-      if (!changed && this.content) context = retainContent(context, turn, this.content, this.#offered(context))
+      if (!changed && this.#content) context = retainContent(context, turn, this.#content, this.#offered(context))
     }
     const interrupted = [...(saved?.messages ?? []), ...messages]
     if (interrupted.length || saved && saved.phase !== 'waiting') {
@@ -102,7 +102,7 @@ export class Routine {
 
   #offered(context: Context): ReadonlyMap<string, Dependency> {
     const offered = new Map(this.#tools)
-    for (const dependency of this.content ? contentTools(context.references, this.content, this.permissions) : []) {
+    for (const dependency of this.#content ? contentTools(context.references, this.#content, this.permissions) : []) {
       const name = dependency.name!
       if (offered.has(name) && address(offered.get(name)) !== address(dependency)) throw new Error('Loaded tool name conflicts with an offered interface')
       offered.set(name, dependency)
@@ -134,7 +134,7 @@ export class Routine {
     const changed = !!contextChanged || context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const retained = [...state.messages, ...messages]
-    const presented = [...(this.content ? contentMessages(context, this.content, this.permissions) : []), ...retained]
+    const presented = [...(this.#content ? contentMessages(context, this.#content, this.permissions) : []), ...retained]
     const prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
       ...(presented.length ? { messages: presented } : {}),
       tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
@@ -188,7 +188,7 @@ export class Routine {
       if (!turn) return { state, consume, calls: [] }
       const before = new Context(saved.context)
       let context = before.append(turn)
-      if (this.content) context = retainContent(context, turn, this.content, this.#offered(before))
+      if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before))
       return this.#request({ ...saved, pending: null, context: context.state,
         ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }, consume, input, messages)
     }

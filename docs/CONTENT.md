@@ -66,8 +66,9 @@ inclusion; it does not inherit tools or perform a read.
 
 The referenced definition may have a model, JavaScript, or only instructions.
 All are ordinary stored values. An instruction-only definition may declare tools
-without becoming callable. Code is displayed as code when read, never evaluated
-by a read. Invocation still requires an admitted Step or Tool call.
+without becoming callable. Reading presents the definition's declared tools;
+it neither executes its body nor exposes the definition itself as a new callable.
+Invocation still requires an admitted Step or Tool call.
 
 `routines/content.ts` interprets read native definitions for model presentation.
 Each retained value is supplied as labeled user content, with the callable
@@ -150,7 +151,7 @@ SQLite and restoring the exported history both reproduced the same bundle bytes
 without further inference. Artifacts: `/tmp/berry-content-live-NbJM7k/`.
 
 [Controlled witnesses](../tests/content-loading.test.ts) cover ordinary data,
-scope rejection, dual use of a routine, compaction, denied interfaces, release,
+scope rejection, instruction-only libraries, dual use of a routine, compaction, denied interfaces, release,
 batch ordering, commit failure, imported private code, revisions, receiving
 machines and conversation continuation. These results establish the bounded
 native path, not arbitrary skill-directory compatibility or model quality.

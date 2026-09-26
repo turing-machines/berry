@@ -9,17 +9,19 @@ import { Routine, type ContextPolicy } from './routine.ts'
 import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
-import type { ContentBindings, Dependency } from './content.ts'
+import type { Dependency } from './content.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
 
-export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[]; content?: ContentBindings }>
+export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = CompiledRoutine & Readonly<{ source?: CallableDefinition }>
 
 export function composeRoutines(definitions: readonly CallableDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
-  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>): readonly CompiledRoutine[] {
-  if (!definitions.length) throw new Error('Composition requires at least one routine')
+  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>): Readonly<{
+    routines: readonly CompiledRoutine[]; interfaces: ReadonlyMap<string, readonly Dependency[]>
+  }> {
+  if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('External steps require explicit imported exports and permissions')
   const external = [...catalog.bindings, ...bindings]
   const targets = new Map(external.map(binding => [binding.id, immutable(targetOf(binding))]))
@@ -127,13 +129,17 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
   const interfaces = new Map(content?.interfaces)
   for (const [ref, value] of content?.sources ?? []) {
-    const tools = (value.source.tools ?? []).map(id => ({ target: targets.get(id)!, permissions: granted(id) }))
+    const tools = (value.source.tools ?? []).map(id => {
+      const target = targets.get(id)
+      if (!target) throw new UnavailableBinding(`Content tool is unavailable: ${id}`)
+      return { target, permissions: granted(id) }
+    })
     if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(tools)) throw new Error('Ambiguous content interface')
     interfaces.set(ref, tools)
   }
   const presentation = content ? { content: content.reader, interfaces, readers: content.readers } : undefined
-  return Object.freeze(nodes.map(({ source, model, compiled }) => {
-    if ('code' in source && compiled) return Object.freeze({ ...(presentation ? { content: presentation } : {}), permissions: granted(source.definition.name), binding: Object.freeze({
+  const routines = nodes.map(({ source, model, compiled }) => {
+    if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
       id: identity(source.definition.name), version, definition: source.definition,
       ...(source.port ? { port: source.port } : {}),
       step: async (input: Parameters<typeof compiled>[0]) => {
@@ -152,5 +158,6 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     granted(source.definition.name), policies.get(source.definition.name), source.context?.summary
       ? { target: targets.get(source.context.summary)!, permissions: granted(source.context.summary) } : undefined,
     identity(source.definition.name), presentation)
-  }))
+  })
+  return Object.freeze({ routines: Object.freeze(routines), interfaces })
 }

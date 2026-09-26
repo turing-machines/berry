@@ -36,7 +36,7 @@ function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: summarize}
   const model = new Model()
   const catalog = new ModelCatalog([{ descriptor, generation: model }])
   const definitions = [source('main', `tools: [echo]\ncontext: ${options}\n`), source('summarize')]
-  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize'])
+  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
@@ -175,13 +175,13 @@ test('context settings and summary dependencies are validated and pinned in the 
   for (const options of ['{}', '{max_tokens: 0, keep_turns: 0}', '{max_tokens: 10, keep_turns: -1}',
     '{max_tokens: 10, keep_turns: 0, extra: true}', '{max_tokens: 10, keep_turns: 0, summary: ""}']) assert.throws(() => fixture(options))
   const f = fixture()
-  assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo']), /not granted/)
-  assert.throws(() => composeRoutines([f.definitions[0]!, source('summarize', 'tools: [echo]\n')], f.catalog, [f.echo], ['model', 'echo', 'summarize']), /Summary must/)
-  assert.throws(() => composeRoutines([f.definitions[0]!], f.catalog, [f.echo], ['model', 'echo']), /Summary must/)
+  assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo']).routines, /not granted/)
+  assert.throws(() => composeRoutines([f.definitions[0]!, source('summarize', 'tools: [echo]\n')], f.catalog, [f.echo], ['model', 'echo', 'summarize']).routines, /Summary must/)
+  assert.throws(() => composeRoutines([f.definitions[0]!], f.catalog, [f.echo], ['model', 'echo']).routines, /Summary must/)
   assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo', 'summarize'],
-    new Map([['main', { version: '1', select: context => context.selection }]])), /one context policy/)
+    new Map([['main', { version: '1', select: context => context.selection }]])).routines, /one context policy/)
   assert.notEqual(f.main.binding.version, fixture('{max_tokens: 101, keep_turns: 0, summary: summarize}').main.binding.version)
-  const changed = composeRoutines([f.definitions[0]!, source('summarize', '', 'Changed summary instructions')], f.catalog, [f.echo], ['model', 'echo', 'summarize'])
+  const changed = composeRoutines([f.definitions[0]!, source('summarize', '', 'Changed summary instructions')], f.catalog, [f.echo], ['model', 'echo', 'summarize']).routines
   assert.notEqual(f.main.binding.version, changed.find(routine => routine.binding.id === 'main')!.binding.version)
 })
 

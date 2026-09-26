@@ -29,7 +29,7 @@ function fixture(responses: Json[], extra = '') {
   })
   const definitions = [parseRoutine(source(extra))]
   if (extra.includes('summary:')) definitions.push(parseRoutine('---\nname: summarize\ndescription: Summarize\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize only.\n'))
-  const routines = composeRoutines(definitions, catalog, [echo], ['openrouter-haiku', 'echo', ...definitions.slice(1).map(source => source.definition.name)])
+  const routines = composeRoutines(definitions, catalog, [echo], ['openrouter-haiku', 'echo', ...definitions.slice(1).map(source => source.definition.name)]).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { main, catalog, echo, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
 }
@@ -311,7 +311,7 @@ test('an explicit composition update retains chat, grants only the new host sele
   let browserEffects = 0
   const browser = tool(async () => { browserEffects++; return { isError: false, content: 'Page' } }, 'browser_snapshot')
   const updated = composeRoutines([parseRoutine(source().replace('[echo]', '[browser_snapshot]'))], f.catalog,
-    [browser], ['openrouter-haiku', 'browser_snapshot'])[0]!
+    [browser], ['openrouter-haiku', 'browser_snapshot']).routines[0]!
   const bindings = [...f.catalog.bindings, browser, updated.binding]
   const second = await setup(bindings, new MemoryStore(records))
   await assert.rejects(async () => await second.control.resume(id, limits), /continuation/)

@@ -59,7 +59,7 @@ test('catalog keeps classification distinct from generation settings and capabil
     { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5' }]) assert.throws(() => catalog.resolve(model, needs))
   assert.throws(() => catalog.resolve(selection, { operation: 'generation', tools: false, structured_output: false }))
   assert.throws(() => composeRoutines([definition], catalog, [], ['openrouter-jev'],
-    new Map([[definition.definition.name, { version: '1', select: context => context.selection }]])), /cannot be used for classification/)
+    new Map([[definition.definition.name, { version: '1', select: context => context.selection }]])).routines, /cannot be used for classification/)
   const data = parse(declaration)
   data.models.find((d: { connection: string }) => d.connection === 'openrouter-jev').max_output_tokens = 0
   assert.throws(() => models(stringify(data), {}, fetch))
@@ -125,7 +125,7 @@ test('classification errors do not retry, reveal error bodies, or turn incomplet
 test('classification routine returns structured answers after restart without repeating the model call', async () => {
   let requests = 0
   const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(classification) })
-  const routine = composeRoutines([definition], catalog, [], ['openrouter-jev'])[0]!
+  const routine = composeRoutines([definition], catalog, [], ['openrouter-jev']).routines[0]!
   const bindings = [...catalog.bindings, routine.binding]
   const first = await setup(bindings)
   const id = await first.control.start(routine.binding.id, undefined, routine.permissions, limits)
@@ -141,7 +141,7 @@ test('classification routine returns structured answers after restart without re
   assert.equal(requests, 1)
   await restored.control.close()
 
-  const edited = composeRoutines([parseRoutine(source.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev'])[0]!
+  const edited = composeRoutines([parseRoutine(source.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev']).routines[0]!
   const changed = await setup([...catalog.bindings, edited.binding], new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.equal((await changed.control.run(id)).status, 'failed')
   assert.equal(requests, 1)

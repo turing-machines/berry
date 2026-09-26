@@ -69,7 +69,7 @@ const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount
 
 function assemble(definitions: readonly RoutineDefinition[], name: string, context?: ReadonlyMap<string, ContextPolicy>) {
   const routines = composeRoutines(definitions, catalog, [wordCount],
-    [...available, wordCount.id, ...definitions.map(source => source.definition.name)], context)
+    [...available, wordCount.id, ...definitions.map(source => source.definition.name)], context).routines
   return { routines, entry: routines.find(routine => routine.binding.id === name)! }
 }
 
@@ -192,7 +192,7 @@ for (const descriptor of selected) {
       tools: ['read-token'], output: { type: 'object', properties: { alpha: { type: 'string' }, beta: { type: 'string' } },
         required: ['alpha', 'beta'], additionalProperties: false },
     })}---\nCall read-token for alpha and beta in parallel: exactly two tool calls in your first response. These reads are independent. After both results, return their exact tokens as a JSON object with keys alpha and beta. Do not call any tool again.\n`)
-    const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id])
+    const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id]).routines
     const path = join(directory, `${results.length}.sqlite`)
     const control = (await Control.open((await History.open(new FileStore(path), randomUUID)),
       new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2))

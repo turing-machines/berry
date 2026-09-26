@@ -35,7 +35,7 @@ class Model implements Generation {
 function fixture(extra = '', echo = tool(async () => ({ isError: false, content: 'evidence' }))) {
   const model = new Model(), catalog = new ModelCatalog([{ descriptor, generation: model }])
   const definitions = [source('main', port + 'tools: [echo]\n' + extra), source('summarize')]
-  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize'])
+  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
@@ -177,15 +177,15 @@ test('native ports are explicit and pinned; unsupported ports and interactive su
   for (const invalid of [port.replace('input: true', 'input: false'),
     port.replace('pending: 4', 'pending: 0')]) assert.throws(() => source('invalid', invalid))
   assert.throws(() => composeRoutines([source('main', port + 'context: {max_tokens: 100, keep_turns: 0, summary: summarize}\n'),
-    source('summarize', port)], f.catalog, [], ['model', 'summarize']), /Summary must/)
-  const changed = composeRoutines([source('main', port.replace('pending: 4', 'pending: 3'))], f.catalog, [], ['model'])[0]!
-  const original = composeRoutines([source('main', port)], f.catalog, [], ['model'])[0]!
+    source('summarize', port)], f.catalog, [], ['model', 'summarize']).routines, /Summary must/)
+  const changed = composeRoutines([source('main', port.replace('pending: 4', 'pending: 3'))], f.catalog, [], ['model']).routines[0]!
+  const original = composeRoutines([source('main', port)], f.catalog, [], ['model']).routines[0]!
   assert.notEqual(changed.binding.version, original.binding.version)
 })
 
 test('an attached routine receives input on its own execution without forwarding it to its parent', async () => {
   const f = fixture()
-  const routines = composeRoutines([source('parent', 'tools: [main]\n'), source('main', port)], f.catalog, [], ['model', 'main'])
+  const routines = composeRoutines([source('parent', 'tools: [main]\n'), source('main', port)], f.catalog, [], ['model', 'main']).routines
   const parent = routines.find(routine => routine.binding.id === 'parent')!
   let finish!: (value: GenerationResult) => void
   f.model.respond = input => input.instructions.trim() === 'parent'

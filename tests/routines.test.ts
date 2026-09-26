@@ -64,7 +64,7 @@ test('tool fan-out starts the entire batch before any result and joins by call o
   generation.respond = input => input.turns.length === 2 ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: (input.turns.length ? ['a'] : ['a', 'b', 'c']).map(id => ({ id, name: 'echo', args: 'same' })) }
   const model = catalog(generation)
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
   const { control } = await setup([...model.bindings, echo.binding, routine!.binding])
   const id = await control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 3 })
   try {
@@ -101,7 +101,7 @@ test('nested routine and Tool fan-out share the same dispatch capacity and root 
         : [{ id: 'child', name: 'child', args: 'work' }, { id: 'direct', name: 'echo', args: 'direct' }] }
     const model = catalog(generation)
     const routines = composeRoutines([parseRoutine(source('tools: [child, echo]\n')), parseRoutine(source('tools: [echo]\n', 'Child work', 'child'))],
-      model, [echo.binding], ['test-model', 'child', 'echo'])
+      model, [echo.binding], ['test-model', 'child', 'echo']).routines
     const parent = routines.find(routine => routine.binding.id === 'native')!
     const { control } = await setup([...model.bindings, echo.binding, ...routines.map(routine => routine.binding)], undefined, undefined, capacity!)
     const id = await control.start('native', 'input', parent.permissions, { ...limits, concurrency: concurrency! })
@@ -132,7 +132,7 @@ test('fan-out recovery joins consumed and unconsumed results with queued calls w
   generation.respond = input => input.turns.length ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: ['a', 'b', 'c'].map(id => ({ id, name: 'echo', args: id })) }
   const model = catalog(generation)
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
   const bindings = [...model.bindings, echo.binding, routine!.binding]
   const first = await setup(bindings, undefined, undefined, 1)
   const id = await first.control.start('native', 'input', routine!.permissions, limits)
@@ -163,7 +163,7 @@ test('fan-out recovery keeps an interrupted external call unknown while running 
   generation.respond = input => input.turns.length ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: ['a', 'b', 'c'].map(id => ({ id, name: 'echo', args: id })) }
   const model = catalog(generation)
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo'])
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
   const bindings = [...model.bindings, echo.binding, routine!.binding]
   const first = await setup(bindings, undefined, undefined, 2)
   const id = await first.control.start('native', 'input', routine!.permissions, { ...limits, concurrency: 2 })
@@ -190,7 +190,7 @@ test('cancellation and deadline retain out-of-order fan-out evidence for explici
       calls: ['a', 'b'].map(id => ({ id, name: 'echo', args: id })) }
     const model = catalog(generation)
     const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\nconversation: true\nport: {input: true, output: true, limits: {messages: 8, bytes: 4096, pending: 4}}\n'))],
-      model, [echo.binding], ['test-model', 'echo'])
+      model, [echo.binding], ['test-model', 'echo']).routines
     const { control, clock } = await setup([...model.bindings, echo.binding, routine!.binding])
     const id = await control.start('native', 'input', routine!.permissions, limits)
     try {
@@ -260,7 +260,7 @@ test('native continuation survives restart after generation without repeating it
   const model = catalog(generation)
   let count = 0
   const echo = tool(async args => { count++; return { isError: false, content: args as string } })
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'])
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo']).routines
   assert.ok(routine)
   const bindings = [...model.bindings, echo, routine.binding]
   const first = await setup(bindings)
@@ -290,14 +290,14 @@ test('recorded model selection cannot change during recovery', async () => {
   const generation = new ScriptedGeneration()
   const firstCatalog = catalog(generation)
   const parsed = parseRoutine(source())
-  const firstRoutine = composeRoutines([parsed], firstCatalog, [], ['test-model'])[0]!
+  const firstRoutine = composeRoutines([parsed], firstCatalog, [], ['test-model']).routines[0]!
   const first = await setup([...firstCatalog.bindings, firstRoutine.binding])
   const id = await first.control.start('native', 'original', firstRoutine.permissions, limits)
   await first.control.pump()
   await flush()
   await first.control.close()
   const changed = catalog(generation, { ...descriptor, version: 'changed-account' })
-  const newRoutine = composeRoutines([parsed], changed, [], ['test-model'])[0]!
+  const newRoutine = composeRoutines([parsed], changed, [], ['test-model']).routines[0]!
   assert.notEqual(newRoutine.binding.version, firstRoutine.binding.version)
   const next = await setup([...changed.bindings, newRoutine.binding], new MemoryStore((await Array.fromAsync(first.store.read()))))
   assert.equal((await next.control.run(id)).status, 'failed')
@@ -312,7 +312,7 @@ test('native routine calls another routine as an attached execution', async () =
       : { ...answer(''), status: 'tool_calls', calls: [{ id: 'child-call', name: 'child', args: 'child input' }] }
   const model = catalog(generation)
   const routines = composeRoutines([parseRoutine(source('', 'Child task.', 'child')), parseRoutine(source('tools: [child]\n'))],
-    model, [], ['test-model', 'child'])
+    model, [], ['test-model', 'child']).routines
   const child = routines.find(r => r.binding.id === 'child')!
   const parent = routines.find(r => r.binding.id === 'native')!
   const { control } = await setup([...model.bindings, child.binding, parent.binding])
@@ -334,7 +334,7 @@ test('truncation, refusal, invented tools, duplicate provider IDs and invalid st
     const generation = new ScriptedGeneration()
     generation.respond = () => response
     const model = catalog(generation)
-    const routine = composeRoutines([parseRoutine(source('output:\n  type: integer\n'))], model, [], ['test-model'])[0]!
+    const routine = composeRoutines([parseRoutine(source('output:\n  type: integer\n'))], model, [], ['test-model']).routines[0]!
     const { control } = await setup([...model.bindings, routine.binding])
     const id = await control.start('native', '', routine.permissions, limits)
     assert.equal((await control.run(id)).status, 'failed')
@@ -348,7 +348,7 @@ test('routine pins offered definitions instead of reading later mutations', asyn
   const model = catalog(generation)
   const definition = { name: 'echo', description: 'original' }
   const binding = { id: 'echo', version: '1', tool: { definition, execute: async () => ({ isError: false, content: 'ok' }) } }
-  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [binding], ['test-model', 'echo'])[0]!
+  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [binding], ['test-model', 'echo']).routines[0]!
   definition.description = 'changed'
   assert.ok('step' in routine.binding)
   const step = await routine.binding.step({ state: null, input: undefined, calls: [], results: [], messages: [] })
@@ -363,15 +363,15 @@ test('composition rejects missing dependencies, duplicate IDs, ambiguous names a
   const parent = parseRoutine(source('tools: [child]\n'))
   const child = parseRoutine(source('tools: [echo]\n', 'Child task.', 'child'))
   const echo = tool(async () => ({ isError: false, content: 'echo' }))
-  assert.throws(() => composeRoutines([parent], model, [], ['test-model']), /unavailable/)
-  assert.throws(() => composeRoutines([parent, child], model, [echo], ['test-model', 'child']), /not granted: echo/)
-  assert.throws(() => composeRoutines([child, child], model, [echo], ['test-model', 'echo']), /Duplicate/)
-  assert.throws(() => composeRoutines([parseRoutine(source('', 'Task.', 'echo'))], model, [echo], ['test-model']), /Duplicate/)
-  assert.throws(() => composeRoutines([child], model, [echo, echo], ['test-model', 'echo']), /Duplicate/)
+  assert.throws(() => composeRoutines([parent], model, [], ['test-model']).routines, /unavailable/)
+  assert.throws(() => composeRoutines([parent, child], model, [echo], ['test-model', 'child']).routines, /not granted: echo/)
+  assert.throws(() => composeRoutines([child, child], model, [echo], ['test-model', 'echo']).routines, /Duplicate/)
+  assert.throws(() => composeRoutines([parseRoutine(source('', 'Task.', 'echo'))], model, [echo], ['test-model']).routines, /Duplicate/)
+  assert.throws(() => composeRoutines([child], model, [echo, echo], ['test-model', 'echo']).routines, /Duplicate/)
   const alias = { ...echo, id: 'second' }
   assert.throws(() => composeRoutines([parseRoutine(source('tools: [echo, second]\n'))], model, [echo, alias],
-    ['test-model', 'echo', 'second']), /ambiguous/)
-  assert.throws(() => composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']), UnavailableBinding)
+    ['test-model', 'echo', 'second']).routines, /ambiguous/)
+  assert.throws(() => composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']).routines, UnavailableBinding)
   assert.equal(generation.requests.length, 0)
 })
 
@@ -385,8 +385,8 @@ test('mutual routine calls build independently of file order and narrow child pe
     parseRoutine(source('tools: [a]\n', 'B task.', 'b'))]
   const echo = tool(async () => ({ isError: false, content: 'echo' }))
   const grants = ['a', 'b', 'test-model', 'echo']
-  const routines = composeRoutines(definitions, model, [echo], grants)
-  const reversed = composeRoutines([...definitions].reverse(), model, [echo], [...grants].reverse())
+  const routines = composeRoutines(definitions, model, [echo], grants).routines
+  const reversed = composeRoutines([...definitions].reverse(), model, [echo], [...grants].reverse()).routines
   assert.deepEqual(routines.map(r => r.binding.version), reversed.map(r => r.binding.version))
   const { control } = await setup([...model.bindings, echo, ...routines.map(r => r.binding)])
   const a = routines.find(r => r.binding.id === 'a')!
@@ -396,7 +396,7 @@ test('mutual routine calls build independently of file order and narrow child pe
   assert.deepEqual(control.executions.find(e => e.parentCallId)!.permissions, ['a', 'b', 'echo', 'test-model'])
   await control.close()
 
-  const acyclic = composeRoutines([definitions[0]!, parseRoutine(source('', 'B task.', 'b'))], model, [echo], grants)
+  const acyclic = composeRoutines([definitions[0]!, parseRoutine(source('', 'B task.', 'b'))], model, [echo], grants).routines
   const second = await setup([...model.bindings, echo, ...acyclic.map(r => r.binding)])
   const start = await second.control.start('a', 'start', acyclic.find(r => r.binding.id === 'a')!.permissions, limits)
   assert.equal((await second.control.run(start)).status, 'completed')
@@ -408,7 +408,7 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   const generation = new ScriptedGeneration()
   generation.respond = () => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'again', name: 'native', args: 'again' }] })
   const model = catalog(generation)
-  const routines = composeRoutines([parseRoutine(source('tools: [native]\n'))], model, [], ['native', 'test-model'])
+  const routines = composeRoutines([parseRoutine(source('tools: [native]\n'))], model, [], ['native', 'test-model']).routines
   const { control } = await setup([...model.bindings, ...routines.map(r => r.binding)])
   const id = await control.start('native', 'start', routines[0]!.permissions, { ...limits, calls: 4 })
   assert.equal((await control.run(id)).status, 'failed')
@@ -424,7 +424,7 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   const model = catalog(generation)
   const definitions = [parseRoutine(source('tools: [child]\n')), parseRoutine(source('', 'Child task.', 'child'))]
   const grants = ['test-model', 'child']
-  const initial = composeRoutines(definitions, model, [], grants)
+  const initial = composeRoutines(definitions, model, [], grants).routines
   const first = await setup([...model.bindings, ...initial.map(r => r.binding)])
   const id = await first.control.start('native', 'start', initial.find(r => r.binding.id === 'native')!.permissions, limits)
   await first.control.pump()
@@ -433,7 +433,7 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   const state = (await first.control.value(first.control.view(id).state!)) as { composition: { routines: unknown[] } }
   assert.equal(state.composition.routines.length, 2)
   await first.control.close()
-  const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants)
+  const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants).routines
   const next = await setup([...model.bindings, ...changed.map(r => r.binding)], new MemoryStore((await Array.fromAsync(first.store.read()))))
   assert.equal((await next.control.run(id)).status, 'failed')
   assert.equal(generation.requests.length, 1)
@@ -455,7 +455,7 @@ test('context selection waits for every tool and attached child, survives reopen
   const model = catalog(generation)
   const echo = tool(async args => ({ isError: false, content: String(args) }))
   const routines = composeRoutines([parseRoutine(source('tools: [child, echo]\n')), parseRoutine(source('', 'Child task.', 'child'))],
-    model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]]))
+    model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]])).routines
   const parent = routines.find(r => r.binding.id === 'native')!
   const bindings = [...model.bindings, echo, ...routines.map(r => r.binding)]
   const first = await setup(bindings)
@@ -509,7 +509,7 @@ test('a committed selected request reopens without rerunning policy or repeating
     assert.ok(++selections <= 2, 'Committed selection must not run again')
     return context.turns.length ? { start: 1, summary: 'Recorded evidence.' } : { start: 0 }
   } }]])
-  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'], policies)[0]!
+  const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'], policies).routines[0]!
   const bindings = [...model.bindings, echo, routine.binding]
   const store = new FaultStore()
   const first = await setup(bindings, store)
@@ -542,7 +542,7 @@ test('invalid context selection cannot dispatch the next generation or alter gra
   const model = catalog(generation)
   const echo = tool(async () => ({ isError: false, content: 'evidence' }))
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
-    new Map([['native', { version: '1', select: context => ({ start: context.turns.length ? 2 : 0 }) }]]))[0]!
+    new Map([['native', { version: '1', select: context => ({ start: context.turns.length ? 2 : 0 }) }]])).routines[0]!
   const { control } = await setup([...model.bindings, echo, routine.binding])
   const id = await control.start('native', undefined, routine.permissions, limits)
   assert.equal((await control.run(id)).status, 'failed')
@@ -559,7 +559,7 @@ test('changed context policy is rejected on recovery before any new model reques
   const model = catalog(generation)
   const echo = tool(async () => ({ isError: false, content: 'evidence' }))
   const build = (version: string) => composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
-    new Map([['native', { version, select: context => context.selection }]]))[0]!
+    new Map([['native', { version, select: context => context.selection }]])).routines[0]!
   const initial = build('1')
   const first = await setup([...model.bindings, echo, initial.binding])
   const id = await first.control.start('native', undefined, initial.permissions, limits)
@@ -574,7 +574,7 @@ test('changed context policy is rejected on recovery before any new model reques
   await restored.control.close()
   assert.throws(() => build(''), /Invalid routine context policy/)
   assert.throws(() => composeRoutines([parseRoutine(source())], model, [], ['test-model'],
-    new Map([['missing', { version: '1', select: context => context.selection }]])), /Invalid routine context policy/)
+    new Map([['missing', { version: '1', select: context => context.selection }]])).routines, /Invalid routine context policy/)
 })
 
 test('a response generated after selection continues under the same prefix without a second edit', async () => {
@@ -585,7 +585,7 @@ test('a response generated after selection continues under the same prefix witho
   const echo = tool(async () => ({ isError: false, content: 'evidence' }))
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo], ['test-model', 'echo'],
     new Map([['native', { version: '1', select: context => context.turns.length
-      ? { start: 1, summary: 'First exchange was processed.' } : { start: 0 } }]]))[0]!
+      ? { start: 1, summary: 'First exchange was processed.' } : { start: 0 } }]])).routines[0]!
   const { control } = await setup([...model.bindings, echo, routine.binding])
   const id = await control.start('native', undefined, routine.permissions, limits)
   assert.equal((await control.run(id)).status, 'completed')

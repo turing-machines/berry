@@ -24,7 +24,7 @@ tools: [classify-text]
 ---
 Call classify-text for the supplied input, then report its topic.
 `
-const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [], ['openrouter-haiku', 'openrouter-jev', 'classify-text'])
+const routines = composeRoutines([childSource, parseRoutine(source)], catalog, [], ['openrouter-haiku', 'openrouter-jev', 'classify-text']).routines
 const child = routines.find(r => r.binding.id === 'classify-text')!
 const parent = routines.find(r => r.binding.id === 'triage')!
 const history = await History.open(new FileStore(path), () => 'classification-http-witness')

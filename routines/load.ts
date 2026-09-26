@@ -1,4 +1,4 @@
-import { readComposition, exportedSource } from './build.ts'
+import { readComposition, exportedReference } from './build.ts'
 import { composeRoutines, type ImportedBinding } from './compose.ts'
 import { Content } from '../machine/content.ts'
 import { contentToolName, type Dependency } from './content.ts'
@@ -47,8 +47,9 @@ export function loadComposition(read: (ref: string) => Json, root: string, catal
       dependencies.set(binding.id, binding)
     }
     for (const item of source.definition.imports ?? []) {
-      const definition = exportedSource(readComposition(read, item.composition.$ref), item.export)
-      if (!definition) throw new Error(`Import is not a public export: ${item.export}`)
+      const library = readComposition(read, item.composition.$ref), exported = exportedReference(library, item.export)
+      if (!exported) throw new Error(`Import is not a public export: ${item.export}`)
+      const definition = library.sources.get(exported)!.source
       const dependency = load(item.composition.$ref, true)
       for (const id of dependency.readers) readers.add(id)
       if (isCallable(definition)) {
@@ -71,33 +72,20 @@ export function loadComposition(read: (ref: string) => Json, root: string, catal
     const names = source.routines.map(routine => routine.definition.name)
     const granted = [...new Set([...permissions, ...(scoped ? names : []),
       ...[...imports.values()].flatMap(item => [item.binding.id, ...item.permissions])])]
-    const routines = source.routines.length ? composeRoutines(source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers }) : []
+    const { routines, interfaces: boundInterfaces } = composeRoutines(source.routines, catalog, tools,
+      granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers })
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))
     bindings.push(...dependencies.values(), ...routines.map(routine => routine.binding))
     if (used.has(reader.binding.id)) bindings.push(reader.binding)
-    const boundInterfaces = routines[0]?.content?.interfaces
-    for (const [ref, tools] of boundInterfaces ?? []) interfaces.set(ref, tools)
-    for (const [ref, value] of boundInterfaces ? [] : source.sources) {
-      const selected: Dependency[] = []
-      for (const name of value.source.tools ?? []) {
-        const host = tools.find(binding => binding.id === name)
-        const dependency = imports.get(name) ?? (host ? { binding: host, permissions: [] } : undefined)
-        if (!dependency) throw new UnavailableBinding(`Content tool is unavailable: ${name}`)
-        selected.push({ target: targetOf(dependency.binding), permissions: dependency.permissions })
-        bindings.push(dependency.binding)
-      }
-      interfaces.set(ref, selected)
-    }
-    for (const selected of interfaces.values()) for (const dependency of selected) {
+    for (const selected of boundInterfaces.values()) for (const dependency of selected) {
       if (bindings.some(binding => binding.id === dependency.target.id)) continue
       const binding = [...tools, reader.binding, ...[...imports.values()].map(item => item.binding)].find(binding => binding.id === dependency.target.id)
       if (!binding) throw new UnavailableBinding('Content interface has no bound implementation')
       bindings.push(binding)
     }
     const exposed = new Set([source.definition.entry, ...source.exports.map(definition => definition.definition.name)])
-    const result = { interfaces, readers, bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
+    const result = { interfaces: boundInterfaces, readers, bindings: [...new Map(bindings.map(binding => [binding.id, binding])).values()], exports: routines.filter(routine => exposed.has(targetOf(routine.binding).definition.name)).map(routine => ({
       name: targetOf(routine.binding).definition.name, target: routine.binding.id, permissions: routine.permissions,
       ...(source.routines.some(item => item.definition.name === targetOf(routine.binding).definition.name && 'conversation' in item && item.conversation)
         ? { conversation: true as const } : {}),

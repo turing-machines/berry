@@ -178,8 +178,7 @@ machine-enforced limits.
 
 ## 6. Frontmatter and resolution
 
-The following fragments illustrate the proposed Berry syntax. They are not
-foreign standards or an implemented parser contract. Model settings live inside
+The following fragments use the implemented Berry syntax. Model settings live inside
 `model`; root `name`, `description`, `input`, and `output` retain their separate
 routine meanings.
 
@@ -214,9 +213,8 @@ model:
   max_output_tokens: 4096
 ```
 
-For the initial format, treat explicit identity and `select` as alternative
-selection forms. The latter's exact spelling remains proposed. All requirements
-and supplied settings must hold together on the chosen connection. Tool support
+The format treats explicit identity and `select` as alternative selection forms.
+All requirements and supplied settings must hold together on the chosen connection. Tool support
 here requires a real tool-call contract, not text that resembles a tool call.
 Context capacity is only an eligibility filter; preparation must still validate
 the actual encoded request and output allowance against that connection's limits.

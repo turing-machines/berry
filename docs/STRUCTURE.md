@@ -9,7 +9,7 @@ This document gives the responsibilities in the
 The source trees below describe the full intended layout. The implemented subset
 is listed here; unlisted capabilities in those trees remain planned.
 
-Implemented: `machine/{machine.ts,installations.ts,memory/,control/,history/,models/,context/,ports/}`, storage and clock
+Implemented: `machine/{machine.ts,installations.ts,content.ts,memory/,control/,history/,models/,context/,ports/}`, storage and clock
 adapters, Anthropic and OpenRouter generation, OpenRouter classification, workspace
 files, finite native commands, bounded JavaScript evaluation and Playwright MCP browser tools, `routines/`,
 `assemblies/*.yaml`, `bundles/{assistant,development,text,support,decisions,revision,resources,loading,workspace,context}/`, `composition/`, `utils/`, `clients/cli/`,
@@ -286,6 +286,7 @@ routines/
 ├── code.ts              native code runtime contract and byte allowance
 ├── build.ts             composition root and shared compiler/linker build
 ├── resources.ts         packaged content validation and scoped read_resource Tool
+├── content.ts           retained native content and granted interface presentation
 ├── load.ts              native installation binding to catalog and granted Tools
 ├── development.ts       build/install/start/inspect Tools using Machine
 ├── compose.ts           dependency resolution, snapshots, and delegated permissions
@@ -294,10 +295,7 @@ routines/
 
 bundles/
 └── assistant/
-    ├── main.md          entry routine for the assistant composition
-    ├── completion.md    completion-check program
-    ├── routing.md       routing program
-    └── fixtures/        examples of expected application behavior
+    └── main.md          entry routine for the assistant composition
 ```
 
 Routine execution support connects a definition to the machine's mechanisms:
@@ -334,9 +332,10 @@ tools, or supplied by an external harness. It need not correspond to one file,
 one model call, or one execution. Keep the agent's behavioral composition
 distinct from the machine's resource configuration. The common bundle packages
 native definitions and declared requirements. Native installation now retains
-the graph and binds immutable callable exports. Addressed reads use `machine/content.ts`; native interface interpretation lives
-in `routines/content.ts`. General distribution manifests and external harnesses
-remain open. The
+the graph and binds immutable callable exports. `composeRoutines` returns the
+bound routines and content interfaces together, including instruction-only libraries.
+Addressed reads use `machine/content.ts`; native presentation lives in
+`routines/content.ts`. General distribution manifests and external harnesses remain open. The
 native directory format accepts model instructions, reusable instructions, and
 JavaScript routine bodies. Pinned imports connect public exports from other
 composition closures. The host supplies ordinary Tools and an optional code

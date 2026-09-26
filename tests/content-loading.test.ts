@@ -248,6 +248,35 @@ test('nested imported reads retain content and reveal only pregranted transitive
   } finally { await control.close() }
 })
 
+test('instruction-only libraries bind host interfaces through the same composition path', async () => {
+  let calls = 0
+  const echo = tool(async args => { calls++; return { isError: false, content: args as Json } })
+  const library = buildComposition([source('guide', 'Use the echo interface.', { tools: ['echo'] })], null, ['guide'], ['echo'])
+  const decodedLibrary = importBundle(library)
+  assert.equal(readComposition(ref => decodedLibrary.memory.get(ref), decodedLibrary.root).routines.length, 0)
+  const f = fixture((input, index) => {
+    if (index === 0) return call({ name: 'load', args: { from: refIn(input) } })
+    const interfaces = loaded(input)[0].tools
+    assert.equal(interfaces.length, 1)
+    assert.ok(input.tools.some(tool => tool.name === interfaces[0].name))
+    if (index === 1) return call({ name: interfaces[0].name, args: 'Library result' })
+    assert.deepEqual(input.turns.at(-1)!.results[0]!.outcome, { status: 'completed', content: 'Library result' })
+    return answer('Done')
+  })
+  const bytes = buildComposition([main()], 'main', [], [], [{ name: 'guide', bundle: library, export: 'guide' }])
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [echo], ['model']), /not granted/)
+  const b = loadComposition(read, decoded.root, f.catalog, [echo], ['model', 'echo'])
+  const { control, history } = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports[0]!, id = await control.start(entry.target, '', entry.permissions, limits)
+    assert.deepEqual(await control.run(id), { status: 'completed', content: 'Done' })
+    assert.equal(calls, 1)
+    assert.equal(control.executions.length, 1)
+  } finally { await control.close() }
+})
+
 test('load and a newly disclosed call cannot share a dependent batch', async () => {
   let name = ''
   const f = fixture(input => call({ name: 'load', args: { from: refIn(input) } }, { name, args: 'Too early' }))

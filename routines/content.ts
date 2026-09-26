@@ -35,8 +35,8 @@ export function retainContent(context: Context, turn: ContextTurn, bindings: Con
     const target = offered.get(call.name)?.target.id
     if (!target || !bindings.readers.has(target) || result.status !== 'completed') continue
     const receipt = result.content as { address: string; value: Json; retain: boolean }
-    if (!receipt || typeof receipt.retain !== 'boolean' || address(receipt.value) !== receipt.address
-      || address(bindings.content.get(receipt.address)) !== receipt.address) throw new Error('Content read does not match its retained address')
+    if (!receipt || typeof receipt.retain !== 'boolean' || address(receipt.value) !== receipt.address) throw new Error('Content read does not match its retained address')
+    bindings.content.get(receipt.address)
     context = context.retain(reference(receipt.address), receipt.retain)
   }
   return context

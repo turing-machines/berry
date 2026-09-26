@@ -45,7 +45,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send)
   const selected = catalog.resolve(selection, needs)
   const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
-  const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test'))
+  const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test')).routines
   const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
   const c = await setup(bindings)
   t.after(async () => await c.control.close())

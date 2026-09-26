@@ -105,7 +105,7 @@ test('native initial media and queued media compile through the SDK, survive reo
       } : { stop_reason: 'end_turn', content: [{ type: 'text', text: 'observed' }] })
     }, [connection])
     const definition = parseRoutine(`---\nname: main\ndescription: Media task\ninput: {type: object}\nmodel:\n  select: {operation: generation, input_modalities: [image]}\nport: {input: true, output: true, limits: {messages: 8, bytes: 8192, pending: 4}}\n---\nDescribe supplied media.\n`)
-    const routine = composeRoutines([definition], catalog, [], [connection])[0]!
+    const routine = composeRoutines([definition], catalog, [], [connection]).routines[0]!
     const bindings = [...catalog.bindings, routine.binding]
     const first = await setup(bindings)
     const id = await first.control.start('main', image, routine.permissions, limits)
@@ -139,7 +139,7 @@ test('unsupported native modality fails before inference and catalog selection h
     { operation: 'generation', tools: false, structured_output: false })
   assert.equal(selected.descriptor.connection, 'openrouter-gemini')
   const definition = parseRoutine(`---\nname: main\ndescription: Unsupported audio\ninput: {type: object}\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nTranscribe input.\n`)
-  const routine = composeRoutines([definition], catalog, [], catalog.bindings.map(b => b.id))[0]!
+  const routine = composeRoutines([definition], catalog, [], catalog.bindings.map(b => b.id)).routines[0]!
   const { control } = await setup([...catalog.bindings, routine.binding])
   try {
     const id = await control.start('main', audio, routine.permissions, limits)

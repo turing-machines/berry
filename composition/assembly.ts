@@ -123,23 +123,22 @@ export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], key
     return binding
   })
   const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true) : new ModelCatalog([])
-  const definitions = readComposition(ref => memory.get(ref), data.composition.$ref).routines
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const native = loadComposition(ref => memory.get(ref), data.composition.$ref, catalog, code.filter(binding => 'tool' in binding),
     data.permissions.filter(id => !steps.has(id)), runtime, false)
-  const resources = new Bindings([...code, ...catalog.bindings])
-  resources.prepare(native.bindings)()
-  const bindings = resources.implementations
-  const configured = new Bindings(bindings)
+  const configured = new Bindings([...code, ...catalog.bindings])
+  configured.prepare(native.bindings)()
+  const bindings = configured.implementations
   if (data.permissions.some(id => !configured.has(id))) throw new Error('Assembly permission names an unavailable binding')
   const entry = configured.get(data.entry)?.target
   if (entry?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
   if (data.startup) validateInput(entry.definition, undefined)
+  const exported = native.exports.find(entry => entry.target === data.entry)
   return Object.freeze({ bundle: bytes.slice(), catalog, ...(runtime ? { code: runtime } : {}),
     load: compositionLoader(catalog, data.permissions, runtime), bindings: Object.freeze(bindings),
-    entry: immutable({ target: data.entry, permissions: native.exports.find(entry => entry.target === data.entry)?.permissions ?? data.permissions,
-      ...(definitions.some(source => source.definition.name === data.entry && 'conversation' in source && source.conversation) ? { conversation: true as const } : {}) }),
+    entry: immutable({ target: data.entry, permissions: exported?.permissions ?? data.permissions,
+      ...(exported?.conversation ? { conversation: true as const } : {}) }),
     permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],
     limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }

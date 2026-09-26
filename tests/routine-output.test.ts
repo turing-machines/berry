@@ -26,7 +26,7 @@ function fixture(responses: Json[], extra = port, echo = tool(async () => ({ isE
     return Response.json(response)
   }, ['openrouter-haiku'])
   const routines = composeRoutines([source(extra), ...additional], catalog, [echo],
-    ['openrouter-haiku', 'echo', ...additional.map(routine => routine.definition.name)])
+    ['openrouter-haiku', 'echo', ...additional.map(routine => routine.definition.name)]).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests: () => requests }
 }
