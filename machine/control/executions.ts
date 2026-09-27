@@ -152,9 +152,9 @@ export class Executions {
       ...(execution.input === null ? {} : { input: await this.#history.value(execution.input) }),
       outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
       calls: await Promise.all(selected.map(async ({ executionId, call }) => ({
-        executionId, id: call.id, name: call.target?.definition.name ?? null,
+        executionId, parentCallId: this.view(executionId).parentCallId, id: call.id, name: call.target?.definition.name ?? null,
         kind: call.target?.kind ?? null, childId: call.childId,
-        status: call.outcome?.status ?? (call.dispatched ? 'running' : 'pending'),
+        status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' : 'pending'),
         ...(call.target?.kind === 'step' && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
         ...(call.outcome && (call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
       }))),

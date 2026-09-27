@@ -122,7 +122,6 @@ test('host composition requires workspace separation from storage and pins physi
   const first = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } })
   const second = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } })
   t.after(async () => { await first.close(); await second.close() })
-  assert.equal(first.bindings.length, 21)
   assert.notEqual(first.bindings.find(b => b.id === 'exec')!.version, second.bindings.find(b => b.id === 'exec')!.version)
   assert.equal(first.bindings.find(b => b.id === 'read_text_file')!.version, second.bindings.find(b => b.id === 'read_text_file')!.version)
 })

@@ -28,6 +28,11 @@ export class BrowserView {
 
   constructor(invoke: Invoke, act: Act, embedded = false) { this.#invoke = invoke; this.#act = act; this.#embedded = embedded }
 
+  get page(): Readonly<{ id: string; title: string; url: string }> | undefined {
+    const tab = this.#active
+    return tab ? { id: tab.id, title: tab.title, url: tab.page.url() } : undefined
+  }
+
   attach(context: BrowserContext): void {
     const add = (page: Page) => {
       const tab = { id: randomUUID(), page, title: '' }

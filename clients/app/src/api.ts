@@ -4,6 +4,7 @@ import type { Json } from '../../../machine/memory/value.ts'
 
 export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
+export type Observation = Awaited<ReturnType<Machine['queries']['observe']>>
 export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined }>
 export type Instance = Readonly<{ id: string; target: string; executionId: string; conversation: boolean; available: boolean }>
@@ -119,6 +120,18 @@ export class Api {
   }
   async inspect(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}`, signal) as Execution
+  }
+  async calls(id: string, signal: AbortSignal): Promise<Observation> {
+    const calls: Observation['calls'][number][] = []
+    let after = 0
+    for (;;) {
+      const page = await this.#json(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`, signal) as Observation
+      if (page.executionId !== id || !Array.isArray(page.calls) || !Number.isSafeInteger(page.cursor)
+        || page.cursor < after || typeof page.more !== 'boolean' || page.more && page.cursor <= after) throw new Error('Invalid call listing')
+      calls.push(...page.calls)
+      if (!page.more) return {...page, calls}
+      after = page.cursor
+    }
   }
   async cancel(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}/cancel`, signal, {}) as Execution

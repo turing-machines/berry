@@ -1,6 +1,7 @@
 import type { Machine } from './machine.ts'
 import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
+import type { ExecutionView } from './control/execution.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
@@ -66,10 +67,18 @@ export class Agents {
     })
   }
 
+  #opened(execution: ExecutionView): boolean {
+    if (execution.parentCallId !== null || execution.previousExecutionId !== undefined) return false
+    const startup = this.#configuration.executionId
+    return startup !== undefined && this.#machine.queries.first(startup) === execution.id
+      || execution.requestId === `conversation:${address(execution.target.id).slice(7)}`
+      || /^instance:[a-f0-9]{64}$/.test(execution.requestId ?? '')
+  }
+
   instance(id: string) {
     const initial = this.#machine.inspect(id)
     const entry = this.#public().get(initial.target.id)
-    if (!entry || initial.parentCallId !== null || initial.previousExecutionId !== undefined) throw new Error('Unknown public agent instance')
+    if (!entry || !this.#opened(initial)) throw new Error('Unknown public agent instance')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
     return immutable({ id, target: entry.target, executionId: execution.id, conversation: entry.conversation === true,
       available: entry.available, outcome: execution.outcome, waitingInput: execution.waitingInput })
@@ -78,7 +87,7 @@ export class Agents {
   instances(after = 0, limit = 64, target?: string) {
     const page = this.#machine.queries.list({ roots: true, after, limit, ...(target === undefined ? {} : { target }) })
     const entries = this.#public()
-    return { ...page, items: page.items.filter(execution => execution.previousExecutionId === undefined && entries.has(execution.target.id))
+    return { ...page, items: page.items.filter(execution => this.#opened(execution) && entries.has(execution.target.id))
       .map(execution => this.instance(execution.id)) }
   }
 
@@ -106,8 +115,7 @@ export class Agents {
     return this.#machine.start(target, input, entry.permissions, this.#limits(), `instance:${address([target, requestId]).slice(7)}`)
   }
   startEntry(input: Json | undefined, requestId: string): Promise<string> {
-    const entry = this.#accepted(this.entry)
-    return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), requestId)
+    return this.start(this.entry, input, requestId)
   }
   resume(id: string): Promise<string> {
     const previous = this.#machine.inspect(id), entry = this.#accepted(previous.target.id)

@@ -42,6 +42,7 @@ function allowed(from: string, to: string): boolean {
     || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('routines/')) return from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
+  if ((from.startsWith('adapters/models/') || from.startsWith('adapters/openrouter/')) && to.startsWith('adapters/minimax/')) return false
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'routines/code.ts'].includes(to)
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))

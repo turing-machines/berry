@@ -19,6 +19,18 @@ files support version-checked mutations. A local HTTP server exposes the same
 machine with JSON input and SSE output. Production harnesses and continuous
 media streams are subsequent stages.
 
+Ordinary web sites use packaged HTML/CSS/JavaScript or their own native server.
+`serve` hosts files from an installed bundle on an isolated loopback origin;
+`start_service` owns a native process independently of the calling execution.
+The common launcher and sidebar open their web views without inference. Native
+exports can be called through the site's scoped HTTP API; data lives in the
+existing versioned State. Finite schedules admit ordinary bounded executions
+with recorded occurrence identities, explicit missed-event policy and no overlap.
+See [Web runtime](docs/WEB_RUNTIME.md) for lifecycle, access and recovery limits.
+Public hosting, native mobile web views and automatic recovery of an uncertain
+external process are not delivered. `npm run test:web:ui` checks real presentation;
+`npm run eval:web` separately evaluates authored applications with DeepSeek.
+
 SQLite runs in one persistent worker behind asynchronous durable admission.
 Accepted memory reads stay local; model and Tool execution does not hold the
 write queue. Run `npm run test:storage:stress` for the bounded 50-execution,
@@ -107,6 +119,14 @@ Playwright MCP. Desktop embeds live Chromium pages in its right-hand dock and pr
 its site profile outside the installation directory. `npm run test:browser`
 runs a bounded paid model task against a local page, including a screenshot and
 form interaction. Desktop uses Electron's Chromium; the server installs its own.
+Browser actions return page identity and console errors to their ordinary caller;
+explicit console and network tools support further inspection. `npm run eval:browser`
+checks three repairs by installed DeepSeek Flash agents, including an error after
+a successful mutation that must not be repeated.
+`npm run eval:assistant:web` uses the shipped assistant with an English request
+to create and launch a complete website, then independently checks its assets,
+button interaction, console errors and mobile layout in Chromium. It records the
+actual model and output allowance; the evaluator never repairs generated files.
 
 ```sh
 npm --prefix clients/app ci
@@ -464,12 +484,12 @@ and two processes. Adapter tests check cancellation, single attempts, provider
 continuation, and image-part preservation at the SDK transport boundary; native
 media input is not yet available.
 
-`npm run eval:development` runs three paid authoring evaluations with DeepSeek
-V4 Flash for generation, Jev for classification, and the shipped developer
+`npm run eval:development` runs three paid authoring evaluations with MiniMax M3
+for generation, Jev for classification, and the shipped developer
 through the shared Conversation client.
 
 The developer itself uses a finite builder, direct artifact/test inspection, and
-an independent Jev completion classifier. DeepSeek V4 Flash generates artifacts;
+an independent Jev completion classifier. MiniMax M3 generates artifacts;
 Jev evaluates the declared acceptance criteria in one classification request.
 Code collects rejected choices without another model-generated explanation.
 Rejection returns concrete criteria to the next attempt; acceptance stops
@@ -514,6 +534,14 @@ reported explicitly; any failure or skip exits nonzero. Histories and a JSON
 report are saved outside the repository in a printed temporary directory.
 These are integration checks on small known cases; task-quality calibration,
 hardware power loss, and billing reconciliation require separate evidence.
+
+`npm run test:minimax` exercises the shipped M3 dialect and Together route with
+five sequential paid requests: typed and arbitrary JSON arguments, complete
+continuation in request and streaming modes, and strict structured output.
+It compares the decoded values with an independent expected object and records
+the actual provider, wire requests, original responses and visible text.
+Representation rules and the failed-response regression are documented in
+[Model dialects](docs/MODEL_DIALECTS.md).
 
 Use `--case context-summary` to run only the new context scenario, for example
 `npm run test:live -- openrouter-sonnet --case context-summary`.

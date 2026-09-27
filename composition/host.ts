@@ -10,6 +10,7 @@ export class Host {
   readonly server: Server
   readonly closed: Promise<void>
   readonly #machine: Machine
+  readonly #resources: readonly Resource[]
   readonly #listeners = new Set<Pick<Server, 'closed' | 'close'>>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
@@ -20,6 +21,7 @@ export class Host {
 
   constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
     this.#machine = machine
+    this.#resources = resources
     const agents = new Agents(machine, { entry: configuration.entry, limits: configuration.limits,
       ...(configuration.exports ? { exports: configuration.exports } : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
@@ -41,7 +43,10 @@ export class Host {
     void listener.closed.then(() => { this.#listeners.delete(listener) }, error => this.#fail(error))
   }
 
-  listen(port = 0): Promise<string> { return this.server.listen(port) }
+  async listen(port = 0): Promise<string> {
+    for (const resource of this.#resources) await resource.open?.()
+    return this.server.listen(port)
+  }
 
   #drive(): void {
     if (this.#running || this.#stopping) return
@@ -71,6 +76,9 @@ export class Host {
     this.#closing = (async () => {
       const stopped = await Promise.allSettled([...this.#listeners].map(listener => listener.close()))
       for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
+      for (const resource of [...this.#resources].reverse()) {
+        try { await resource.close?.() } catch (error) { this.#fault ??= error }
+      }
       try { await this.#machine.close() } catch (error) { this.#fault ??= error }
       await this.#running
       this.#settle(this.#fault)

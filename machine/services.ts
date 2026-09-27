@@ -1,0 +1,201 @@
+import { hasKeys, isObject } from '../utils/object.ts'
+import { address, immutable, type Json } from './memory/value.ts'
+import type { State } from './history/state.ts'
+
+export type ServiceHandle = Readonly<{
+  read(): Json | Promise<Json>
+  close(): Promise<void>
+  done?: Promise<void>
+}>
+export type ServiceDriver = Readonly<{
+  name: string
+  version: string
+  // Only reconstructible local resources can recover an uncertain old start.
+  recoverable: boolean
+  validate(configuration: Json): Promise<void>
+  start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle>
+}>
+export type Service = Readonly<{
+  id: string
+  name: string
+  driver: string
+  binding: string
+  configuration: Json
+  restore: boolean
+  desired: 'running' | 'stopped'
+  status: 'starting' | 'running' | 'stopped' | 'completed' | 'failed' | 'unknown'
+  reason?: string
+}>
+type Store = Pick<State, 'get' | 'set'>
+
+// History-backed intent and disposable host handles have distinct owners. This
+// controller never substitutes a retained PID or port for a live driver handle.
+export class Services {
+  readonly #state: Store
+  readonly #drivers: ReadonlyMap<string, ServiceDriver>
+  readonly #live = new Map<string, { handle: ServiceHandle; lifetime: AbortController; ended?: 'completed' | 'failed' }>()
+  #records: readonly Service[] = []
+  #version = 0
+  #opening: Promise<void> | undefined
+  #tail: Promise<unknown> = Promise.resolve()
+  #queued = 0
+  #closed = false
+  #fault: string | undefined
+
+  get error(): string | undefined { return this.#fault }
+
+  constructor(state: Store, drivers: readonly ServiceDriver[]) {
+    if (drivers.some(driver => !/^[a-z][a-z0-9_-]{0,63}$/.test(driver.name) || !driver.version)
+      || new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
+    this.#state = state
+    this.#drivers = new Map(drivers.map(driver => [driver.name, driver]))
+  }
+
+  open(): Promise<void> {
+    return this.#opening ??= this.#serialize(async () => {
+      const saved = await this.#state.get('machine.services', 'entries')
+      this.#version = saved.version
+      if (saved.value !== null) {
+        if (!Array.isArray(saved.value) || saved.value.length > 64) throw new Error('Invalid retained services')
+        this.#records = saved.value.map(value => {
+          if (!isObject(value) || !hasKeys(value, ['id', 'name', 'driver', 'binding', 'configuration', 'restore', 'desired', 'status',
+            ...(value.reason === undefined ? [] : ['reason'])])
+            || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.driver !== 'string'
+            || typeof value.binding !== 'string' || typeof value.restore !== 'boolean'
+            || !['running', 'stopped'].includes(String(value.desired))
+            || !['starting', 'running', 'stopped', 'completed', 'failed', 'unknown'].includes(String(value.status))
+            || value.reason !== undefined && typeof value.reason !== 'string') throw new Error('Invalid retained service')
+          return immutable(value) as Service
+        })
+        if (new Set(this.#records.map(record => record.id)).size !== this.#records.length) throw new Error('Duplicate retained service')
+      }
+      for (const record of this.#records) {
+        if (record.desired !== 'running' || record.status === 'completed') continue
+        const driver = this.#drivers.get(record.driver)
+        if (!driver || driver.version !== record.binding) {
+          await this.#save({ ...record, status: ['starting', 'running', 'unknown'].includes(record.status) ? 'unknown' : 'failed', reason: 'Service driver is unavailable or changed; no replacement was started' })
+        } else if (['starting', 'running', 'unknown'].includes(record.status) && !driver.recoverable) {
+          await this.#save({ ...record, status: 'unknown', reason: 'Previous host resource is unconfirmed; no replacement was started' })
+        } else if (record.restore && (record.status === 'stopped' || driver.recoverable && record.status !== 'failed')) {
+          await this.#start(record, driver)
+        } else if (driver.recoverable && record.status === 'running') {
+          await this.#save({ ...record, status: 'stopped' })
+        }
+      }
+    })
+  }
+
+  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal): Promise<Service> {
+    await this.open()
+    return this.#serialize(async () => {
+      signal?.throwIfAborted()
+      if (!name || name.length > 128 || !requestId || requestId.length > 256 || typeof restore !== 'boolean') throw new Error('Invalid service start')
+      const driver = this.#drivers.get(driverName)
+      if (!driver) throw new Error('Unknown service driver')
+      const id = `service:${address(requestId).slice(7)}`
+      const prior = this.#records.find(record => record.id === id)
+      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore }
+      if (prior) {
+        const { id: _, desired: __, status: ___, reason: ____, ...original } = prior
+        if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')
+        return prior
+      }
+      if (this.#records.length >= 64 || this.#records.filter(record => record.desired === 'running' && !['failed', 'completed'].includes(record.status)).length >= 8) throw new Error('Service capacity reached')
+      await driver.validate(definition.configuration)
+      signal?.throwIfAborted()
+      const record: Service = { id, ...definition, desired: 'running', status: 'starting' }
+      return this.#start(record, driver)
+    })
+  }
+
+  async stop(id: string): Promise<Service> {
+    await this.open()
+    return this.#serialize(async () => {
+      const record = this.#records.find(record => record.id === id)
+      if (!record) throw new Error('Unknown service')
+      // Revocation is durable before cleanup. A lost stop acknowledgement must
+      // never restore a service the owner asked to stop.
+      await this.#save({ ...record, desired: 'stopped' })
+      const live = this.#live.get(id)
+      if (!live && ['starting', 'running', 'unknown'].includes(record.status)) {
+        return this.#save({ ...record, desired: 'stopped', status: 'unknown', reason: 'Stop requested; previous host resource termination is unconfirmed' })
+      }
+      if (live) { live.lifetime.abort(); await live.handle.close(); this.#live.delete(id) }
+      const { reason: _, ...held } = record
+      return this.#save({ ...held, desired: 'stopped', status: 'stopped' })
+    })
+  }
+
+  async list(): Promise<readonly Json[]> {
+    await this.open()
+    return Promise.all(this.#records.map(async record => {
+      const live = this.#live.get(record.id)
+      try { return { ...record, ...(live ? { observation: await live.handle.read() } : {}) } }
+      catch (error) { return { ...record, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
+    }))
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return
+    this.#closed = true
+    await this.#tail.catch(() => {})
+    const owned = new Map(this.#live)
+    const results = await Promise.allSettled([...owned].map(async ([id, live]) => {
+      live.lifetime.abort()
+      await live.handle.close()
+      this.#live.delete(id)
+    }))
+    // Physical cleanup always runs, even if durable storage became unavailable.
+    for (const record of this.#records) if (!this.#live.has(record.id) && record.status === 'running') {
+      await this.#save({ ...record, status: owned.get(record.id)?.ended ?? 'stopped' })
+    }
+    const failed = results.find(result => result.status === 'rejected')
+    if (failed?.status === 'rejected') throw failed.reason
+  }
+
+  async #start(record: Service, driver: ServiceDriver): Promise<Service> {
+    const { reason: _, ...definition } = record
+    await this.#save({ ...definition, status: 'starting' })
+    const lifetime = new AbortController()
+    try {
+      await driver.validate(record.configuration)
+      const handle = await driver.start(record.id, record.configuration, lifetime.signal)
+      this.#live.set(record.id, { handle, lifetime })
+      const ended = (error?: unknown) => {
+        if (lifetime.signal.aborted) return
+        const live = this.#live.get(record.id)
+        if (live) live.ended = error === undefined ? 'completed' : 'failed'
+        if (this.#closed) return
+        void this.#serialize(async () => {
+          const current = this.#records.find(item => item.id === record.id)!
+          if (current.desired !== 'running') return
+          await this.#save({...current, status: error === undefined ? 'completed' : 'failed',
+            ...(error === undefined ? {} : {reason: error instanceof Error ? error.message : 'Service ended with failure'})})
+        }).catch(error => { this.#fault = error instanceof Error ? error.message : 'Service recording failed' })
+      }
+      void handle.done?.then(() => ended(), error => ended(error))
+      return await this.#save({ ...definition, status: 'running' })
+    } catch (error) {
+      lifetime.abort()
+      const live = this.#live.get(record.id)
+      if (live) { await live.handle.close(); this.#live.delete(record.id) }
+      return this.#save({ ...definition, status: 'failed', reason: error instanceof Error ? error.message : 'Service start failed' })
+    }
+  }
+
+  async #save(record: Service): Promise<Service> {
+    const next = [...this.#records.filter(value => value.id !== record.id), immutable(record)]
+    const receipt = await this.#state.set('machine.services', 'entries', this.#version, next)
+    this.#records = next
+    this.#version = receipt.version
+    return record
+  }
+
+  #serialize<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.#closed || this.#fault || this.#queued >= 64) return Promise.reject(new Error('Service admission is unavailable'))
+    this.#queued++
+    const result = this.#tail.then(operation)
+    this.#tail = result.finally(() => { this.#queued-- }).catch(() => {})
+    return result
+  }
+}

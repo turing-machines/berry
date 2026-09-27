@@ -14,7 +14,7 @@ import type { ContextPolicy } from '../../routines/routine.ts'
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
 const [mode, path, endpoint, executionId, contextMode] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
-const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init))
+const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init), ['openrouter-haiku'])
 const count = { id: 'word-count', version: '1', tool: new WordCount() }
 const policy: ContextPolicy = { version: 'witness-summary-1', select: context => context.turns.length
   ? { start: context.turns.length, summary: `word-count returned ${context.turns.at(-1)!.results[0]!.outcome.content}.` }

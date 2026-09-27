@@ -57,7 +57,7 @@ else {
       await rename(credentials + '.tmp', credentials)
       return machine.ensure()
     })
-    resident = new Resident({ app, window, Tray, Menu, machine, icon: icon.resize({ width: 24, height: 24 }),
+    resident = new Resident({ app, window, Tray, Menu, machine, icon: icon.resize({ width: process.platform === 'darwin' ? 18 : 32 }),
       ensure: () => machine.ensure(), failed: error => dialog.showErrorBox('Berry machine', error.message),
       stop: async () => { await machine.stop(); await browser.close(); await assets.close() },
     })

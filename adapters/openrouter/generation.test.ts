@@ -57,6 +57,7 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
     const request = selected.generation.prepare({ ...input, output: { type: 'integer' } }, selected.settings)
     const result = readGeneration((await selected.generation.execute(request, call)).content)
     assert.equal(result.status, expected)
+    assert.deepEqual(result.incomplete_details, choice.finish_reason === 'length' ? { reason: 'max_output_tokens' } : undefined)
     assert.equal((result.metadata as { finish_reason: string }).finish_reason, choice.finish_reason)
     if (expected === 'completed') assert.equal(result.text, '7')
   }
@@ -76,7 +77,7 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
 test('composition chooses only configured connections and preserves an explicit provider', () => {
   const send: typeof fetch = async () => { throw new Error('Selection must not perform IO') }
   const both = models(declaration, { anthropic: 'direct-key', openrouter: 'gateway-key' }, send)
-  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-haiku')
+  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-minimax-m3')
   assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
   assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
 })

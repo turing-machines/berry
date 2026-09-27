@@ -1,12 +1,13 @@
 import { encode, type Json } from '../../machine/memory/value.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
+import type { TextDecoder } from '../models/dialect.ts'
 
 // The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
 // Accumulate the gateway's fields here, then use the ordinary result validator.
 export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly<{ controller: AbortController }>,
-  call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number): Promise<Record<string, Json>> {
+  call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number, decoder: TextDecoder): Promise<Record<string, Json>> {
   let failure: unknown
   let bytes = 0, sequence = 0
   let finish: string | null = null
@@ -109,7 +110,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
         throw new Error('Unsupported model stream extension')
       }
       if (typeof delta.content === 'string' && delta.content) {
-        buffer += delta.content
+        buffer += decoder.write(delta.content)
         if (sequence === 0 || buffer.length >= 256) await flush()
         else if (!timer) {
           timer = new AbortController()
@@ -127,6 +128,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
     if (failure) throw failure
     stream.controller.signal.throwIfAborted()
     if (finish === null || message.role !== 'assistant') throw new Error('Model stream ended without a complete response')
+    buffer += decoder.finish()
     await flush()
     if (details.length) message.reasoning_details = details
     if (calls.size) message.tool_calls = [...calls].sort(([a], [b]) => a - b).map(([index, value], position) => {

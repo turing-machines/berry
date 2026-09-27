@@ -8,6 +8,7 @@ import type { Budget } from '../control/limits.ts'
 
 export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
+  incomplete_details?: Readonly<{ reason: 'max_output_tokens' }>
   text: string
   calls: readonly Readonly<{ id: string; name: string; args?: Json; error?: string }>[]
   continuation: Json
@@ -45,6 +46,9 @@ export function readGeneration(value: Json): GenerationResult {
   if (!result || !['completed', 'tool_calls', 'incomplete', 'refused'].includes(result.status)
     || typeof result.text !== 'string' || !Array.isArray(result.calls)
     || result.continuation === undefined || result.usage === undefined || result.metadata === undefined) throw new Error('Invalid generation result')
+  const details = result.incomplete_details
+  if (details !== undefined && (result.status !== 'incomplete' || !details || Array.isArray(details)
+    || details.reason !== 'max_output_tokens' || Object.keys(details).length !== 1)) throw new Error('Invalid incomplete generation details')
   const ids = new Set<string>()
   for (const call of result.calls) {
     if (!call || typeof call.id !== 'string' || !call.id || ids.has(call.id) || typeof call.name !== 'string' || !call.name) {

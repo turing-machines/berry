@@ -1,0 +1,60 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import {setup, program, tool, TestClock} from './helpers.ts'
+import {Machine} from '../machine/machine.ts'
+import {Host} from '../composition/host.ts'
+import {Api} from '../clients/app/src/api.ts'
+
+test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {
+  const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
+  let running = 0
+  const relay = (name: string, child: string) => program(({state, results}) => state === null
+    ? {state: true, consume: [], calls: [{target: child}]}
+    : {state, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}, name)
+  const bindings = [relay('main', 'coordinator'), relay('coordinator', 'worker'),
+    program(({state, results}) => {
+      if (state === null) return {state: 0, consume: [], calls: Array.from({length: 130}, (_, index) => ({target: 'probe', args: String(index)}))}
+      const count = Number(state) + results.length
+      return {state: count, consume: results.map(item => item.id), calls: [],
+        ...(count === 130 ? {result: {status: 'completed' as const, content: []}} : {})}
+    }, 'worker'),
+    tool(async input => { if (++running === 4) started.resolve(); await gate.promise; return {isError: input === '129', content: input === '129' ? 'Observed failure' : 'READY'} }, 'probe')]
+  const clock = new TestClock()
+  clock.time = Date.now()
+  const {control} = await setup(bindings, undefined, clock)
+  const machine = new Machine(control), permissions = bindings.map(binding => binding.id)
+  const token = 'activity-test-token-at-least-32-characters'
+  const server = new Host(machine, {entry: {target: 'main', permissions}, token,
+    limits: {calls: 256, steps: 512, concurrency: 4, timeout: 60000}}, clock)
+  const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(15000)
+  t.after(async () => { gate.resolve(); await server.close() })
+  const id = await api.startAgent('main', 'nested', signal)
+  await started.promise
+  const revision = machine.revision
+  const live = await api.calls(id, signal)
+  assert.equal(live.calls.length, 132, 'The client must fetch beyond the first 128 calls')
+  const coordinator = live.calls.find(call => call.name === 'coordinator')!
+  const worker = live.calls.find(call => call.name === 'worker')!
+  assert.equal(coordinator.parentCallId, null)
+  assert.equal(worker.parentCallId, coordinator.id)
+  assert.equal(coordinator.status, 'running')
+  assert.equal(worker.status, 'running')
+  assert.ok(live.calls.filter(call => call.name === 'probe').every(call => call.parentCallId === worker.id))
+  assert.ok(live.calls.some(call => call.status === 'running' && call.name === 'probe'))
+  assert.ok(live.calls.some(call => call.status === 'pending'))
+  assert.equal(machine.revision, revision, 'Observation cannot mutate accepted work')
+  const bad = await fetch(`${url}/executions/${encodeURIComponent(id)}/calls?after=-1`, {headers: {authorization: `Bearer ${token}`}})
+  assert.equal(bad.status, 400); await bad.text()
+  gate.resolve()
+  while (!machine.inspect(id).outcome) { signal.throwIfAborted(); await delay(10) }
+  const done = await api.calls(id, signal)
+  assert.equal(done.outcome?.status, 'completed')
+  assert.equal(done.calls.filter(call => call.status === 'failed').length, 1)
+  assert.equal(done.calls.find(call => call.status === 'failed')!.outcome!.content, 'Observed failure')
+  assert.equal(new Set(done.calls.map(call => call.id)).size, 132)
+  const internal = await machine.start('main', undefined, permissions, {calls: 256, steps: 512, concurrency: 4, deadline: Date.now() + 60000})
+  assert.deepEqual((await api.instances(signal)).map(instance => instance.id), [id], 'Direct execution is not an opened instance')
+  await machine.cancel(internal)
+  assert.ok(machine.inspect(internal), 'Hidden execution remains in history')
+})

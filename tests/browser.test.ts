@@ -38,8 +38,7 @@ test('browser uses real pages, returns images, preserves a profile and stops can
     return result.content
   }
   const text = (value: Json) => readContent(value)!.parts.filter(part => 'text' in part).map(part => part.text).join('\n')
-  await call('browser_navigate', { url })
-  const first = text(await call('browser_snapshot', {}))
+  const first = text(await call('browser_navigate', { url }))
   assert.match(first, /Browser notebook/)
   assert.match(first, /Fresh profile/)
   const input = /textbox "Note" \[ref=([^\]]+)\]/.exec(first)?.[1]
@@ -48,7 +47,7 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   const snapshot = text(await call('browser_snapshot', {}))
   const save = /button "Save note" \[ref=([^\]]+)\]/.exec(snapshot)?.[1]
   assert.ok(save, snapshot)
-  await call('browser_click', { target: save })
+  assert.match(text(await call('browser_click', { target: save })), /Saved: Cedar/, 'The action itself must return the resulting page state')
   assert.match(text(await call('browser_snapshot', {})), /Saved: Cedar/)
   assert.equal(submitted, 'Cedar')
   const screenshot = readContent(await call('browser_take_screenshot', { scale: 'css' }))!

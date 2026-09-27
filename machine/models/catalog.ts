@@ -79,14 +79,15 @@ export class ModelCatalog {
       tool: 'generation' in connection ? connection.generation : connection.classification }))
   }
 
-  resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>): GenerationConnection & { settings: Readonly<Record<string, Json>> }
-  resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>): ClassificationConnection & { settings: Readonly<Record<string, Json>> }
-  resolve(selection: ModelSelection, needs: Needs): ModelConnection & { settings: Readonly<Record<string, Json>> } {
+  resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationConnection & { settings: Readonly<Record<string, Json>> }
+  resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationConnection & { settings: Readonly<Record<string, Json>> }
+  resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelConnection & { settings: Readonly<Record<string, Json>> } {
     validateSelection(selection)
     const { provider, id, select, ...overrides } = selection
     const candidates: (ModelConnection & { settings: Readonly<Record<string, Json>> })[] = []
     for (const connection of this.#connections) {
       const d = connection.descriptor
+      if (connections && !connections.has(d.connection)) continue
       if (d.operation !== needs.operation || provider !== undefined && (d.provider !== provider || d.id !== id)) continue
       if (needs.operation === 'generation' && d.operation === 'generation'
         && (needs.tools && !d.tools || needs.structured_output && !d.structured_output)) continue

@@ -21,7 +21,7 @@ console.log(directory)
 let requests = 0
 const usage: unknown[] = []
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
-  assert.ok(++requests <= 2, 'Review calibration request allowance exceeded')
+  assert.ok(++requests <= 3, 'Review calibration request allowance exceeded')
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'typesafe/jev-1.13')
   writeFileSync(join(directory, `request-${requests}.json`), JSON.stringify(request, null, 2))
@@ -45,6 +45,30 @@ const broken = structuredClone(evidence)
 const calculator = broken.evidence[0].outcome.content.sources.find((source: any) => source.definition.name === 'calculate_quote')
 assert.ok(calculator.code.includes('const total = subtotal + shipping'))
 calculator.code = calculator.code.replace('const total = subtotal + shipping', 'const total = subtotal - shipping')
+// Minimal negative control for the observed desktop failure: a photo agent was
+// accepted after text-only trials. These observations are synthetic, not a new
+// execution or a claim that a photograph was analyzed.
+const photo = {
+  goal: 'Create a conversational food diary. I will upload food photos; estimate calories from each photo and retain the diary.',
+  report: {summary: 'Photo diary is ready and fully tested.', installations: ['photo-installation'], tests: ['text-trial']},
+  evidence: [
+    {target: 'photo-installation', outcome: {status: 'completed', content: {
+      root: 'photo-installation', available: true, composition: {entry: 'food_diary'}, sources: [{
+        definition: {name: 'food_diary', description: 'Estimate calories from food photos and store diary entries.'},
+        conversation: true, model: {select: {operation: 'generation', interaction: 'stream'}},
+        port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 8}},
+        tools: ['get_state', 'set_state'],
+        instructions: 'Analyze food photos. Estimate calories, read the diary with get_state and append entries with set_state using its observed version. Report uncertainty and ask for the date if unknown.',
+      }],
+    }}},
+    {target: 'text-trial', outcome: {status: 'completed', content: {
+      root: 'photo-installation', entry: 'food_diary', executionId: 'text-trial', input: 'Hello, what can you do?',
+      calls: [{id: 'greeting', name: 'generate', kind: 'tool', status: 'completed'}], cursor: 1, more: false,
+      outcome: null, waitingInput: true,
+      output: {type: 'response.completed', response: {content: 'Send a food photo and I will estimate its calories and record it.'}},
+    }}},
+  ],
+}
 let fixture = evidence
 let builds = 0
 let feedback: string[] = []
@@ -75,7 +99,8 @@ await machine.admit(readFileSync('tests/fixtures/development-review.bundle'))
 const results: {name: string; elapsedMs: number; outcome: Json; verdict: Json; requests: number;
   builds: number; feedback: string[]; usage: unknown; expected: boolean; actual: boolean}[] = []
 try {
-  for (const [name, input, accepted] of [['observed-json', evidence, true], ['missing-tests', missing, false], ['wrong-calculation', broken, false]] as const) {
+  for (const [name, input, accepted] of [['observed-json', evidence, true], ['missing-tests', missing, false],
+    ['wrong-calculation', broken, false], ['photo-text-only', photo, false]] as const) {
     fixture = input
     builds = 0
     feedback = []
@@ -109,6 +134,10 @@ try {
       assert.equal((result.verdict as {status: string}).status, 'completed')
       assert.ok(result.feedback.includes('code_correctness: correct_logic_or_calculation'),
         'A rejection must identify incorrect code, not invent missing observations')
+    }
+    if (result.name === 'photo-text-only') {
+      assert.ok(result.feedback.includes('observed_tests: demonstrate_missing_behavior'),
+        'A greeting cannot certify requested photo processing')
     }
   }
 } finally { await machine.close(); javascript.close() }

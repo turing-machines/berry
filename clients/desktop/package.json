@@ -18,6 +18,7 @@
   "build": {
     "appId": "ai.strawberry.berry.client",
     "productName": "Berry",
+    "icon": "../app/assets/icon.png",
     "directories": {
       "output": "release"
     },
@@ -26,8 +27,9 @@
       "preload.cjs",
       "package.json",
       {
-        "from": "../app/assets/icon.png",
-        "to": "icon.png"
+        "from": "../app/assets",
+        "to": ".",
+        "filter": ["icon.png"]
       },
       {
         "from": "../app/dist",
@@ -44,7 +46,7 @@
       }
     ],
     "win": {
-      "signAndEditExecutable": false
+      "signExecutable": false
     }
   },
   "dependencies": {

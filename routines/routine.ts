@@ -241,7 +241,10 @@ export class Routine {
       if (received.outcome.status !== 'completed') return finish(received.outcome)
       const response = readGeneration(received.outcome.content)
       if (response.status !== 'tool_calls') {
-        if (response.status !== 'completed') return finish({ status: 'failed', content: `Generation ${response.status}` })
+        if (response.status !== 'completed') return finish({ status: 'failed', content:
+          response.incomplete_details?.reason === 'max_output_tokens'
+            ? `Model reached its output token limit (${this.#model.settings.max_output_tokens}). No tool calls from the incomplete response were executed.`
+            : `Generation ${response.status}` })
         let value: Json = response.text
         try {
           if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json

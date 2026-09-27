@@ -1,0 +1,240 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { compose } from '../composition/compose.ts'
+import { Hosting } from '../composition/hosting.ts'
+import { Host } from '../composition/host.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
+import { Workspace } from '../adapters/workspace/workspace.ts'
+import { ModelCatalog } from '../machine/models/catalog.ts'
+import { buildComposition } from '../routines/build.ts'
+import { compositionLoader } from '../routines/load.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+import { stateTools } from '../machine/state.ts'
+import type { Json } from '../machine/memory/value.ts'
+import { address } from '../machine/memory/value.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
+import { program } from './helpers.ts'
+
+const files = [
+  {uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from('<!doctype html><title>Tracker</title><link rel="stylesheet" href="style.css"><h1>Tracker</h1><script src="app.js"></script>').toString('base64')},
+  {uri: 'file:///style.css', mimeType: 'text/css', blob: Buffer.from('h1 {color: green}').toString('base64')},
+  {uri: 'file:///app.js', mimeType: 'text/javascript', blob: Buffer.from('document.title = "Ready"').toString('base64')},
+]
+const clock = new SystemClock()
+async function fixture(t: TestContext, store = new MemoryStore(), native = false) {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-hosting-')), code = new JavaScript()
+  const workspace = native ? new Workspace(directory) : undefined
+  let hosting!: Hosting
+  const machine = await compose(store, machine => {
+    hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
+    return [...hosting.bindings, ...stateTools(machine.state!, 'user'), program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))]
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state'], code)})
+  const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])
+  await host.listen()
+  t.after(async () => { await host.close(); await code.close(); await workspace?.close(); await rm(directory, {recursive: true, force: true}) })
+  let sequence = 0
+  const call = (name: string, input: Json) => {
+    const binding = hosting.bindings.find(item => item.id === name)!
+    if (!('tool' in binding)) throw new Error('Missing hosting tool')
+    return binding.tool.execute(input, {id: `call-${++sequence}`, signal: new AbortController().signal})
+  }
+  const serve = async (root: string) => {
+    const result = await call('serve', {name: 'Tracker', root, index: 'file:///index.html'})
+    assert.equal(result.isError, false, JSON.stringify(result))
+    const record = result.content as {id: string}
+    const item = (await hosting.services.list()).find(item => (item as {id: string}).id === record.id) as {observation: {url: string}}
+    return {id: record.id, url: item.observation.url}
+  }
+  return {machine, hosting, host, code, call, serve, store}
+}
+
+test('serve rejects workspace paths and missing installations without admitting a service', async t => {
+  const f = await fixture(t)
+  for (const [root, error] of [['blade-runner-site', 'Invalid content reference'], [address('missing installation'), 'Unknown site installation']] as const) {
+    assert.deepEqual(await f.call('serve', {name: 'Site', root, index: 'file:///index.html'}),
+      {isError: true, content: {error}})
+  }
+  assert.deepEqual(await f.hosting.services.list(), [])
+})
+
+test('invalid native URL is a known rejection before any process or service exists', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  const rejected = await f.call('start_service', {name: 'Invalid URL', command: process.execPath,
+    args: ['-e', 'process.stdout.write("must not launch")'], url: 'http://localhost:8080'})
+  assert.deepEqual(rejected, {isError: true, content: {error: 'Service UI must use a loopback HTTP URL'}})
+  assert.deepEqual(await f.hosting.services.list(), [])
+})
+
+test('static resource-only installations serve normal HTTP with isolated origins and no executions', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.install(buildComposition([], null, [], [], [], files), [])
+  const first = await f.serve(root), second = await f.serve(root)
+  const declarations = await f.machine.state!.get('machine.services', 'entries')
+  const closure = importBundle(await f.machine.export(address(declarations.value)))
+  assert.ok(closure.memory.has(root), 'Service intent retains its installation through an explicit content edge')
+  assert.notEqual(new URL(first.url).origin, new URL(second.url).origin)
+  const html = await fetch(first.url)
+  assert.equal(html.status, 200); assert.match(await html.text(), /Tracker/)
+  assert.match(html.headers.get('content-security-policy')!, /worker-src 'none'/)
+  assert.equal((await fetch(first.url + 'style.css')).headers.get('content-type'), 'text/css')
+  assert.equal(await (await fetch(first.url + 'app.js')).text(), 'document.title = "Ready"')
+  assert.equal(await (await fetch(first.url, {method: 'HEAD'})).text(), '')
+  assert.equal((await fetch(new URL(first.url).origin)).status, 404)
+  assert.equal((await fetch(first.url, {headers: {Origin: new URL(second.url).origin}})).status, 403)
+  assert.equal((await fetch(first.url + '%2e%2e%2fsecret')).status, 400)
+  assert.equal((await fetch(first.url + 'api/calls/absent', {method: 'POST', headers: {'content-type': 'application/json'}, body: '{"requestId":"test"}'})).status, 409)
+  assert.equal(f.machine.executions.length, 0, 'Serving and viewing are not synthetic agent executions')
+  await f.hosting.services.stop(first.id)
+  await assert.rejects(fetch(first.url))
+  assert.equal((await fetch(second.url)).status, 200, 'Stopping one site leaves another available')
+})
+
+test('scoped HTTP calls use real Control receipts and shared data, excluding other services and private exports', async t => {
+  const f = await fixture(t)
+  const source = {path: 'save.md', content: `---
+name: save
+description: Store the submitted value.
+language: javascript
+input: {type: string}
+output: {type: object}
+tools: [set_state]
+---
+export function step({state, input, results}) {
+  if (state === null) return {state: true, consume: [], calls: [{target: 'set_state', args: {key: 'tracker', version: 0, value: input}}]}
+  return {state, consume: results.map(x => x.id), calls: [], result: results[0].outcome}
+}`}
+  const root = await f.machine.install(buildComposition([source], 'save', [], ['set_state'], [], files), ['set_state'])
+  const first = await f.serve(root), second = await f.serve(root)
+  const post = (input: string, requestId = 'one') => fetch(first.url + 'api/calls/save', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId, input})})
+  const response = await post('READY'), receipt = await response.json() as {executionId: string}
+  assert.equal(response.status, 202, JSON.stringify(receipt))
+  assert.deepEqual(await (await post('READY')).json(), receipt)
+  assert.equal((await post('different')).status, 409)
+  assert.equal((await f.machine.run(receipt.executionId)).status, 'completed')
+  const status = await fetch(first.url + 'api/executions/' + encodeURIComponent(receipt.executionId))
+  assert.equal(status.status, 200); assert.equal((await status.json() as any).outcome.status, 'completed')
+  assert.equal((await fetch(second.url + 'api/executions/' + encodeURIComponent(receipt.executionId))).status, 409)
+  assert.equal((await f.machine.state!.get('user', 'tracker')).value, 'READY')
+  assert.equal(f.machine.executions.length, 1)
+  await f.host.close()
+  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())))
+  assert.equal((await reopened.machine.state!.get('user', 'tracker')).value, 'READY')
+  const sites = await reopened.hosting.services.list() as any[]
+  assert.equal(sites.length, 2)
+  assert.equal((await fetch(sites[0].observation.url)).status, 200)
+  assert.equal(reopened.machine.executions.length, 1, 'Restoration does not issue native or model calls')
+})
+
+test('a native service owns a real process beyond its initiating call and joins explicit stop', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  const result = await f.call('start_service', {name: 'Background monitor', command: process.execPath,
+    args: ['-e', 'process.stdout.write("READY"); setInterval(() => {}, 1000)']})
+  assert.equal(result.isError, false)
+  const id = (result.content as {id: string}).id
+  let observation: any
+  for (let attempt = 0; attempt < 100; attempt++) {
+    observation = (await f.hosting.services.list() as any[])[0].observation
+    if (observation.stdout === 'READY') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(observation.stdout, 'READY'); assert.equal(observation.state, 'running')
+  assert.equal((await f.hosting.services.stop(id)).status, 'stopped')
+  assert.equal((await f.hosting.services.list() as any[])[0].observation, undefined)
+})
+
+test('a naturally completed service is not relaunched by a later orderly restart', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  const result = await f.call('start_service', {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")'], restore: true})
+  assert.equal(result.isError, false)
+  let record: any
+  for (let attempt = 0; attempt < 100; attempt++) {
+    record = (await f.hosting.services.list())[0]
+    if (record.status === 'completed') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(record.status, 'completed'); assert.equal(record.observation.stdout, 'DONE')
+  await f.host.close()
+  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())), true)
+  const restored = (await reopened.hosting.services.list() as any[])[0]
+  assert.equal(restored.status, 'completed'); assert.equal(restored.observation, undefined)
+})
+
+test('nonzero native exit is a service failure, not successful completion or automatic retry', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  await f.call('start_service', {name: 'Broken service', command: process.execPath, args: ['-e', 'process.exitCode = 7'], restore: true})
+  let record: any
+  for (let attempt = 0; attempt < 100; attempt++) {
+    record = (await f.hosting.services.list())[0]
+    if (record.status === 'failed') break
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(record.status, 'failed'); assert.equal(record.observation.exitCode, 7)
+  await f.host.close()
+  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())), true)
+  assert.equal((await reopened.hosting.services.list() as any[])[0].observation, undefined)
+})
+
+test('concurrent HTTP requests cannot race past the site execution limit', async t => {
+  const store = new class extends MemoryStore {
+    override async append(sequence: number, record: string): Promise<void> {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      await super.append(sequence, record)
+    }
+  }()
+  const f = await fixture(t, store)
+  const root = await f.machine.install(buildComposition([{path: 'hold.md', content: `---
+name: hold
+description: Await explicit input.
+language: javascript
+port: {input: true, output: false, limits: {messages: 16, bytes: 1024, pending: 8}}
+---
+export function step() {return {state: null, consume: [], calls: [], wait: true}}
+`}], 'hold', [], [], [], files), [])
+  const site = await f.serve(root)
+  const post = (requestId: string) => fetch(site.url + 'api/calls/hold', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId})})
+  for (let i = 0; i < 7; i++) assert.equal((await post(String(i))).status, 202)
+  const batch = await Promise.all(Array.from({length: 4}, (_, i) => post(`race-${i}`)))
+  assert.equal(batch.filter(response => response.status === 202).length, 1)
+  assert.equal(f.machine.executions.length, 8)
+  assert.equal((await post('0')).status, 202, 'A full site can still return an accepted receipt')
+})
+
+test('the running host delivers finite scheduled work without a conversation and preserves its data on reopen', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.install(buildComposition([{path: 'monitor.md', content: `---
+name: monitor
+description: Count observed background occurrences.
+language: javascript
+output: {type: object}
+tools: [get_state, set_state]
+---
+export function step({state, results}) {
+  if (state === null) return {state: 'reading', consume: [], calls: [{target: 'get_state', args: {key: 'ticks'}}]}
+  const outcome = results[0].outcome, consume = results.map(item => item.id)
+  if (outcome.status !== 'completed' || state === 'writing') return {state, consume, calls: [], result: outcome}
+  return {state: 'writing', consume, calls: [{target: 'set_state', args: {key: 'ticks', version: outcome.content.version, value: (outcome.content.value ?? 0) + 1}}]}
+}
+`}], 'monitor', [], ['get_state', 'set_state']), ['get_state', 'set_state'])
+  const result = await f.call('create_schedule', {name: 'Counter', root, entry: 'monitor', start: Date.now() + 100,
+    interval: 1000, until: Date.now() + 15000, maxRuns: 2, missed: 'latest', limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}})
+  assert.equal(result.isError, false)
+  let status = ''
+  for (let attempt = 0; attempt < 160; attempt++) {
+    status = (await f.hosting.schedules.read() as any).items[0].status
+    if (status === 'completed' && f.machine.executions.every(execution => execution.outcome)) break
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.equal(status, 'completed')
+  assert.equal((await f.machine.state!.get('user', 'ticks')).value, 2)
+  assert.equal(f.machine.executions.length, 2)
+  assert.ok(f.machine.executions.every(execution => execution.outcome?.status === 'completed'), JSON.stringify(f.machine.executions.map(execution => execution.outcome)))
+  await f.host.close()
+  const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())))
+  await reopened.hosting.schedules.tick()
+  assert.equal(reopened.machine.executions.length, 2)
+  assert.equal((await reopened.machine.state!.get('user', 'ticks')).value, 2)
+})

@@ -13,7 +13,8 @@ import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
 
 const names = ['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
-  'browser_press_key', 'browser_select_option', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot']
+  'browser_press_key', 'browser_select_option', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot',
+  'browser_console_messages', 'browser_network_requests', 'browser_network_request']
 
 type Configuration = Readonly<{ workspace: string; profile: string; headless: boolean;
   environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string }>
@@ -139,9 +140,32 @@ export class Browser {
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
       if (response.isError !== true) await this.view.completed(definition.name, args as Json)
       signal.throwIfAborted()
+      const page = this.view.page
+      const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
+      if (page) content.unshift({ type: 'text', text: 'Observed browser page: ' + JSON.stringify(page) })
+      if (model && page && !['browser_console_messages', 'browser_network_requests', 'browser_network_request'].includes(definition.name)) {
+        // Automatic SDK snapshots are file links. Explicit snapshots return the
+        // state inline, before another model turn can miss transient feedback.
+        // Observation failure cannot turn an already performed action into refusal.
+        const observations = [
+          ...(!['browser_snapshot', 'browser_take_screenshot'].includes(definition.name)
+            ? [{name: 'browser_snapshot', arguments: {}, label: 'Page state after action (observed data)'}] : []),
+          {name: 'browser_console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
+        ]
+        for (const read of observations) {
+          try {
+            const observation = await this.#client.callTool({name: read.name, arguments: read.arguments}, undefined, {signal, timeout: 5000})
+            content.push({type: 'text', text: `${read.label}${observation.isError === true ? ' unavailable.' : ':'}`})
+            content.push(...observation.content as typeof content)
+          } catch {
+            signal.throwIfAborted()
+            content.push({type: 'text', text: `${read.label} unavailable. Read ${read.name} before claiming the result is verified.`})
+          }
+        }
+      }
       const parts: Part[] = []
       let remaining = 2 * 1024 * 1024
-      for (const block of response.content as { type: string; text?: string; data?: string; mimeType?: string }[]) {
+      for (const block of content) {
         if (block.type === 'text' && typeof block.text === 'string') {
           const limit = Math.min(remaining, 128 * 1024)
           const bytes = Buffer.from(block.text)

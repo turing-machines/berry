@@ -34,7 +34,7 @@ questions:
       correct_logic_or_calculation: An expression, condition or data transformation produces a wrong result for a required case.
   interfaces:
     type: choice
-    instructions: Do names, exports, input/output schemas, conversation declarations and tool declarations match the requested interfaces? Model selection uses catalog queries; generate is internal transport. Judge actual source declarations, not incidental storage addresses.
+    instructions: Do names, exports, input/output schemas, conversation declarations and tool declarations match the requested interfaces? Required media capabilities must be declared in model.select.input_modalities or established by an explicit model binding. A port or a prompt mentioning photos does not establish vision. Model selection uses catalog queries; generate is internal transport. Judge actual source declarations, not incidental storage addresses.
     criteria:
       complete: The requested interfaces and declarations are present and compatible.
       correct_declared_interfaces: A required name, export, schema, conversation or tool declaration is missing or incompatible.
@@ -46,10 +46,10 @@ questions:
       correct_composition_or_outcomes: Requested calls, ordering, feedback, bounds or failure propagation are missing or incorrect.
   observed_tests:
     type: choice
-    instructions: Do recorded executions demonstrate the deliverable on representative inputs and any test scenarios explicitly requested by the user? Match each test's own input, calls and result. A completed conversation answer is in output.response.content even when outcome is null. A request to test does not require exhaustive branch coverage or executing every validation guard; assess those guards from sources under code_correctness. Do not demand unrelated tests or retesting unchanged dependencies. Instruction-only libraries need no execution.
+    instructions: Do recorded executions demonstrate the deliverable on representative inputs and any test scenarios explicitly requested by the user? Match each test's own input, calls and result. Core requested modalities need real evidence; text-only tests cannot establish photo, audio or video processing. A completed conversation answer is in output.response.content even when outcome is null. A request to test does not require exhaustive branch coverage or executing every validation guard; assess those guards from sources under code_correctness. Do not demand unrelated tests or retesting unchanged dependencies. Instruction-only libraries need no execution.
     criteria:
       complete: Representative observed results support the deliverable and all explicitly requested test scenarios are present; exhaustive coverage is not required.
-      demonstrate_missing_behavior: No relevant observed result supports the deliverable, an explicitly requested test scenario is absent, or an observed result contradicts the goal.
+      demonstrate_missing_behavior: A core requested capability lacks representative evidence, an explicitly requested test scenario is absent, or an observed result contradicts the goal.
   preserved_behavior:
     type: choice
     instructions: For a revision with preservation requirements, compare baseline and current sources and observations. Are the requested unchanged behavior, dependencies and installations preserved? If no preservation is requested, this criterion is complete.

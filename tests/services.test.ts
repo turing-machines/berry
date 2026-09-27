@@ -1,0 +1,53 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { Services, type ServiceDriver } from '../machine/services.ts'
+import { State } from '../machine/history/state.ts'
+import { History } from '../machine/history/history.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { FaultStore } from './helpers.ts'
+
+test('durable service intent survives restart without blindly repeating an uncertain process', async () => {
+  let starts = 0, stops = 0
+  const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+    start: async () => { starts++; return {read: () => ({alive: true}), close: async () => { stops++ }} }}
+  const store = new MemoryStore(), history = await History.open(store, () => 'services')
+  const first = new Services(new State(history), [driver])
+  const record = await first.start('Worker', 'process', {}, true, 'one')
+  assert.equal((await first.start('Worker', 'process', {}, true, 'one')).id, record.id)
+  assert.equal(starts, 1)
+  await assert.rejects(first.start('Changed', 'process', {}, true, 'one'), /another definition/)
+  // Snapshot while running models abrupt loss of the owning host.
+  const crash = await Array.fromAsync(store.read())
+  await first.close(); assert.equal(stops, 1)
+  const h2 = await History.open(new MemoryStore(crash), () => 'unused'), second = new Services(new State(h2), [driver])
+  await second.open(); assert.equal(starts, 1)
+  assert.equal((await second.list() as any[])[0].status, 'unknown')
+  assert.equal((await second.stop(record.id)).status, 'unknown')
+  await second.close(); await h2.close()
+  // Orderly shutdown is different: physical cleanup was acknowledged.
+  const h3 = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  const third = new Services(new State(h3), [driver])
+  await third.open(); assert.equal(starts, 2)
+  await third.stop(record.id); await third.close(); await h3.close(); await history.close()
+})
+
+test('storage failure never precedes an external start, and driver changes do not hide uncertainty', async () => {
+  for (const after of [false, true]) {
+    let starts = 0
+    const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+      start: async () => { starts++; return {read: () => null, close: async () => {}} }}
+    const store = new FaultStore(), history = await History.open(store, () => 'services'), services = new Services(new State(history), [driver])
+    await services.open(); store.failAt = history.revision; store.after = after
+    await assert.rejects(services.start('Worker', 'process', {}, true, 'one'), /Injected|unavailable/)
+    assert.equal(starts, 0)
+    await services.close()
+    const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+    const reopened = new Services(new State(restored), [{...driver, version: 'changed'}])
+    await reopened.open()
+    const rows = await reopened.list() as any[]
+    assert.equal(rows.length, after ? 1 : 0)
+    if (after) assert.equal(rows[0].status, 'unknown')
+    assert.equal(starts, 0)
+    await reopened.close(); await restored.close(); await history.close()
+  }
+})

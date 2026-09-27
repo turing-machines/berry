@@ -1,4 +1,3 @@
-import { isObject } from '../utils/object.ts'
 import { createServer, type IncomingMessage, type ServerResponse, type Server as HTTPServer } from 'node:http'
 import { once } from 'node:events'
 import { timingSafeEqual } from 'node:crypto'
@@ -7,45 +6,17 @@ import type { Agents } from '../machine/agents.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { Resource } from './resource.ts'
+import { HTTPError, object, body } from './request.ts'
 
 export type Configuration = Readonly<{
   token: string
   clientOrigin?: string
 }>
 
-class HTTPError extends Error {
-  readonly status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-function object(value: unknown, keys: readonly string[]): Record<string, Json> {
-  if (!isObject(value) || Object.keys(value).some(key => !keys.includes(key))) {
-    throw new HTTPError(400, 'Invalid request fields')
-  }
-  return value as Record<string, Json>
-}
-
 function integer(value: string | null, fallback: number): number {
   if (value === null) return fallback
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) throw new HTTPError(400, 'Invalid cursor or limit')
   return Number(value)
-}
-
-async function body(request: IncomingMessage): Promise<unknown> {
-  if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json'
-    || request.headers['content-encoding'] !== undefined) throw new HTTPError(415, 'Expected uncompressed application/json')
-  const chunks: Buffer[] = []
-  let bytes = 0
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    bytes += (chunk as Buffer).length
-    if (bytes > 8_388_608) throw new HTTPError(413, 'Request body exceeds 8 MiB')
-    chunks.push(chunk as Buffer)
-  }
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) }
-  catch { throw new HTTPError(400, 'Invalid UTF-8 JSON') }
 }
 
 export class Server {
@@ -177,7 +148,8 @@ export class Server {
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
-      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead) || !['after', 'limit'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isCallRead) || !['after', 'limit'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
@@ -260,6 +232,10 @@ export class Server {
         if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
         const executionId = await this.#agents.resume(id)
         json({ machineId: this.#machine.id, executionId }, 202)
+      } else if (isCallRead && id) {
+        try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
+        json(await this.#machine.queries.observe(id, {signal: lifetime.signal,
+          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}))
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (action === 'cancel') {

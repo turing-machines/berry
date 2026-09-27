@@ -85,8 +85,8 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     const model = source.questions === undefined
-      ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined })
-      : catalog.resolve(source.model, { operation: 'classification' })
+      ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined }, grants)
+      : catalog.resolve(source.model, { operation: 'classification' }, grants)
     return { source, model }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
@@ -108,7 +108,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
         if (byName.has(id)) pending.push(id)
       }
     }
-    for (const id of needed) if (!grants.has(id)) throw new Error(`Routine dependency is not granted: ${id}`)
+    for (const id of needed) if (!grants.has(id)) throw new UnavailableBinding(`Routine dependency is not granted: ${id}`)
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))

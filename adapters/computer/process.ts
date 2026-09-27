@@ -5,7 +5,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { Refusal } from '../workspace/workspace.ts'
 
 type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
-export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number; bytes: number }>
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number }>
 
 // A live host handle and bounded observations. Accepted calls remain in History.
 export class Process {
@@ -77,7 +77,7 @@ export class Process {
         void this.stop().catch(() => {})
       }
     })
-    void clock.wait(launch.timeout, this.#timer.signal).then(() => {
+    if (launch.timeout !== null) void clock.wait(launch.timeout, this.#timer.signal).then(() => {
       if (!this.#finished) { this.#timedOut = true; void this.stop().catch(() => {}) }
     }, error => {
       if (!this.#timer.signal.aborted) {

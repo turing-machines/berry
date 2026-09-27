@@ -12,6 +12,7 @@ import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMess
 import { userContent } from './content.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 import type { Retry } from '../../machine/models/error.ts'
+import { plainDialect, type Dialect } from '../models/dialect.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
@@ -21,8 +22,9 @@ export class OpenRouterGeneration implements Generation {
   readonly #descriptor: GenerationDescriptor
   readonly #client: OpenAI
   readonly #clock: Clock
+  readonly #dialect: Dialect
 
-  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock, dialect: Dialect = plainDialect) {
     if (!key) throw new Error('OpenRouter API key is required')
     if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'generation'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'audio', 'video', 'file'].includes(modality))
@@ -31,13 +33,22 @@ export class OpenRouterGeneration implements Generation {
     }
     this.#descriptor = immutable(descriptor)
     this.#clock = clock
+    this.#dialect = dialect
     this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, timeout: 1800000, logLevel: 'off' })
   }
 
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.#descriptor.settings)
-    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported OpenRouter setting')
+    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature', 'extra_body'].includes(k))) throw new Error('Unsupported OpenRouter setting')
+    let routing: Readonly<{ only: readonly string[] }> | undefined
+    if (settings.extra_body !== undefined) {
+      validateValue(settings.extra_body, { type: 'object', properties: { provider: { type: 'object', properties: {
+        only: { type: 'array', items: { type: 'string' } },
+      }, required: ['only'], additionalProperties: false } }, required: ['provider'], additionalProperties: false })
+      routing = (settings.extra_body as { provider: { only: string[] } }).provider
+      if (!routing.only.length || new Set(routing.only).size !== routing.only.length || routing.only.some(id => !id.trim())) throw new Error('Invalid provider allowlist')
+    }
     const max = settings.max_output_tokens
     if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
@@ -79,16 +90,13 @@ export class OpenRouterGeneration implements Generation {
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
       ...(plugins.length ? { plugins } : {}),
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
-      provider: { require_parameters: true, allow_fallbacks: false },
+      provider: { ...routing, require_parameters: true, allow_fallbacks: false },
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
       ...(input.output === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
         name: 'routine_output', strict: true, schema: schema!,
       } } }),
-      ...(input.tools.length === 0 ? {} : { tools: input.tools.map(tool => {
-        if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
-        return { type: 'function', function: { name: tool.name, description: tool.description, parameters: toolSchema(tool) } }
-      }) }) }
+      ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }) }
     const retry = readRetry(input.retry)
     return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
   }
@@ -99,6 +107,9 @@ export class OpenRouterGeneration implements Generation {
       || request.body.stream !== (this.#descriptor.interaction === 'stream')
       || request.body.stream && (!call.port || !this.#descriptor.port)) {
       return { isError: true, content: 'Invalid prepared model request' }
+    }
+    if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))) {
+      return { isError: true, content: 'Prepared tool schemas do not match the configured model dialect' }
     }
     await waitForRetry(request.retry, this.#clock, call.signal)
     let response
@@ -118,8 +129,9 @@ export class OpenRouterGeneration implements Generation {
       throw error
     }
     // Once HTTP streaming has begun, errors cannot replay a possibly visible answer.
+    const decoder = this.#dialect.text()
     const body = request.body.stream
-      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes)
+      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes, decoder)
       : response as unknown as Record<string, Json>
     if (body?.error) {
       const status = (body.error as { code?: number }).code
@@ -132,9 +144,11 @@ export class OpenRouterGeneration implements Generation {
     const choice = body.choices[0] as Record<string, Json>
     const message = choice?.message as Record<string, Json>
     if (!message || message.role !== 'assistant' || typeof choice.finish_reason !== 'string') throw new Error('Malformed model response')
-    let text = message.content === null || message.content === undefined ? '' : message.content
-    if (typeof text !== 'string') throw new Error('Unsupported model content')
-    const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
+    const rawText = message.content === null || message.content === undefined ? '' : message.content
+    if (typeof rawText !== 'string') throw new Error('Unsupported model content')
+    if (!request.body.stream) { decoder.write(rawText); decoder.finish() }
+    let text = decoder.value
+    const status: GenerationResult['status'] = decoder.error ? 'incomplete' : message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
     const calls: GenerationResult['calls'][number][] = []
     if (status === 'tool_calls') {
@@ -145,7 +159,10 @@ export class OpenRouterGeneration implements Generation {
         if (!native || native.type !== 'function' || typeof native.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') {
           throw new Error('Malformed tool call')
         }
-        calls.push(toolCall(native.id, fn.name, request.tools, () => JSON.parse(fn.arguments as string) as Json))
+        calls.push(toolCall(native.id, fn.name, request.tools, () => {
+          const tool = request.tools.find(tool => tool.name === fn.name)!
+          return this.#dialect.tool(toolSchema(tool)).decode(JSON.parse(fn.arguments as string) as Json)
+        }))
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
       throw new Error('Inconsistent generation completion')
@@ -156,6 +173,16 @@ export class OpenRouterGeneration implements Generation {
     }
     return { isError: false, content: { status, text, calls, continuation: message,
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
-      metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason } } }
+      metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason,
+        ...(decoder.error ? { error: decoder.error } : {}) },
+      ...(status === 'incomplete' && choice.finish_reason === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }
+  }
+
+  #tools(tools: readonly ToolDefinition[]): Json[] {
+    return tools.map(tool => {
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
+      return { type: 'function', function: { name: tool.name, description: tool.description,
+        parameters: this.#dialect.tool(toolSchema(tool)).schema } }
+    })
   }
 }

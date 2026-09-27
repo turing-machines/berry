@@ -1,0 +1,174 @@
+import type { Machine } from '../machine/machine.ts'
+import { Services, type ServiceDriver } from '../machine/services.ts'
+import { Schedules, scheduleDefinition, type ScheduleConfiguration } from '../machine/schedules.ts'
+import type { Binding } from '../machine/control/step.ts'
+import type { Clock } from '../machine/control/clock.ts'
+import { validateInput, type ToolDefinition, type Schema } from '../machine/control/tool-definition.ts'
+import { address, type Json } from '../machine/memory/value.ts'
+import { isReference, reference } from '../machine/memory/memory.ts'
+import { isObject } from '../utils/object.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
+import { Site } from '../server/site.ts'
+import type { Resource } from '../server/resource.ts'
+import { siteFiles } from '../routines/site.ts'
+import type { Workspace } from '../adapters/workspace/workspace.ts'
+import { Process } from '../adapters/computer/process.ts'
+
+const web: ToolDefinition = { name: 'serve', description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Closing its view does not stop serving.',
+  input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: 'Accepted sha256: installation root containing the site resources, not a workspace path. Use start_service for a workspace server.'},
+    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
+const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or host shutdown. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash.',
+  input: {type: 'object', properties: {name: {type: 'string'}, command: {type: 'string'}, args: {type: 'array', items: {type: 'string'}}, cwd: {type: 'string'}, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. Availability is established by the application, not by successful spawn.'}},
+    required: ['name', 'command'], additionalProperties: false}, output: {type: 'object'} }
+
+// Assembly connects retained service intent to the two concrete host facilities.
+// The web API invokes Machine admission, never a Tool implementation directly.
+export class Hosting {
+  readonly services: Services
+  readonly schedules: Schedules
+  readonly bindings: readonly Binding[]
+  readonly resource: Resource
+  readonly scheduleResource: Resource
+
+  constructor(machine: Machine, clock: Clock, workspace?: Workspace, environment: Readonly<Record<string, string>> = {}) {
+    if (!machine.state) throw new Error('Hosting requires persistent state')
+    const installed = (root: string) => {
+      const found = machine.installations.find(item => item.root === root)
+      if (!found?.available) throw new Error(found?.reason ?? 'Unknown site installation')
+      return found.installation
+    }
+    const siteConfiguration = (configuration: Json) => {
+      if (!isObject(configuration) || !isReference(configuration.root!)) throw new Error('Site requires an installation reference')
+      const decoded = {...configuration, root: configuration.root.$ref}
+      validateInput(web, decoded)
+      return decoded as {root: string; index: string}
+    }
+    const content = async (configuration: Json) => {
+      const {root, index} = siteConfiguration(configuration)
+      const source = installed(root), graph = importBundle(await machine.export(source.composition.$ref))
+      return siteFiles(ref => graph.memory.get(ref), graph.root, index)
+    }
+    const drivers: ServiceDriver[] = [{ name: 'http', version: address({implementation: 'http-service-v1', definition: web}), recoverable: true,
+      validate: async configuration => { await content(configuration) },
+      start: async (id, configuration) => {
+        const {root} = siteConfiguration(configuration)
+        const files = await content(configuration)
+        const prefix = `site:${address(id).slice(7, 39)}:`
+        let admitting = 0
+        const site = new Site({...files,
+          call: async (name, input, requestId) => {
+            if (!installed(root).exports.some(entry => entry.name === name)) throw new Error('Site export is not granted')
+            let active = 0, after = 0
+            for (;;) {
+              const page = machine.queries.list({active: true, roots: true, after, limit: 128})
+              active += page.items.filter(item => item.requestId?.startsWith(prefix)).length
+              if (!page.more) break
+              after = page.cursor
+            }
+            const receipt = prefix + address(requestId).slice(7)
+            if (active + admitting >= 8 && !machine.queries.request(receipt)) throw new Error('Site execution capacity reached')
+            admitting++
+            try {
+              const executionId = await machine.startInstalled(root, name, input,
+                {calls: 64, steps: 192, concurrency: 2, deadline: clock.now() + 300000}, receipt)
+              return {executionId}
+            } finally { admitting-- }
+          },
+          inspect: id => {
+            const execution = machine.inspect(id)
+            if (!execution.requestId?.startsWith(prefix)) throw new Error('Execution is outside this site')
+            return {executionId: id, outcome: execution.outcome}
+          },
+        })
+        try { const url = await site.listen(); return {read: () => ({url, status: 'listening'}), close: () => site.close()} }
+        catch (error) { await site.close(); throw error }
+      },
+    }]
+    if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v1', workspace: workspace.version, environment, bytes: 1048576, definition: native}), recoverable: false,
+      validate: async configuration => {
+        validateInput(native, configuration)
+        const args = configuration as {command: string; args?: string[]; cwd?: string; url?: string}
+        if (!args.command || args.command.includes('\0') || args.args?.some(arg => arg.includes('\0'))) throw new Error('Invalid process command')
+        if (args.url) {
+          const url = new URL(args.url)
+          if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) throw new Error('Service UI must use a loopback HTTP URL')
+        }
+        await workspace.directory(args.cwd ?? '.')
+      },
+      start: async (_id, configuration) => {
+        const args = configuration as {command: string; args?: string[]; cwd?: string; url?: string}
+        const cwd = await workspace.directory(args.cwd ?? '.')
+        const process = new Process({command: args.command, ...(args.args ? {args: args.args} : {}), cwd, timeout: null, bytes: 1048576}, environment, clock)
+        try {
+          await process.ready
+          return {read: () => {
+            const {stdout, stderr, cursor: _, more: __, ...observation} = process.read()
+            return {...observation, stdout: stdout.slice(0, 1024), stderr: stderr.slice(0, 1024),
+              ...(args.url && !process.finished ? {url: args.url} : {})}
+          }, done: process.done.then(() => {
+            const result = process.read()
+            if (result.exitCode !== 0 || result.truncated) throw new Error(result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`)
+          }),
+            close: async () => { await process.stop(); await process.done }}
+        } catch (error) { await process.stop(); await process.done.catch(() => {}); throw error }
+      },
+    })
+    this.services = new Services(machine.state, drivers)
+    this.schedules = new Schedules(machine, clock)
+    const start = (definition: ToolDefinition, driver: string): Binding => ({id: definition.name,
+      version: address({implementation: 'hosting-v1', definition, driver: drivers.find(item => item.name === driver)!.version}),
+      tool: {definition, execute: async (input, call) => {
+        validateInput(definition, input)
+        call.signal.throwIfAborted()
+        const configuration = input as {name: string; restore?: boolean}
+        let retained: Json
+        // Reuse driver validation before admission. This phase has no launch or
+        // journal effect; failures during service admission still propagate.
+        try {
+          retained = driver === 'http' ? {...input as Record<string, Json>, root: reference((input as {root: string}).root)} : input as Json
+          await drivers.find(item => item.name === driver)!.validate(retained)
+        } catch (error) {
+          call.signal.throwIfAborted()
+          return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
+        }
+        const record = await this.services.start(configuration.name, driver, retained, configuration.restore ?? driver === 'http', call.id, call.signal)
+        return {isError: record.status !== 'running', content: record}
+      }},
+    })
+    const control = (name: string, description: string, properties: Record<string, Schema>, required: string[], operation: (input: Record<string, Json>) => Promise<Json>) => {
+      const definition: ToolDefinition = {name, description, input: {type: 'object', properties, required, additionalProperties: false}, output: {type: 'object'}}
+      return {id: name, version: address({implementation: 'hosting-v1', definition}), tool: {definition, execute: async (input: Json | undefined, call: {signal: AbortSignal}) => {
+        validateInput(definition, input); call.signal.throwIfAborted()
+        return {isError: false, content: await operation(input as Record<string, Json>)}
+      }}}
+    }
+    const stop = control('stop_service', 'Revoke a service and stop its locally owned resource. Data and history are retained. An unknown resource remains explicitly unconfirmed.', {id: {type: 'string'}}, ['id'], async input => this.services.stop(input.id as string))
+    const pause = control('pause_schedule', 'Pause future schedule occurrences. Accepted executions continue under their original limits.', {id: {type: 'string'}}, ['id'], async input => this.schedules.pause(input.id as string))
+    this.bindings = [start(web, 'http'), ...(workspace ? [start(native, 'process')] : []),
+      control('inspect_services', 'Inspect retained service intent and current HTTP/process observations. Unknown process outcomes do not establish termination or success.', {}, [], async () => ({items: await this.services.list()})),
+      stop, pause,
+      control('inspect_schedules', 'Inspect schedules and the execution IDs of their most recent occurrences.', {}, [], () => this.schedules.read()),
+      {id: scheduleDefinition.name, version: address({implementation: 'schedules-v1', definition: scheduleDefinition}), tool: {definition: scheduleDefinition,
+        execute: async (input, call) => {
+          validateInput(scheduleDefinition, input); call.signal.throwIfAborted()
+          return {isError: false, content: await this.schedules.create(input as ScheduleConfiguration, call.id)}
+        }}},
+    ]
+    this.resource = {name: 'services', open: () => this.services.open(), close: () => this.services.close(),
+      read: async () => ({items: await this.services.list(), ...(this.services.error ? {error: this.services.error} : {})}),
+      send: async (value, signal) => {
+        signal.throwIfAborted()
+        validateInput(stop.tool!.definition, value)
+        return this.services.stop((value as {id: string}).id)
+      },
+      subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
+    }
+    this.scheduleResource = {name: 'schedules', open: () => this.schedules.run(), close: () => this.schedules.close(), read: () => this.schedules.read(),
+      send: async (value, signal) => {
+        signal.throwIfAborted(); validateInput(pause.tool!.definition, value)
+        return this.schedules.pause((value as {id: string}).id)
+      },
+      subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
+    }
+  }
+}

@@ -57,6 +57,10 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.ok(fixture.machine.executions.some(execution => execution.target.definition.name === 'format_note' && execution.outcome?.content === 'first: TRIAL'))
   const trial = fixture.machine.executions.find(execution => execution.requestId?.startsWith('agent:'))!
   assert.equal(trial.waitingInput, true)
+  assert.ok(!client.snapshot().instances!.some(instance => instance.id === trial.id), 'Development tests are executions, not opened user instances')
+  const hidden = await fetch(`${url}/instances/${encodeURIComponent(trial.id)}`, {headers: {authorization: `Bearer ${token}`}})
+  assert.equal(hidden.status, 409)
+  await hidden.text()
   await client.select(first.id)
   assert.notEqual(client.snapshot().executionId, trial.id, 'Testing and human conversation have independent lifetimes')
   await send('first use', 'first: FIRST USE')
@@ -100,6 +104,10 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.deepEqual(client.snapshot().messages, messages)
   assert.equal(client.snapshot().draft.text, 'Next revision later')
   assert.equal(client.snapshot().executionId, developerExecution)
+  await client.refreshAgents()
+  assert.ok(client.snapshot().instances!.every(instance => !fixture.machine.inspect(instance.id).requestId?.startsWith('agent:')),
+    'Reopening must not promote retained test executions into user instances')
+  assert.ok(fixture.machine.inspect(trial.id), 'Test evidence remains inspectable in history')
   await client.select(fixture.assembly.entry.target)
   assert.equal(client.snapshot().draft.text, 'Assistant draft')
   assert.equal(fixture.requests.length, 0)

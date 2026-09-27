@@ -256,7 +256,7 @@ test('denied requirements and invalid exports fail before content or installed b
   t.after(async () => await machine.close())
   const bytes = buildComposition([source()], 'agent'), root = importBundle(bytes).root
   const revision = machine.revision, targets = machine.targets
-  await assert.rejects(async () => await machine.install(bytes, []), /not granted/)
+  await assert.rejects(async () => await machine.install(bytes, []), /No configured model/)
   await assert.rejects(async () => await machine.install(bytes, ['model', 'secret-tool']), /exceed/)
   await assert.rejects(async () => (await machine.value(root)), /Unknown value/)
   assert.equal(machine.revision, revision)
@@ -289,6 +289,31 @@ test('failed and uncertain installation commits cannot publish live bindings; re
     assert.equal(restoredResources.targets.length, after ? 2 : 1)
     await restoredHistory.close()
   }
+})
+
+test('a new preferred model does not escape an existing installation grant or prevent reopening', async t => {
+  const path = join(directory(t), 'state.sqlite'), old = model(() => answer('OLD'))
+  const bytes = buildComposition([source()], 'agent')
+  const machine = await compose(path, old.catalog.bindings, 1, {load: compositionLoader(old.catalog, ['model'])})
+  const root = await machine.install(bytes, ['model']), snapshot = await machine.export()
+  await machine.close()
+  const newer = model(() => answer('NEW'), {...descriptor, connection: 'new-model', id: 'new-generation'})
+  const needs = {operation: 'generation' as const, tools: false, structured_output: false}
+  const selection = {select: {operation: 'generation' as const}}
+  const catalog = new ModelCatalog([newer.catalog.resolve(selection, needs), old.catalog.resolve(selection, needs)], ['new-model', 'model'])
+  const grants = ['new-model', 'model']
+  const reopened = await compose(path, catalog.bindings, 1, {load: compositionLoader(catalog, grants)})
+  t.after(() => reopened.close())
+  assert.deepEqual(await reopened.export(), snapshot, 'Catalog extension does not rewrite accepted installation or history')
+  assert.equal(reopened.installations.find(item => item.root === root)!.available, true)
+  const id = await reopened.startInstalled(root, 'agent', undefined, liveLimits())
+  assert.deepEqual(await reopened.run(id), {status: 'completed', content: 'OLD'})
+  assert.deepEqual(reopened.inspect(id).permissions, ['model'])
+  assert.equal(newer.requests.length, 0)
+  const next = await reopened.install(bytes, grants)
+  assert.notEqual(next, root)
+  const fresh = await reopened.startInstalled(next, 'agent', undefined, liveLimits())
+  assert.deepEqual(await reopened.run(fresh), {status: 'completed', content: 'NEW'})
 })
 
 test('one portable composition binds independently to two catalogs and never imports resources or authority', async t => {

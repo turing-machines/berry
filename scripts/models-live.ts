@@ -97,9 +97,15 @@ async function execute(composition: ReturnType<typeof assemble>, input: Json | u
   try {
     if (restart) {
       const end = Date.now() + 40_000
-      while (!control.executions.find(e => e.parentCallId)?.calls[0]?.outcome) {
+      while (!control.executions.find(e => e.parentCallId)?.calls[0]?.dispatched) {
         assert.ok(Date.now() < end && !control.view(id).outcome, 'Child classification did not reach a recorded result')
         await control.pump()
+        await setTimeout(10)
+      }
+      // Once dispatched, IO records its own result. Pumping here can consume
+      // that result in the same pass and skip the intended recovery boundary.
+      while (!control.executions.find(e => e.parentCallId)?.calls[0]?.outcome) {
+        assert.ok(Date.now() < end, 'Child classification did not record its result')
         await setTimeout(10)
       }
       const nested = control.executions.find(e => e.parentCallId)!

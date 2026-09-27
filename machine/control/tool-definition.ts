@@ -41,7 +41,8 @@ export function validateSchema(schema: Schema): void {
   const allowed = ['type', 'description', 'enum', ...(schema.type === 'object'
     ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
       : schema.type === 'number' || schema.type === 'integer' ? ['minimum', 'maximum'] : [])]
-  if (Object.keys(schema).some(key => !allowed.includes(key))) throw new Error('Unsupported schema keyword')
+  const unsupported = Object.keys(schema).filter(key => !allowed.includes(key))
+  if (unsupported.length) throw new Error(`Unsupported schema keyword: ${unsupported.join(', ')}; allowed for ${schema.type ?? 'any'}: ${allowed.join(', ')}`)
   if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error('Invalid schema description')
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error('Invalid schema enum')
   if ([schema.minimum, schema.maximum].some(bound => bound !== undefined && (typeof bound !== 'number' || !Number.isFinite(bound)))

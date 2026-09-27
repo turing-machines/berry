@@ -47,6 +47,7 @@ test('Anthropic adapter separates successful output, refusal, truncation, HTTP e
     const selected = models(declaration, { anthropic: 'fixture-key' }, async () => Response.json(body)).resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
     const result = readGeneration((await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)).content)
     assert.equal(result.status, ['completed', 'incomplete', 'refused'][index])
+    assert.deepEqual(result.incomplete_details, body.stop_reason === 'max_tokens' ? { reason: 'max_output_tokens' } : undefined)
     assert.equal((result.metadata as { stop_reason: string }).stop_reason, body.stop_reason)
   }
   const errors = models(declaration, { anthropic: 'fixture-key' }, async () => new Response('fixture-key must not enter history', { status: 429 }))

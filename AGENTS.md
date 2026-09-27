@@ -137,6 +137,15 @@ instance and creating another are separate actions. The default launcher action
 is still a client policy to settle, not a core restriction. These are product
 requirements; external harness integration remains deferred.
 
+Instance and Activity clarification (2026-09-27): test executions started by
+development Tools remain inspectable work, not automatically opened sidebar
+instances. The sidebar follows explicit startup/open/instance launch receipts.
+Activity must display nested routine and Tool calls with their recorded parent
+identities and live statuses, not only the selected root's immediate calls.
+Keep call labels aligned near the left edge; show nesting with one thin vertical
+bar per level, without progressively indenting the text or parent captions.
+Both views project the existing journal; neither owns a second execution registry.
+
 Development UI clarification (2026-09-26): create and revise agents inside the
 already running machine through the shared Conversation UI. The developer is
 an ordinary exported routine in the startup bundle, with one source of
@@ -167,15 +176,26 @@ retain recorded diagnostics in Activity; continuing a chat does not rewrite the
 previous outcome.
 
 Model evaluation decision (2026-09-26), corrected explicitly by the user on
-2026-09-27: use DeepSeek V4 Flash for **generation**, not for every model task.
+2026-09-27: generation and classification are separate model tasks. The latest
+user selection on 2026-09-27 is MiniMax M3 for **generation**, replacing the
+previous DeepSeek default in the assistant and development assemblies.
 The development completion checker uses Jev **classification**. One request
 evaluates independent named criteria; code forwards failed criterion/choice
 pairs to the builder. The user rejected an extra feedback-generation pass as
-unnecessary latency. DeepSeek does not own the completion verdict. The configured
-IDs are `deepseek/deepseek-v4-flash` and
+unnecessary latency. The generator does not own the completion verdict. The configured
+IDs are `minimax/minimax-m3` and
 `typesafe/jev-1.13`. Model metadata and grants remain in YAML catalog/assembly.
 Verify the actual operation and dispatched model in live acceptance. Controlled
 protocol tests remain independent of paid inference.
+
+Model dialect research (2026-09-27): the user requested comparison with legacy
+MiniMax fixes and official guidance before designing M3 dialect support.
+[Model dialects](docs/MODEL_DIALECTS.md) records the implemented adapter boundary,
+observed route failures and acceptance scope. Keep transport,
+serving-route settings and model representation distinct. Preserve native
+continuation, normalize display before publication, and leave schema validation
+and execution with Control. A model identifier alone does not establish the
+capabilities or correctness of every serving endpoint.
 
 Bundle identity clarification (2026-09-26): use a bundle as the common unit for
 building, exchanging, and loading compositions, including startup content.
@@ -475,9 +495,12 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `machine/content.ts` | Generic `load` Tool over an explicitly injected immutable graph; no native-format interpretation. |
 | `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
 | `machine/agents.ts` | Public exports, independent native instance projection and launch policy; reconstructed from accepted roots and continuation links. |
+| `machine/services.ts` | History-backed service intent and disposable driver handles; durable start/stop admission, bounded ownership and explicit uncertainty. |
+| `machine/schedules.ts` | Finite interval occurrences, overlap/missed-event policy and recovery through ordinary Machine start receipts. |
 | `machine/control/executions.ts` | Accepted execution projections, disposable query indexes, historical views and bounded observation; Control alone publishes accepted changes. |
 | `machine/ports/subscriptions.ts` | Transient observer wakeups and cleanup; no payload queue or durable cursor. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
+| `server/site.ts` | Ordinary HTTP site delivery on a separate loopback origin, with scoped native-call receipts and no owner credential. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
 | `adapters/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
@@ -486,6 +509,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, packaged read-only resources, development Tools, composition permissions, and durable generation/classification execution. |
 | `routines/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
 | `routines/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
+| `routines/site.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
@@ -499,6 +523,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
 | `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |
+| `composition/hosting.ts` | HTTP/process service drivers, hosting Tools, scoped installed-routine requests and client resource observations. |
 | `composition/development.ts` | Frozen capability surface supplied to native development Tools; no full owner Machine object crosses that boundary. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
@@ -541,6 +566,29 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+Browser evidence direction (2026-09-27): any agent with the relevant tools may
+create or repair a site. Browser console/network observations belong in ordinary
+tool results delivered to that caller, independently of its role. Keep browser
+capture in the browser adapter and model-directed repair in compositions. Results
+identify the observed page; a shared browser does not establish exclusive agent
+ownership. Console errors do not prove an action failed or authorize a repeat.
+Return post-action page state inline through the SDK snapshot tool; a later
+model-requested screenshot can miss transient feedback. Observation failure must
+not reinterpret an already performed action as a refusal.
+Reuse Playwright MCP's console/network tools and logs instead of a second CDP
+collector. No developer-specific observer or implicit restart of a finished
+initiator. [Browser](docs/BROWSER.md) owns this boundary and the legacy evidence.
+
+Web and background platform direction (2026-09-27): the user authorized the
+previously deferred UI/hosting/resource stage. UI is general presentation for
+sites, deterministic programs, processes and agents. Use ordinary web applications,
+HTTP serving and host mechanisms; a static site needs no model or synthetic agent
+execution. Separate content, installation, bounded work, service lifetime,
+schedule, data and view. Reuse the existing server, bundle, History, State and
+admission boundaries. Keep user-authored web origins and grants separate from
+the privileged client. [Web runtime](docs/WEB_RUNTIME.md) owns this stage's
+research, boundaries and acceptance order. External harnesses remain deferred.
 
 Development evidence (2026-09-27): the development composition checks
 installation/test identities, current revision coverage and call pagination

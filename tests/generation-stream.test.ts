@@ -42,9 +42,9 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   t.after(async () => { server.closeAllConnections(); await server.close() })
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
-  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send)
+  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send, ['openrouter-haiku', 'openrouter-haiku-stream'])
   const selected = catalog.resolve(selection, needs)
-  const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\nmodel:\n  select: {operation: generation, interaction: stream}\n${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
+  const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\n${stringify({ model: selection })}${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
   const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test')).routines
   const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
   const c = await setup(bindings)
@@ -281,4 +281,23 @@ test('stream completion distinguishes schema validation, truncation and refusal 
       if (scenario.finish === 'content_filter') assert.equal(recorded.status, 'refused')
     }
   })
+})
+
+test('output exhaustion explains the configured limit and never executes a truncated write', {timeout: 5000}, async t => {
+  let writes = 0
+  const write: Binding = {id: 'write_file', version: '1', tool: {
+    definition: {name: 'write_file', description: 'Write a file.', input: {type: 'object'}},
+    async execute() {writes++; return {isError: false, content: {}}},
+  }}
+  const c = await fixture(t, [write], source, undefined, outputPort)
+  const {body, response} = await c.request()
+  c.event(response, chunk({role: 'assistant', content: 'Writing the stylesheet.', tool_calls: [{index: 0, id: 'partial-write', type: 'function',
+    function: {name: 'write_file', arguments: '{"path":"style.css","content":"body {'}}]}, 'length'))
+  c.end(response)
+  const outcome = await c.control.run(c.id)
+  assert.deepEqual(outcome, {status: 'failed', content: `Model reached its output token limit (${body.max_tokens}). No tool calls from the incomplete response were executed.`})
+  assert.equal(writes, 0)
+  assert.equal(c.requests.length, 1, 'A truncated proposal must not silently retry or raise its budget')
+  assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
+  assert.ok((await c.control.read(c.id)).records.some(record => record.content === 'Writing the stylesheet.'))
 })

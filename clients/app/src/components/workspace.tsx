@@ -11,6 +11,9 @@ import { AttachmentViewer, type MediaPart } from './attachments.tsx'
 import type { Api } from '../api.ts'
 import { BrowserPane } from './browser.tsx'
 import { Splitter } from '../platform/splitter'
+import { useResource } from '../resource.ts'
+import { ServicePane, type ServiceView } from './service.tsx'
+import { Activity } from './activity.tsx'
 
 type Panel = { type: 'activity' } | { type: 'browser' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
 
@@ -18,7 +21,11 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const { color, mode, setMode, error: themeError } = useTheme()
   const { width } = useWindowDimensions()
-  const [place, setPlace] = useState<'chat' | 'agents' | 'settings'>('chat')
+  const [place, setPlace] = useState<'chat' | 'agents' | 'settings' | 'service'>('chat')
+  const [serviceId, setServiceId] = useState<string>()
+  const services = useResource<{items: ServiceView[]}>(api, 'services', state.resources?.includes('services') ?? false)
+  const schedules = useResource<{items: {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}[]; error?: string}>(api, 'schedules', state.resources?.includes('schedules') ?? false)
+  const [scheduleError, setScheduleError] = useState('')
   const [panel, setPanel] = useState<Panel>()
   const [composerHeight, setComposerHeight] = useState(85)
   const [dockWidth, setDockWidth] = useState<number>()
@@ -38,7 +45,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     const timer = setTimeout(() => { void environment.storage.write('dock-width', String(dockWidth)).catch(() => {}) }, 250)
     return () => clearTimeout(timer)
   }, [dockWidth, resizing, environment])
-  useEffect(() => { setPanel(undefined); setConfirmReset(false) }, [state.generation])
+  useEffect(() => { setPanel(undefined); setConfirmReset(false); setServiceId(undefined); setPlace('chat') }, [state.generation])
   const agent = state.agents?.find(agent => agent.id === state.agentId)
   const opened = (state.instances ?? []).flatMap(instance => {
     const entry = state.agents?.find(item => item.id === instance.target)
@@ -75,18 +82,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     return () => controller.abort()
   }, [api, browserAvailable])
   const onOpen = (parts: readonly MediaPart[], index: number) => setPanel({ type: 'attachment', parts, index, dock: false })
-  const activity = <View style={{ flex: 1, backgroundColor: color.surface }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 }}><Text style={{ color: color.ink, fontWeight: '600' }}>Activity</Text><Button label="Close activity" icon="close" compact onPress={() => setPanel(undefined)} /></View>
-    <ScrollView contentContainerStyle={{ padding: 18, gap: 18 }}>
-      {outcome && <View style={{ gap: 6 }}>
-        <Text style={{ color: failure ? color.danger : color.muted, fontSize: 13 }}>{responseStatus}</Text>
-        {(failure || outcome.status === 'completed') && <Text selectable style={{ color: color.secondary, fontSize: 12 }}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
-      </View>}
-      {(state.execution?.calls ?? []).map(call => <View key={call.id} style={{ gap: 4 }}><Text style={{ color: color.ink, fontSize: 13 }}>{call.target?.definition.name ?? 'Call'}</Text>
-        <Text style={{ color: call.outcome?.status === 'failed' ? color.danger : color.muted, fontSize: 12 }}>{call.outcome?.status ?? 'Running'}</Text></View>)}
-      {!outcome && !state.execution?.calls.length && <Text style={{ color: color.muted }}>No activity yet.</Text>}
-    </ScrollView>
-  </View>
+  const activity = <Activity key={state.executionId} api={api} executionId={state.executionId} close={() => setPanel(undefined)} />
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} dock={!!isDock} environment={environment} close={() => setPanel(undefined)}
     onIndex={index => setPanel({ ...panel, index })} onDock={() => setPanel({ ...panel, dock: !panel.dock })} /> : undefined
   return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: color.ground }}>
@@ -110,6 +106,14 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
             <Text numberOfLines={2} style={{ maxWidth: '100%', fontSize: 10, fontWeight: '600', textAlign: 'center', color: selected ? color.accent : color.muted }}>{label}</Text>
           </Pressable>
         })}
+        {(services.value?.items ?? []).filter(item => item.desired === 'running').map(item => <Pressable key={item.id}
+          accessibilityRole="button" accessibilityLabel={`Switch to ${item.name}`} accessibilityState={{selected: place === 'service' && serviceId === item.id}}
+          onPress={() => { setServiceId(item.id); setPlace('service') }}
+          style={{width: 58, minHeight: 58, padding: 6, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 5,
+            backgroundColor: place === 'service' && serviceId === item.id ? color.accentSoft : 'transparent'}}>
+          <Ionicons name={item.driver === 'http' ? 'globe-outline' : 'terminal-outline'} size={21} color={color.secondary} />
+          <Text numberOfLines={2} style={{fontSize: 10, textAlign: 'center', color: color.muted}}>{item.name}</Text>
+        </Pressable>)}
       </ScrollView>
       <View style={{ gap: 12, paddingTop: 8 }}>
         <View style={{ alignItems: 'center' }}><Button label="Agents" icon="grid-outline" compact selected={place === 'agents'} onPress={() => { setPlace('agents'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'agents' ? color.accent : color.muted }}>Agents</Text></View>
@@ -119,19 +123,39 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     {place === 'agents' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Agents</Text>
       <Text style={{ color: color.secondary, lineHeight: 21 }}>Open an agent. Switch between open agents in the sidebar.</Text>
-      {(state.agents ?? []).map(item => <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
-        <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{item.name}</Text>
+      {!!services.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Sites and services</Text>}
+      {(services.value?.items ?? []).map(item => <View key={item.id} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+        <Text style={{color: color.ink, fontWeight: '600'}}>{item.name}</Text><Text style={{color: color.muted}}>{item.status}</Text>
+        <Button label={`Open ${item.name}`} icon="open-outline" onPress={() => { setServiceId(item.id); setPlace('service') }} />
+      </View>)}
+      {!!schedules.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Background schedules</Text>}
+      {(schedules.value?.items ?? []).map(item => <View key={item.id} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+        <Text style={{color: color.ink, fontWeight: '600'}}>{item.configuration.name}</Text>
+        <Text style={{color: color.muted}}>{item.status} · {item.runs} runs</Text>
+        {!!item.reason && <Text style={{color: color.danger}}>{item.reason}</Text>}
+        <Button label={`Pause ${item.configuration.name}`} icon="pause-outline" disabled={!schedules.connected || item.status !== 'active'} onPress={() => {
+          setScheduleError('')
+          void api.resource('schedules', new AbortController().signal, {id: item.id}).catch(error => setScheduleError(error instanceof Error ? error.message : 'Pause failed'))
+        }} />
+      </View>)}
+      {!!(scheduleError || schedules.value?.error) && <Text style={{color: color.danger}}>{scheduleError || schedules.value?.error}</Text>}
+      {(state.agents ?? []).map(item => {
+        const peers = state.agents!.filter(other => other.name === item.name)
+        const label = peers.length > 1 ? `${item.name} ${peers.findIndex(other => other.id === item.id) + 1}` : item.name
+        return <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
+        <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{label}</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
+        {peers.length > 1 && <Text selectable style={{ color: color.muted, fontSize: 12 }}>Separate installation · {item.id.split('/')[0]?.replace('sha256:', '').slice(0, 12)}</Text>}
         {!item.available && <Text style={{ color: color.danger, lineHeight: 21 }}>Unavailable: {item.reason}</Text>}
-        {item.conversation ? <View style={{ flexDirection: 'row', gap: 8 }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
+        {item.conversation ? <View style={{ flexDirection: 'row', gap: 8 }}><Button label={`Open ${label}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
           onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} />
-          {item.id !== state.entry && <Button label={`New instance of ${item.name}`} icon="add-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
+          {item.id !== state.entry && <Button label={`New instance of ${label}`} icon="add-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
             onPress={() => { void conversation.launch(item.id).then(() => { if (conversation.snapshot().status === 'connected' && !conversation.snapshot().error) setPlace('chat') }) }} />}
           </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
-      </View>)}
+      </View>})}
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
-    </ScrollView> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
+    </ScrollView> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected} /> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>

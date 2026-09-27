@@ -3,6 +3,8 @@ import { parseYaml } from '../utils/yaml.ts'
 import { AnthropicGeneration } from '../adapters/anthropic/generation.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { OpenRouterClassification } from '../adapters/openrouter/classification.ts'
+import { minimaxDialect } from '../adapters/minimax/dialect.ts'
+import { plainDialect } from '../adapters/models/dialect.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor } from '../machine/models/catalog.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -38,7 +40,8 @@ export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof
       if (keys.anthropic) connections.push({ descriptor, generation: new AnthropicGeneration(descriptor, keys.anthropic, send, new SystemClock()) })
     } else if (descriptor.provider === 'openrouter') {
       if (keys.openrouter) connections.push(descriptor.operation === 'generation'
-        ? { descriptor, generation: new OpenRouterGeneration(descriptor, keys.openrouter, send, new SystemClock()) }
+        ? { descriptor, generation: new OpenRouterGeneration(descriptor, keys.openrouter, send, new SystemClock(),
+          descriptor.id === 'minimax/minimax-m3' ? minimaxDialect : plainDialect) }
         : { descriptor, classification: new OpenRouterClassification(descriptor, keys.openrouter, send, new SystemClock()) })
     } else throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
   }

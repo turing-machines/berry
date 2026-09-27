@@ -12,6 +12,7 @@ import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
+import { Hosting } from './hosting.ts'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
 
@@ -46,14 +47,18 @@ export async function components(options?: Readonly<{ workspace: string; environ
     } catch (error) { await processes.close(); await workspace.close(); throw error }
   }
   const code = new JavaScript()
+  let hosting: Hosting | undefined
   return { bindings: bindings as readonly Binding[],
-    bind: (machine: Machine): readonly Binding[] => [...bindings, ...stateTools(machine.state!, 'user'),
+    bind: (machine: Machine): readonly Binding[] => {
+      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment)
+      return [...bindings, ...hosting.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
-    })) : [])],
-    code, resources: browser ? [browser.view] : [], async close(): Promise<void> {
-    try { await code.close() } finally {
+    })) : [])]
+    },
+    code, get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : [])] }, async close(): Promise<void> {
+    try { await hosting?.schedules.close() } finally { try { await hosting?.services.close() } finally { try { await code.close() } finally {
       try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
-    }
+    } } }
   } }
 }
