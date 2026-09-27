@@ -18,6 +18,8 @@ import { SystemClock } from '../adapters/clock/system.ts'
 // Paid acceptance across actual process exit. The low threshold exercises the
 // same policy without filling a production-sized model window.
 const [mode, directory, executionId] = process.argv.slice(2)
+const timeout = 900_000
+const model = 'deepseek/deepseek-v4-flash'
 if (mode === 'worker') {
   if (!directory || !process.env.OPENROUTER_API_KEY) throw new Error('Missing worker inputs')
   const state = join(directory, 'machine.sqlite')
@@ -26,6 +28,7 @@ if (mode === 'worker') {
   let requests = 0
   const assembly = loadAssembly(join(directory, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
+    assert.equal(JSON.parse(String(init?.body)).model, model)
     return fetch(url, init)
   })
   const control = (await Control.open((await History.open(new FileStore(state), () => 'context-live')), new Bindings(assembly.bindings), new SystemClock(), 2))
@@ -34,9 +37,9 @@ if (mode === 'worker') {
     checkAssembly(machine, assembly)
     const id = executionId ?? (await machine.start(assembly.entry.target,
       'Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using edit_file without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.',
-      assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + 180_000 }))
+      assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + timeout }))
     if (!executionId) {
-      const end = Date.now() + 90_000
+      const end = Date.now() + timeout
       while (!machine.inspect(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed')) {
         if (Date.now() > end || machine.inspect(id).outcome) throw new Error('No accepted summary before completion or timeout')
         await control.pump()
@@ -63,14 +66,14 @@ if (mode === 'worker') {
   writeFileSync(join(project, 'sum.test.mjs'), testSource)
   writeFileSync(join(directory, 'main.md'), readFileSync('bundles/workspace/main.md', 'utf8')
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
-  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku'] },
+  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-deepseek-flash'] },
     components: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     routines: [join(directory, 'main.md'), resolve('bundles/compaction/main.md')], entry: 'workspace-task',
-    permissions: ['openrouter-haiku', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin', 'compaction'],
-    limits: { calls: 48, steps: 72, concurrency: 2, timeout: 180000 } }))
+    permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin', 'compaction'],
+    limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],
-      { encoding: 'utf8', timeout: 190_000, maxBuffer: 1_048_576 })
+      { encoding: 'utf8', timeout: timeout + 10_000, maxBuffer: 1_048_576 })
     writeFileSync(join(directory, `${name}.stdout`), result.stdout ?? '')
     writeFileSync(join(directory, `${name}.stderr`), result.stderr ?? '')
     assert.equal(result.status, 0, `${name} failed; inspect its retained stderr`)
@@ -105,7 +108,7 @@ if (mode === 'worker') {
     const last = run('completed-resume', first.id)
     assert.equal(last.requests, 0)
     assert.deepEqual(await records(), completed)
-    report = { status: 'passed', executionId: first.id, providerRequests: first.requests + second.requests,
+    report = { status: 'passed', model, executionId: first.id, providerRequests: first.requests + second.requests,
       boundaryCommits: boundary.length, commits: completed.length, independentCheck: 'passed', marker: 'preserved',
       completedResume: 'unchanged history, no provider calls' }
   } catch (error) {

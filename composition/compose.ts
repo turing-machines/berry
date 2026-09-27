@@ -4,6 +4,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Control } from '../machine/control/control.ts'
 import { History } from '../machine/history/history.ts'
+import { State } from '../machine/history/state.ts'
 import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
@@ -23,8 +24,9 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   const { bundle } = options
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
+    const state = new State(history)
     const installations = await Installations.open(history, resources)
-    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations)
+    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations, state)
     if (typeof bindings === 'function') resources.prepare(bindings(machine))()
     if (options.load) await installations.bind(options.load)
     return machine

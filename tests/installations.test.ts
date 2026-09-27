@@ -544,8 +544,8 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       const receipt = await start.tool.execute({root, entry:'artifact'}, {id:'review-trial', signal:new AbortController().signal})
       const trial = (receipt.content as {executionId:string}).executionId
       await machine.run(trial)
-      // The checker deliberately accepts a test ID masquerading as an
-      // installation. Real observations must still prevent completion.
+      // A test ID masquerading as an installation must fail identity checks
+      // before invoking the semantic checker.
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial] }
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
@@ -558,7 +558,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       const accepted = !wrongIdentity && acceptAt <= 3
       assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
       assert.equal(builds, attempts)
-      assert.equal(reviews, attempts)
+      assert.equal(reviews, wrongIdentity ? 0 : attempts)
       assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length, (wrongIdentity ? 1 : 2) * attempts)
     } finally { await machine.close() }
   }

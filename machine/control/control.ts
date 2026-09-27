@@ -1,5 +1,6 @@
 import { hasKeys } from '../../utils/object.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
+import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
@@ -19,7 +20,7 @@ import type { BundleLimits } from '../memory/bundle.ts'
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
-  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'latest' | 'observe'>>
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
@@ -43,7 +44,7 @@ export class Control {
     this.#clock = clock
     const queries = this.#executions = new Executions(history, clock)
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
-      latest: queries.latest.bind(queries), observe: queries.observe.bind(queries) })
+      first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
   }
@@ -63,7 +64,7 @@ export class Control {
       }
       const read = async (ref: string): Promise<Json> => { exists(ref); return history.value(ref) }
       const events: Event[] = []
-      for (const value of commit.events) if (contentRoot(value) === undefined) events.push(await readEvent(value, read))
+      for (const value of commit.events) if (contentRoot(value) === undefined && stateChange(value) === undefined) events.push(await readEvent(value, read))
       this.#publish(events, await this.#prepare(events, read, exists), commit.sequence)
     }
   }

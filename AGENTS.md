@@ -151,6 +151,9 @@ user's goal, returning acceptance or concrete unmet criteria. Accepted work ends
 without optional rewriting. Feedback goes to the next builder attempt; exhaustion
 remains unmet. Keep this policy in the development bundle, with one source of
 format instructions. Machine mechanisms supply inspection and schema validation.
+The development coordinator returns missing/mismatched artifact observations to
+the builder before invoking the semantic checker; a model cannot waive that
+check, and invalid reports must not spend a review inference.
 
 Conversation output clarification (2026-09-27): once assistant text is shown, it
 must remain in the transcript. Text before a Tool call is an assistant message,
@@ -533,6 +536,20 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+Shared application data (2026-09-27): `machine/history/state.ts` owns versioned
+namespace/key heads over immutable values and `state.updated` events in the
+existing History journal. `machine/state.ts` supplies separately granted
+get_state/set_state Tools with a host-fixed namespace. State is independent of
+installation revisions and conversations; keys do not grant privacy. Keep CAS,
+durable acknowledgement and conflict handling explicit. [State](docs/STATE.md)
+owns the contract. Arbitrary content admission cannot update named state.
+
+Instance UI (2026-09-27): Open retains the default conversation; New instance
+creates independent work for other agents. The personal assistant keeps its
+one-chat policy. Sidebar selection and new-instance drafts use the initial
+execution root, surviving continuation. Start receipts are persisted before IO
+and retried with the same request identity after acknowledgement loss.
 
 Foundation correction (2026-09-26): the user rejected a separate `skills` field,
 activation Tool, and skill-specific state as premature sugar. Build the general

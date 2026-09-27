@@ -35,8 +35,8 @@ try {
     { stdio: 'inherit', timeout: 120000 })
   const status = await new Promise<number | null>((done, fail) => { child.once('error', fail); child.once('exit', done) })
   assert.equal(status, 0)
-  assert.equal(fixture.requests.length, 3, 'Opening, switching and reloading issue no extra inference')
-  assert.equal(fixture.machine.executions.filter(execution => !execution.previousExecutionId).length, 2)
+  assert.equal(fixture.requests.length, 4, 'Opening, switching and reloading issue no extra inference')
+  assert.equal(fixture.machine.executions.filter(execution => !execution.previousExecutionId).length, 3)
   assert.equal(fixture.machine.executions.filter(execution => execution.previousExecutionId).length, 1)
-  console.log('PASS shared Conversation UI: native eligibility, two independent agents, drafts, stop/continue, reload, no duplicate work')
+  console.log('PASS shared Conversation UI: two instances of one agent, drafts, stop/continue, reload, no duplicate work')
 } finally { await server.close(); await assets?.close() }

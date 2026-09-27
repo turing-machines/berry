@@ -5,13 +5,15 @@ import type { Message } from './ports/port.ts'
 import type { Installations } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import type { ExecutionView } from './control/execution.ts'
+import type { State } from './history/state.ts'
 
 const noInstallations = Object.freeze([])
 
 export class Machine {
   readonly #control: Control
   readonly #installations: Installations | undefined
-  constructor(control: Control, installations?: Installations) { this.#control = control; this.#installations = installations }
+  readonly state: State | undefined
+  constructor(control: Control, installations?: Installations, state?: State) { this.#control = control; this.#installations = installations; this.state = state }
   get id(): string { return this.#control.machineId }
   get available(): boolean { return this.#control.available }
   get revision(): number { return this.#control.revision }

@@ -34,7 +34,10 @@ prompt describing a loop does not implement it. Match tests to the installations
 being reviewed. A pending execution is not a passed test; a completed conversation
 answer may have waitingInput:true and no terminal outcome. Pure instruction
 libraries can be assessed from their content; callable behavior needs a relevant
-observed test. Do not demand that an unchanged dependency be rebuilt or retested
+observed test. For a conversational JSON answer, output.response.content may be
+a string containing the JSON: inspect that text, not the outer port envelope.
+The accepted response is evidence even when the report does not quote it.
+Do not demand that an unchanged dependency be rebuilt or retested
 when the requested change and recorded evidence do not require it.
 For a revision, compare the new sources with the prior installations in evidence,
 including targets absent from the new report. Verify unchanged behavior against

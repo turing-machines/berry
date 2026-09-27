@@ -15,7 +15,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const pickingRef = useRef(false)
   const ended = !!state.execution?.outcome
   const busy = !ended && !!state.execution?.calls.some(call => !call.outcome)
-  const editable = !!state.machineId && state.status !== 'closed'
+  const editable = !!state.machineId && state.status !== 'closed' && !state.selecting && !state.resetting
   const agent = state.agents?.find(agent => agent.id === state.agentId)
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {

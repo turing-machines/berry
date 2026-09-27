@@ -62,7 +62,7 @@ export class Agents {
       const executionId = this.current(entry.target)
       return { id: entry.target, name: entry.definition.name, description: entry.definition.description,
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
-        conversation: entry.conversation === true, ...(executionId ? { executionId } : {}) }
+        conversation: entry.conversation === true, ...(executionId ? { executionId, instanceId: this.#machine.queries.first(executionId) } : {}) }
     })
   }
 

@@ -40,13 +40,15 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   }, [dockWidth, resizing, environment])
   useEffect(() => { setPanel(undefined); setConfirmReset(false) }, [state.generation])
   const agent = state.agents?.find(agent => agent.id === state.agentId)
-  const opened = (state.agents ?? []).filter(item => item.executionId || item.id === state.agentId && state.executionId)
+  const opened = (state.instances ?? []).flatMap(instance => {
+    const entry = state.agents?.find(item => item.id === instance.target)
+    return entry ? [{ ...entry, ...instance }] : []
+  })
   useEffect(() => {
     setPanel(undefined)
     following.current = true
     setAtBottom(true)
-    if (agent && !agent.conversation) setPlace('agents')
-  }, [state.agentId, agent?.conversation])
+  }, [state.instanceId, agent?.conversation])
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
@@ -78,7 +80,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     <ScrollView contentContainerStyle={{ padding: 18, gap: 18 }}>
       {outcome && <View style={{ gap: 6 }}>
         <Text style={{ color: failure ? color.danger : color.muted, fontSize: 13 }}>{responseStatus}</Text>
-        {failure && <Text selectable style={{ color: color.secondary, fontSize: 12 }}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
+        {(failure || outcome.status === 'completed') && <Text selectable style={{ color: color.secondary, fontSize: 12 }}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
       </View>}
       {(state.execution?.calls ?? []).map(call => <View key={call.id} style={{ gap: 4 }}><Text style={{ color: color.ink, fontSize: 13 }}>{call.target?.definition.name ?? 'Call'}</Text>
         <Text style={{ color: call.outcome?.status === 'failed' ? color.danger : color.muted, fontSize: 12 }}>{call.outcome?.status ?? 'Running'}</Text></View>)}
@@ -93,14 +95,14 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {opened.map(item => {
           const peers = opened.filter(other => other.name === item.name)
           const label = peers.length > 1 ? `${item.name} ${peers.findIndex(other => other.id === item.id) + 1}` : item.name
-          const selected = place === 'chat' && item.id === state.agentId
-          const disabled = !item.available || !!state.resetting
+          const selected = place === 'chat' && item.id === state.instanceId
+          const disabled = !!state.resetting
           return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Switch to ${label}`}
             accessibilityHint={item.reason ?? item.description} accessibilityState={{ selected, disabled }} disabled={disabled}
             aria-current={selected ? 'page' : undefined}
             onPress={() => {
-              if (item.id === state.agentId) setPlace('chat')
-              else void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') })
+              if (item.id === state.instanceId) setPlace('chat')
+              else void conversation.selectInstance(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') })
             }}
             style={({ pressed }) => ({ width: 58, minHeight: 58, paddingVertical: 9, paddingHorizontal: 3, borderRadius: 12, alignItems: 'center', justifyContent: 'center', gap: 5,
               backgroundColor: selected ? color.accentSoft : 'transparent', opacity: disabled ? 0.4 : pressed ? 0.65 : 1 })}>
@@ -121,8 +123,11 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{item.name}</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
         {!item.available && <Text style={{ color: color.danger, lineHeight: 21 }}>Unavailable: {item.reason}</Text>}
-        {item.conversation ? <View style={{ alignItems: 'flex-start' }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting}
-          onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} /></View>
+        {item.conversation ? <View style={{ flexDirection: 'row', gap: 8 }}><Button label={`Open ${item.name}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
+          onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} />
+          {item.id !== state.entry && <Button label={`New instance of ${item.name}`} icon="add-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
+            onPress={() => { void conversation.launch(item.id).then(() => { if (conversation.snapshot().status === 'connected' && !conversation.snapshot().error) setPlace('chat') }) }} />}
+          </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
       </View>)}
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
@@ -151,7 +156,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}
         onContentSizeChange={() => { if (following.current) scroll.current?.scrollToEnd({ animated: false }) }} scrollEventThrottle={100}
         onScroll={event => { const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent; following.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 70; setAtBottom(following.current) }}>
-        {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>Send a message or bring a file to work on.</Text>}
+        {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>{agent?.conversation ? 'Send a message or bring a file to work on.' : 'No conversation interface. View the result in Activity.'}</Text>}
         {state.messages.map(message => <Message key={message.id} value={message.content} mine={message.role === 'user'} onOpen={onOpen} />)}
         {state.pending && !state.messages.some(message => message.id === state.pending!.id) && <View style={{ gap: 5, alignItems: 'flex-end' }}>
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{ color: color.muted, fontSize: 11 }}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
@@ -173,7 +178,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </View>
       </View>
       {!atBottom && <View style={{ position: 'absolute', bottom: composerHeight + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22 }}><Button label="Latest messages" icon="arrow-down" compact onPress={() => { following.current = true; setAtBottom(true); scroll.current?.scrollToEnd({ animated: true }) }} /></View>}
-      <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />
+      {agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />}
     </KeyboardAvoidingView>}
     {isDock && place === 'chat' && <>
       <Splitter value={dockSize} min={280} max={dockMaximum} onChange={setDockWidth} onDrag={setResizing} />

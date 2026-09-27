@@ -5,6 +5,7 @@ import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
 import { directoryTools } from '../adapters/workspace/directories.ts'
 import type { Machine } from '../machine/machine.ts'
+import { stateTools } from '../machine/state.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
@@ -45,9 +46,9 @@ export async function components(options?: Readonly<{ workspace: string; environ
   }
   const code = new JavaScript()
   return { bindings: bindings as readonly Binding[],
-    bind: workspace ? (machine: Machine): readonly Binding[] => [...bindings, ...directoryTools(workspace!, Object.freeze({
+    bind: (machine: Machine): readonly Binding[] => [...bindings, ...stateTools(machine.state!, 'user'), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
-    }))] : bindings as readonly Binding[],
+    })) : [])],
     code, resources: browser ? [browser.view] : [], async close(): Promise<void> {
     try { await code.close() } finally {
       try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }

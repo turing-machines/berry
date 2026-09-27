@@ -31,7 +31,8 @@ export class Executions {
   owner(callId: string): string | undefined { return this.#owners.get(callId) }
   request(requestId: string): string | undefined { return this.#requests.get(requestId) }
   next(id: string): string | undefined { return this.#next.get(id) }
-  latest(id: string): string { this.view(id); return this.#latest.get(this.#first.get(id)!)! }
+  first(id: string): string { this.view(id); return this.#first.get(id)! }
+  latest(id: string): string { return this.#latest.get(this.first(id))! }
   all(): readonly ExecutionView[] { return this.#ids.map(id => this.view(id)) }
   view(id: string): ExecutionView {
     const execution = this.#executions.get(id)

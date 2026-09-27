@@ -89,6 +89,15 @@ are not automatically public. Supply explicit requirements for external Tools. A
 only a diagnostic label: build never reads arbitrary host paths. The returned
 root identifies retained composition content, not an installed executable.
 
+For mutable data that must survive executions or agent revisions, the host offers
+get_state and set_state in a shared user scope. Declare them as external tools
+and requirements only when the requested behavior needs this shared data.
+get_state({key}) returns {version, value}; version 0 means missing. Write with
+set_state({key, version, value}) using the observed version. On a conflict read
+again and decide; do not overwrite or merge implicitly. Different agents granted
+these tools share the same scope. Agent-private data must not be promised by
+choosing a different key name. Bundle resources remain immutable.
+
 To package read-only files, pass `resources: [{uri, mimeType, blob}]` to
 `build_agent`. `blob` is canonical base64, including an empty string for an empty
 file. A URI such as `file:///table.json` is a composition-local identifier, not a

@@ -33,6 +33,14 @@ export function step({state, input, calls, results}) {
   const consume = results.map(result => result.id)
   const next = (state, target, args) => ({state, consume, calls: [{target, args}]})
   const finish = result => ({state, consume, calls: [], result})
+  const review = (report, problems, attempts) => {
+    if (!problems.length || attempts >= 3) return finish({status: 'completed', content: {
+      done: problems.length === 0, problems, report, attempts,
+    }})
+    return next({phase: 'build', attempts: attempts + 1}, 'developer_build',
+      {goal: input.goal, previous: report, problems})
+  }
+  const missing = report => review(report, ['Report must identify available installations and real test executions.'], state.attempts)
   const baseline = input.previous.installations ?? []
   if (state === null) return next({phase: 'build', attempts: 1}, 'developer_build',
     {goal: input.goal, previous: input.previous, problems: []})
@@ -54,7 +62,8 @@ export function step({state, input, calls, results}) {
         const result = observed(id)
         return result?.status === 'completed' && result.content.executionId === id
       })
-    return next({...state, phase: 'check', verified},
+    if (!verified) return missing(state.report)
+    return next({...state, phase: 'check'},
       'developer_check', {goal: input.goal, report: state.report, evidence})
   }
   const outcome = results[0].outcome
@@ -62,17 +71,9 @@ export function step({state, input, calls, results}) {
   if (state.phase === 'build') {
     const report = outcome.content
     const targets = [...new Set([...report.installations, ...baseline, ...report.tests])]
-    if (!targets.length) return next({...state, phase: 'check', report, verified: false},
-      'developer_check', {goal: input.goal, report, evidence: []})
+    if (!targets.length) return missing(report)
     return {state: {...state, phase: 'inspect', report, targets, offset: calls.length}, consume,
       calls: targets.map(target => ({target: 'inspect_agent', args: {target}}))}
   }
-  const {problems} = outcome.content
-  const accepted = problems.length === 0 && state.verified
-  const remaining = state.verified ? problems : [...problems, 'Report must identify available installations and real test executions.']
-  if (accepted || state.attempts >= 3) return finish({status: 'completed', content: {
-    done: accepted, problems: remaining, report: state.report, attempts: state.attempts,
-  }})
-  return next({phase: 'build', attempts: state.attempts + 1}, 'developer_build',
-    {goal: input.goal, previous: state.report, problems: remaining})
+  return review(state.report, outcome.content.problems, state.attempts)
 }

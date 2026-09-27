@@ -73,3 +73,25 @@ test('revision review can read an unavailable baseline, but cannot substitute a 
     assert.equal((outcome.content as { attempts: number }).attempts, matched ? 1 : 3)
   }
 })
+
+test('missing test observations return feedback without spending a checker call', async t => {
+  for (const empty of [true, false]) {
+    let builds = 0
+    const {outcome, calls} = await run(t, {
+      developer_build: async args => {
+        const {problems} = args as {problems: string[]}
+        assert.equal(problems.length, builds++ ? 1 : 0)
+        return {isError: false, content: empty ? {summary: 'No artifacts.', installations: [], tests: []} : report}
+      },
+      inspect_agent: async args => ({isError: false, content: (args as {target: string}).target === 'installation'
+        ? {root: 'installation', available: true, composition: {}}
+        : {executionId: 'unrelated', outcome: {status: 'completed', content: 'Claimed result.'}}}),
+      developer_check: async () => { throw new Error('Invalid observations must not reach the checker') },
+    })
+    assert.equal(outcome.status, 'completed')
+    assert.equal((outcome.content as {done: boolean}).done, false)
+    assert.equal((outcome.content as {attempts: number}).attempts, 3)
+    assert.equal(builds, 3)
+    assert.ok(!calls.some(call => call.target?.definition.name === 'developer_check'))
+  }
+})
