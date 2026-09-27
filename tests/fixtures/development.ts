@@ -13,6 +13,17 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
   try {
     const opened = await openAssembly(path, bytes, host.bind, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
       const request = JSON.parse(init!.body as string) as typeof requests[number]
+      if ('questions' in request) {
+        const classification = request as unknown as {model: string; questions: Record<string, {criteria: Record<string, string>}>;
+          state: {input: {evidence: {id: string; text: string}[]}}}
+        assert.equal(classification.model, 'typesafe/jev-1.13')
+        assert.ok(classification.state.input.evidence.some(item => item.id.includes('/source:') && item.text.includes('format_note')))
+        requests.push(request)
+        return Response.json({model: classification.model, answers: Object.fromEntries(Object.entries(classification.questions)
+          .map(([name, question]) => [name, {type: 'choice', choice: 'complete', confidence: 1,
+            probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, label === 'complete' ? 1 : 0]))}])),
+          usage: {input_tokens: 100, output_tokens: 10}})
+      }
       const completion = (message: Record<string, any>, finish_reason: string) => {
         const usage = { prompt_tokens: 100, completion_tokens: 20 }
         if (!request.stream) return Response.json({ choices: [{ finish_reason, message }], usage })
@@ -36,12 +47,6 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
         const result = JSON.parse(last.content)
         assert.equal(result.done, true)
         return answer(result.report.summary)
-      }
-      if (request.messages[0].content.startsWith('Independently check the development goal')) {
-        const input = JSON.parse(text)
-        assert.ok(input.evidence.some((item: any) => item.outcome.content.sources?.some((source: any) => source.definition.name === 'format_note')))
-        assert.ok(input.evidence.some((item: any) => item.outcome.content.waitingInput && item.outcome.content.output?.type === 'response.completed'))
-        return answer(JSON.stringify({ problems: [] }))
       }
       if (!request.tools?.some(tool => tool.function.name === 'build_agent')) {
         assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))

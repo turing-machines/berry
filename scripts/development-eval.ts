@@ -53,8 +53,8 @@ class Evaluation {
       { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
         assert.ok(this.requests.length < 128 && Date.now() < this.deadline, 'Paid evaluation allowance exceeded')
         const body = JSON.parse(init!.body as string)
-        assert.equal(body.model, 'deepseek/deepseek-v4-flash')
-        const request: Request = { model: body.model, stream: body.stream, start: Date.now() }
+        assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'deepseek/deepseek-v4-flash')
+        const request: Request = { model: body.model, stream: Boolean(body.stream), start: Date.now() }
         this.requests.push(request)
         console.log(JSON.stringify({ case: this.name, request: this.requests.length, stream: body.stream }))
         const response = await fetch(url, init)
@@ -175,7 +175,7 @@ class Evaluation {
 const scenarios: Record<string, (e: Evaluation) => Promise<Json>> = {
   async feedback(e) {
     await e.ask('developer', `Create a conversational agent reviewer and a public review_work export for testing.
-review_work is a JavaScript composition with object input {goal: string, candidate: string}. First call a separate model routine review_check on the supplied candidate. On rejection, call another model routine review_draft with goal, candidate and problems, then check again. Allow at most three checks; after the third rejection return done:false without another draft. Output is {done:boolean, candidate:string, problems:string[], attempts:integer}; attempts counts completed checks, including the initial check, not draft calls. Exhaustion means three checks, two drafts, attempts=3. The checker must declare a strict output schema for {done:boolean, problems:string[]}. Preserve failed child outcomes as failures. The reviewer conversation uses this composition, passing an empty candidate when none was supplied. All models use DeepSeek from the catalog; no external tools. Build, install and test an achievable goal: return exactly READY, starting with candidate WRONG. If a goal requires unavailable facts, the worker must briefly identify the missing evidence without inventing it, and the checker must return done:false.`)
+review_work is a JavaScript composition with object input {goal: string, candidate: string}. First call a separate classification routine review_check on the supplied candidate. On rejection, call another model routine review_draft with goal, candidate and problems, then check again. Allow at most three checks; after the third rejection return done:false without another draft. Output is {done:boolean, candidate:string, problems:string[], attempts:integer}; attempts counts completed checks, including the initial check, not draft calls. Exhaustion means three checks, two drafts, attempts=3. The checker uses Jev classification with a choice question named completion: complete or incomplete, and object output. The coordinator derives done from that choice and supplies feedback about unmet requirements to the draft. Preserve failed child outcomes as failures. The reviewer conversation uses this composition, passing an empty candidate when none was supplied. Generation uses DeepSeek from the catalog; classification uses Jev. No external tools. Build, install and test an achievable goal: return exactly READY, starting with candidate WRONG. If a goal requires unavailable facts, the worker must briefly identify the missing evidence without inventing it, and the checker must classify it incomplete.`)
     const source = await e.source('review_work')
     const coordinator = source.routines.find(r => r.definition.name === 'review_work')!
     assert.ok('language' in coordinator && coordinator.language === 'javascript')
@@ -187,9 +187,10 @@ review_work is a JavaScript composition with object input {goal: string, candida
     assert.ok(checks.length >= 2 && checks.length <= 3, 'Must observe rejection followed by a recheck')
     // Inspect the called contract: the author may package the checker in an
     // imported library instead of placing every routine in one composition.
-    assert.equal(checks[0]!.target.definition.output?.properties?.done?.type, 'boolean')
-    assert.equal((checks[0]!.outcome!.content as { done: boolean }).done, false)
-    assert.equal((checks.at(-1)!.outcome!.content as { done: boolean }).done, true)
+    assert.equal(checks[0]!.target.definition.output?.type, 'object')
+    assert.equal((checks[0]!.outcome!.content as {completion: {choice: string}}).completion.choice, 'incomplete')
+    assert.equal((checks.at(-1)!.outcome!.content as {completion: {choice: string}}).completion.choice, 'complete')
+    for (const check of checks) assert.ok(check.calls.some(call => call.target?.id === 'openrouter-jev'), 'The checker must invoke the classification connection')
     const drafts = e.tree(accepted.id).filter(item => item.target.definition.name === 'review_draft')
     const feedback = await e.machine.value(drafts[0]!.input!)
     assert.match(JSON.stringify(feedback), /READY/)

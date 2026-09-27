@@ -465,11 +465,15 @@ continuation, and image-part preservation at the SDK transport boundary; native
 media input is not yet available.
 
 `npm run eval:development` runs three paid authoring evaluations with DeepSeek
-V4 Flash and the shipped developer through the shared Conversation client.
+V4 Flash for generation, Jev for classification, and the shipped developer
+through the shared Conversation client.
 
 The developer itself uses a finite builder, direct artifact/test inspection, and
-an independent completion checker. Rejection returns concrete criteria to the
-next attempt; acceptance stops rebuilding. The loop allows at most three attempts.
+an independent Jev completion classifier. DeepSeek V4 Flash generates artifacts;
+Jev evaluates the declared acceptance criteria in one classification request.
+Code collects rejected choices without another model-generated explanation.
+Rejection returns concrete criteria to the next attempt; acceptance stops
+rebuilding. The loop allows at most three attempts.
 
 The scenarios cover:
 
@@ -487,6 +491,11 @@ sixty-minute deadline. Select one with `npm run eval:development -- reuse` (or
 actual calls and values. The printed directory retains reports, authored builds,
 executions, and history bundles, including failed cases. These evaluations are
 separate from `npm run check` and do not reset the desktop machine.
+
+On 2026-09-27, feedback and resources passed with Jev review. Reuse failed because
+the conversation rewrote an original constraint before calling the coordinator;
+prompt instructions do not guarantee verbatim delegation. The failure and full
+results are retained in [Development](docs/DEVELOPMENT.md#verification).
 
 `npm run test:live` separately runs paid, real-provider checks using configured
 keys, including the optional root `.env`. Cases run sequentially with at most

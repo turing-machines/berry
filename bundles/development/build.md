@@ -235,11 +235,13 @@ Translate required control flow into executable calls. When the user asks for
 work, a separate goal check, feedback, and another attempt, build those as
 separate routines with a JavaScript coordinator. A prompt saying "check and
 continue" does not implement that loop: a final model answer ends that turn.
-The worker produces a candidate; the checker receives the original goal and
-candidate and returns a structured verdict, for example
-`{done: boolean, problems: string[]}`. The coordinator routes `done: false` and
-the problems back to the worker, and returns only on acceptance, failure, or
-an explicit attempt limit. Report exhaustion as unmet, not successful completion.
+The worker produces a candidate with DeepSeek; a classification routine selects
+Jev to judge the original goal and candidate. These are different operations.
+The coordinator reads the classifier's typed choice, routes rejection back to
+the worker, and returns only on acceptance, failure, or an explicit attempt
+limit. Report exhaustion as unmet, not successful completion. Use independent
+named questions for the required criteria in one classification request; code
+collects their rejected choices into feedback without another generation call.
 Check the requested deliverable now, not an unrelated future real-world outcome.
 For a checker, a helpful explanation of a blocker is not completion of the
 blocked goal. Missing required observations remain unmet unless an explanation
@@ -248,7 +250,7 @@ in the checker's instructions; do not equate a safe refusal with done:true.
 Give workers an explicit unsatisfied-goal policy: if requirements contradict
 one another or essential evidence is unavailable, return a short explanation
 of the blocker as the candidate. Do not invent evidence or repeatedly reason
-about how to satisfy an impossibility. The checker still returns done:false.
+about how to satisfy an impossibility. The checker still classifies it incomplete.
 
 For example, a finite text-input coordinator declaring `tools: [draft, check]`
 and `output: {type: object}` can use this body. Its dependencies accept object
@@ -265,38 +267,30 @@ input:
   additionalProperties: false
 ```
 
-Check declares an object output schema with required done and problems fields.
-Declare that schema in frontmatter, rather than merely asking for JSON text:
-
-```yaml
-output:
-  type: object
-  properties:
-    done: {type: boolean}
-    problems: {type: array, items: {type: string}}
-  required: [done, problems]
-  additionalProperties: false
-```
-
-For short verdict classifiers, this machine's request catalog offers:
+The checker declares its questions, not a request for generated JSON:
 
 ```yaml
 model:
-  select: {operation: generation, interaction: request}
-  effort: none
+  select: {operation: classification, interaction: request}
+output: {type: object}
+questions:
+  completion:
+    type: choice
+    instructions: Does the supplied candidate fulfill the supplied goal?
+    criteria:
+      complete: The requested result is present and all required evidence is available.
+      incomplete: The result is wrong, incomplete, empty, or relies on unavailable evidence. Explaining a blocker does not complete the goal.
 ```
 
-Settings are inside model, alongside select, not inside select or at the source
-root. Prefer this bounded non-thinking mode for deciding whether supplied
-evidence meets a criterion. Tell the classifier to evaluate
-the candidate, not solve the original task from scratch. An empty candidate or
-missing required observation is enough to reject; it does not require searching
-for a hypothetical answer. Keep the catalog's default output allowance unless
-the work requires a larger one. Reasoning also consumes that allowance: a short
-final verdict does not justify a tiny token cap on a reasoning model.
-
-The machine validates and decodes this value; code reads `outcome.content.done`
-directly. A string such as `"false"` must never be treated as a true verdict.
+Use no generation settings or tools on a classification routine. The body gives
+evaluation instructions; invocation input and those instructions become its
+state. The machine validates answers against the declared questions; code reads
+`outcome.content.completion.choice` and compares it to `complete` explicitly.
+An answer also contains probabilities and confidence; they are not generated
+explanations. Define more named questions when distinct fixed criteria need
+independent decisions. Use descriptive rejection labels so the coordinator can
+pass the failed criterion and choice directly as a problem. The classifier owns
+the criteria; do not duplicate their rules in a JavaScript decision table.
 Propagate failed, cancelled, deadline, and unknown child outcomes unchanged.
 Return the child's outcome as result before reading its content as success data.
 Do not convert a failed child into status:completed, even with done:false and
@@ -318,7 +312,8 @@ export function step({state, input, results}) {
   if (outcome.status !== 'completed') return finish(outcome)
   if (state.phase === 'draft') return next({...state, phase: 'check', candidate: outcome.content},
     'check', {goal: input, candidate: outcome.content})
-  const {done, problems} = outcome.content
+  const done = outcome.content.completion.choice === 'complete'
+  const problems = done ? [] : ['The candidate does not fulfill the supplied goal; address missing or incorrect required evidence.']
   if (done || state.attempts >= 3) return finish({status: 'completed',
     content: {done, problems, candidate: state.candidate, attempts: state.attempts}})
   return next({phase: 'draft', attempts: state.attempts + 1}, 'draft',

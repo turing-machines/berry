@@ -1,10 +1,10 @@
 models:
   catalog: models.yaml
-  connections: [openrouter-haiku-stream, openrouter-deepseek-flash, openrouter-deepseek-flash-stream, openrouter-deepseek-flash-non-thinking]
+  connections: [openrouter-haiku-stream, openrouter-deepseek-flash, openrouter-deepseek-flash-stream, openrouter-deepseek-flash-non-thinking, openrouter-jev]
 components: [get_state, set_state, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
 routines: [../bundles/assistant/main.md, ../bundles/compaction/main.md, ../bundles/development]
 exports: [developer]
 entry: assistant
 startup: true
-permissions: [get_state, set_state, openrouter-haiku-stream, openrouter-deepseek-flash, openrouter-deepseek-flash-stream, openrouter-deepseek-flash-non-thinking, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, compaction, developer_work, developer_build, developer_check, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
+permissions: [get_state, set_state, openrouter-haiku-stream, openrouter-deepseek-flash, openrouter-deepseek-flash-stream, openrouter-deepseek-flash-non-thinking, openrouter-jev, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, compaction, developer_work, developer_build, developer_check, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
 limits: {calls: 1024, steps: 3072, concurrency: 2, timeout: 86400000}

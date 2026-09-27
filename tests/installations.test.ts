@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor } from '../machine/models/catalog.ts'
+import type { ClassificationInput } from '../machine/models/classification.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
@@ -506,31 +507,46 @@ export function step({state, results}) {
 test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async t => {
   for (const acceptAt of [1, 2, Infinity, 0]) {
     const wrongIdentity = acceptAt === 0
-    const problems = wrongIdentity ? ['Report must identify available installations and real test executions.'] : ['Missing required behavior']
+    const problems = wrongIdentity ? ['Report must identify available installations and real test executions.'] : ['required_behavior: implement_missing_requirements']
     let builds = 0, reviews = 0
     let report: Json = null
     const m = model(input => {
-      const args = input.input as { previous?: Json; problems?: string[]; report: Json; evidence: { outcome: { status: string; content: any } }[] }
+      const args = input.input as { previous?: Json; problems?: string[]; evidence: {id: string; text: string}[] }
       if (input.instructions === 'Builder') {
         builds++
         assert.deepEqual(args.problems, builds === 1 ? [] : problems)
         if (builds > 1) assert.deepEqual(args.previous, report)
         return answer(JSON.stringify(report))
       }
-      assert.equal(input.instructions, 'Checker')
-      reviews++
-      assert.deepEqual(args.report, report)
-      assert.equal(args.evidence.length, wrongIdentity ? 1 : 2)
-      assert.ok(args.evidence.every(item => item.outcome.status === 'completed'))
-      if (!wrongIdentity) assert.ok(args.evidence.some(item => item.outcome.content.sources?.some((source: any) => source.definition.name === 'artifact')))
-      assert.ok(args.evidence.some(item => item.outcome.content.outcome?.content === 'Actual artifact result'))
-      return answer(JSON.stringify({ problems: reviews >= acceptAt ? [] : ['Missing required behavior'] }))
+      throw new Error('Completion review must not invoke generation')
     })
-    const grants = ['model', ...developmentNames], clock = new TestClock()
+    const classifier: ClassificationDescriptor = {connection: 'classifier', version: '1', provider: 'controlled', id: 'classifier',
+      operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
+      context_length: 32000, settings: {type: 'object', additionalProperties: false}, defaults: {}, pricing: null, source: 'Controlled classification', observed_at: '2026-09-27'}
+    const catalog = new ModelCatalog([m.catalog.resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false}),
+      {descriptor: classifier, classification: {
+        definition: {name: 'classify', description: 'Controlled completion classification', input: {type: 'object'}, output: {type: 'object'}},
+        prepare: input => input as Json,
+        async execute(input) {
+          reviews++
+          const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; text: string}[]}}).input
+          assert.equal(evidence.length, 4)
+          assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && item.text.includes('artifact')))
+          assert.ok(evidence.some(item => item.id === 'test:1' && item.text.includes('Actual artifact result')))
+          const answers = Object.fromEntries(Object.entries((input as ClassificationInput).questions).map(([name, question]) => {
+            assert.equal(question.type, 'choice')
+            const choice = reviews < acceptAt && name === 'required_behavior' ? 'implement_missing_requirements' : 'complete'
+            return [name, {type: 'choice', choice, confidence: 1,
+              probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
+          }))
+          return {isError: false, content: {answers, usage: {}, metadata: null}}
+        },
+      }}])
+    const grants = ['model', 'classifier', ...developmentNames], clock = new TestClock()
     clock.time = Date.now()
-    const machine = await compose(join(directory(t), 'state.sqlite'), machine => [...m.catalog.bindings,
+    const machine = await compose(join(directory(t), 'state.sqlite'), machine => [...catalog.bindings,
       ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
-      { load: compositionLoader(m.catalog, grants, javascript) })
+      { load: compositionLoader(catalog, grants, javascript) })
     try {
       const root = await machine.install(buildComposition([{ path: 'artifact.md', content: `---
 name: artifact
@@ -549,8 +565,8 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial] }
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
-        return {path:`${name}.md`, content:name === 'work' ? text
-          : text.slice(0, text.indexOf('\n---\n', 4) + 5) + (name === 'build' ? 'Builder' : 'Checker')}
+        return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text
+          : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
       const composition = await machine.install(buildComposition(sources, 'developer_work', [], developmentNames), grants)
       const id = await machine.startInstalled(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
@@ -567,6 +583,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
 test('the shipped development example executes checker feedback and terminates on acceptance or exhaustion', async t => {
   const instructions = readFileSync('bundles/development/build.md', 'utf8')
   const body = instructions.match(/```javascript\n(export function step\(\{state, input, results\}\)[\s\S]*?)\n```/)![1]!
+  const problems = ['The candidate does not fulfill the supplied goal; address missing or incorrect required evidence.']
   for (const accept of [true, false]) {
     const seen: string[] = []
     const m = model(input => {
@@ -574,11 +591,10 @@ test('the shipped development example executes checker feedback and terminates o
       assert.equal(args.goal, 'Produce a checked deliverable.')
       seen.push(input.instructions)
       if (input.instructions === 'Draft') {
-        if (seen.length > 1) assert.deepEqual(args.problems, ['Missing required evidence'])
+        if (seen.length > 1) assert.deepEqual(args.problems, problems)
         return answer(seen.length === 1 ? 'Initial draft' : 'Revised draft')
       }
-      return answer(JSON.stringify({ done: accept && args.candidate === 'Revised draft',
-        problems: accept && args.candidate === 'Revised draft' ? [] : ['Missing required evidence'] }))
+      return answer(JSON.stringify({completion: {choice: accept && args.candidate === 'Revised draft' ? 'complete' : 'incomplete'}}))
     })
     const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
       { load: compositionLoader(m.catalog, ['model'], javascript) })
@@ -586,13 +602,13 @@ test('the shipped development example executes checker feedback and terminates o
     const sources = [
       { path: 'loop.md', content: `---\nname: loop\ndescription: Execute the documented feedback composition.\nlanguage: javascript\ninput: {type: string}\noutput: {type: object}\ntools: [draft, check]\n---\n${body}` },
       source('draft', 'Draft', 'input: {type: object}\n'),
-      source('check', 'Check', 'input: {type: object}\noutput:\n  type: object\n  properties:\n    done: {type: boolean}\n    problems: {type: array, items: {type: string}}\n  required: [done, problems]\n  additionalProperties: false\n'),
+      source('check', 'Check', 'input: {type: object}\noutput: {type: object}\n'),
     ]
     const root = await machine.install(buildComposition(sources, 'loop'), ['model'])
     const id = await machine.startInstalled(root, 'loop', 'Produce a checked deliverable.', { ...liveLimits(), calls: 32, steps: 32 })
     const outcome = await machine.run(id)
     assert.equal(outcome.status, 'completed')
-    assert.deepEqual(outcome.content, { done: accept, problems: accept ? [] : ['Missing required evidence'],
+    assert.deepEqual(outcome.content, { done: accept, problems: accept ? [] : problems,
       candidate: 'Revised draft', attempts: accept ? 2 : 3 })
     assert.deepEqual(seen, Array.from({ length: accept ? 2 : 3 }, () => ['Draft', 'Check']).flat())
     assert.deepEqual(machine.inspect(id).calls.map(call => call.target?.definition.name),

@@ -10,8 +10,19 @@ const javascript = new JavaScript()
 after(() => javascript.close())
 const source = (name: string) => parseSource(readFileSync(new URL(`../bundles/development/${name}.md`, import.meta.url), 'utf8'))
 const work = source('work'), build = source('build'), check = source('check')
+assert.ok('questions' in check && check.questions)
+const questions = check.questions
+const verdict = (failed: readonly string[] = []) => Object.fromEntries(Object.entries(questions).map(([name, question]) => {
+  assert.equal(question.type, 'choice')
+  const choice = failed.includes(name) ? Object.keys(question.criteria!).find(label => label !== 'complete')! : 'complete'
+  return [name, {type: 'choice', choice, confidence: 1,
+    probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
+}))
 const report = { summary: 'Observed artifact.', installations: ['installation'], tests: ['execution'] }
 const goal = 'Create and test the requested agent.'
+const artifact = {root: 'installation', available: true, composition: {}, sources: [{language: 'javascript', code: 'Observed source.'}]}
+const observation = {root: 'installation', executionId: 'execution', calls: [], cursor: 0, more: false,
+  outcome: {status: 'completed', content: 'Observed test.'}}
 
 async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'developer_check', Tool['execute']>> = {},
   previous: { installations?: string[]; summary?: string; tests?: string[] } = {}) {
@@ -19,9 +30,8 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
   const implementations: Record<string, Tool['execute']> = {
     developer_build: async () => ({ isError: false, content: report }),
     inspect_agent: async args => ({ isError: false, content: (args as { target: string }).target === 'installation'
-      ? { root: 'installation', available: true, composition: {} }
-      : { executionId: 'execution', outcome: { status: 'completed', content: 'Observed test.' } } }),
-    developer_check: async () => ({ isError: false, content: { problems: [] } }),
+      ? artifact : observation }),
+    developer_check: async () => ({isError: false, content: verdict()}),
     ...overrides,
   }
   const definitions = [build.definition, { name: 'inspect_agent', description: 'Controlled artifact observation.',
@@ -38,7 +48,8 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
 
 test('developer preserves builder and checker failures without retrying them as task revisions', async t => {
   for (const target of ['developer_build', 'developer_check'] as const) {
-    const { outcome, calls } = await run(t, { [target]: async () => ({ isError: true, content: 'Observed dependency failure.' }) })
+    const { outcome, calls } = await run(t, {developer_check: async () => ({isError: false, content: verdict(['code_correctness'])}),
+      [target]: async () => ({ isError: true, content: 'Observed dependency failure.' }) })
     assert.deepEqual(outcome, { status: 'failed', content: 'Observed dependency failure.' })
     assert.equal(calls.filter(call => call.target!.definition.name === 'developer_build').length, 1)
   }
@@ -58,14 +69,13 @@ test('revision review can read an unavailable baseline, but cannot substitute a 
       inspect_agent: async args => {
         const target = (args as { target: string }).target
         return { isError: false, content: target === 'baseline'
-          ? { root: matched ? 'baseline' : 'unrelated', available: false, composition: {} }
-          : target === 'installation' ? { root: target, available: true, composition: {} }
-          : { executionId: target } }
+          ? {...artifact, root: matched ? 'baseline' : 'unrelated', available: false}
+          : target === 'installation' ? artifact : observation }
       },
       developer_check: async args => {
-        const evidence = (args as { evidence: { target: string; outcome: { content: { available: boolean } } }[] }).evidence
-        assert.equal(evidence.find(item => item.target === 'baseline')!.outcome.content.available, false)
-        return { isError: false, content: { problems: [] } }
+        const evidence = (args as {evidence: {id: string; text: string}[]}).evidence
+        assert.equal(JSON.parse(evidence.find(item => item.id === 'artifact:2')!.text).available, false)
+        return { isError: false, content: verdict() }
       },
     }, previous)
     assert.equal(outcome.status, 'completed')
@@ -84,7 +94,7 @@ test('missing test observations return feedback without spending a checker call'
         return {isError: false, content: empty ? {summary: 'No artifacts.', installations: [], tests: []} : report}
       },
       inspect_agent: async args => ({isError: false, content: (args as {target: string}).target === 'installation'
-        ? {root: 'installation', available: true, composition: {}}
+        ? artifact
         : {executionId: 'unrelated', outcome: {status: 'completed', content: 'Claimed result.'}}}),
       developer_check: async () => { throw new Error('Invalid observations must not reach the checker') },
     })
@@ -93,5 +103,89 @@ test('missing test observations return feedback without spending a checker call'
     assert.equal((outcome.content as {attempts: number}).attempts, 3)
     assert.equal(builds, 3)
     assert.ok(!calls.some(call => call.target?.definition.name === 'developer_check'))
+  }
+})
+
+test('review rejects unrelated revisions, unfinished tests and untested callable artifacts before inference', async t => {
+  for (const test of [{...observation, root: 'old-installation'}, {...observation, outcome: null}, null]) {
+    const {outcome, calls} = await run(t, {
+      developer_build: async () => ({isError: false, content: {...report, tests: test ? report.tests : []}}),
+      inspect_agent: async args => ({isError: false, content: (args as {target: string}).target === 'installation' ? artifact : test}),
+    })
+    assert.equal((outcome.content as {done: boolean}).done, false)
+    assert.equal(calls.filter(call => call.target?.definition.name === 'developer_check').length, 0)
+  }
+})
+
+test('review gathers all call pages and preserves the test association before inference', async t => {
+  const {outcome, calls} = await run(t, {
+    inspect_agent: async args => {
+      const {target, after} = args as {target: string; after?: number}
+      return {isError: false, content: target === 'installation' ? artifact
+        : {...observation, calls: [{name: after ? 'last' : 'first'}], cursor: after ? 2 : 1, more: !after}}
+    },
+    developer_check: async args => {
+      const records = (args as {evidence: {id: string; text: string}[]}).evidence
+      const test = JSON.parse(records.find(item => item.id === 'test:1')!.text)
+      assert.equal(test.artifact, 'artifact:1')
+      assert.deepEqual(test.calls, [{name: 'first'}, {name: 'last'}])
+      assert.equal(records[0]!.text, goal)
+      assert.ok(records.some(record => record.text.endsWith('Observed source.')))
+      return {isError: false, content: verdict()}
+    },
+  })
+  assert.equal((outcome.content as {done: boolean}).done, true)
+  assert.equal(calls.filter(call => call.target?.definition.name === 'inspect_agent').length, 3)
+  assert.equal(calls.filter(call => call.target?.definition.name === 'developer_build').length, 1)
+})
+
+test('call pagination cannot loop on a stale cursor or switch test revisions', async t => {
+  for (const changeRoot of [false, true]) {
+    const {outcome, calls} = await run(t, {
+      inspect_agent: async args => {
+        const {target, after} = args as {target: string; after?: number}
+        return {isError: false, content: target === 'installation' ? artifact
+          : {...observation, root: after && changeRoot ? 'other' : 'installation', cursor: 1, more: true}}
+      },
+    })
+    assert.equal((outcome.content as {done: boolean}).done, false)
+    assert.equal(calls.filter(call => call.target?.definition.name === 'developer_check').length, 0)
+    assert.equal(calls.filter(call => call.target?.definition.name === 'inspect_agent').length, 9)
+  }
+})
+
+test('instruction libraries need no fabricated execution and baseline tests cannot certify a new callable revision', async t => {
+  const library = {...artifact, sources: [{instructions: 'Instructions for a person.'}]}
+  const accepted = await run(t, {
+    developer_build: async () => ({isError: false, content: {...report, tests: []}}),
+    inspect_agent: async () => ({isError: false, content: library}),
+  })
+  assert.equal((accepted.outcome.content as {done: boolean}).done, true)
+  const rejected = await run(t, {
+    inspect_agent: async args => {
+      const {target} = args as {target: string}
+      return {isError: false, content: target === 'execution' ? {...observation, root: 'baseline'} : {...artifact, root: target}}
+    },
+  }, {installations: ['baseline']})
+  assert.equal((rejected.outcome.content as {done: boolean}).done, false)
+  assert.equal(rejected.calls.filter(call => call.target?.definition.name === 'developer_check').length, 0)
+})
+
+test('each failed classification criterion reaches the builder without diagnostic generation', async t => {
+  for (const failed of [[], ['code_correctness'], ['required_behavior', 'observed_tests']]) {
+    let builds = 0
+    const expected = Object.entries(verdict(failed)).filter(([, answer]) => answer.choice !== 'complete')
+      .map(([name, answer]) => name + ': ' + answer.choice)
+    const {outcome, calls} = await run(t, {
+      developer_build: async args => {
+        if (builds++) assert.deepEqual((args as {problems: string[]}).problems, expected)
+        return {isError: false, content: report}
+      },
+      developer_check: async () => ({isError: false, content: verdict(failed)}),
+    })
+    assert.equal(outcome.status, 'completed')
+    assert.equal((outcome.content as {done: boolean}).done, !failed.length)
+    assert.equal(builds, failed.length ? 3 : 1)
+    assert.equal(calls.filter(call => call.target?.definition.name === 'developer_check').length, builds)
   }
 })

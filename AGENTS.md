@@ -166,11 +166,16 @@ not appear as a persistent error bubble. Show failures concisely in the header a
 retain recorded diagnostics in Activity; continuing a chat does not rewrite the
 previous outcome.
 
-Model evaluation decision (2026-09-26): use DeepSeek V4 Flash for the development
-journey and its real-model checks, including the agents it creates. The selected
-OpenRouter ID is `deepseek/deepseek-v4-flash`; model metadata and grants remain
-in the YAML catalog and assembly. Verify the actual dispatched model in live
-acceptance. Controlled protocol tests remain independent of paid inference.
+Model evaluation decision (2026-09-26), corrected explicitly by the user on
+2026-09-27: use DeepSeek V4 Flash for **generation**, not for every model task.
+The development completion checker uses Jev **classification**. One request
+evaluates independent named criteria; code forwards failed criterion/choice
+pairs to the builder. The user rejected an extra feedback-generation pass as
+unnecessary latency. DeepSeek does not own the completion verdict. The configured
+IDs are `deepseek/deepseek-v4-flash` and
+`typesafe/jev-1.13`. Model metadata and grants remain in YAML catalog/assembly.
+Verify the actual operation and dispatched model in live acceptance. Controlled
+protocol tests remain independent of paid inference.
 
 Bundle identity clarification (2026-09-26): use a bundle as the common unit for
 building, exchanging, and loading compositions, including startup content.
@@ -536,6 +541,18 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+Development evidence (2026-09-27): the development composition checks
+installation/test identities, current revision coverage and call pagination
+before semantic review. The classifier receives separate source and observation
+records; the builder's summary is not proof. Jev owns named criteria and their
+rejection labels; code collects failed answers without a second decision table
+or generated explanation. These are bundle rules, not new machine primitives.
+Keep live quality and latency evidence separate from controlled lifecycle tests.
+The full reuse evaluation still detected conversation-to-worker goal rewriting;
+do not treat passing classifier checks or isolated routing trials as proof that
+the original user request reached the worker intact.
+[Development](docs/DEVELOPMENT.md) owns the contract.
 
 Shared application data (2026-09-27): `machine/history/state.ts` owns versioned
 namespace/key heads over immutable values and `state.updated` events in the
