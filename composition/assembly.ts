@@ -21,6 +21,7 @@ import { models, parseModelCatalog, readModelCatalog, connectModels } from './mo
 import { compose } from './compose.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -127,22 +128,30 @@ function readAssembly(bytes: Uint8Array) {
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime) {
+export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime) {
   const content = readAssembly(bytes), { data, memory } = content
-  if (!data.components.some(id => developmentNames.includes(id))) {
+  if (typeof installed !== 'function' && !data.components.some(id => developmentNames.includes(id))) {
     const assembly = bindAssembly(bytes, content, installed, keys, send, runtime)
     const machine = await compose(path, assembly.bindings, data.limits.concurrency, { load: assembly.load })
     return { machine, assembly }
   }
-  const external = new Set([...installed.filter(binding => 'tool' in binding).map(binding => binding.id),
-    ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
-  const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
   let assembly!: Assembly
-  const machine = await compose(path, machine => {
-    const tools = developmentTools(machine, permissions, data.limits, new SystemClock())
-    assembly = bindAssembly(bytes, content, [...installed, ...tools], keys, send, runtime)
+  const bind = (machine: Machine) => {
+    const supplied = typeof installed === 'function' ? installed(machine) : installed
+    const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
+      ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
+    const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
+    const tools = data.components.some(id => developmentNames.includes(id))
+      ? developmentTools(machine, permissions, data.limits, new SystemClock()) : []
+    assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime)
     return assembly.bindings
-  }, data.limits.concurrency, { load: (...args) => assembly.load(...args) })
+  }
+  const options = { load: (...args: Parameters<CompositionLoader>) => assembly.load(...args) }
+  // Factories only assemble bindings. Validate their actual contracts using an
+  // in-memory Machine before opening user storage; then bind the real owner.
+  const candidate = await compose(new MemoryStore(), bind, data.limits.concurrency, options)
+  await candidate.close()
+  const machine = await compose(path, bind, data.limits.concurrency, options)
   return { machine, assembly }
 }
 

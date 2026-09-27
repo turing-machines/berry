@@ -338,6 +338,15 @@ live-tree termination boundary. PTYs and crash-surviving process reattachment
 remain separate work. See [Workspace](docs/WORKSPACE.md)
 for publication, cleanup and recovery guarantees.
 
+The assistant additionally has `import_directory` and `export_directory`.
+Import retains a selected directory as a common immutable bundle and returns its
+root; export restores that root into an absent workspace path. Binary files and
+empty directories survive reopening and bundle exchange. Limits are 1,024
+entries, depth 32, 1 MiB per file and 16 MiB total. These snapshots are shared
+machine content under explicit Tool grants; capture is not an atomic filesystem
+snapshot. [Directory bundles](docs/WORKSPACE.md#directory-bundles) specifies the
+format, publication and host-platform limits.
+
 `npm run test:workspace` runs a paid Haiku acceptance in a fresh temporary
 project: failing test → versioned edit → passing test, followed by an independent
 check and completed resume. Its first run passed; the report and SQLite history

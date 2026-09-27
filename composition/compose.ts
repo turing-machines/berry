@@ -9,6 +9,7 @@ import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Installations, type CompositionLoader } from '../machine/installations.ts'
 import type { BundleLimits } from '../machine/memory/bundle.ts'
+import type { Store } from '../machine/history/store.ts'
 
 type Options = Readonly<{
   bundle?: Uint8Array
@@ -16,7 +17,7 @@ type Options = Readonly<{
   load?: CompositionLoader
 }>
 
-export async function compose(path: string, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[]), capacity: number, options: Options = {}): Promise<Machine> {
+export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[]), capacity: number, options: Options = {}): Promise<Machine> {
   const { bundle } = options
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
@@ -33,7 +34,7 @@ export async function compose(path: string, bindings: readonly Binding[] | ((mac
       finally { await candidate.close() }
     })
   }
-  const history = await History.open(new FileStore(path), randomUUID, {
+  const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID, {
     ...(bundle ? { bundle } : {}), ...(options.bundleLimits ? { bundleLimits: options.bundleLimits } : {}),
   })
   try {

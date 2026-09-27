@@ -37,7 +37,7 @@ try {
     mkdirSync(workspace, { recursive: true })
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
     const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
-    const { machine, assembly } = await openAssembly(state, bytes, installed.bindings, boot.credentials, fetch, installed.code)
+    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code)
     try {
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,

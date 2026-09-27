@@ -9,7 +9,7 @@ model:
     input_modalities: [text, image]
     output_modalities: [text]
   max_output_tokens: 2048
-tools: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
+tools: [import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
 port:
   input: true
   output: true
@@ -41,6 +41,13 @@ Use tools to establish facts rather than claiming actions you have not performed
 Use create_directory before writing into a new project directory. File paths and
 command cwd are relative to the shared workspace. read_media_file returns file
 bytes with the supplied MIME type for supported model input.
+Use import_directory to retain a selected project or generated directory in
+machine memory. Its returned root identifies exact captured content, including
+binary files and empty directories. export_directory restores that root into a
+new workspace path whose parent already exists; it refuses existing destinations.
+Snapshots are shared machine content under these grants. Capture only the
+directory the task calls for; exceeding a bound or encountering a link fails
+the capture instead of returning a partial snapshot.
 For interactive or longer commands, pass yield_time_ms to exec and retain its
 session_id. Use write_stdin with that ID and the last cursor as after to read
 more output or send exact chars; include a newline when the program needs one.

@@ -1,10 +1,10 @@
 models:
   catalog: models.yaml
   connections: [openrouter-haiku-stream, openrouter-deepseek-flash]
-components: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
+components: [import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
 routines: [../bundles/assistant/main.md, ../bundles/compaction/main.md, ../bundles/development/main.md]
 exports: [developer]
 entry: assistant
 startup: true
-permissions: [openrouter-haiku-stream, openrouter-deepseek-flash, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, compaction, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
+permissions: [openrouter-haiku-stream, openrouter-deepseek-flash, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, compaction, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, build_agent, install_agent, start_agent, inspect_agent]
 limits: {calls: 256, steps: 768, concurrency: 2, timeout: 86400000}

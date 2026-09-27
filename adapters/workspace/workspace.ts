@@ -4,6 +4,7 @@ import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { digest, encode } from '../../machine/memory/value.ts'
+import { buildDirectory, readDirectory, directoryName, DirectoryBudget, type Directory } from './directory.ts'
 
 // Refusals precede publication. Other IO failures may have an uncertain effect.
 export class Refusal extends Error {}
@@ -137,6 +138,83 @@ export class Workspace {
       const at = prior.content.indexOf(oldText)
       if (!oldText || at < 0 || prior.content.indexOf(oldText, at + 1) >= 0) throw new Refusal('oldText must match exactly once')
       return this.#publish(path, prior.content.slice(0, at) + newText + prior.content.slice(at + oldText.length), version, signal)
+    })
+  }
+
+  capture(path: string, signal: AbortSignal): Promise<Uint8Array> {
+    return this.#serialize(async () => {
+      const budget = new DirectoryBudget()
+      const capture = async (path: string, depth: number): Promise<Directory> => {
+        signal.throwIfAborted()
+        const target = await this.directory(path), before = await lstat(target)
+        const names: string[] = []
+        for await (const entry of await opendir(target)) {
+          signal.throwIfAborted()
+          budget.enter(depth + 1)
+          directoryName(entry.name)
+          names.push(entry.name)
+        }
+        names.sort(compare)
+        const children: { name: string; value: Directory | { type: 'file'; blob: string; executable: boolean } }[] = []
+        for (const name of names) {
+          const child = join(path, name), stat = await lstat(await this.path(child))
+          if (stat.isDirectory()) children.push({ name, value: await capture(child, depth + 1) })
+          else {
+            const file = await this.bytes(child, signal)
+            budget.file(file.bytes)
+            children.push({ name, value: { type: 'file', blob: file.content.toString('base64'), executable: Boolean(file.mode & 0o111) } })
+          }
+        }
+        const after = await lstat(await this.directory(path))
+        if (before.dev !== after.dev || before.ino !== after.ino || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+          throw new Refusal('Directory changed during capture')
+        }
+        return { type: 'directory', children }
+      }
+      const tree = await capture(path, 0)
+      signal.throwIfAborted()
+      return buildDirectory(tree)
+    })
+  }
+
+  restore(path: string, bundle: Uint8Array, signal: AbortSignal) {
+    signal.throwIfAborted()
+    // Validate the entire graph and expansion allowance before creating anything.
+    const { directory, root, ...totals } = readDirectory(bundle)
+    return this.#serialize(async () => {
+      const absent = async () => {
+        const target = await this.path(path, true)
+        const exists = await lstat(target).then(() => true, error => {
+          if (error.code === 'ENOENT') return false
+          throw error
+        })
+        if (exists) throw new Refusal('Directory export requires an absent destination')
+        return target
+      }
+      signal.throwIfAborted()
+      const target = await absent()
+      const staging = await mkdtemp(join(dirname(target), '.berry-directory-'))
+      try {
+        const write = async (directory: Directory, path: string): Promise<void> => {
+          for (const child of directory.children) {
+            signal.throwIfAborted()
+            const target = join(path, child.name)
+            if (child.value.type === 'directory') {
+              await mkdir(target, { mode: 0o700 })
+              await write(child.value, target)
+            } else {
+              const handle = await open(target, 'wx', child.value.executable ? 0o700 : 0o600)
+              try { await handle.writeFile(Buffer.from(child.value.blob, 'base64')); await handle.sync() }
+              finally { await handle.close() }
+            }
+          }
+        }
+        await write(directory, staging)
+        await absent()
+        signal.throwIfAborted()
+        await rename(staging, target)
+        return { path, root, ...totals }
+      } finally { await rm(staging, { recursive: true, force: true }) }
     })
   }
 

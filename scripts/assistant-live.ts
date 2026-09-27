@@ -30,7 +30,7 @@ try {
     '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
   assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
   const bytes = buildAssembly('assemblies/assistant.yaml')
-  const open = () => openAssembly(state, bytes, installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
+  const open = () => openAssembly(state, bytes, installed.bind, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const response = await fetch(url, init)
     requests.push({ status: response.status })

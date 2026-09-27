@@ -16,7 +16,7 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
   const answer = (text: string) => Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }],
     usage: { prompt_tokens: 100, completion_tokens: 20 } })
   try {
-    const opened = await openAssembly(path, bytes, host.bindings, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
+    const opened = await openAssembly(path, bytes, host.bind, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
       const request = JSON.parse(init!.body as string) as typeof requests[number]
       assert.equal(request.model, 'deepseek/deepseek-v4-flash')
       requests.push(request)

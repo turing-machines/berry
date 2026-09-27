@@ -32,7 +32,7 @@ const installed = await components({ workspace, state, environment, browser: { h
 let requests = 0
 const responses: number[] = []
 const { assembly, machine } = await openAssembly(state, buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),
-  installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+  installed.bind, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
     if (++requests > 12) throw new Error('Browser acceptance model allowance exceeded')
     const response = await fetch(url, init)
     responses.push(response.status)
