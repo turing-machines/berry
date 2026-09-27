@@ -47,6 +47,24 @@ async function answers(control: Awaited<ReturnType<typeof setup>>['control'], id
     && record.content !== null && 'type' in record.content && record.content.type === 'response.completed')
 }
 
+test('explicit conversation continuation observes fresh limits while retaining previous budget evidence', async () => {
+  const f = fixture([reply('First answer'), reply('Second answer')])
+  const { control, clock } = await setup(f.bindings)
+  try {
+    const first = await control.start('main', 'Original request', f.main.permissions, limits)
+    await until(control, () => control.view(first).waitingInput)
+    const original = f.requests[0].messages.at(-1)
+    await control.cancel(first)
+    clock.time = 2000
+    const next = await control.resume(first, { calls: 3, steps: 8, concurrency: 1, deadline: 12000 })
+    await control.send(next, { id: 'followup', content: 'Continue' })
+    await until(control, () => f.requests.length === 2 && control.view(next).waitingInput)
+    assert.equal(control.view(first).outcome?.status, 'cancelled')
+    assert.deepEqual(f.requests[1].messages[2], original)
+    assert.match(f.requests[1].messages.at(-1).content, /"calls":3,"steps":7,"time_ms":10000/)
+  } finally { await control.close() }
+})
+
 test('conversation frontmatter requires explicit generation IO; omitted policy preserves finite routines', async () => {
   for (const invalid of [source().replace('conversation: true', 'conversation: false'), source().replace(port, ''),
     source().replace('output: true', 'output: false'), source().replace('input: true', 'input: false')]) {
@@ -83,8 +101,8 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 3)
     assert.equal(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'First answer'), true)
-    assert.equal(f.requests[1].messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
-    assert.equal(f.requests[2].messages.at(-1).content, 'Tool evidence')
+    assert.equal(f.requests[1].messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
+    assert.equal(f.requests[2].messages.at(-2).content, 'Tool evidence')
     assert.deepEqual(control.view(id).limits, limits)
     const completion = (await answers(control, id)).at(-1)!
     assert.equal(((await answers(control, id))[1]!.content as any).response.content, 'Checking evidence')
@@ -183,7 +201,7 @@ test('compaction between conversation answers waits for new input and consumes i
     assert.match(f.requests[1].messages[0].content, /Summarize/)
     assert.ok(JSON.stringify(f.requests[1]).includes('Remember the first detail'))
     assert.ok(!JSON.stringify(f.requests[1]).includes('Use the second detail'))
-    assert.equal(f.requests[2].messages.at(-1).content, 'Use the second detail')
+    assert.equal(f.requests[2].messages.at(-2).content, 'Use the second detail')
     assert.ok(JSON.stringify(f.requests[2]).includes('Summary of the first exchange'))
   } finally { await control.close() }
 })
@@ -199,7 +217,7 @@ test('queued follow-up preserves the earlier answer and publishes the later answ
     const completed = (await answers(control, id))
     assert.deepEqual(completed.map(record => (record.content as any).response.content), ['Earlier draft', 'Answer after correction'])
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Earlier draft'))
-    assert.equal(f.requests[1].messages.at(-1).content, 'Use the revised requirement')
+    assert.equal(f.requests[1].messages.at(-2).content, 'Use the revised requirement')
     assert.equal(f.requests.length, 2)
   } finally { await control.close() }
 })

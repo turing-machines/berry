@@ -209,13 +209,13 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       if (count === 1) delta = { role: 'assistant', content: 'I will remember Project Cedar.' }
       else if (count === 2) {
         assert.equal(body.messages.some((message: any) => message.role === 'assistant' && message.content.includes('Project Cedar')), true)
-        assert.equal(body.messages.at(-1).content[1].image_url.url, 'data:image/png;base64,YWJj')
+        assert.equal(body.messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
         delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
           function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
         reason = 'tool_calls'
       } else {
-        assert.equal(body.messages.at(-1).role, 'tool')
-        assert.match(body.messages.at(-1).content, /Project evidence: blue/)
+        assert.equal(body.messages.at(-2).role, 'tool')
+        assert.match(body.messages.at(-2).content, /Project evidence: blue/)
         delta = { role: 'assistant', content: 'Project Cedar uses blue; the note confirms it.' }
       }
       response.setHeader('content-type', 'text/event-stream')

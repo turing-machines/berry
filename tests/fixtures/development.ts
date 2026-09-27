@@ -37,11 +37,12 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       assert.equal(request.model, 'deepseek/deepseek-v4-flash')
       requests.push(request)
       assert.ok(requests.length <= 70, 'Controlled journey exceeded its inference allowance')
-      const last = request.messages.at(-1)!
-      const text = request.messages.findLast(message => message.role === 'user')!.content as string
+      const messages = request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
+      const last = messages.at(-1)!
+      const text = messages.findLast(message => message.role === 'user')!.content as string
       if (request.tools?.some(tool => tool.function.name === 'developer_work')) {
         if (last.role !== 'tool') {
-          const prior = request.messages.findLast(message => message.role === 'tool')
+          const prior = messages.findLast(message => message.role === 'tool')
           return call('developer_work', { goal: text, previous: prior ? JSON.parse(prior.content).report : {} }, 'Checking the requested agent.')
         }
         const result = JSON.parse(last.content)
@@ -76,14 +77,14 @@ export function step({input}) {
       assert.equal(last.role, 'tool')
       const result = JSON.parse(last.content)
       assert.equal(result.error, undefined)
-      const previous = request.messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
+      const previous = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
       if (previous === 'build_agent') return call('install_agent', { root: result.root })
       if (previous === 'install_agent') return call('start_agent', { root: result.root, entry: 'notebook', input: 'trial' })
       if (result.waitingInput && result.output?.type === 'response.completed') {
         assert.equal(result.outcome, null, 'A completed answer does not terminate a conversation')
         assert.equal(result.output.response.content, `${revision}: TRIAL`)
-        const installation = request.messages.findLast((message, index) => message.role === 'tool'
-          && request.messages[index - 1]?.tool_calls?.[0]?.function.name === 'install_agent')
+        const installation = messages.findLast((message, index) => message.role === 'tool'
+          && messages[index - 1]?.tool_calls?.[0]?.function.name === 'install_agent')
         assert.ok(installation)
         return answer(JSON.stringify({ summary: `Verified notebook ${revision} revision.`,
           installations: [JSON.parse(installation.content).root], tests: [result.executionId] }))

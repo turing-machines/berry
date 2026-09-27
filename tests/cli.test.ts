@@ -53,14 +53,14 @@ test('CLI loads a directory composition, calls both child routines and reopens w
         assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['classify', 'answer'])
         call = { id: 'classify-call', name: 'classify', arguments: '{"input":"My payment failed."}' }
       } else if (requests.length === 3) {
-        assert.deepEqual(JSON.parse(body.messages.at(-1).content), { topic: classification.answers.topic })
+        assert.deepEqual(JSON.parse(body.messages.at(-2).content), { topic: classification.answers.topic })
         call = { id: 'answer-call', name: 'answer', arguments: '{"message":"My payment failed.","topic":"billing"}' }
       } else if (requests.length === 4) {
         assert.equal(body.tools, undefined)
         assert.deepEqual(JSON.parse(body.messages[1].content), { message: 'My payment failed.', topic: 'billing' })
       } else {
         assert.equal(requests.length, 5)
-        assert.equal(body.messages.at(-1).tool_call_id, 'answer-call')
+        assert.equal(body.messages.at(-2).tool_call_id, 'answer-call')
       }
       response.end(JSON.stringify({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: call
         ? { role: 'assistant', content: null, tool_calls: [{ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } }] }

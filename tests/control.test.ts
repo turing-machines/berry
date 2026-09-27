@@ -5,6 +5,41 @@ import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 
+test('step budgets observe shared admitted work and elapsed time across children and restart', async t => {
+  const observed: { calls: number; steps: number; time_ms: number }[] = []
+  const clock = new TestClock()
+  const bindings = [program(({ state, results, budget }) => {
+    assert.ok(Object.isFrozen(budget))
+    observed.push(budget)
+    return state === null
+      ? { state: 'waiting', consume: [], calls: [{ target: 'child', permissions: ['echo'] }] }
+      : { state: 'done', consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: [] } }
+  }), program(({ state, results, budget }) => {
+    observed.push(budget)
+    return state === null
+      ? { state: 'waiting', consume: [], calls: [{ target: 'echo' }] }
+      : { state: 'done', consume: results.map(result => result.id), calls: [], result: { status: 'completed', content: [] } }
+  }, 'child'), tool(async () => { clock.time += 500; return { isError: false, content: 'ok' } })]
+  const first = await setup(bindings, undefined, clock)
+  const id = await first.control.start('main', undefined, ['child', 'echo'], limits)
+  await first.control.pump()
+  assert.deepEqual(observed, [{ calls: 20, steps: 20, time_ms: 9000 }])
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  clock.time += 1000
+  const restored = await setup(bindings, new MemoryStore(records), clock)
+  t.after(() => restored.control.close())
+  assert.equal((await restored.control.run(id)).status, 'completed')
+  assert.deepEqual(observed, [
+    { calls: 20, steps: 20, time_ms: 9000 }, { calls: 19, steps: 19, time_ms: 8000 },
+    { calls: 18, steps: 18, time_ms: 7500 }, { calls: 18, steps: 17, time_ms: 7500 },
+  ])
+  const independent = await restored.control.start('main', undefined, ['child', 'echo'], limits)
+  await restored.control.pump()
+  assert.deepEqual(observed[4], { calls: 20, steps: 20, time_ms: 7500 })
+  await restored.control.cancel(independent)
+})
+
 test('step diagnostics preserve failure and cancel unfinished siblings without accepting the proposal', async () => {
   const release = Promise.withResolvers<ToolResult>()
   let signal: AbortSignal | undefined

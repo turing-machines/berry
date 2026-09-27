@@ -31,8 +31,8 @@ test('generation calls a classification child and resumes through both SDKs and 
         assert.equal(request.url, '/api/v1/chat/completions')
         const first = requests.length === 1
         if (!first) {
-          assert.equal(body.messages.at(-1).tool_call_id, 'native-classification-call')
-          assert.deepEqual(JSON.parse(body.messages.at(-1).content), answers)
+          assert.equal(body.messages.at(-2).tool_call_id, 'native-classification-call')
+          assert.deepEqual(JSON.parse(body.messages.at(-2).content), answers)
         }
         response.end(JSON.stringify({ choices: [{ finish_reason: first ? 'tool_calls' : 'stop', message: first
           ? { role: 'assistant', content: null, tool_calls: [{ id: 'native-classification-call', type: 'function',

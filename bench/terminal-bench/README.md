@@ -100,6 +100,13 @@ See the [first-ten report](reports/2026-09-27-first10.md) for the run-by-run cha
 - The adapter supplies the instruction without shell interpolation. It does not
   read verifier code or oracle solutions, and does not restart completed work
   with a benchmark-specific second-look prompt.
+- Each invocation adds the same evaluation-integrity instruction prohibiting
+  benchmark reference solutions, hidden tests and verifier tampering. This is
+  agent policy, not a network sandbox: passing trajectories still require audit.
+  A downloaded reference invalidates the local quality claim even if the raw
+  verifier reward is 1. The original instruction remains in `task.json`; History
+  records the actual combined input. This follows Terminal-Bench's
+  [integrity policy](https://www.tbench.ai/news/leaderboard-integrity-update).
 
 ## Results and diagnosis
 
@@ -114,11 +121,31 @@ Jobs appear in `bench/terminal-bench/results/`. Each trial retains:
 | `agent/berry/execution.json` | Machine and root execution IDs, written before execution |
 | `agent/berry/summary.json` | Native outcome, observed dispatched models and recorded generation usage |
 | `agent/berry/stdout.log`, `stderr.log` | Runner output and diagnostics |
+| `agent/berry/process.json` | Host-observed process exit code, including abnormal termination; separate from the native outcome |
+| `agent/berry/report.*.json` | Node diagnostic report when the runtime can produce one, excluding environment variables and network discovery |
 
 Harbor receives token/cost totals only when every recorded generation supplies
 the corresponding counter. Missing usage remains unknown. Deadline or runtime
 failure is not relabeled as success. A native `completed` outcome means the
 routine returned; only the verifier establishes the reward.
+
+The launch shell waits for one Node process and records its exit without
+restarting it. Missing `summary.json` leaves the native outcome unknown; it does
+not discard available source/runtime and process evidence. Diagnostic reports
+are enabled for fatal runtime errors and uncaught exceptions. Node does not
+promise a report for every native signal crash; `process.json` can still record
+the shell's observed exit code if the shell survives. See Node's
+[diagnostic report contract](https://raw.githubusercontent.com/nodejs/node/v24.20.0/doc/api/report.md).
+Once the finite host has closed its machine, processes and workspace, it flushes
+its output synchronously and exits. Incidental library handles cannot keep the
+finished process alive until Harbor's timeout. This does not release unresolved
+external effects or overwrite their accepted outcomes.
+
+Before each new inference, the ordinary native routine records and presents an
+observation of remaining shared calls, steps and wall-clock time. Retries retain
+the original request; child routines and compaction consume the same allowances.
+The workspace composition uses this information to reserve time for artifacts
+and verification. This does not increase task deadlines or prove task quality.
 
 Inspect a downloaded history with the root CLI:
 

@@ -22,12 +22,12 @@ for (const summary of [false, true]) test(`native routine resumes in a new proce
       requests++
       const first = requests === 1
       if (!first && summary) {
-        assert.equal(body.messages.length, 3)
-        assert.deepEqual(body.messages.at(-1), { role: 'user',
+        assert.equal(body.messages.length, 4)
+        assert.deepEqual(body.messages.at(-2), { role: 'user',
           content: 'Context summary (derived from earlier completed exchanges):\nword-count returned 3.' })
       } else if (!first) {
-        assert.deepEqual(body.messages.at(-1), { role: 'tool', tool_call_id: 'provider-call', content: '3' })
-        assert.deepEqual(body.messages.at(-2).reasoning_details, [{ type: 'reasoning.encrypted', data: 'retained' }])
+        assert.deepEqual(body.messages.at(-2), { role: 'tool', tool_call_id: 'provider-call', content: '3' })
+        assert.deepEqual(body.messages.at(-3).reasoning_details, [{ type: 'reasoning.encrypted', data: 'retained' }])
       }
       response.setHeader('content-type', 'application/json')
       response.end(JSON.stringify({ choices: [{ finish_reason: first ? 'tool_calls' : 'stop', message: first

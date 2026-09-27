@@ -17,7 +17,7 @@ export type ContextPolicy = Readonly<{ version: string; select: (context: Contex
 
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
-  contextChanged?: true; retry?: Retry }>
+  contextChanged?: true; retry?: Retry; budget?: StepInput['budget'] }>
 
 function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
   // Only executable proposals enter Control. Adapter rejections stay in the
@@ -115,7 +115,7 @@ export class Routine {
     return offered
   }
 
-  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[]): Step {
+  #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], budget: StepInput['budget']): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const before = new Context(state.context)
@@ -129,18 +129,22 @@ export class Routine {
         context = context.select({ start: end })
       }
     }
-    return this.#generate(state, consume, input, context, messages)
+    return this.#generate(state, consume, input, context, messages, budget)
   }
 
-  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], retry?: Retry): Step {
+  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], budget: StepInput['budget'], retry?: Retry): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     const before = state.context.selection
     const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const retained = [...state.messages, ...messages]
+    // Runtime context is distinct from external messages. Retain the observation
+    // with this generation so retries and later continuations keep its prefix.
+    const observed = retry ? state.budget : budget
     const presented = [...(this.#content ? contentMessages(context, this.#content, this.permissions) : []), ...retained]
     const prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
+      ...(observed === undefined ? {} : { budget: observed }),
       ...(presented.length ? { messages: presented } : {}),
       tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
@@ -150,14 +154,15 @@ export class Routine {
       return { state, consume, calls: [], result: { status: 'failed',
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
-    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state, ...(retry ? { retry } : {}) }, consume,
+    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state,
+      ...(observed === undefined ? {} : { budget: observed }), ...(retry ? { retry } : {}) }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: this.#model.descriptor.connection,
         ...(source.port?.output && this.#model.descriptor.interaction === 'stream' ? { output: true } : {}),
         args, permissions: [] }] }
   }
 
-  #step({ state, input, calls, results, messages }: StepInput): Step {
+  #step({ state, input, calls, results, messages, budget }: StepInput): Step {
     if ('classification' in this.#model) {
       const source = this.#source
       if (state === null) return { state: { composition: this.#composition }, consume: [],
@@ -185,12 +190,12 @@ export class Routine {
       const initial: State = { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
         messages: [], context: { turns: [], selection: { start: 0 } } }
       if (this.#source.conversation && input === undefined && !messages.length) return { state: initial, consume: [], calls: [], wait: true }
-      return this.#request(initial, [], input, messages)
+      return this.#request(initial, [], input, messages, budget)
     }
     const saved = state as State
     if (saved.phase === 'waiting') {
       if (results.length || !messages.length) throw new Error('Waiting conversation requires new input')
-      return this.#request(saved, [], input, messages)
+      return this.#request(saved, [], input, messages, budget)
     }
     if (saved.phase === 'tools') {
       const consume = results.map(result => result.id)
@@ -200,7 +205,7 @@ export class Routine {
       let context = before.append(turn)
       if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before))
       return this.#request({ ...saved, pending: null, context: context.state,
-        ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }, consume, input, messages)
+        ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }, consume, input, messages, budget)
     }
     if (results.length !== 1) throw new Error('Routine expects one pending call')
     const received = results[0]!
@@ -211,11 +216,11 @@ export class Routine {
       const summary = received.outcome.content
       if (typeof summary !== 'string' || !summary.trim()) return finish({ status: 'failed', content: 'Summary must be nonempty text' })
       const context = new Context(saved.context).select({ start: saved.summaryUntil!, summary })
-      return this.#generate(saved, consume, input, context, messages)
+      return this.#generate(saved, consume, input, context, messages, budget)
     }
     if (saved.phase === 'generation') {
       const retry = modelRetry(received, saved.retry)
-      if (retry) return this.#generate(saved, consume, input, new Context(saved.context), [], retry)
+      if (retry) return this.#generate(saved, consume, input, new Context(saved.context), [], budget, retry)
       if (received.outcome.status !== 'completed') return finish(received.outcome)
       const response = readGeneration(received.outcome.content)
       if (response.status !== 'tool_calls') {
@@ -227,13 +232,15 @@ export class Routine {
         } catch { return finish({ status: 'failed', content: 'Model result does not satisfy the routine output schema' }) }
         if (messages.length) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
-          return { ...this.#request({ ...saved, messages: [], context: context.state }, consume, input, messages),
+          return { ...this.#request({ ...saved, messages: [], context: context.state }, consume, input, messages, budget),
             ...(this.#source.conversation ? { updates: [{ kind: 'message',
               content: { type: 'response.completed', response: { id: received.id, content: value } } }] } : {}) }
         }
         if (this.#source.conversation) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
           return { state: { ...saved, phase: 'waiting', messages: [], context: context.state },
             consume, calls: [], wait: true, updates: [{ kind: 'message',
@@ -245,12 +252,13 @@ export class Routine {
       const executable = response.calls.filter(call => call.error === undefined)
       if (executable.some(call => !offered.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
       const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response,
+        ...(saved.budget === undefined ? {} : { budget: saved.budget }),
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
       const updates = this.#source.port?.output && response.text.trim()
         ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
       if (!executable.length) {
         const context = new Context(saved.context).append(completedTurn(next.pending!, calls)!)
-        return { ...this.#request({ ...next, pending: null, context: context.state }, consume, input, messages),
+        return { ...this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, budget),
           ...(updates.length ? { updates } : {}) }
       }
       return { state: next, consume, calls: executable.map(call => {

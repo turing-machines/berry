@@ -189,7 +189,7 @@ test('a prompt entry reads packaged image bytes as a Tool result through both pr
     const id = await machine.startInstalled(root, 'vision', 'Describe the packaged image.', budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Observed' })
     assert.equal(requests.length, 2)
-    const message = requests[1].messages.at(-1)
+    const message = requests[1].messages.at(-2)
     if (provider === 'openrouter') {
       assert.equal(message.tool_call_id, 'image')
       assert.deepEqual(message.content, [{ type: 'image_url', image_url: { url: `data:image/png;base64,${png}` } }])

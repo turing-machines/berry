@@ -5,7 +5,7 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { toolSchema, toolCall, outputSchema, outputText } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
@@ -50,6 +50,7 @@ export class AnthropicGeneration implements Generation {
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
@@ -58,10 +59,11 @@ export class AnthropicGeneration implements Generation {
       messages.push({ role: 'assistant', content: turn.response.continuation })
       if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
         is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'
-          ? result.outcome.content === '' ? '' : content(result.outcome.content)
+          ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
           : encode(result.outcome) })) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget) })
     // An instruction-only invocation still needs an initial user turn in this
     // protocol. Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'

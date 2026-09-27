@@ -33,6 +33,6 @@ test('a delayed publication cannot replace an already configured implementation 
   publishSecond()
   const current = bindings.get('main')!.implementation
   assert.ok('step' in current)
-  assert.equal((await current.step({ state: null, input: undefined, calls: [], results: [], messages: [] })).state, 'first')
+  assert.equal((await current.step({ state: null, input: undefined, calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } })).state, 'first')
   assert.equal(bindings.get('main'), configured)
 })

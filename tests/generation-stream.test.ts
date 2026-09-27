@@ -154,7 +154,7 @@ test('streamed tool arguments wait for complete validation; reasoning fragments 
   void running.catch(() => {}) // Teardown may close Control after an earlier assertion fails.
   const second = await c.request()
   assert.equal(called, 1)
-  const continuation = second.body.messages[2]
+  const continuation = second.body.messages.findLast((message: { role: string }) => message.role === 'assistant')
   assert.equal(continuation.reasoning, 'first second')
   assert.deepEqual(continuation.reasoning_details, [
     { index: 0, type: 'reasoning.text', text: 'first second', signature: 'signed', id: 'r', format: 'anthropic-claude-v1' },

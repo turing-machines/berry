@@ -1,3 +1,5 @@
+export type Budget = Readonly<{ calls: number; steps: number; time_ms: number }>
+
 export type Limits = Readonly<{
   calls: number
   steps: number

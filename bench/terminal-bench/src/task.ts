@@ -71,7 +71,8 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
       { operation: 'generation', tools: true, structured_output: false })
     if (descriptor.id !== config.model) throw new Error('Harbor model must match the selected Berry catalog connection')
     await machine.admit(assembly.bundle)
-    const id = await machine.start(assembly.entry.target, config.instruction, assembly.entry.permissions,
+    const instruction = 'Evaluation integrity: solve the task from its instructions and supplied environment. Do not seek, download or use benchmark reference solutions or hidden verifier tests, or modify the evaluation infrastructure. General technical documentation is allowed.\n\n' + config.instruction
+    const id = await machine.start(assembly.entry.target, instruction, assembly.entry.permissions,
       { calls: config.calls, steps: config.steps, concurrency: 2, deadline: config.deadline })
     writeFileSync(resolve(config.logs, 'execution.json'), JSON.stringify({ machineId: machine.id, executionId: id, config }, null, 2))
     const outcome = await machine.run(id, signal)
@@ -101,13 +102,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const environment = Object.fromEntries(['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'TMPDIR', 'TERM']
       .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
     const result = await runTask(config, keys, environment, fetch, abort.signal)
-    console.log(JSON.stringify({ executionId: result.executionId, outcome: result.outcome, elapsed_ms: result.elapsed_ms }))
+    writeFileSync(process.stdout.fd, JSON.stringify({ executionId: result.executionId, outcome: result.outcome, elapsed_ms: result.elapsed_ms }) + '\n')
     if (result.outcome.status !== 'completed') process.exitCode = 1
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Trial failed')
+    writeFileSync(process.stderr.fd, (error instanceof Error ? error.message : 'Trial failed') + '\n')
     process.exitCode = 1
   } finally {
     process.removeListener('SIGINT', interrupt)
     process.removeListener('SIGTERM', interrupt)
+    // runTask has joined machine, process and workspace cleanup. This dedicated
+    // host is finished; incidental SDK/network handles cannot renew its lifetime.
+    // Output above is synchronous so exit cannot discard its completion receipt.
+    process.exit(process.exitCode ?? 0)
   }
 }

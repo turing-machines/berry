@@ -2,6 +2,8 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult } from '../../machine/models/generation.ts'
+import { readContent } from '../../machine/ports/content.ts'
+import type { Budget } from '../../machine/control/limits.ts'
 
 // Both HTTP protocols require object-shaped tool arguments and JSON output.
 // These envelopes are reversible transport forms, not routine parameters.
@@ -45,4 +47,23 @@ export function outputText(text: string, schema: Schema): string {
 
 export function inputText(input: Json): string {
   return typeof input === 'string' && input !== '' ? input : encode(input)
+}
+
+export function budgetMessage(budget: Budget): string {
+  return `Execution budget remaining before this model call: ${JSON.stringify(budget)}. Calls and steps are shared with child routines; time_ms is wall-clock milliseconds remaining, including inference and tools. This observation does not extend the enforced limits.`
+}
+
+// Tool IO already succeeded. A representation limit must leave recoverable
+// evidence in the model exchange rather than terminate the caller. Validate the
+// content envelope first; malformed data remains an error, not an omission.
+export function toolContent(input: Json, present: (value: Json) => Json): Json {
+  const content = readContent(input)
+  if (!content) return present(input)
+  return present({ parts: content.parts.map(part => {
+    try { present({ parts: [part] }); return part }
+    catch (error) {
+      if ('text' in part || !(error instanceof Error)) throw error
+      return { text: `Media omitted from model context: ${part.mediaType}${part.filename ? ` (${part.filename})` : ''}. ${error.message}. The original Tool result is retained. Use a tool to extract text or produce a supported media format.` }
+    }
+  }) })
 }

@@ -8,7 +8,7 @@ import { components } from '../composition/components.ts'
 const worker = new JavaScript()
 after(() => worker.close())
 
-const input = { state: null, input: 'hello', calls: [], results: [], messages: [] }
+const input = { state: null, input: 'hello', calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } }
 const completed = (expression: string) => `export function step(input) {
   return {state: null, consume: [], calls: [], result: {status: 'completed', content: ${expression}}}
 }`
@@ -20,6 +20,7 @@ test('portable JavaScript evaluates real code with lossless input and no hidden 
   assert.equal(step(input).state, 1)
   const value = JSON.parse('{"__proto__":{"data":true},"text":"Unicode: 日本語"}')
   assert.deepEqual(step({ ...input, input: value }).result?.content, value)
+  assert.deepEqual(javascript.compile(completed('input.budget'))(input).result?.content, input.budget)
   assert.deepEqual(javascript.compile(completed('typeof input.input'))({ ...input, input: undefined }).result?.content, 'undefined')
   assert.throws(() => parseSource('---\nname: invalid\ndescription: Invalid code\nlanguage: javascript\n---\nexport function step('))
   assert.throws(() => javascript.compile('export function step() { return Promise.resolve({}) }')(input))

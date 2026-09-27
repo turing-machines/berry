@@ -10,9 +10,10 @@ export function processTools(processes: Processes): readonly Tool[] {
       name: 'exec',
       description: 'Run an executable with an argument array in the workspace. cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes and the command ends within 30 seconds. With yield_time_ms, return a host-owned session_id for write_stdin; the process keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.',
       input: { type: 'object', properties: {
-        command: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, cwd: { type: 'string' },
-        timeout: { type: 'integer', minimum: 1, maximum: 900000 },
-        yield_time_ms: { type: 'integer', minimum: 0, maximum: 30000 },
+        command: { type: 'string', description: 'One executable name or path, e.g. python3. Put flags and operands in args. For shell syntax explicitly select an installed shell.' },
+        args: { type: 'array', items: { type: 'string' }, description: 'Separate arguments, e.g. ["-c", "print(1)"]. With command="bash", ["-lc", "..."] explicitly runs shell syntax.' }, cwd: { type: 'string' },
+        timeout: { type: 'integer', minimum: 1, maximum: 900000, description: 'Fixed process lifetime in milliseconds. Values above 30000 require yield_time_ms.' },
+        yield_time_ms: { type: 'integer', minimum: 0, maximum: 30000, description: 'Include this field (0 is valid) to create a session. Maximum wait is 30000; timeout sets the separate process lifetime.' },
       }, required: ['command'], additionalProperties: false }, output: { type: 'object' },
     },
     execute(args, call) { validateInput(exec.definition, args); return processes.exec(args as Command, call) },

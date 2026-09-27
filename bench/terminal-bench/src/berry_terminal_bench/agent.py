@@ -16,6 +16,17 @@ from harbor.models.trial.config import TrialConfig
 from .prepare import sha256
 
 
+def run_script(logs: str) -> str:
+    # The shell observes even native crashes. It records host evidence separately
+    # from the machine's accepted outcome and never restarts the child.
+    return f'''export PATH="$HOME/.berry-bench/node/bin:$PATH"
+"$HOME/.berry-bench/node/bin/node" --report-on-fatalerror --report-uncaught-exception --report-exclude-env --report-exclude-network --report-directory={shlex.quote(logs)} "$HOME/.berry-bench/app/bench/terminal-bench/src/task.ts" {shlex.quote(logs + '/task.json')} >{shlex.quote(logs + '/stdout.log')} 2>{shlex.quote(logs + '/stderr.log')}
+status=$?
+printf '{{"exit_code":%d}}\\n' "$status" >{shlex.quote(logs + '/process.json')}
+exit "$status"
+'''
+
+
 def timeout_seconds(trial: TrialConfig, task: TaskConfig) -> float:
     # Same documented trial precedence as pinned Harbor 0.23.0, including the
     # cap BEFORE multiplication. No guessed deadline when metadata is missing.
@@ -87,26 +98,32 @@ tar xzf /tmp/berry-node.tar.gz -C "$HOME/.berry-bench/node" --strip-components=1
                   "deadline": math.floor((started + seconds - 10) * 1000), "calls": calls, "steps": steps}
         await self._upload_config_text(environment, content=json.dumps(config),
                                        remote_path=f"{logs}/task.json", filename="task.json")
-        command = f'''export PATH="$HOME/.berry-bench/node/bin:$PATH"
-exec "$HOME/.berry-bench/node/bin/node" "$HOME/.berry-bench/app/bench/terminal-bench/src/task.ts" {shlex.quote(logs + '/task.json')} >{shlex.quote(logs + '/stdout.log')} 2>{shlex.quote(logs + '/stderr.log')}
-'''
+        command = run_script(logs)
         await self._upload_config_text(environment, content=command, remote_path=f"{logs}/run.sh", filename="run.sh")
         # Credentials travel only in process environment, never the archived config.
         env = {key: value for key in ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY") if (value := self._get_env(key))}
         await self.exec_as_agent(environment, command=f"bash {shlex.quote(logs + '/run.sh')}", env=env)
 
     def populate_context_post_run(self, context: AgentContext) -> None:
+        manifest_path = self.logs_dir / "berry" / "manifest.json"
+        if not manifest_path.exists():
+            return
+        manifest = json.loads(manifest_path.read_text())
+        metadata = {"source_sha256": manifest["source_sha256"], "git_head": manifest["git_head"],
+                    "node_version": manifest["node_version"]}
+        process_path = self.logs_dir / "berry" / "process.json"
+        if process_path.exists():
+            metadata["process"] = json.loads(process_path.read_text())
+        context.metadata = {**(context.metadata or {}), "berry": metadata}
         path = self.logs_dir / "berry" / "summary.json"
         if not path.exists():
             return
         summary = json.loads(path.read_text())
-        manifest = json.loads((self.logs_dir / "berry" / "manifest.json").read_text())
-        context.metadata = {**(context.metadata or {}), "berry": {
-            "source_sha256": manifest["source_sha256"], "git_head": manifest["git_head"],
-            "node_version": manifest["node_version"], "execution_id": summary["executionId"],
+        metadata.update({
+            "execution_id": summary["executionId"],
             "outcome": summary["outcome"]["status"], "elapsed_ms": summary["elapsed_ms"],
             "dispatched_models": summary["dispatched_models"], "calls": summary["calls"],
-        }}
+        })
         generations = summary["generations"]
         usage = [item["outcome"]["content"].get("usage", {}) for item in generations
                  if item["outcome"] and item["outcome"]["status"] == "completed"

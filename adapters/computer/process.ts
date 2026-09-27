@@ -39,7 +39,9 @@ export class Process {
     this.ready = new Promise((resolve, reject) => {
       this.#child.once('spawn', resolve)
       this.#child.once('error', error => {
-        this.#failure = this.#child.pid === undefined ? new Refusal(error.message) : error
+        const hint = (error as NodeJS.ErrnoException).code === 'ENOENT' && /\s/.test(launch.command)
+          ? '. exec.command names one executable; pass its arguments in args. For shell syntax, explicitly use command="bash", args=["-lc", "..."] if bash is installed.' : ''
+        this.#failure = this.#child.pid === undefined ? new Refusal(error.message + hint) : error
         reject(this.#failure)
         void this.stop().catch(() => {})
       })

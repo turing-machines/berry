@@ -175,7 +175,9 @@ export function step({ state, input, results }) {
 ```
 
 Declare `tools: [validate]` for that example. Code receives `state`, `input`,
-recorded `calls`, unconsumed `results`, and pending `messages`. Each step runs in
+recorded `calls`, unconsumed `results`, pending `messages`, and `budget` with
+remaining shared `calls`, `steps`, and wall-clock `time_ms` observed before this
+proposal. A budget observation does not reserve work or extend limits. Each step runs in
 a fresh isolated guest; retain data in returned state. Return calls for IO and
 model work. Do not use Node imports, fetch, Date, Math.random, async functions,
 or unbounded computation. Do not supply call permissions; composition computes

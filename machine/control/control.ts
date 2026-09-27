@@ -211,6 +211,7 @@ export class Control {
     const at = this.#clock.now()
     validateLimits(limits, at)
     const state = binding.implementation.resume({ state: retained, input, outcome: previous.outcome,
+      budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls,
       results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
       messages })
@@ -358,6 +359,8 @@ export class Control {
       const input = computed || execution.input === null ? undefined : await this.value(execution.input)
       this.#available()
       const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls,
+        budget: Object.freeze({ calls: Math.max(0, execution.limits.calls - usage.calls),
+          steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - this.#clock.now()) }),
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
         messages: immutable(messages) }))
       if (proposal instanceof Promise) {

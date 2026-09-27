@@ -410,7 +410,7 @@ for (const descriptor of selected) {
       assert.deepEqual(control.view(id).ports[id]!.pending, [])
       const call = control.view(id).calls.at(-1)!
       const prepared = (await control.value(call.args!)) as { body: { messages: { role: string; content: Json }[] } }
-      assert.deepEqual(prepared.body.messages.at(-1), { role: 'user', content: message.content })
+      assert.deepEqual(prepared.body.messages.at(-2), { role: 'user', content: message.content })
       assert.equal(prepared.body.messages.filter(value => value.role === 'assistant').length, 1)
       const revision = control.revision
       assert.equal(await control.send(id, message), receipt)
@@ -436,9 +436,9 @@ for (const descriptor of selected) {
     assert.equal(state.context.turns.length, 1, 'Original exchange must remain in history')
     const prepared = result.prepared.at(-1) as { body: { messages: { role: string; content: string }[] } }
     assert.ok(prepared, 'Selected request must be recorded')
-    assert.equal(prepared.body.messages.length, descriptor.provider === 'anthropic' ? 2 : 3)
-    assert.equal(prepared.body.messages.at(-1)!.role, 'user')
-    assert.match(prepared.body.messages.at(-1)!.content, /recorded topic is billing/)
+    assert.equal(prepared.body.messages.length, descriptor.provider === 'anthropic' ? 3 : 4)
+    assert.equal(prepared.body.messages.at(-2)!.role, 'user')
+    assert.match(prepared.body.messages.at(-2)!.content, /recorded topic is billing/)
     assert.deepEqual(result.outcome, { status: 'completed', content: 'Topic: billing' }, 'Model must continue from the recorded context summary')
     return { outcome: result.outcome, usage: result.usage, path: result.path, selection: state.context.selection }
   })

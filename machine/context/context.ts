@@ -61,7 +61,8 @@ export class Context {
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages }) => ({ response, results,
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget }) => ({ response, results,
+      ...(budget === undefined ? {} : { budget }),
       ...(messages === undefined ? {} : { messages }) })),
       ...(this.selection.start === 0 ? {} : { summary: this.selection.summary ?? 'Earlier completed exchanges were omitted without a summary.' }) })
   }

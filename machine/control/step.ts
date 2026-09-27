@@ -2,6 +2,7 @@ import type { Json } from '../memory/value.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Tool } from './tool.ts'
 import type { ToolDefinition } from './tool-definition.ts'
+import type { Budget } from './limits.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
 
 export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean }>
@@ -11,6 +12,9 @@ export type StepInput = Readonly<{
   calls: readonly Call[]
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
   messages: readonly Message[]
+  // Remaining shared allowances, observed before this proposal. Admission still
+  // checks the current limits; elapsed time and concurrent work can reduce them.
+  budget: Budget
 }>
 export type Step = Readonly<{
   state: Json
@@ -22,7 +26,8 @@ export type Step = Readonly<{
   wait?: boolean
 }>
 
-// A step computes a proposal from recorded facts. IO belongs in outgoing calls.
+// A step computes a proposal from recorded facts and an explicit budget
+// observation. IO belongs in outgoing calls.
 // Error messages are bounded recorded diagnostics; implementations must not put
 // credentials or host internals in them. Stacks and exception objects stay local.
 export type StepHandler = (input: StepInput) => Step | Promise<Step>

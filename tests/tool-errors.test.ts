@@ -71,8 +71,8 @@ for (const provider of ['openrouter', 'anthropic']) {
       requests++
       try {
         if (requests === 2) {
-          const results = anthropic ? body.messages.at(-1).content
-            : body.messages.slice(-batch.length)
+          const messages = body.messages.slice(0, -1) // The fresh budget follows the complete tool exchange.
+          const results = anthropic ? messages.at(-1).content : messages.slice(-batch.length)
           assert.deepEqual(results.map((r: any) => r.tool_use_id ?? r.tool_call_id), batch.map(call => call.id))
           assert.match(results[0].content, /\$\.text: expected string/)
           assert.equal(results[1].content, 'first')
@@ -80,7 +80,7 @@ for (const provider of ['openrouter', 'anthropic']) {
           assert.match(results[3].content, anthropic ? /expected object/ : /Expected valid JSON/)
           assert.equal(results[4].content, 'last')
           if (anthropic) assert.deepEqual(results.map((r: any) => r.is_error), [true, false, true, true, false])
-          const original = anthropic ? body.messages.at(-2).content : body.messages.at(-batch.length - 1)
+          const original = anthropic ? messages.at(-2).content : messages.at(-batch.length - 1)
           const expected = response(batch) as any
           assert.deepEqual(original, anthropic ? expected.content : expected.choices[0].message)
         }

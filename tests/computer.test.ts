@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Processes } from '../adapters/computer/processes.ts'
@@ -16,6 +16,22 @@ type Observation = { session_id: string; stdout: string; stderr: string; cursor:
   state: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean; deadline: number }
 const clock = new SystemClock(), signal = new AbortController().signal
 const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
+
+test('a refused command string explains argv without running a shell or rejecting spaced executable paths', { skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t)
+  for (const mode of [{}, { yield_time_ms: 0 }]) {
+    const result = await f.call('exec', { command: `${process.execPath} -e 'require("node:fs").writeFileSync("unexpected", "effect")'`, ...mode })
+    assert.equal(result.isError, true)
+    assert.match(String(result.content), /ENOENT/)
+    assert.match(String(result.content), /command.*one executable.*args/)
+    await assert.rejects(readFile(join(f.root, 'unexpected')), { code: 'ENOENT' })
+  }
+  const executable = join(f.root, 'node with spaces')
+  await symlink(process.execPath, executable)
+  const result = await f.call('exec', { command: executable, args: ['-e', 'process.stdout.write("exact argument")'] })
+  assert.equal(result.isError, false)
+  assert.equal((result.content as Observation).stdout, 'exact argument')
+})
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-computer-')), workspace = new Workspace(root)

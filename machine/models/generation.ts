@@ -4,6 +4,7 @@ import type { Tool } from '../control/tool.ts'
 import type { Schema, ToolDefinition } from '../control/tool-definition.ts'
 import type { Message } from '../ports/port.ts'
 import type { Retry } from './error.ts'
+import type { Budget } from '../control/limits.ts'
 
 export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
@@ -15,12 +16,14 @@ export type GenerationResult = Readonly<{
 }>
 
 export type GenerationTurn = Readonly<{
+  budget?: Budget
   messages?: readonly Message[]
   response: GenerationResult
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
 }>
 
 export type GenerationInput = Readonly<{
+  budget?: Budget
   retry?: Retry
   instructions: string
   input?: Json

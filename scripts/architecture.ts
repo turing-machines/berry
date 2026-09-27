@@ -35,7 +35,7 @@ function allowed(from: string, to: string): boolean {
     || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
-    'machine/control/call.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
+    'machine/control/call.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')

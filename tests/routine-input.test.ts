@@ -52,6 +52,22 @@ async function consumed(store: MemoryStore | FaultStore): Promise<string[]> {
     .flatMap(event => event.type === 'execution.stepped' ? event.consumeMessages ?? [] : [])
 }
 
+test('budget context cannot collide with external message identities or consume an extra port receipt', async () => {
+  const f = fixture(), store = new MemoryStore(), { control } = await setup(f.bindings, store)
+  try {
+    const id = await control.start('main', undefined, f.main.permissions, limits)
+    const message = { id: 'budget:0:1', content: 'Literal user input' }
+    await control.send(id, message)
+    assert.equal((await control.run(id)).status, 'completed')
+    const messages = f.model.inputs[0]!.messages!
+    assert.deepEqual(messages[0], message)
+    assert.equal(messages.length, 1)
+    assert.deepEqual(f.model.inputs[0]!.budget, { calls: 20, steps: 20, time_ms: 9000 })
+    assert.deepEqual(await consumed(store), [message.id])
+    assert.equal(control.view(id).ports[id]!.records.length, 1)
+  } finally { await control.close() }
+})
+
 test('native input waits for the complete tool batch and consumes ordered messages once', async () => {
   const finish: ((result: { isError: boolean; content: string }) => void)[] = []
   const f = fixture('', tool(async () => new Promise(resolve => { finish.push(resolve) })))
@@ -116,7 +132,7 @@ test('input arriving during a final generation continues with its answer and pre
 test('queued input and committed input requests recover with one consumption and unchanged prepared bytes', async () => {
   for (const prepared of [false, true]) {
     const f = fixture(), store = new FaultStore(), first = await setup(f.bindings, store)
-    f.model.respond = input => answer(input.messages ? 'updated' : 'old')
+    f.model.respond = input => answer(input.messages?.some(message => message.id === 'correction') ? 'updated' : 'old')
     const id = await first.control.start('main', 'Original', f.main.permissions, limits)
     await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
     const message = { id: 'correction', content: 'Updated request' }
@@ -156,6 +172,7 @@ test('compaction includes earlier input while new messages wait outside the summ
     await first.control.send(id, later)
     const summaryInput = JSON.parse(String(f.model.inputs[1]!.input))
     assert.deepEqual(summaryInput.exchanges[0].messages, [early])
+    assert.deepEqual(f.model.inputs[1]!.budget, { calls: 17, steps: 17, time_ms: 9000 })
     assert.equal(JSON.stringify(summaryInput).includes('New constraint.'), false)
     assert.deepEqual(await consumed(store), ['early'])
     finish(answer('Prior task and constraint.'))
@@ -165,6 +182,7 @@ test('compaction includes earlier input while new messages wait outside the summ
   try {
     assert.equal((await restored.control.run(id)).status, 'completed')
     assert.deepEqual(f.model.inputs[2]!.messages, [later])
+    assert.deepEqual(f.model.inputs[2]!.budget, { calls: 16, steps: 15, time_ms: 9000 })
     assert.equal(f.model.inputs[2]!.summary, 'Prior task and constraint.')
     assert.equal(f.model.inputs[2]!.turns.length, 0)
   } finally { await restored.control.close() }
@@ -190,7 +208,7 @@ test('an attached routine receives input on its own execution without forwarding
   let finish!: (value: GenerationResult) => void
   f.model.respond = input => input.instructions.trim() === 'parent'
     ? input.turns.length ? answer('parent done') : { ...ask(), calls: [{ id: 'child', name: 'main', args: 'Child task' }] }
-    : input.messages ? answer('child updated') : new Promise(resolve => { finish = resolve })
+    : input.messages?.some(message => message.id === 'update') ? answer('child updated') : new Promise(resolve => { finish = resolve })
   const { control } = await setup([...f.catalog.bindings, ...routines.map(routine => routine.binding)])
   const id = await control.start('parent', 'Parent task', parent.permissions, limits)
   try {

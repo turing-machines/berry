@@ -95,6 +95,37 @@ test('tool screenshots retain their call identity and compile as images through 
   }
 })
 
+test('unsupported tool media is explicitly projected while supported parts and original evidence survive', async () => {
+  for (const provider of ['openrouter', 'anthropic']) {
+    const connection = provider === 'openrouter' ? 'openrouter-deepseek-v4.1-flash' : 'anthropic-haiku'
+    const catalog = models(source, { openrouter: 'fixture', anthropic: 'fixture' }, async () => { throw new Error('Preparation does not send') }, [connection])
+    const model = catalog.resolve({ select: { operation: 'generation' } }, { operation: 'generation', tools: true, structured_output: false })
+    assert.ok('generation' in model)
+    const media = { parts: [{ text: 'Exact file metadata' }, { mediaType: 'image/png', raw: 'AAAA' },
+      { mediaType: provider === 'openrouter' ? 'application/pdf' : 'image/svg+xml', raw: 'cHJlc2VydmU=', filename: 'document' }] }
+    const snapshot = JSON.stringify(media)
+    const response = { status: 'tool_calls' as const, text: '', calls: [{ id: 'read', name: 'read_media_file', args: {} }],
+      usage: null, metadata: null, continuation: provider === 'openrouter'
+        ? { role: 'assistant', content: null, tool_calls: [{ id: 'read', type: 'function', function: { name: 'read_media_file', arguments: '{}' } }] }
+        : [{ type: 'tool_use', id: 'read', name: 'read_media_file', input: {} }] }
+    const input = { instructions: 'Read the file.', tools: [], turns: [{ response,
+      results: [{ id: 'read', outcome: { status: 'completed' as const, content: media } }] }] }
+    const prepared = model.generation.prepare(input, model.settings) as any
+    const message = prepared.body.messages.at(-1)
+    const parts = provider === 'openrouter' ? message.content : message.content[0].content
+    assert.equal(provider === 'openrouter' ? message.tool_call_id : message.content[0].tool_use_id, 'read')
+    assert.deepEqual(parts.slice(0, 2), (provider === 'openrouter' ? openrouter : anthropic)({ parts: media.parts.slice(0, 2) }, ['text', 'image']))
+    assert.match(parts[2].text, /Media omitted from model context/)
+    assert.match(parts[2].text, /document/)
+    assert.equal(JSON.stringify(prepared).includes('cHJlc2VydmU='), false, 'Unsupported bytes are not disguised as text')
+    assert.equal(JSON.stringify(media), snapshot, 'Projection cannot change accepted Tool evidence')
+    assert.throws(() => model.generation.prepare({ ...input, turns: [], input: media }, model.settings), /does not accept|does not implement/)
+    assert.throws(() => model.generation.prepare({ ...input, turns: [{ ...input.turns[0]!, results: [
+      { id: 'read', outcome: { status: 'completed', content: { parts: [{ mediaType: 'image/png', raw: 'invalid' }] } } },
+    ] }] }, model.settings), /Invalid base64/)
+  }
+})
+
 test('native initial media and queued media compile through the SDK, survive reopening and remain distinct from tool arguments', async () => {
   for (const connection of ['openrouter-gemini', 'anthropic-haiku']) {
     const requests: Record<string, any>[] = []
@@ -118,7 +149,7 @@ test('native initial media and queued media compile through the SDK, survive reo
       assert.equal(await restored.control.send(id, { id: 'media-1', content: additional }), 1)
       assert.deepEqual(await restored.control.run(id), { status: 'completed', content: 'observed' })
       assert.equal(requests.length, 1)
-      const user = requests[0]!.messages.filter((m: { role: string }) => m.role === 'user')
+      const user = requests[0]!.messages.slice(0, -1).filter((m: { role: string }) => m.role === 'user')
       const compile = connection.startsWith('openrouter') ? openrouter : anthropic
       assert.deepEqual(user.map((m: { content: Json }) => m.content), [compile(image, ['text', 'image']), compile(additional, ['text', 'image', 'audio'])])
       assert.equal(restored.control.view(id).ports[id]!.pending.length, 0)

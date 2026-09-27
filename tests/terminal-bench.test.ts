@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { runTask, type Configuration } from '../bench/terminal-bench/src/task.ts'
@@ -100,4 +101,24 @@ test('benchmark state cannot be placed in the task workspace', async t => {
   const config = fixture(t)
   await assert.rejects(runTask({ ...config, logs: join(config.workspace, 'logs') }, {}, {}), /outside the workspace/)
   assert.equal(existsSync(join(config.workspace, 'logs/machine.sqlite')), false)
+})
+
+test('the finite benchmark process exits after owned cleanup even when a transport retains a handle', t => {
+  for (const deadline of [false, true]) {
+    const config = { ...fixture(t), deadline: Date.now() + (deadline ? 1500 : 15000) }
+    const path = join(config.workspace, '..', 'task.json')
+    writeFileSync(path, JSON.stringify(config))
+    const preload = `setInterval(() => {}, 60000);
+      globalThis.fetch = async request => ${deadline
+        ? 'new Promise((_, reject) => { const signal = request.signal; if (signal.aborted) reject(signal.reason); else signal.addEventListener("abort", () => reject(signal.reason), {once:true}); })'
+        : 'Response.json({choices:[{finish_reason:"stop",message:{role:"assistant",content:"Done"}}]})'};`
+    const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
+      'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 5000,
+      env: { PATH: process.env.PATH, OPENROUTER_API_KEY: 'fixture-not-a-key' } })
+    assert.equal(result.error, undefined, 'An accepted terminal outcome must not wait for an unrelated handle')
+    assert.equal(result.status, deadline ? 1 : 0, result.stderr)
+    const summary = JSON.parse(readFileSync(join(config.logs, 'summary.json'), 'utf8'))
+    assert.equal(summary.outcome.status, deadline ? 'deadline' : 'completed')
+    assert.equal(JSON.parse(result.stdout).outcome.status, summary.outcome.status)
+  }
 })

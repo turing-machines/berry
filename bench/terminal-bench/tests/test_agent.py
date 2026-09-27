@@ -5,6 +5,7 @@ import os
 from pathlib import Path, PurePosixPath
 import tempfile
 import subprocess
+import shutil
 import tarfile
 from types import SimpleNamespace
 import unittest
@@ -14,10 +15,53 @@ from harbor.models.task.config import TaskConfig
 from harbor.models.trial.config import TrialConfig
 
 from berry_terminal_bench.agent import BerryAgent, timeout_seconds
+from berry_terminal_bench import agent as adapter
 from berry_terminal_bench.prepare import source_files, write_source, sha256, prepare, ROOT, SOURCE_DIRS, NODE_VERSION
 
 
 class AgentTests(unittest.TestCase):
+    def test_runner_records_normal_and_abnormal_process_exit_without_retry_or_secrets(self):
+        for ending, code in [('process.exit(0)', 0), ('process.exit(7)', 7),
+                             ('process.kill(process.pid, "SIGKILL")', 137), ('throw new Error("witness")', 1)]:
+            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                logs = root / "logs with spaces"
+                logs.mkdir()
+                runtime = root / '.berry-bench/node/bin'
+                runtime.mkdir(parents=True)
+                (runtime / 'node').symlink_to(shutil.which('node'))
+                source = root / '.berry-bench/app/bench/terminal-bench/src'
+                source.mkdir(parents=True)
+                (source / 'task.ts').write_text('import {appendFileSync} from "node:fs";\n'
+                    f'appendFileSync({json.dumps(str(logs / "attempts"))}, "once\\n");\n' + ending)
+                # Synthetic environment only: no real credentials in this child.
+                result = subprocess.run(['bash', '-c', adapter.run_script(str(logs))],
+                    env={'HOME': str(root), 'PATH': '/usr/bin:/bin', 'OPENROUTER_API_KEY': 'secret-fixture'},
+                    capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(json.loads((logs / 'process.json').read_text()), {'exit_code': code})
+                self.assertEqual((logs / 'attempts').read_text(), 'once\n')
+                self.assertFalse((logs / 'summary.json').exists())
+                self.assertNotIn('secret-fixture', (logs / 'process.json').read_text())
+                if ending.startswith('throw'):
+                    report, = logs.glob('report.*.json')
+                    contents = report.read_text()
+                    self.assertNotIn('secret-fixture', contents)
+                    self.assertNotIn('environmentVariables', json.loads(contents))
+
+    def test_process_failure_metadata_does_not_invent_a_native_outcome(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            logs = root / 'berry'
+            logs.mkdir()
+            (logs / 'manifest.json').write_text(json.dumps({'source_sha256': 'source', 'git_head': 'commit', 'node_version': 'runtime'}))
+            (logs / 'process.json').write_text('{"exit_code":139}')
+            context = SimpleNamespace(metadata=None)
+            BerryAgent.populate_context_post_run(SimpleNamespace(logs_dir=root), context)
+            self.assertEqual(context.metadata['berry']['process'], {'exit_code': 139})
+            self.assertNotIn('outcome', context.metadata['berry'])
+            self.assertEqual(context.metadata['berry']['git_head'], 'commit')
+
     def test_snapshot_uses_committed_bytes_and_cache_keeps_commit_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / 'repo'

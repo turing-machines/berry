@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
-import { setup, limits } from './helpers.ts'
+import { setup, limits, TestClock } from './helpers.ts'
 import { setTimeout } from 'node:timers/promises'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { apiError, readRetry, waitForRetry } from '../adapters/models/retry.ts'
@@ -34,8 +34,10 @@ const catalogSource = readFileSync(new URL('../assemblies/models.yaml', import.m
 test('retryable model HTTP failures admit separate bounded attempts without repeating a completed tool', async t => {
   const requests: unknown[] = []
   let effects = 0
+  const clock = new TestClock()
   const catalog = models(catalogSource, { openrouter: 'fixture-key' }, async (_url, init) => {
     requests.push(JSON.parse(String(init?.body)))
+    clock.time += 100
     if ([1, 3].includes(requests.length)) return Response.json({ error: { message: 'fixture-key' } },
       { status: 429, headers: { 'retry-after': '0' } })
     return Response.json({ choices: [{ finish_reason: requests.length === 2 ? 'tool_calls' : 'stop', message: requests.length === 2
@@ -46,7 +48,7 @@ test('retryable model HTTP failures admit separate bounded attempts without repe
     async execute() { effects++; return { isError: false, content: 'recorded' } } } }
   const definition = parseRoutine('---\nname: retry-witness\ndescription: Retry witness\nmodel:\n  provider: openrouter\n  id: deepseek/deepseek-v4.1-flash\ntools: [effect]\n---\nComplete the task.')
   const [routine] = composeRoutines([definition], catalog, [effect], ['openrouter-deepseek-v4.1-flash', 'effect']).routines
-  const { control } = await setup([...catalog.bindings, effect, routine!.binding])
+  const { control } = await setup([...catalog.bindings, effect, routine!.binding], undefined, clock)
   t.after(() => control.close())
   const id = await control.start('retry-witness', 'input', routine!.permissions, limits)
   assert.deepEqual(await control.run(id), { status: 'completed', content: 'done' })
@@ -54,6 +56,10 @@ test('retryable model HTTP failures admit separate bounded attempts without repe
   assert.equal(requests.length, 4)
   assert.deepEqual(requests[0], requests[1])
   assert.deepEqual(requests[2], requests[3])
+  const messages = (request: unknown) => (request as { messages: { content: unknown }[] }).messages
+  assert.match(String(messages(requests[0]).at(-1)?.content), /"calls":20,"steps":20,"time_ms":9000/)
+  assert.match(String(messages(requests[2]).at(-1)?.content), /"calls":17,"steps":17,"time_ms":8800/)
+  assert.ok(JSON.stringify(requests[2]).includes('Execution budget'), 'the model receives a fresh budget after tools')
   const calls = control.view(id).calls
   assert.equal(calls.length, 5)
   assert.ok(calls.every(call => call.dispatched))
