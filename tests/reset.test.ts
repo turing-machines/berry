@@ -11,7 +11,7 @@ import { Machine } from '../machine/machine.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
@@ -85,12 +85,12 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const state = join(directory, 'machine.sqlite'), reset = new Reset(directory), clock = new SystemClock()
   const values = new Map<string, string>()
   const chat = { ...ask, resume: () => null, step: () => ({ state: null, consume: [], calls: [], wait: true as const }) }
-  let server: Server, url: string, generation = 0, posts = 0
+  let server: Host, url: string, generation = 0, posts = 0
   const start = async (port = 0) => {
     const machine = new Machine((await Control.open((await History.open(new FileStore(state), () => 'http-reset')), new Bindings([chat]), clock, 2)))
     generation = machine.generation
     const executionId = await machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
-    server = new Server(machine, { ...configuration, entry: { ...configuration.entry, conversation: true }, executionId }, clock, [], () => reset.request(machine.id, machine.generation))
+    server = new Host(machine, { ...configuration, entry: { ...configuration.entry, conversation: true }, executionId }, clock, [], () => reset.request(machine.id, machine.generation))
     url = await server.listen(port)
   }
   await start()

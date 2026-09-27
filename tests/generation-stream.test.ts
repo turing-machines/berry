@@ -10,7 +10,7 @@ import { readGeneration } from '../machine/models/generation.ts'
 import type { GenerationDescriptor, ModelDescriptor } from '../machine/models/catalog.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Schema } from '../machine/control/tool-definition.ts'
-import type { Json } from '../machine/memory/value.ts'
+import { address, type Json } from '../machine/memory/value.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
@@ -64,7 +64,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     reader: () => c.control.subscribe(callId, { signal: t.signal }).getReader() }
 }
 
-test('native output streams before model completion, reconnects and never republishes a tool response', { timeout: 5000 }, async t => {
+test('native output streams before completion and commits a separate message for tool commentary', { timeout: 5000 }, async t => {
   const echo: Binding = { id: 'echo', version: '1', tool: { definition: { name: 'echo', description: 'Echo' },
     async execute() { return { isError: false, content: 'checked' } } } }
   const c = await fixture(t, [echo], source, undefined, outputPort)
@@ -87,14 +87,19 @@ test('native output streams before model completion, reconnects and never republ
   c.event(second.response, chunk({ role: 'assistant', content: 'Done.' }, 'stop'))
   c.end(second.response)
   assert.deepEqual(await running, { status: 'completed', content: 'Done.' })
-  assert.deepEqual((await c.control.read(c.id)).records.map(r => r.content), ['Checking.', 'Done.'])
+  const accepted = {type:'response.completed', response:{id:c.control.view(c.id).calls[0]!.id, content:'Checking.'}}
+  assert.deepEqual((await c.control.read(c.id)).records.map(r => r.content), ['Checking.', accepted, 'Done.'])
   const completed = (await resumed.read()).value!
   assert.equal(completed.outcome?.status, 'completed')
-  assert.deepEqual(completed.records.map(r => r.content), ['Done.'])
+  assert.deepEqual(completed.records.map(r => r.content), [accepted, 'Done.'])
   assert.equal((await resumed.read()).done, true)
   for (const commit of c.history.commits) {
     const output = commit.events.filter(e => (e as { type: string }).type === 'port.message')
-    if (output.length) assert.equal(output.length, 2, 'Source and caller publication are atomic')
+    if (output.length === 1) {
+      const event = output[0] as {portId:string; message:{content:string}}
+      assert.equal(event.portId, c.id)
+      assert.equal(event.message.content, address(accepted))
+    } else if (output.length) assert.equal(output.length, 2, 'Source and caller fragment publication are atomic')
   }
 })
 

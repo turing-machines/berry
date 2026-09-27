@@ -13,6 +13,7 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { buildComposition } from '../routines/build.ts'
 import { compositionLoader } from '../routines/load.ts'
 import { parseSource } from '../routines/parse.ts'
+import { tool } from './helpers.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
@@ -126,4 +127,77 @@ test('body language is explicit; code is retained literally and cannot silently 
     original.replace('export function step', 'export async function step')]) {
     assert.throws(() => parseSource(invalid))
   }
+})
+
+test('developer fan-in example joins incremental results in request order, including a failed branch', async t => {
+  const guide = readFileSync(new URL('../bundles/development/build.md', import.meta.url), 'utf8')
+  const body = [...guide.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('state.offset'))!
+  assert.ok(body)
+  for (const first of ['impact', 'action']) for (const failed of [false, true]) {
+    const release = Promise.withResolvers<void>(), observed = Promise.withResolvers<void>()
+    const partial: number[] = []
+    const runtime: CodeRuntime = { version: javascript.version, compile(source) {
+      const step = javascript.compile(source)
+      return async input => {
+        const result = await step(input)
+        if (input.results.length && input.calls.some(call => !call.outcome)) {
+          partial.push(input.results.length)
+          assert.equal(result.result, undefined, 'Must wait even when one branch fails')
+          observed.resolve()
+        }
+        return result
+      }
+    } }
+    const bindings = ['impact', 'action'].map(name => tool(async () => {
+      if (name !== first) await release.promise
+      return { isError: failed && name === first, content: `${name} result` }
+    }, name))
+    const machine = await compose(join(directory(t), 'state.sqlite'), bindings, 2,
+      { load: compositionLoader(new ModelCatalog([]), ['impact', 'action'], runtime) })
+    try {
+      const root = await machine.install(buildComposition([{ path: 'join.md', content: `---
+name: join_results
+description: Join two independent branches.
+language: javascript
+tools: [impact, action]
+output: {type: object}
+---
+${body}` }], 'join_results', [], ['impact', 'action']), ['impact', 'action'])
+      const id = await machine.startInstalled(root, 'join_results', 'Incident', budget())
+      const running = machine.run(id)
+      await observed.promise
+      release.resolve()
+      assert.deepEqual(await running, failed ? { status: 'failed', content: `${first} result` }
+        : { status: 'completed', content: { impact: 'impact result', action: 'action result' } })
+      assert.deepEqual(partial, [1])
+      assert.equal(machine.inspect(id).calls.length, 2, 'No duplicate dispatch while waiting')
+    } finally { release.resolve(); await machine.close() }
+  }
+})
+
+test('guest exceptions and output schema diagnostics survive worker transport and execution recording', async t => {
+  const machine = await compose(join(directory(t), 'state.sqlite'), [], 1,
+    { load: compositionLoader(new ModelCatalog([]), [], javascript) })
+  try {
+    for (const [body, diagnostic] of [
+      ['export function step(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined/],
+      ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"completed",content:42}} }', /string/],
+      ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"error",content:"Problem"}} }', /Outcome status must be one of: completed, failed, cancelled, deadline, unknown/],
+      ['export function step(){ throw new Error("x".repeat(10000)) }', /xxx/],
+    ] as const) {
+      const root = await machine.install(buildComposition([{ path: 'broken.md', content: `---
+name: broken
+description: Diagnostic witness.
+language: javascript
+---
+${body}` }], 'broken'), [])
+      const id = await machine.startInstalled(root, 'broken', undefined, budget())
+      const outcome = await machine.run(id)
+      assert.equal(outcome.status, 'failed')
+      assert.match(String(outcome.content), diagnostic)
+      assert.ok(String(outcome.content).length < 2200)
+      assert.doesNotMatch(String(outcome.content), /node_modules|at step|\/home\//)
+      assert.equal(machine.inspect(id).steps, 0, 'Failed proposals do not admit state')
+    }
+  } finally { await machine.close() }
 })

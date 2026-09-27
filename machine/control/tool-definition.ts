@@ -2,7 +2,7 @@ import { isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../memory/value.ts'
 
 export type Schema = Readonly<{
-  type: 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'array' | 'object'
+  type?: 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'array' | 'object'
   description?: string
   enum?: readonly Json[]
   properties?: Readonly<Record<string, Schema>>
@@ -22,9 +22,10 @@ export type ToolDefinition = Readonly<{
 
 export function validateDefinition(definition: ToolDefinition): void {
   encode(definition)
-  if (typeof definition.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(definition.name) || typeof definition.description !== 'string') {
-    throw new Error('Invalid tool definition')
+  if (typeof definition.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(definition.name)) {
+    throw new Error('Tool name must contain 1–128 letters, digits, underscores, dots or hyphens')
   }
+  if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
   if (Object.keys(definition).some(key => !['name', 'description', 'input', 'output'].includes(key))) {
     throw new Error('Unsupported tool definition field')
   }
@@ -34,12 +35,12 @@ export function validateDefinition(definition: ToolDefinition): void {
 
 export function validateSchema(schema: Schema): void {
   if (!isObject(schema)
-    || !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
+    || schema.type !== undefined && !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
     throw new Error('Unsupported schema type')
   }
   const allowed = ['type', 'description', 'enum', ...(schema.type === 'object'
     ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
-      : ['number', 'integer'].includes(schema.type) ? ['minimum', 'maximum'] : [])]
+      : schema.type === 'number' || schema.type === 'integer' ? ['minimum', 'maximum'] : [])]
   if (Object.keys(schema).some(key => !allowed.includes(key))) throw new Error('Unsupported schema keyword')
   if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error('Invalid schema description')
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error('Invalid schema enum')
@@ -63,7 +64,8 @@ export function validateSchema(schema: Schema): void {
 }
 
 export function validateValue(value: unknown, schema: Schema, path = '$'): void {
-  const valid = schema.type === 'null' ? value === null
+  if (schema.type === undefined) encode(value)
+  const valid = schema.type === undefined ? true : schema.type === 'null' ? value === null
     : schema.type === 'array' ? Array.isArray(value)
     : schema.type === 'object' ? isObject(value)
     : schema.type === 'integer' ? typeof value === 'number' && Number.isSafeInteger(value)
@@ -83,7 +85,7 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     const object = value as Record<string, unknown>
     for (const key of schema.required ?? []) if (!Object.hasOwn(object, key)) {
       const child = schema.properties?.[key]
-      throw new Error(`${path}: missing ${key}${child ? ` (expected ${child.type})` : ''}`)
+      throw new Error(`${path}: missing ${key}${child?.type ? ` (expected ${child.type})` : ''}`)
     }
     for (const [key, item] of Object.entries(object)) {
       const child = Object.hasOwn(schema.properties ?? {}, key) ? schema.properties![key] : undefined

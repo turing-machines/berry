@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { components } from '../composition/components.ts'
 import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
@@ -16,11 +16,11 @@ import { compose } from '../composition/compose.ts'
 // Keep failures and their journal; do not retry model quality until it passes.
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-server-live-'))
-console.log(`Server acceptance artifacts: ${directory}`)
+console.log(`Host acceptance artifacts: ${directory}`)
 const state = join(directory, 'machine.sqlite'), inputFile = join(directory, 'input.png')
 const installed = await components(), token = randomBytes(32).toString('hex')
 const requests: { status: number }[] = [], pages: any[] = []
-let attempts = 0, server: Server | undefined
+let attempts = 0, server: Host | undefined
 let report: Record<string, unknown> = { status: 'failed' }
 try {
   const image = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-threads', '1', '-filter_threads', '1',
@@ -45,7 +45,7 @@ try {
   })
   const machine = await compose(state, assembly.bindings, 2)
   checkAssembly(machine, assembly)
-  server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
+  server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   let base = await server.listen()
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(65000),
@@ -96,7 +96,7 @@ try {
   assert.equal(events.filter(event => event.type === 'execution.completed').length, 1)
   const reopened = await compose(state, assembly.bindings, 2)
   checkAssembly(reopened, assembly)
-  server = new Server(reopened, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
+  server = new Host(reopened, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   const before = attempts, revision = reopened.revision
   base = await server.listen()
   assert.deepEqual(await (await request('/executions', start)).json(), receipt)

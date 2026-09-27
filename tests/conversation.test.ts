@@ -79,7 +79,7 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(control.revision, revision)
     const media = { parts: [{ text: 'Use the picture and inspect the evidence.' }, { mediaType: 'image/png', raw: 'YWJj' }] }
     await control.send(id, { id: 'second', content: media })
-    await until(control, async () => (await answers(control, id)).length === 2)
+    await until(control, async () => (await answers(control, id)).length === 3)
     assert.equal(f.effects(), 1)
     assert.equal(f.requests.length, 3)
     assert.equal(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'First answer'), true)
@@ -87,6 +87,7 @@ test('idle conversations retain context across text, media, a Tool call and anot
     assert.equal(f.requests[2].messages.at(-1).content, 'Tool evidence')
     assert.deepEqual(control.view(id).limits, limits)
     const completion = (await answers(control, id)).at(-1)!
+    assert.equal(((await answers(control, id))[1]!.content as any).response.content, 'Checking evidence')
     assert.deepEqual(completion.content, { type: 'response.completed', response: { id: control.view(id).calls.at(-1)!.id, content: 'Second answer' } })
     const committed = history.commits.find(commit => commit.events.some((event: any) => event.type === 'port.message' && event.message.id === completion.id))!
     const step = committed.events.find((event: any) => event.type === 'execution.stepped') as any
@@ -187,7 +188,7 @@ test('compaction between conversation answers waits for new input and consumes i
   } finally { await control.close() }
 })
 
-test('queued follow-up supersedes an unpublished answer and produces one completion message', async () => {
+test('queued follow-up preserves the earlier answer and publishes the later answer separately', async () => {
   const f = fixture([reply('Earlier draft'), reply('Answer after correction')])
   const { control } = await setup(f.bindings)
   const id = await control.start('main', 'Question', f.main.permissions, limits)
@@ -196,8 +197,7 @@ test('queued follow-up supersedes an unpublished answer and produces one complet
     await control.send(id, { id: 'correction', content: 'Use the revised requirement' })
     await until(control, () => control.view(id).waitingInput)
     const completed = (await answers(control, id))
-    assert.equal(completed.length, 1)
-    assert.equal((completed[0]!.content as any).response.content, 'Answer after correction')
+    assert.deepEqual(completed.map(record => (record.content as any).response.content), ['Earlier draft', 'Answer after correction'])
     assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === 'Earlier draft'))
     assert.equal(f.requests[1].messages.at(-1).content, 'Use the revised requirement')
     assert.equal(f.requests.length, 2)
@@ -205,7 +205,7 @@ test('queued follow-up supersedes an unpublished answer and produces one complet
 })
 
 test('conversation completion publishes a validated structured value while retaining raw model continuation', async () => {
-  const f = fixture([reply('{"result":{"result":3}}'), reply('{"result":{"result":4}}')], 'output: {type: object, properties: {result: {type: integer}}, required: [result], additionalProperties: false}\n')
+  const f = fixture([reply('{"result":3}'), reply('{"result":4}')], 'output: {type: object, properties: {result: {type: integer}}, required: [result], additionalProperties: false}\n')
   const { control } = await setup(f.bindings)
   const id = await control.start('main', 'First question', f.main.permissions, limits)
   try {
@@ -214,7 +214,7 @@ test('conversation completion publishes a validated structured value while retai
     await control.send(id, { id: 'next', content: 'Add one' })
     await until(control, async () => (await answers(control, id)).length === 2)
     assert.deepEqual(((await answers(control, id))[1]!.content as any).response.content, { result: 4 })
-    assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === '{"result":{"result":3}}'))
+    assert.ok(f.requests[1].messages.some((message: any) => message.role === 'assistant' && message.content === '{"result":3}'))
   } finally { await control.close() }
 })
 
@@ -281,7 +281,9 @@ test('explicit model replacement retains portable history and rejects incompatib
   for (const opaque of [false, true]) {
     const response = reply('Remembered Cedar')
     const f = fixture([{ ...response, choices: response.choices.map(choice => ({ ...choice,
-      message: { ...choice.message, ...(opaque ? { reasoning: 'Provider-specific state' } : {}) } })) }])
+      message: { ...choice.message, reasoning: 'Retained plain text', reasoning_details: opaque
+        ? [{ type: 'reasoning.encrypted', data: 'Provider-specific state' }]
+        : [{ type: 'reasoning.text', text: 'Retained plain text', format: 'unknown', index: 0 }] } })) }])
     const first = await setup(f.bindings)
     const id = await first.control.start('main', undefined, f.main.permissions, limits)
     await first.control.send(id, { id: 'first', content: 'Our project is Cedar' })
@@ -314,6 +316,7 @@ test('explicit model replacement retains portable history and rejects incompatib
         assert.equal(requests[0].model, 'deepseek/deepseek-v4-flash')
         assert.match(JSON.stringify(requests[0].messages), /Our project is Cedar/)
         assert.match(JSON.stringify(requests[0].messages), /Remembered Cedar/)
+        assert.equal(requests[0].messages.find((message: any) => message.role === 'assistant').reasoning, 'Retained plain text')
         assert.equal(f.effects(), 0)
       }
       assert.equal(requests.length, opaque ? 0 : 1)

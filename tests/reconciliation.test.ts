@@ -5,7 +5,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import type { StepHandler } from '../machine/control/step.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { FaultStore, TestClock, flush, limits, program, setup, tool } from './helpers.ts'
@@ -119,7 +119,7 @@ test('authenticated owner HTTP can inspect and reconcile an unresolved attempt w
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore(await Array.fromAsync(store.read())))
   const machine = new Machine(restored.control), token = 'owner-token-with-at-least-32-characters'
-  const server = new Server(machine, { token, entry: { target: 'main', permissions: ['echo'] },
+  const server = new Host(machine, { token, entry: { target: 'main', permissions: ['echo'] },
     limits: { calls: 20, steps: 20, concurrency: 1, timeout: 10000 } }, restored.clock)
   const url = await server.listen()
   t.after(() => server.close())

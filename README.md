@@ -33,6 +33,19 @@ them; [Bundles](docs/BUNDLES.md) defines implemented memory, closure, and startu
 contracts, source linking, and installation. [Development](docs/DEVELOPMENT.md)
 describes the implemented in-machine build/install/run journey.
 
+## Terminal-Bench 2.1
+
+The [benchmark runner](bench/terminal-bench/README.md) installs a frozen snapshot
+of the new machine inside Harbor task containers and runs the ordinary workspace
+agent. It defaults to DeepSeek V4 Flash, one concurrent trial and one attempt.
+
+```sh
+bench/terminal-bench/run.sh -i constraints-scheduling
+```
+
+Harbor's verifier supplies the reward. Native history, model dispatch evidence,
+configuration and source hashes remain beside each trial's result.
+
 ## Start the personal assistant
 
 Use Node 24 or later. Set `OPENROUTER_API_KEY` and a random 32–256 character
@@ -450,6 +463,30 @@ The native-routine witness uses the actual SDK, local HTTP, a real Tool, SQLite,
 and two processes. Adapter tests check cancellation, single attempts, provider
 continuation, and image-part preservation at the SDK transport boundary; native
 media input is not yet available.
+
+`npm run eval:development` runs three paid authoring evaluations with DeepSeek
+V4 Flash and the shipped developer through the shared Conversation client.
+
+The developer itself uses a finite builder, direct artifact/test inspection, and
+an independent completion checker. Rejection returns concrete criteria to the
+next attempt; acceptance stops rebuilding. The loop allows at most three attempts.
+
+The scenarios cover:
+
+- Typed checker → revision → recheck, including rejection, acceptance, and
+  bounded exhaustion without inventing unavailable evidence.
+- One installed JavaScript library reused by two agents, real overlapping model
+  calls, ordered joining, and pinned consumers after a library revision.
+- Packaged price data, loading a calculator interface on demand, exact code
+  arithmetic, missing-input clarification, and conversation continuation after
+  reopening the same machine.
+
+Each case uses isolated temporary state, at most 128 provider requests, and a
+sixty-minute deadline. Select one with `npm run eval:development -- reuse` (or
+`feedback`, `resources`). Sources are authored by the model; assertions inspect
+actual calls and values. The printed directory retains reports, authored builds,
+executions, and history bundles, including failed cases. These evaluations are
+separate from `npm run check` and do not reset the desktop machine.
 
 `npm run test:live` separately runs paid, real-provider checks using configured
 keys, including the optional root `.env`. Cases run sequentially with at most

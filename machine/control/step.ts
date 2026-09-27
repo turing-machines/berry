@@ -23,6 +23,8 @@ export type Step = Readonly<{
 }>
 
 // A step computes a proposal from recorded facts. IO belongs in outgoing calls.
+// Error messages are bounded recorded diagnostics; implementations must not put
+// credentials or host internals in them. Stacks and exception objects stay local.
 export type StepHandler = (input: StepInput) => Step | Promise<Step>
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>

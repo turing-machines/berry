@@ -60,6 +60,7 @@ export class Conversation {
   #saved: Saved = { draft: empty }
   #snapshot: Snapshot = { status: 'connecting', messages: [], preview: '', draft: empty, sending: false }
   #cursor = 0
+  #previewId: string | undefined
   #writes: Promise<void> = Promise.resolve()
 
   constructor(api: Api, storage: Storage, identity: () => string) {
@@ -119,6 +120,7 @@ export class Conversation {
       await this.#write(`${scope}/selected-agent`, agent.id)
       lifetime.signal.throwIfAborted()
       this.#cursor = 0
+      this.#previewId = undefined
       this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
         resources: info.resources ?? [], agents: info.agents, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '',
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
@@ -221,6 +223,9 @@ export class Conversation {
       }
       if (id !== this.#snapshot.executionId) {
         this.#stream?.abort()
+        // A stopped stream may already be visible before the terminal SSE page
+        // arrives. Retain that recorded text before observing the continuation.
+        this.#retainPreview()
         this.#saved = { ...this.#saved, executionId: id }
         await this.#save()
         signal.throwIfAborted()
@@ -298,15 +303,22 @@ export class Conversation {
         const page = await this.#api.read(id, this.#cursor, signal)
         signal.throwIfAborted()
         if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
-        this.#apply({ ...page, outcome: null })
+        this.#apply(page, true)
         if (!page.more) break
       }
     }
     this.#cursor = 0
-    this.#publish({ preview: '' })
+    this.#retainPreview()
   }
 
-  #apply(page: Page): void {
+  #retainPreview(): void {
+    if (!this.#snapshot.preview || !this.#previewId) return
+    this.#publish({ messages: [...this.#snapshot.messages,
+      { id: this.#previewId, role: 'assistant', content: this.#snapshot.preview }], preview: '' })
+    this.#previewId = undefined
+  }
+
+  #apply(page: Page, previous = false): void {
     let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
@@ -322,13 +334,17 @@ export class Conversation {
         if (response) {
           messages.push({ id: response.id, role: 'assistant', content: response.content })
           preview = ''
-        } else if (typeof record.content === 'string') preview += record.content
+          this.#previewId = undefined
+        } else if (typeof record.content === 'string') {
+          this.#previewId ??= record.id
+          preview += record.content
+        }
       }
       this.#cursor = record.sequence
     }
     // Once the terminal history is complete, absence proves this message was
     // never accepted. Preserve it for the next send instead of trapping it.
-    if (page.outcome && !page.more && this.#saved.pending && !this.#snapshot.sending) {
+    if (!previous && page.outcome && !page.more && this.#saved.pending && !this.#snapshot.sending) {
       const content = this.#saved.pending.content
       const parts = readContent(content)?.parts ?? [{ text: typeof content === 'string' ? content : JSON.stringify(content) }]
       const draft = this.#saved.draft
@@ -339,6 +355,7 @@ export class Conversation {
       void this.#save().catch(error => this.#publish({ error: errorText(error) }))
     }
     this.#publish({ messages, preview, pending: this.#saved.pending, draft: this.#saved.draft })
+    if (page.outcome && !page.more) this.#retainPreview()
   }
 
   #observe(id: string, lifetime: AbortSignal): void {

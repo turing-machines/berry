@@ -13,7 +13,97 @@ const connections = [
   { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5' },
 ] as const
 
+test('long OpenRouter inference survives the SDK default timeout and remains cancellable without retry', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const owner = new AbortController()
+  const dispatched = Promise.withResolvers<void>()
+  let signal: AbortSignal | undefined, attempts = 0
+  const selected = models(source, {openrouter: 'fixture-key'}, async (_url, init) => {
+    attempts++
+    signal = init!.signal!
+    dispatched.resolve()
+    return new Promise<Response>((_resolve, reject) => signal!.addEventListener('abort',
+      () => reject(signal!.reason), {once: true}))
+  }).resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4-flash'},
+    {operation: 'generation', tools: false, structured_output: false})
+  const pending = selected.generation.execute(selected.generation.prepare(input, selected.settings),
+    {id: 'long-review', signal: owner.signal}).then(value => ({value}), error => ({error}))
+  try {
+    await dispatched.promise
+    t.mock.timers.tick(600001)
+    assert.equal(signal!.aborted, false, 'A ten-minute transport default must not truncate the longer review allowance')
+    owner.abort()
+    assert.equal(signal!.aborted, true)
+    assert.ok('error' in await pending)
+    assert.equal(attempts, 1)
+  } finally { owner.abort(); await pending }
+})
+
+test('OpenRouter derives final-answer guidance and transport validation from the same output schema', async () => {
+  const output = {type: 'object' as const, properties: {done: {type: 'boolean' as const}}, required: ['done'], additionalProperties: false}
+  let valid = true
+  const selected = models(source, {openrouter: 'fixture-key'}, async (_url, init) => {
+    const body = JSON.parse(init!.body as string)
+    const rendered = body.messages[0].content.split('\n').at(-1)
+    assert.deepEqual(JSON.parse(rendered), body.response_format.json_schema.schema)
+    assert.deepEqual(body.response_format.json_schema.schema, output)
+    assert.deepEqual(body.plugins, [{id:'response-healing'}])
+    assert.deepEqual(body.tools[0].function.parameters, {type:'object'})
+    return Response.json({choices:[{finish_reason:'stop', message:{role:'assistant',
+      content:valid ? '{"done":true}' : 'Everything is ready.'}}]})
+  }).resolve({provider:'openrouter', id:'deepseek/deepseek-v4-flash'}, {operation:'generation', tools:true, structured_output:true})
+  const prepared = selected.generation.prepare({...input, output, tools:[{name:'inspect', description:'Inspect evidence.', input:{type:'object'}}]}, selected.settings)
+  const call = {id:'structured', signal:new AbortController().signal}
+  const result = await selected.generation.execute(prepared, call)
+  assert.equal(result.isError, false)
+  assert.equal((result.content as {text:string}).text, '{"done":true}')
+  valid = false
+  assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true, content:'Model output does not satisfy the requested schema: Expected valid JSON'})
+})
+
 for (const selection of connections) {
+  test(`${selection.provider} validates object results directly and rejects wrappers and wrong field types`, async () => {
+    const anthropic = selection.provider === 'anthropic'
+    const output = {type:'object' as const, properties:{done:{type:'boolean' as const}}, required:['done'], additionalProperties:false}
+    let value: Json = {done:true}
+    const selected = models(source, {[selection.provider]:'fixture-key'}, async (_url, init) => {
+      const body = JSON.parse(init!.body as string)
+      assert.deepEqual(anthropic ? body.output_config.format.schema : body.response_format.json_schema.schema, output)
+      const text = JSON.stringify(value)
+      return Response.json(anthropic ? {id:'response', type:'message', role:'assistant', content:[{type:'text',text}], stop_reason:'end_turn', usage:{input_tokens:1,output_tokens:1}}
+        : {choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]})
+    }).resolve(selection, {operation:'generation',tools:false,structured_output:true})
+    const prepared = selected.generation.prepare({...input,output}, selected.settings)
+    const call = {id:'object-output',signal:new AbortController().signal}
+    const accepted = await selected.generation.execute(prepared, call)
+    assert.equal(accepted.isError, false)
+    assert.equal((accepted.content as {text:string}).text, '{"done":true}')
+    value = {done:'true'}
+    assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true,content:'Model output does not satisfy the requested schema: $.done: expected boolean'})
+    value = {result:{done:true}}
+    assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true,content:'Model output does not satisfy the requested schema: $: missing done (expected boolean)'})
+  })
+
+  test(`${selection.provider} sends real conversation input without a fabricated initial message`, () => {
+    const selected = models(source, { [selection.provider]: 'fixture-key' }, fetch)
+      .resolve(selection, { operation: 'generation', tools: false, structured_output: false })
+    const prepare = (value: GenerationInput) => (selected.generation.prepare(value, selected.settings) as { body: { messages: any[]; system?: string } }).body
+    const messages = [{ id: 'first', content: 'What can you do?' }]
+    const initial = prepare({ instructions: 'Answer.', tools: [], turns: [], messages })
+    assert.deepEqual(initial.messages.filter(message => message.role === 'user'), [{ role: 'user', content: 'What can you do?' }])
+    const continuation: Json = selection.provider === 'anthropic'
+      ? [{ type: 'text', text: 'I can help.' }] : { role: 'assistant', content: 'I can help.' }
+    const replay = prepare({ instructions: 'Answer.', tools: [], turns: [{ messages, results: [],
+      response: { status: 'completed', text: 'I can help.', calls: [], continuation, usage: null, metadata: null } }],
+      messages: [{ id: 'next', content: 'Help me now.' }] })
+    assert.deepEqual(replay.messages.filter(message => message.role === 'user').map(message => message.content),
+      ['What can you do?', 'Help me now.'])
+    const empty = prepare({ ...input, input: '' })
+    assert.equal(empty.messages.at(-1).content, '""', 'An explicit empty argument remains data, not invented instructions')
+    const finite = prepare({ instructions: 'Say hello.', tools: [], turns: [] })
+    assert.deepEqual(finite.messages, [{ role: selection.provider === 'anthropic' ? 'user' : 'system', content: 'Say hello.' }])
+  })
+
   test(`${selection.provider} compiles selected context, preserves tool pairs, and checks changed-prefix reasoning`, async () => {
     const anthropic = selection.provider === 'anthropic'
     const continuation: Json = anthropic
@@ -47,6 +137,13 @@ for (const selection of connections) {
       : { ...continuation as Record<string, Json>, reasoning_details: [{ type: 'reasoning.encrypted', data: 'signed' }] }
     const withThinking: GenerationInput = { ...compiled, turns: [{ ...turn, response: { ...turn.response, continuation: opaque } }] }
     assert.throws(() => selected.generation.prepare(withThinking, selected.settings, true), /changed prefix/)
+    if (!anthropic) {
+      for (const detail of [{ type: 'reasoning.text', text: 'signed', signature: 'opaque' }, { type: 'future.reasoning', text: 'unknown' }]) {
+        const unsafe = { ...withThinking, turns: [{ ...turn, response: { ...turn.response,
+          continuation: { ...continuation as Record<string, Json>, reasoning_details: [detail] as Json } } }] }
+        assert.throws(() => selected.generation.prepare(unsafe, selected.settings, true), /changed prefix/)
+      }
+    }
     // A later response generated under the already-selected prefix is valid.
     assert.doesNotThrow(() => selected.generation.prepare(withThinking, selected.settings, false))
   })

@@ -6,7 +6,6 @@ model:
     operation: generation
     input_modalities: [text]
     output_modalities: [text]
-  max_output_tokens: 2048
 tools: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin]
 compaction: {max_tokens: 120000, keep_turns: 2, summary: compaction}
 port:

@@ -9,20 +9,40 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
   const workspace = join(dirname(path), 'workspace')
   mkdirSync(workspace, { recursive: true })
   const host = await components({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } })
-  const requests: { model: string; messages: any[]; tools?: any[] }[] = []
-  const call = (name: string, args: unknown) => Response.json({ choices: [{ finish_reason: 'tool_calls', message: {
-    role: 'assistant', content: null, tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }],
-  } }] })
-  const answer = (text: string) => Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }],
-    usage: { prompt_tokens: 100, completion_tokens: 20 } })
+  const requests: { model: string; stream?: boolean; messages: any[]; tools?: any[] }[] = []
   try {
     const opened = await openAssembly(path, bytes, host.bind, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
       const request = JSON.parse(init!.body as string) as typeof requests[number]
+      const completion = (message: Record<string, any>, finish_reason: string) => {
+        const usage = { prompt_tokens: 100, completion_tokens: 20 }
+        if (!request.stream) return Response.json({ choices: [{ finish_reason, message }], usage })
+        const delta = { ...message, ...(message.tool_calls ? { tool_calls: message.tool_calls.map((call: object, index: number) => ({ ...call, index })) } : {}) }
+        return new Response(`data: ${JSON.stringify({ id: 'fixture', choices: [{ index: 0, delta, finish_reason }], usage })}\n\ndata: [DONE]\n\n`,
+          { headers: { 'content-type': 'text/event-stream' } })
+      }
+      const call = (name: string, args: unknown, content: string | null = null) => completion({ role: 'assistant', content,
+        tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
+      const answer = (text: string) => completion({ role: 'assistant', content: text }, 'stop')
       assert.equal(request.model, 'deepseek/deepseek-v4-flash')
       requests.push(request)
-      assert.ok(requests.length <= 50, 'Controlled journey exceeded its inference allowance')
+      assert.ok(requests.length <= 70, 'Controlled journey exceeded its inference allowance')
       const last = request.messages.at(-1)!
       const text = request.messages.findLast(message => message.role === 'user')!.content as string
+      if (request.tools?.some(tool => tool.function.name === 'developer_work')) {
+        if (last.role !== 'tool') {
+          const prior = request.messages.findLast(message => message.role === 'tool')
+          return call('developer_work', { goal: text, previous: prior ? JSON.parse(prior.content).report : {} }, 'Checking the requested agent.')
+        }
+        const result = JSON.parse(last.content)
+        assert.equal(result.done, true)
+        return answer(result.report.summary)
+      }
+      if (request.messages[0].content.startsWith('Independently check the development goal')) {
+        const input = JSON.parse(text)
+        assert.ok(input.evidence.some((item: any) => item.outcome.content.sources?.some((source: any) => source.definition.name === 'format_note')))
+        assert.ok(input.evidence.some((item: any) => item.outcome.content.waitingInput && item.outcome.content.output?.type === 'response.completed'))
+        return answer(JSON.stringify({ problems: [] }))
+      }
       if (!request.tools?.some(tool => tool.function.name === 'build_agent')) {
         assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
         return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
@@ -57,10 +77,14 @@ export function step({input}) {
       if (result.waitingInput && result.output?.type === 'response.completed') {
         assert.equal(result.outcome, null, 'A completed answer does not terminate a conversation')
         assert.equal(result.output.response.content, `${revision}: TRIAL`)
-        return answer(`Verified notebook ${revision} revision.`)
+        const installation = request.messages.findLast((message, index) => message.role === 'tool'
+          && request.messages[index - 1]?.tool_calls?.[0]?.function.name === 'install_agent')
+        assert.ok(installation)
+        return answer(JSON.stringify({ summary: `Verified notebook ${revision} revision.`,
+          installations: [JSON.parse(installation.content).root], tests: [result.executionId] }))
       }
       assert.ok(!result.outcome, JSON.stringify(result))
-      return call('inspect_agent', { executionId: result.executionId })
+      return call('inspect_agent', { target: result.executionId })
     }, host.code)
     const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
     return { ...opened, executionId, requests, host, bytes }

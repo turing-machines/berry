@@ -1,0 +1,78 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { runTask, type Configuration } from '../bench/terminal-bench/src/task.ts'
+import { compose } from '../composition/compose.ts'
+
+function fixture(t: { after(callback: () => void): void }): Configuration {
+  const root = mkdtempSync(join(tmpdir(), 'berry-tb-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const workspace = join(root, 'project')
+  mkdirSync(workspace)
+  return { workspace, logs: join(root, 'logs'), instruction: 'Write the answer to answer.txt and verify it.',
+    model: 'deepseek/deepseek-v4-flash', connection: 'openrouter-deepseek-flash', deadline: Date.now() + 15000, calls: 12, steps: 24 }
+}
+
+test('benchmark host runs the production routine, changes the actual task workspace and retains dispatched model evidence', async t => {
+  const config = fixture(t)
+  let count = 0
+  const send: typeof fetch = async input => {
+    const body = await (input as Request).json() as { model: string; messages: unknown[]; max_tokens: number }
+    assert.equal(body.model, config.model)
+    assert.equal(body.max_tokens, 8192, 'Workspace routine uses selected catalog output allowance')
+    const first = count++ === 0
+    if (!first) assert.match(JSON.stringify(body.messages), /observed 42/)
+    return new Response(JSON.stringify({ id: `generation-${count}`, model: config.model, provider: 'fixture',
+      choices: [{ finish_reason: first ? 'tool_calls' : 'stop', message: { role: 'assistant', content: first ? '' : 'Done.',
+        ...(first ? { tool_calls: [{ id: 'write-answer', type: 'function', function: { name: 'exec', arguments: JSON.stringify({
+          command: process.execPath, args: ['-e', "require('node:fs').writeFileSync('answer.txt', '42'); console.log('observed ' + require('node:fs').readFileSync('answer.txt', 'utf8'))"],
+        }) } }] } : {}),
+      } }], usage: { prompt_tokens: 100, completion_tokens: 20, cost: 0.001 } }), { headers: { 'content-type': 'application/json' } })
+  }
+  assert.equal(existsSync(join(config.workspace, 'answer.txt')), false)
+  const summary = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
+  assert.equal(summary.outcome.status, 'completed')
+  assert.equal(readFileSync(join(config.workspace, 'answer.txt'), 'utf8'), '42')
+  assert.deepEqual(summary.dispatched_models, [config.model, config.model])
+  assert.equal(summary.generations.length, 2)
+  assert.equal(summary.unresolved_calls.length, 0)
+  const reopened = await compose(join(config.logs, 'machine.sqlite'), [], 1)
+  try {
+    const execution = reopened.inspect(summary.executionId)
+    assert.equal(execution.outcome?.status, 'completed')
+    const command = execution.calls.find(call => call.target?.id === 'exec')!
+    assert.equal(command.outcome?.status, 'completed')
+    assert.equal((command.outcome?.content as { exitCode: number }).exitCode, 0)
+    assert.match(JSON.stringify(await reopened.value(command.args!)), /answer.txt/)
+  } finally { await reopened.close() }
+  await assert.rejects(runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send), /EEXIST/)
+})
+
+test('benchmark host refuses mislabeled model runs before dispatch', async t => {
+  const config = fixture(t)
+  await assert.rejects(runTask({ ...config, model: 'other/model' }, { openrouter: 'fixture-not-a-key' }, {},
+    async () => { throw new Error('Must not dispatch') }), /Harbor model must match/)
+})
+
+test('benchmark timeout cancels inference and preserves the terminal outcome', async t => {
+  const config = { ...fixture(t), deadline: Date.now() + 300 }
+  let aborted = false
+  const send: typeof fetch = async input => new Promise((_resolve, reject) => {
+    const signal = (input as Request).signal
+    const abort = () => { aborted = true; reject(signal.reason) }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+  })
+  const result = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
+  assert.equal(result.outcome.status, 'deadline')
+  assert.equal(aborted, true)
+  assert.equal(JSON.parse(readFileSync(join(config.logs, 'summary.json'), 'utf8')).outcome.status, 'deadline')
+})
+
+test('benchmark state cannot be placed in the task workspace', async t => {
+  const config = fixture(t)
+  await assert.rejects(runTask({ ...config, logs: join(config.workspace, 'logs') }, {}, {}), /outside the workspace/)
+  assert.equal(existsSync(join(config.workspace, 'logs/machine.sqlite')), false)
+})

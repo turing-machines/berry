@@ -1,6 +1,7 @@
+import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
@@ -38,7 +39,7 @@ const descriptor: GenerationDescriptor = {
 }
 const answer = (text: string): GenerationResult => ({ status: 'completed', text, calls: [], continuation: null, usage: {}, metadata: null })
 const call = (name: string, args: Json): GenerationResult => ({ ...answer(''), status: 'tool_calls', calls: [{ id: 'call', name, args }] })
-function model(respond: (input: GenerationInput) => GenerationResult = input => answer(input.instructions), d = descriptor) {
+function model(respond: (input: GenerationInput) => GenerationResult | Promise<GenerationResult> = input => answer(input.instructions), d = descriptor) {
   const requests: GenerationInput[] = []
   const generation: Generation = {
     definition: { name: 'generate', description: 'Controlled generation', input: { type: 'object' }, output: { type: 'object' } },
@@ -46,7 +47,7 @@ function model(respond: (input: GenerationInput) => GenerationResult = input => 
     async execute(args) {
       const input = args as GenerationInput
       requests.push(input)
-      return { isError: false, content: respond(input) }
+      return { isError: false, content: await respond(input) }
     },
   }
   return { catalog: new ModelCatalog([{ descriptor: d, generation }]), requests }
@@ -170,7 +171,10 @@ tools: [echo]
 export function step() { return {state: true, consume: [], calls: [{target: 'echo', args: 'work'}]} }
 ` }], 'agent', [], ['echo']), ['echo'])
   const id = await machine.startInstalled(root, 'agent', undefined, limits)
-  await control.pump()
+  for (let pass = 0; pass < 200 && !machine.inspect(id).calls.length; pass++) {
+    await control.pump()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
   assert.equal(machine.inspect(id).calls.length, 1)
   assert.equal(machine.inspect(id).calls[0]!.dispatched, false)
   finish({ isError: false, content: 'finished' })
@@ -307,17 +311,26 @@ test('a native development agent builds, installs, starts and inspects another n
   const work = source('created', 'Created agent result.')
   const m = model(input => {
     if (input.instructions === work.content.split('---\n').at(-1)) return answer('Created agent result.')
-    if (!input.turns.length) return call('build_agent', { sources: [work], entry: 'created' })
+    if (!input.turns.length) return call('build_agent', {
+      sources: [{ ...work, content: work.content.replace('description: Installation witness\n', '') }], entry: 'created',
+    })
     const last = input.turns.at(-1)!, result = last.results[0]!.outcome.content as Record<string, Json>
     const name = last.response.calls[0]!.name
-    if (name === 'build_agent') return call('install_agent', { root: result.root! })
+    if (name === 'build_agent') {
+      if (last.results[0]!.outcome.status === 'failed') {
+        assert.match(String(result.error), /created.md: Tool description is required and must be a string/)
+        return call('build_agent', { sources: [work], entry: 'created' })
+      }
+      return call('install_agent', { root: result.root! })
+    }
     if (name === 'install_agent') return call('start_agent', { root: result.root!, entry: 'created', input: 'Test it.' })
-    if (name === 'start_agent' || !result.outcome) return call('inspect_agent', { executionId: result.executionId! })
+    if (name === 'start_agent' || !result.outcome) return call('inspect_agent', { target: result.executionId! })
     return answer('Verified created agent: ' + (result.outcome as { content: string }).content)
   })
   const path = join(directory(t), 'state.sqlite'), clock = new TestClock()
+  clock.wait = async () => { assert.fail('Inspection must release the sole scheduler slot for queued work') }
   const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]) }
-  const tools = (machine: Machine) => developmentTools(machine, ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
+  const tools = (machine: Machine) => developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
   const bindings = (machine: Machine) => [...m.catalog.bindings, ...tools(machine)]
   const machine = await compose(path, bindings, 1, options)
   const sources = [source('builder', 'Build, install, start and inspect the requested agent.', `tools: [${developmentNames.join(', ')}]\n`)]
@@ -346,6 +359,276 @@ test('a native development agent builds, installs, starts and inspects another n
   assert.equal(reopened.installations.length, 2)
   const next = await reopened.startInstalled(created.root, 'created', 'Again', liveLimits())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Created agent result.' })
+})
+
+test('inspection waits for dispatched IO, returns its trace, and aborts without restarting work', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const m = model(async () => { entered.resolve(); await release.promise; return answer('Observed result') })
+  const clock = new TestClock(), paused = Promise.withResolvers<void>()
+  clock.wait = async (_ms, signal) => {
+    paused.resolve()
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 5)
+      signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
+    })
+  }
+  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2,
+    { load: compositionLoader(m.catalog, ['model']), clock })
+  t.after(() => machine.close())
+  const root = await machine.install(buildComposition([source()], 'agent'), ['model'])
+  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
+  const execute = (name: string, args: Json, signal = new AbortController().signal) => {
+    const binding = tools.find(binding => binding.id === name)!
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, { id: 'inspection-test', signal })
+  }
+  clock.time = Date.now()
+  const started = (await execute('start_agent', { root, entry: 'agent' })).content as { executionId: string }
+  const running = machine.run(started.executionId)
+  await entered.promise
+  const abort = new AbortController()
+  const interrupted = execute('inspect_agent', { target: started.executionId }, abort.signal)
+  await paused.promise
+  abort.abort()
+  assert.equal((await interrupted).isError, true)
+  assert.equal(machine.inspect(started.executionId).outcome, null)
+  let returned = false
+  const observed = execute('inspect_agent', { target: started.executionId }).then(value => { returned = true; return value })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(returned, false, 'A pending inference is observed without another model poll')
+  release.resolve()
+  await running
+  const report = (await observed).content as { outcome: { content: string }; calls: { name: string; status: string }[] }
+  const final = (await execute('inspect_agent', { target: started.executionId })).content as { outcome: { content: string } }
+  assert.equal(final.outcome.content, 'Observed result')
+  assert.deepEqual(report.calls.map(call => [call.name, call.status]), [['generate', 'completed']])
+  assert.equal(m.requests.length, 1)
+})
+
+test('development starts typed JSON exports and inspection exposes actual native data flow', async t => {
+  const clock = new TestClock()
+  clock.time = Date.now()
+  const machine = await compose(join(directory(t), 'state.sqlite'), [], 2,
+    {load: compositionLoader(new ModelCatalog([]), [], javascript)})
+  t.after(() => machine.close())
+  const sources = [
+    {path:'main.md', content:`---
+name: main
+description: Forward a typed argument.
+language: javascript
+input: {type: object, properties: {count: {type: integer}}, required: [count], additionalProperties: false}
+output: {type: integer}
+tools: [twice]
+---
+export function step({state,input,results}) {
+  if (state === null) return {state:true,consume:[],calls:[{target:'twice',args:input.count}]}
+  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
+}`},
+    {path:'twice.md', content:`---
+name: twice
+description: Double a number.
+language: javascript
+input: {type: integer}
+output: {type: integer}
+---
+export function step({input}) {return {state:null,consume:[],calls:[],result:{status:'completed',content:input*2}}}
+`},
+  ]
+  const tools = developmentTools(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock)
+  let sequence = 0
+  const execute = (name: string, args: Json) => {
+    const binding = tools.find(binding => binding.id === name)!
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
+  }
+  const invalid = await execute('build_agent', {sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'})
+  assert.equal(invalid.isError, true)
+  assert.match(JSON.stringify(invalid.content), /main.md: Invalid routine YAML:.*line 2, column/)
+  const root = await machine.install(buildComposition(sources, 'main'), [])
+  const before = machine.executions.length
+  const rejected = await execute('start_agent', {root,entry:'main',input:{count:'wrong'}})
+  assert.equal(rejected.isError, true)
+  assert.match(JSON.stringify(rejected.content), /\$\.count: expected integer/)
+  assert.equal(machine.executions.length, before)
+  const start = await execute('start_agent', {root,entry:'main',input:{count:21}})
+  assert.equal(start.isError, false)
+  const id = (start.content as {executionId:string}).executionId
+  assert.deepEqual(await machine.run(id), {status:'completed',content:42})
+  const inspected = await execute('inspect_agent', {target:id})
+  const result = inspected.content as {input:Json; calls:{args:Json; outcome:Json}[]}
+  assert.deepEqual(result.input, {count:21})
+  assert.equal(result.calls[0]!.args, 21)
+  assert.deepEqual(result.calls[0]!.outcome, {status:'completed',content:42})
+})
+
+test('inspection releases its slot when a parallel branch needs dispatch, even while another branch is running', async t => {
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const m = model(async input => {
+    if (input.instructions === 'First') { entered.resolve(); await release.promise }
+    return answer(input.instructions)
+  })
+  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+    { load: compositionLoader(m.catalog, ['model'], javascript) })
+  t.after(() => machine.close())
+  const sources = [source('first', 'First'), source('second', 'Second'), { path: 'parallel.md', content: `---
+name: parallel
+description: Two independent model calls.
+language: javascript
+tools: [first, second]
+---
+export function step({state, results}) {
+  if (state === null) return {state: 0, consume: [], calls: [{target: 'first'}, {target: 'second'}]}
+  const count = state + results.length
+  return {state: count, consume: results.map(result => result.id), calls: [],
+    ...(count === 2 ? {result: {status: 'completed', content: 'Both finished'}} : {})}
+}` }]
+  const root = await machine.install(buildComposition(sources, 'parallel'), ['model'])
+  const clock = new TestClock()
+  clock.time = Date.now()
+  clock.wait = async () => { assert.fail('Queued sibling needs the observation slot') }
+  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)
+  const execute = async (name: string, args: Json) => {
+    const binding = tools.find(binding => binding.id === name)!
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, { id: 'parallel-inspection', signal: new AbortController().signal })
+  }
+  const started = (await execute('start_agent', { root, entry: 'parallel' })).content as { executionId: string }
+  const running = machine.run(started.executionId)
+  await entered.promise
+  const observed = await execute('inspect_agent', { target: started.executionId })
+  assert.equal(observed.isError, false)
+  assert.equal((observed.content as { outcome: unknown }).outcome, null)
+  release.resolve()
+  assert.equal((await running).status, 'completed')
+  assert.equal(m.requests.length, 2)
+})
+
+test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async t => {
+  for (const acceptAt of [1, 2, Infinity, 0]) {
+    const wrongIdentity = acceptAt === 0
+    const problems = wrongIdentity ? ['Report must identify available installations and real test executions.'] : ['Missing required behavior']
+    let builds = 0, reviews = 0
+    let report: Json = null
+    const m = model(input => {
+      const args = input.input as { previous?: Json; problems?: string[]; report: Json; evidence: { outcome: { status: string; content: any } }[] }
+      if (input.instructions === 'Builder') {
+        builds++
+        assert.deepEqual(args.problems, builds === 1 ? [] : problems)
+        if (builds > 1) assert.deepEqual(args.previous, report)
+        return answer(JSON.stringify(report))
+      }
+      assert.equal(input.instructions, 'Checker')
+      reviews++
+      assert.deepEqual(args.report, report)
+      assert.equal(args.evidence.length, wrongIdentity ? 1 : 2)
+      assert.ok(args.evidence.every(item => item.outcome.status === 'completed'))
+      if (!wrongIdentity) assert.ok(args.evidence.some(item => item.outcome.content.sources?.some((source: any) => source.definition.name === 'artifact')))
+      assert.ok(args.evidence.some(item => item.outcome.content.outcome?.content === 'Actual artifact result'))
+      return answer(JSON.stringify({ problems: reviews >= acceptAt ? [] : ['Missing required behavior'] }))
+    })
+    const grants = ['model', ...developmentNames], clock = new TestClock()
+    clock.time = Date.now()
+    const machine = await compose(join(directory(t), 'state.sqlite'), machine => [...m.catalog.bindings,
+      ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
+      { load: compositionLoader(m.catalog, grants, javascript) })
+    try {
+      const root = await machine.install(buildComposition([{ path: 'artifact.md', content: `---
+name: artifact
+description: Actual installed evidence.
+language: javascript
+---
+export function step() { return {state:null,consume:[],calls:[],result:{status:'completed',content:'Actual artifact result'}} }` }], 'artifact'), ['model'])
+      const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)
+      const start = tools.find(tool => tool.id === 'start_agent')!
+      assert.ok('tool' in start)
+      const receipt = await start.tool.execute({root, entry:'artifact'}, {id:'review-trial', signal:new AbortController().signal})
+      const trial = (receipt.content as {executionId:string}).executionId
+      await machine.run(trial)
+      // The checker deliberately accepts a test ID masquerading as an
+      // installation. Real observations must still prevent completion.
+      report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial] }
+      const sources = ['work', 'build', 'check'].map(name => {
+        const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
+        return {path:`${name}.md`, content:name === 'work' ? text
+          : text.slice(0, text.indexOf('\n---\n', 4) + 5) + (name === 'build' ? 'Builder' : 'Checker')}
+      })
+      const composition = await machine.install(buildComposition(sources, 'developer_work', [], developmentNames), grants)
+      const id = await machine.startInstalled(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
+      const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
+      const accepted = !wrongIdentity && acceptAt <= 3
+      assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
+      assert.equal(builds, attempts)
+      assert.equal(reviews, attempts)
+      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length, (wrongIdentity ? 1 : 2) * attempts)
+    } finally { await machine.close() }
+  }
+})
+
+test('the shipped development example executes checker feedback and terminates on acceptance or exhaustion', async t => {
+  const instructions = readFileSync('bundles/development/build.md', 'utf8')
+  const body = instructions.match(/```javascript\n(export function step\(\{state, input, results\}\)[\s\S]*?)\n```/)![1]!
+  for (const accept of [true, false]) {
+    const seen: string[] = []
+    const m = model(input => {
+      const args = input.input as { goal: string; candidate: string; problems?: string[] }
+      assert.equal(args.goal, 'Produce a checked deliverable.')
+      seen.push(input.instructions)
+      if (input.instructions === 'Draft') {
+        if (seen.length > 1) assert.deepEqual(args.problems, ['Missing required evidence'])
+        return answer(seen.length === 1 ? 'Initial draft' : 'Revised draft')
+      }
+      return answer(JSON.stringify({ done: accept && args.candidate === 'Revised draft',
+        problems: accept && args.candidate === 'Revised draft' ? [] : ['Missing required evidence'] }))
+    })
+    const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+      { load: compositionLoader(m.catalog, ['model'], javascript) })
+    t.after(() => machine.close())
+    const sources = [
+      { path: 'loop.md', content: `---\nname: loop\ndescription: Execute the documented feedback composition.\nlanguage: javascript\ninput: {type: string}\noutput: {type: object}\ntools: [draft, check]\n---\n${body}` },
+      source('draft', 'Draft', 'input: {type: object}\n'),
+      source('check', 'Check', 'input: {type: object}\noutput:\n  type: object\n  properties:\n    done: {type: boolean}\n    problems: {type: array, items: {type: string}}\n  required: [done, problems]\n  additionalProperties: false\n'),
+    ]
+    const root = await machine.install(buildComposition(sources, 'loop'), ['model'])
+    const id = await machine.startInstalled(root, 'loop', 'Produce a checked deliverable.', { ...liveLimits(), calls: 32, steps: 32 })
+    const outcome = await machine.run(id)
+    assert.equal(outcome.status, 'completed')
+    assert.deepEqual(outcome.content, { done: accept, problems: accept ? [] : ['Missing required evidence'],
+      candidate: 'Revised draft', attempts: accept ? 2 : 3 })
+    assert.deepEqual(seen, Array.from({ length: accept ? 2 : 3 }, () => ['Draft', 'Check']).flat())
+    assert.deepEqual(machine.inspect(id).calls.map(call => call.target?.definition.name),
+      Array.from({ length: accept ? 2 : 3 }, () => ['draft', 'check']).flat())
+  }
+})
+
+test('task code uses typed verdicts, carries feedback and never promotes a failed checker to success', async t => {
+  const sources = ['work', 'draft', 'check'].map(name => ({ path: `${name}.md`, content: readFileSync(`bundles/task/${name}.md`, 'utf8') }))
+  for (const mode of ['accept', 'exhaust', 'invalid'] as const) {
+    let checks = 0, drafts = 0
+    const m = model(input => {
+      const args = input.input as { goal: string; candidate: string; problems?: string[] }
+      assert.equal(args.goal, 'Deliver READY.')
+      if (input.output) {
+        checks++
+        return answer(JSON.stringify({ done: mode === 'invalid' ? 'false' : mode === 'accept' && checks > 1,
+          problems: mode === 'accept' && checks > 1 ? [] : ['Missing READY'] }))
+      }
+      drafts++
+      assert.deepEqual(args.problems, drafts === 1 ? [] : ['Missing READY'])
+      assert.equal(args.candidate, drafts === 1 ? '' : drafts === 2 ? 'Incomplete' : 'READY')
+      return answer(drafts === 1 ? 'Incomplete' : 'READY')
+    })
+    const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+      { load: compositionLoader(m.catalog, ['model'], javascript) })
+    t.after(() => machine.close())
+    const root = await machine.install(buildComposition(sources, 'task_work'), ['model'])
+    const id = await machine.startInstalled(root, 'task_work', 'Deliver READY.', { ...liveLimits(), calls: 32, steps: 32 })
+    const outcome = await machine.run(id)
+    assert.equal(outcome.status, mode === 'invalid' ? 'failed' : 'completed')
+    assert.equal(checks, mode === 'invalid' ? 1 : mode === 'accept' ? 2 : 3)
+    assert.equal(drafts, checks)
+    if (mode !== 'invalid') assert.deepEqual(outcome.content, { done: mode === 'accept',
+      candidate: 'READY', problems: mode === 'accept' ? [] : ['Missing READY'], attempts: checks })
+  }
 })
 
 test('data admission and history exchange preserve content without treating a root as executable', async t => {

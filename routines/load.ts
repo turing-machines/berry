@@ -18,7 +18,7 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
     const denied = permissions.find(id => !granted.includes(id))
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
-    const tools = resources.implementations.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
+    const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
     return loadComposition(read, root, catalog, tools, permissions, code)
   }
 }

@@ -1,6 +1,6 @@
 import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { components } from './components.ts'
-import { Server } from '../server/http.ts'
+import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
@@ -10,7 +10,7 @@ const bundleIndex = args.indexOf('--bundle')
 const bundlePath = bundleIndex < 0 ? undefined : args.splice(bundleIndex, 2)[1]
 const [state, declaration, workspace, ...extra] = args
 let installed: Awaited<ReturnType<typeof components>> | undefined
-let host: Server | undefined
+let host: Host | undefined
 try {
   if (!state || extra.length || bundleIndex >= 0 && (!bundlePath || declaration)
     || args.some(value => value.startsWith('--'))) throw new Error('Usage: npm start -- <state-file> [assembly.yaml] [workspace] | <state-file> --bundle <bundle>')
@@ -30,7 +30,7 @@ try {
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
-    host = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
+    host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
       ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), installed.resources)
   } catch (error) {
@@ -49,14 +49,14 @@ try {
     process.removeListener('SIGTERM', stop)
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : 'Server failed')
+  console.error(error instanceof Error ? error.message : 'Host failed')
   process.exitCode = 1
 } finally {
   try {
     try { await host?.close() }
     finally { await installed?.close() }
   } catch (error) {
-    console.error(error instanceof Error ? error.message : 'Server cleanup failed')
+    console.error(error instanceof Error ? error.message : 'Host cleanup failed')
     process.exitCode = 1
   }
 }

@@ -211,16 +211,18 @@ export class Routine {
       const response = readGeneration(received.outcome.content)
       if (response.status !== 'tool_calls') {
         if (response.status !== 'completed') return finish({ status: 'failed', content: `Generation ${response.status}` })
-        if (messages.length) {
-          const context = new Context(saved.context).append({ id: received.id, response, results: [],
-            ...(saved.messages.length ? { messages: saved.messages } : {}) })
-          return this.#request({ ...saved, messages: [], context: context.state }, consume, input, messages)
-        }
         let value: Json = response.text
         try {
           if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
           validateOutput(this.#source.definition, value)
         } catch { return finish({ status: 'failed', content: 'Model result does not satisfy the routine output schema' }) }
+        if (messages.length) {
+          const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.messages.length ? { messages: saved.messages } : {}) })
+          return { ...this.#request({ ...saved, messages: [], context: context.state }, consume, input, messages),
+            ...(this.#source.conversation ? { updates: [{ kind: 'message',
+              content: { type: 'response.completed', response: { id: received.id, content: value } } }] } : {}) }
+        }
         if (this.#source.conversation) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
@@ -235,17 +237,18 @@ export class Routine {
       if (executable.some(call => !offered.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
       const next: State = { ...saved, phase: 'tools', messages: [], pending: { id: received.id, response,
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
+      const updates = this.#source.port?.output && response.text.trim()
+        ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
       if (!executable.length) {
         const context = new Context(saved.context).append(completedTurn(next.pending!, calls)!)
-        return this.#request({ ...next, pending: null, context: context.state }, consume, input, messages)
+        return { ...this.#request({ ...next, pending: null, context: context.state }, consume, input, messages),
+          ...(updates.length ? { updates } : {}) }
       }
       return { state: next, consume, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target.id, permissions: binding.permissions,
           ...(call.args === undefined ? {} : { args: call.args }) }
-      }),
-        ...(this.#source.port?.output && this.#model.descriptor.interaction !== 'stream' && response.text.trim()
-          ? { updates: [{ kind: 'message', content: response.text }] } : {}) }
+      }), ...(updates.length ? { updates } : {}) }
     }
     throw new Error('Invalid routine phase')
   }

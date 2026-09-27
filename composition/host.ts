@@ -1,0 +1,80 @@
+import type { Machine } from '../machine/machine.ts'
+import type { Clock } from '../machine/control/clock.ts'
+import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
+import { Agents, type Configuration as AgentConfiguration } from '../machine/agents.ts'
+import type { Resource } from '../server/resource.ts'
+
+// The host owns the running machine. HTTP listeners own only their connections;
+// another transport may use the same machine without becoming its lifetime owner.
+export class Host {
+  readonly server: Server
+  readonly closed: Promise<void>
+  readonly #machine: Machine
+  readonly #listeners = new Set<Pick<Server, 'closed' | 'close'>>()
+  readonly #unwatch: () => void
+  readonly #settle: (error?: unknown) => void
+  #running: Promise<void> | undefined
+  #closing: Promise<void> | undefined
+  #stopping = false
+  #fault: unknown
+
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
+    this.#machine = machine
+    const agents = new Agents(machine, { entry: configuration.entry, limits: configuration.limits,
+      ...(configuration.exports ? { exports: configuration.exports } : {}),
+      ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
+    this.server = new Server(machine, agents, { token: configuration.token,
+      ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, resources,
+      reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined)
+    let settle!: (error?: unknown) => void
+    this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
+    this.#settle = settle
+    void this.closed.catch(() => {})
+    this.attach(this.server)
+    this.#unwatch = machine.watch(error => { if (error) this.#fail(error); else this.#drive() })
+    this.#drive()
+  }
+
+  attach(listener: Pick<Server, 'closed' | 'close'>): void {
+    if (this.#stopping) throw new Error('Host is closing')
+    this.#listeners.add(listener)
+    void listener.closed.then(() => { this.#listeners.delete(listener) }, error => this.#fail(error))
+  }
+
+  listen(port = 0): Promise<string> { return this.server.listen(port) }
+
+  #drive(): void {
+    if (this.#running || this.#stopping) return
+    this.#running = Promise.resolve().then(async () => {
+      while (!this.#stopping) {
+        const execution = this.#machine.queries.list({ active: true, roots: true, limit: 1 }).items[0]
+        if (!execution) return
+        await this.#machine.run(execution.id)
+      }
+    }).catch(error => this.#fail(error)).finally(() => {
+      this.#running = undefined
+      // A receipt may arrive between observing an idle machine and settling.
+      if (!this.#stopping && this.#machine.queries.list({ active: true, roots: true, limit: 1 }).items.length) this.#drive()
+    })
+  }
+
+  #fail(error: unknown): void {
+    if (this.#stopping) return
+    this.#fault = error
+    void this.close()
+  }
+
+  close(): Promise<void> {
+    if (this.#closing) return this.#closing
+    this.#stopping = true
+    this.#unwatch()
+    this.#closing = (async () => {
+      const stopped = await Promise.allSettled([...this.#listeners].map(listener => listener.close()))
+      for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
+      try { await this.#machine.close() } catch (error) { this.#fault ??= error }
+      await this.#running
+      this.#settle(this.#fault)
+    })()
+    return this.#closing
+  }
+}

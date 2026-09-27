@@ -48,7 +48,7 @@ test('guest proposals reject lossy JSON, cycles, accessors and hidden properties
 test('authored computation runs outside the server event loop and a failed worker request does not poison later work', async () => {
   assert.equal((await worker.compile(completed('"ready"'))(input)).result?.content, 'ready')
   const pending = Promise.resolve(worker.compile('export function step() { while (true) {} }')(input))
-  const failed = assert.rejects(pending, /resource limit/)
+  const failed = assert.rejects(pending, /JavaScript step failed: interrupted/)
   const observed = await Promise.race([pending.then(() => 'computed', () => 'computed'), new Promise(resolve => setImmediate(() => resolve('responsive')))])
   assert.equal(observed, 'responsive')
   await failed

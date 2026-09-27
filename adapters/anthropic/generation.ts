@@ -39,8 +39,9 @@ export class AnthropicGeneration implements Generation {
       throw new Error('Invalid temperature')
     }
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
-    const content = (value: Json | undefined) => userContent(value, this.#descriptor.input_modalities)
-    const messages: Json[] = [{ role: 'user', content: content(input.input) }]
+    const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
+    const messages: Json[] = []
+    if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
@@ -56,10 +57,14 @@ export class AnthropicGeneration implements Generation {
           : encode(result.outcome) })) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+    // An instruction-only invocation still needs an initial user turn in this
+    // protocol. Use the authored instructions, never invent an invocation.
+    const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'
+    if (instructionsOnly) messages.unshift({ role: 'user', content: input.instructions })
     const output_config: Record<string, Json> = {}
     if (settings.effort !== undefined) output_config.effort = settings.effort
     if (input.output) output_config.format = { type: 'json_schema', schema: outputSchema(input.output) }
-    const body = { model: this.#descriptor.id, system: input.instructions, messages, max_tokens: max,
+    const body = { model: this.#descriptor.id, ...(instructionsOnly ? {} : { system: input.instructions }), messages, max_tokens: max,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(Object.keys(output_config).length ? { output_config } : {}),
       tools: input.tools.map(tool => {
@@ -103,7 +108,7 @@ export class AnthropicGeneration implements Generation {
     if (status !== 'tool_calls') calls.length = 0
     if (status === 'completed' && request.output) {
       try { text = outputText(text, request.output) }
-      catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
+      catch (error) { return { isError: true, content: (error as Error).message } }
     }
     return { isError: false, content: { status, text, calls, continuation: body.content,
       usage: normalizeUsage(body.usage ?? null, ['input_tokens', 'output_tokens'], ['cache_creation_input_tokens', 'cache_read_input_tokens']),

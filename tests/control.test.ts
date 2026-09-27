@@ -5,6 +5,37 @@ import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 
+test('step diagnostics preserve failure and cancel unfinished siblings without accepting the proposal', async () => {
+  const release = Promise.withResolvers<ToolResult>()
+  let signal: AbortSignal | undefined
+  let dispatches = 0
+  const { control } = await setup([
+    program(({ state }) => {
+      if (state === null) return { state: 'waiting', consume: [], calls: [{ target: 'echo', args: 'fast' }, { target: 'echo', args: 'slow' }] }
+      throw new Error('Join expected two results but received one')
+    }),
+    tool(async (args, call) => {
+      dispatches++
+      if (args === 'fast') return { isError: false, content: 'first' }
+      signal = call.signal
+      return release.promise
+    }),
+  ])
+  try {
+    const id = await control.start('main', undefined, ['echo'], limits)
+    const result = await control.run(id)
+    assert.equal(result.status, 'failed')
+    assert.match(String(result.content), /Join expected two results but received one/)
+    assert.equal(signal?.aborted, true)
+    assert.equal(control.view(id).steps, 1)
+    release.resolve({ isError: false, content: 'late' })
+    await flush()
+    await control.pump()
+    assert.deepEqual(control.view(id).outcome, result)
+    assert.equal(dispatches, 2)
+  } finally { release.resolve({ isError: false, content: 'cleanup' }); await control.close() }
+})
+
 test('equal calls have distinct identities; accepted results and incremental projections survive restart', async () => {
   const ids: string[] = []
   const bindings = [program(batch), tool(async (args, call) => {

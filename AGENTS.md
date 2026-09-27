@@ -144,6 +144,25 @@ instructions. Do not introduce CLI-specific prompt wrappers or a second host
 for this journey. Build, install, start, and inspect operate on the current
 Machine; created conversation exports appear in the common Agents view.
 
+Development acceptance clarification (2026-09-27): the development agent composes
+a builder, an independent completion checker, and a bounded JavaScript feedback
+loop. The checker evaluates retained artifacts and observed tests against the
+user's goal, returning acceptance or concrete unmet criteria. Accepted work ends
+without optional rewriting. Feedback goes to the next builder attempt; exhaustion
+remains unmet. Keep this policy in the development bundle, with one source of
+format instructions. Machine mechanisms supply inspection and schema validation.
+
+Conversation output clarification (2026-09-27): once assistant text is shown, it
+must remain in the transcript. Text before a Tool call is an assistant message,
+not disposable progress. Commit each accepted model response separately; final
+answers must not erase earlier commentary. Preserve visible partial output after
+stop/failure and across continuation and reopening. Streaming fragments of one
+response may consolidate into that response without duplicating it.
+Execution outcomes are status, not assistant messages: normal cancellation must
+not appear as a persistent error bubble. Show failures concisely in the header and
+retain recorded diagnostics in Activity; continuing a chat does not rewrite the
+previous outcome.
+
 Model evaluation decision (2026-09-26): use DeepSeek V4 Flash for the development
 journey and its real-model checks, including the agents it creates. The selected
 OpenRouter ID is `deepseek/deepseek-v4-flash`; model metadata and grants remain
@@ -447,6 +466,9 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `machine/memory/` | Generic immutable values, explicit references, graph linking, shared closure traversal, bounded value cache and canonical bundle encoding, independent of execution and History. |
 | `machine/content.ts` | Generic `load` Tool over an explicitly injected immutable graph; no native-format interpretation. |
 | `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
+| `machine/agents.ts` | Public exports, independent native instance projection and launch policy; reconstructed from accepted roots and continuation links. |
+| `machine/control/executions.ts` | Accepted execution projections, disposable query indexes, historical views and bounded observation; Control alone publishes accepted changes. |
+| `machine/ports/subscriptions.ts` | Transient observer wakeups and cleanup; no payload queue or durable cursor. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
@@ -465,13 +487,16 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
-| `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |
+| `bundles/development/` | Development conversation entry, builder, completion checker and bounded code composition over build, install, start and inspection Tools. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
+| `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |
+| `composition/development.ts` | Frozen capability surface supplied to native development Tools; no full owner Machine object crosses that boundary. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
+| `bench/terminal-bench/` | Harbor installed-agent adapter, frozen source/runtime preparation and Terminal-Bench 2.1 runs over the ordinary workspace composition. Dataset, cache and results stay untracked; legacy is not a dependency. |
 | `utils/` | Object shape checks, deterministic string ordering and strict YAML parsing; no machine state or domain policy. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
 | `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |

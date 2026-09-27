@@ -203,6 +203,26 @@ test('startup refuses an assembly that does not match the configured machine bef
   assert.equal(machine.executions.length, 0)
 })
 
+test('startup follows its own continuation when another instance of the same export is newer', async t => {
+  const f = fixture(t)
+  const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Independent conversation' },
+    port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
+    step: () => ({ state: null, consume: [], calls: [], wait: true }), resume: ({ state }) => state }
+  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  const assembly = f.load([chat]), machine = await compose(f.state, assembly.bindings, 1)
+  t.after(() => machine.close())
+  const initial = (await startAssembly(machine, assembly, Date.now()))!
+  await machine.cancel(initial)
+  const limits = { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }
+  const retained = await machine.resume(initial, limits)
+  const other = await machine.start('chat', undefined, [], limits, 'instance:another')
+  await machine.cancel(other)
+  const newer = await machine.resume(other, limits)
+  Object.defineProperty(machine, 'executions', { get() { throw new Error('Startup must use indexed queries') } })
+  assert.equal(await startAssembly(machine, assembly, Date.now()), retained)
+  assert.notEqual(retained, newer)
+})
+
 test('desktop conversation replacement retires startup and exported work without renewing it', async t => {
   const f = fixture(t)
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },

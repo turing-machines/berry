@@ -2,7 +2,7 @@ import type { Json } from '../../machine/memory/value.ts'
 import { readContent, modality } from '../../machine/ports/content.ts'
 import { inputText } from '../models/format.ts'
 
-export function userContent(input: Json | undefined, modalities: readonly string[]): Json {
+export function userContent(input: Json, modalities: readonly string[]): Json {
   const content = readContent(input)
   if (!content) return inputText(input)
   return content.parts.map(part => {

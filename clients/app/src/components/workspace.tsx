@@ -50,8 +50,10 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const scroll = useRef<ScrollView>(null)
   const following = useRef(true)
   const [atBottom, setAtBottom] = useState(true)
-  const ended = !!state.execution?.outcome
-  const working = !ended && !!state.execution?.calls.some(call => !call.outcome)
+  const outcome = state.execution?.outcome
+  const working = !outcome && !!state.execution?.calls.some(call => !call.outcome)
+  const failure = outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
+  const responseStatus = outcome ? { completed: 'Response completed', cancelled: 'Response stopped', failed: 'Response failed', deadline: 'Time limit reached', unknown: 'Response interrupted' }[outcome.status] : undefined
   const isDock = panel && (panel.type !== 'attachment' || panel.dock) && width >= 900
   const browserAvailable = state.resources?.includes('browser') ?? false
   const browserCall = state.execution?.calls.findLast(call => call.target?.definition.name.startsWith('browser_'))?.id
@@ -74,9 +76,13 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const activity = <View style={{ flex: 1, backgroundColor: color.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12 }}><Text style={{ color: color.ink, fontWeight: '600' }}>Activity</Text><Button label="Close activity" icon="close" compact onPress={() => setPanel(undefined)} /></View>
     <ScrollView contentContainerStyle={{ padding: 18, gap: 18 }}>
+      {outcome && <View style={{ gap: 6 }}>
+        <Text style={{ color: failure ? color.danger : color.muted, fontSize: 13 }}>{responseStatus}</Text>
+        {failure && <Text selectable style={{ color: color.secondary, fontSize: 12 }}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
+      </View>}
       {(state.execution?.calls ?? []).map(call => <View key={call.id} style={{ gap: 4 }}><Text style={{ color: color.ink, fontSize: 13 }}>{call.target?.definition.name ?? 'Call'}</Text>
         <Text style={{ color: call.outcome?.status === 'failed' ? color.danger : color.muted, fontSize: 12 }}>{call.outcome?.status ?? 'Running'}</Text></View>)}
-      {!state.execution?.calls.length && <Text style={{ color: color.muted }}>No activity yet.</Text>}
+      {!outcome && !state.execution?.calls.length && <Text style={{ color: color.muted }}>No activity yet.</Text>}
     </ScrollView>
   </View>
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} dock={!!isDock} environment={environment} close={() => setPanel(undefined)}
@@ -153,9 +159,6 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!state.preview && <Message value={state.preview} mine={false} provisional onOpen={onOpen} />}
         {state.status === 'offline' && !state.error && <Text style={{ color: color.muted, fontSize: 12 }}>Connection interrupted. Reconnecting automatically…</Text>}
         {working && !state.preview && <View style={{ alignSelf: 'flex-start', padding: 15, borderRadius: 18, backgroundColor: color.bubbleIn }}><ActivityIndicator accessibilityLabel="Working" size="small" color={color.accent} /></View>}
-        {ended && <View style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}><Text style={{ color: color.noticeInk, fontSize: 13 }}>Response stopped. You can continue here.</Text>
-          {state.execution!.outcome!.status !== 'cancelled' && <Text selectable style={{ color: color.noticeInk, fontSize: 12 }}>{typeof state.execution!.outcome!.content === 'string' ? state.execution!.outcome!.content : JSON.stringify(state.execution!.outcome!.content)}</Text>}
-        </View>}
         {!!state.error && <View accessibilityRole="alert" style={{ backgroundColor: color.notice, borderRadius: 16, padding: 14, gap: 8 }}>
           <Text selectable style={{ color: color.noticeInk, fontSize: 13 }}>{state.error}</Text>
           {state.status === 'offline' && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
@@ -163,7 +166,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </View>}
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
-        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>{agent?.name ?? 'Berry'}</Text><Text style={{ fontSize: 10, color: color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : 'Conversation' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
+        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>{agent?.name ?? 'Berry'}</Text><Text style={{ fontSize: 10, color: failure ? color.danger : color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : failure ? responseStatus : 'Conversation' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
         <View style={{ flexDirection: 'row', gap: 4 }}>
           {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type === 'browser'} onPress={() => setPanel(panel?.type === 'browser' ? undefined : { type: 'browser' })} />}
           <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />

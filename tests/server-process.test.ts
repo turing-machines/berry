@@ -252,9 +252,13 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   ] } }] }
   const accepted = await second.request(`/ports/${encoded}/messages`, input)
   assert.deepEqual(await second.request(`/ports/${encoded}/messages`, input), accepted)
-  const final = await second.observe(id, completed, initial.cursor)
-  const answer = final.records.find((record: any) => record.content?.type === 'response.completed')
+  const final = await second.observe(id, page => page.records.some((record: any) =>
+    record.content?.response?.content === 'Project Cedar uses blue; the note confirms it.'), initial.cursor)
+  const answer = final.records.find((record: any) => record.content?.response?.content === 'Project Cedar uses blue; the note confirms it.')
   assert.equal(answer.content.response.content, 'Project Cedar uses blue; the note confirms it.')
+  const transcript = await second.request(`/ports/${encoded}`)
+  assert.deepEqual(transcript.records.filter((record: any) => record.content?.type === 'response.completed')
+    .map((record: any) => record.content.response.content), ['I will remember Project Cedar.', 'Reading the note.', 'Project Cedar uses blue; the note confirms it.'])
   const view = await second.request(`/executions/${encoded}`)
   assert.equal(view.waitingInput, true)
   assert.equal(view.outcome, null)

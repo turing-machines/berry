@@ -4,6 +4,8 @@ import { parseDocument } from 'yaml'
 // Domain validation and immutable admission remain the caller's responsibility.
 export function parseYaml(source: string, message: string): unknown {
   const document = parseDocument(source, { version: '1.2', uniqueKeys: true, stringKeys: true, merge: false })
-  if (document.errors.length || document.warnings.length || document.directives?.yaml.version !== '1.2') throw new Error(message)
+  const issue = document.errors[0] ?? document.warnings[0]
+  if (issue) throw new Error(`${message}: ${issue.message}`)
+  if (document.directives?.yaml.version !== '1.2') throw new Error(`${message}: expected YAML 1.2`)
   return document.toJS({ maxAliasCount: 0 })
 }

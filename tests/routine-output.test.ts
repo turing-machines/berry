@@ -16,6 +16,7 @@ const reply = (text: string, names: string[] = []) => ({ choices: [{ finish_reas
   message: { role: 'assistant', content: text, reasoning: 'private reasoning',
     ...(names.length ? { tool_calls: names.map((name, i) => ({ id: `call-${i}`, type: 'function', function: { name, arguments: '{}' } })) } : {}) } }],
   usage: { prompt_tokens: 10, completion_tokens: 5 } })
+const textOf = (content: Json) => (content as {response:{content:Json}}).response.content
 
 function fixture(responses: Json[], extra = port, echo = tool(async () => ({ isError: false, content: 'tool-only evidence' })),
   additional: RoutineDefinition[] = []) {
@@ -52,7 +53,8 @@ test('native commentary publishes once per tool batch before effects, reconnects
     const waiting = reader.read()
     await until(control, () => completions.length === 2)
     const page = (await waiting).value!
-    assert.deepEqual(page.records.map(record => [record.kind, record.content]), [['message', ' Checking files.\n']])
+    assert.deepEqual(page.records.map(record => [record.kind, textOf(record.content)]), [['message', ' Checking files.\n']])
+    assert.deepEqual(page.records[0]!.content, {type:'response.completed', response:{id:control.view(id).calls[0]!.id, content:' Checking files.\n'}})
     assert.equal(page.outcome, null)
     const publication = history.commits.find(commit => commit.events.some(event => (event as { type: string }).type === 'port.message'))!
     const step = publication.events.find(event => (event as { type: string }).type === 'execution.stepped') as { consume: string[]; calls: { id: string }[] }
@@ -71,7 +73,7 @@ test('native commentary publishes once per tool batch before effects, reconnects
     completions[1]!({ isError: false, content: 'second' })
     await until(control, () => completions.length === 3)
     const second = (await resumed.read()).value!
-    assert.deepEqual(second.records.map(record => record.content), ['Applying the correction.'])
+    assert.deepEqual(second.records.map(record => textOf(record.content)), ['Applying the correction.'])
     assert.equal(second.cursor, 2)
     completions[2]!({ isError: false, content: 'third' })
     const outcome = await machine.run(id)
@@ -103,7 +105,7 @@ test('output publication and outgoing intent recover atomically before commit an
       assert.equal((await restored.control.read(id)).records.length, after ? 1 : 0)
       assert.equal((await restored.control.run(id)).status, 'completed')
       const output = (await restored.control.read(id))
-      assert.deepEqual(output.records.map(record => record.content), ['Inspecting.'])
+      assert.deepEqual(output.records.map(record => textOf(record.content)), ['Inspecting.'])
       assert.equal(tools, 2)
       assert.equal(f.requests(), 2)
       const tail = restored.control.subscribe(id, { after: output.cursor, signal: new AbortController().signal }).getReader()
@@ -113,7 +115,7 @@ test('output publication and outgoing intent recover atomically before commit an
   }
 })
 
-test('blank commentary, input-only ports, refusals and rejected proposals do not publish output', async () => {
+test('blank commentary, input-only ports and refusals do not publish; a rejected tool keeps its commentary', async () => {
   const cases = [
     { responses: [reply(' \n', ['echo']), reply('done')], extra: port, outcome: 'completed' },
     { responses: [reply('Checking.', ['echo']), reply('done')], extra: port.replace('input: false, output: true', 'input: true, output: false'), outcome: 'completed' },
@@ -125,7 +127,8 @@ test('blank commentary, input-only ports, refusals and rejected proposals do not
     const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, value.outcome)
-      assert.deepEqual((await control.read(id)).records, [])
+      assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)),
+        value.responses[0]?.choices?.[0]?.message?.content === 'Unaccepted proposal.' ? ['Unaccepted proposal.'] : [])
     } finally { await control.close() }
   }
 })
@@ -169,7 +172,7 @@ test('compaction uses its child privately and does not publish reasoning, tool r
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {
     assert.equal((await control.run(id)).status, 'completed')
-    assert.deepEqual((await control.read(id)).records.map(record => record.content), ['Visible commentary.'])
+    assert.deepEqual((await control.read(id)).records.map(record => textOf(record.content)), ['Visible commentary.'])
     assert.equal(f.requests(), 3)
     assert.equal(control.executions.length, 2)
   } finally { await control.close() }

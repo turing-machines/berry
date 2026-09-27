@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { once } from 'node:events'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FaultStore } from './helpers.ts'
@@ -19,7 +19,7 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
   const control = (await Control.open(history, new Bindings([ask]), new SystemClock(), 2))
   const machine = new Machine(control)
-  const server = new Server(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
+  const server = new Host(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
   const url = await server.listen()
   t.after(async () => await server.close())
   const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
@@ -222,7 +222,7 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
   // A lost connection is permitted when the machine fails before sending its 503.
   const response = await w.request('/executions', { requestId: 'lost', input: {} }).catch(() => null)
   if (response) assert.equal(response.status, 503)
-  await assert.rejects(w.server.closed, /uncertain/)
+  await assert.rejects(w.server.closed, /storage failure/)
   const events = (await Array.fromAsync(store.read())).flatMap(record => JSON.parse(record).commit.events)
   assert.equal(events.filter((event: any) => event.type === 'execution.started').length, 1)
   assert.equal(events.filter((event: any) => event.type === 'execution.stepped').length, 0)
@@ -237,7 +237,7 @@ test('a stalled socket is disconnected within the write bound without cancelling
       updates: Array.from({ length: 12 }, () => ({ kind: 'message', content })), result: { status: 'completed', content: [] } }),
   }]), new SystemClock(), 2))
   const machine = new Machine(control)
-  const server = new Server(machine, configuration, new SystemClock())
+  const server = new Host(machine, configuration, new SystemClock())
   t.after(async () => await server.close())
   const url = new URL(await server.listen())
   const started = await fetch(url + 'executions', { method: 'POST', signal: AbortSignal.timeout(3000),

@@ -5,6 +5,7 @@ import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
 import { Execution, type ExecutionView } from './execution.ts'
+import { Executions } from './executions.ts'
 import { validateLimits, type Limits } from './limits.ts'
 import { type Step } from './step.ts'
 import { Bindings } from './bindings.ts'
@@ -12,23 +13,24 @@ import { validateDefinition, validateInput, validateOutput } from './tool-defini
 import type { ToolResult } from './tool.ts'
 import { appendMessage, consumeMessages, validateMessage, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
+import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
 
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'latest' | 'observe'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
-  readonly #executions = new Map<string, Execution>()
+  readonly #executions: Executions
   readonly #active = new Set<string>()
-  readonly #callOwners = new Map<string, string>()
-  readonly #requests = new Map<string, string>()
   readonly #usage = new Map<string, { calls: number; steps: number }>()
   readonly #inFlight = new Map<string, AbortController>()
+  readonly #computing = new Map<string, { execution: ExecutionView; computed?: () => Step }>()
   readonly #unresolved = new Set<string>()
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
-  readonly #subscriptions = new Map<string, Set<(error?: Error) => void>>()
+  readonly #subscriptions = new Subscriptions()
   readonly #capacity: number
   #pumping: Promise<void> | undefined
   #closing: Promise<void> | undefined
@@ -39,6 +41,9 @@ export class Control {
     if (!Number.isSafeInteger(capacity) || capacity < 1) throw new Error('Invalid machine concurrency')
     this.#history = history
     this.#clock = clock
+    const queries = this.#executions = new Executions(history, clock)
+    this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
+      latest: queries.latest.bind(queries), observe: queries.observe.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
   }
@@ -51,20 +56,15 @@ export class Control {
 
   async #restore(): Promise<void> {
     const history = this.#history
-    const available = new Set<string>()
-    const exists = (ref: string): void => {
-      if (!available.has(ref)) throw new Error('Event references a value not yet committed')
-    }
-    const read = async (ref: string): Promise<Json> => {
-      exists(ref)
-      return history.value(ref)
-    }
-    for (const commit of history.commits) {
-      for (const ref of commit.values) available.add(ref.$ref)
-      available.add(address(commit))
+    for (let sequence = history.generation; sequence < history.revision; sequence++) {
+      const commit = history.at(sequence)
+      const exists = (ref: string): void => {
+        if (!history.has(ref, sequence + 1)) throw new Error('Event references a value not yet committed')
+      }
+      const read = async (ref: string): Promise<Json> => { exists(ref); return history.value(ref) }
       const events: Event[] = []
       for (const value of commit.events) if (contentRoot(value) === undefined) events.push(await readEvent(value, read))
-      this.#publish(events, await this.#prepare(events, read, exists))
+      this.#publish(events, await this.#prepare(events, read, exists), commit.sequence)
     }
   }
 
@@ -72,46 +72,24 @@ export class Control {
   get available(): boolean { return !this.#closed && this.#fault === null && this.#history.available }
   get revision(): number { return this.#history.revision }
   get generation(): number { return this.#history.generation }
-  get executions(): readonly ExecutionView[] { return [...this.#executions.values()].map(execution => execution.view) }
+  get executions(): readonly ExecutionView[] { return this.#executions.all() }
   get targets() { return this.#bindings.targets }
+  watch(notify: (error?: Error) => void): () => void {
+    this.#available()
+    return this.#subscriptions.watch('machine', notify)
+  }
   get unresolvedCalls() {
     return [...this.#unresolved].map(id => {
-      const executionId = this.#callOwners.get(id)!
+      const executionId = this.#executions.owner(id)!
       return Object.freeze({ executionId, call: this.view(executionId).calls.find(call => call.id === id)!, inFlight: this.#inFlight.has(id) })
     })
   }
   view(id: string): ExecutionView
   view(id: string, revision: number): Promise<ExecutionView>
   view(id: string, revision?: number): ExecutionView | Promise<ExecutionView> {
-    return revision === undefined ? this.#execution(id).view : this.#historical(id, revision)
+    return revision === undefined ? this.#execution(id).view : this.#executions.at(id, revision)
   }
 
-  async #historical(id: string, revision: number): Promise<ExecutionView> {
-    if (!Number.isSafeInteger(revision) || revision <= this.generation || revision > this.revision) throw new Error('Invalid history revision')
-    let execution: Execution | undefined
-    const available = new Set<string>()
-    const exists = (ref: string): void => {
-      if (!available.has(ref)) throw new Error('Historical event references a later value')
-    }
-    const read = async (ref: string): Promise<Json> => {
-      exists(ref)
-      return this.#history.value(ref)
-    }
-    for (const commit of this.#history.commits) {
-      if (commit.sequence >= revision) break
-      for (const ref of commit.values) available.add(ref.$ref)
-      available.add(address(commit))
-      for (const value of commit.events) {
-        if (contentRoot(value) !== undefined) continue
-        const event = await readEvent(value, read)
-        if (event.executionId !== id) continue
-        if (event.type === 'execution.started') execution = new Execution(event)
-        else await execution?.apply(event, read, exists)
-      }
-    }
-    if (!execution) throw new Error('Execution did not exist at this revision')
-    return execution.view
-  }
   value(ref: string): Promise<Json> { return this.#history.value(ref) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#history.exportStream(root, allowance) }
@@ -159,15 +137,7 @@ export class Control {
         })
       }
       return this.read(id, cursor, limit)
-    }, notify => {
-      let subscribers = this.#subscriptions.get(id)
-      if (!subscribers) { subscribers = new Set(); this.#subscriptions.set(id, subscribers) }
-      subscribers.add(notify)
-      return () => {
-        subscribers.delete(notify)
-        if (!subscribers.size) this.#subscriptions.delete(id)
-      }
-    }, async signal => {
+    }, notify => this.#subscriptions.watch(id, notify), async signal => {
       while (deadline > this.#clock.now()) {
         signal.throwIfAborted()
         await this.#clock.wait(Math.max(1, deadline - this.#clock.now()), signal)
@@ -193,7 +163,7 @@ export class Control {
     validateInput(target.definition, input)
     if (requestId !== undefined) {
       if (typeof requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid start request ID')
-      const prior = this.#requests.get(requestId)
+      const prior = this.#executions.request(requestId)
       if (prior) {
         const execution = this.view(prior)
         if (address(execution.target) !== address(target) || execution.input !== (input === undefined ? null : address(input))
@@ -221,8 +191,8 @@ export class Control {
   async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
     this.#available()
     const previous = this.view(id)
-    const existing = this.executions.find(execution => execution.previousExecutionId === id)
-    if (existing) return existing.id
+    const existing = this.#executions.next(id)
+    if (existing) return existing
     const binding = this.#bindings.get(previous.target.id)
     if (!previous.outcome || previous.parentCallId !== null || !binding || 'tool' in binding.implementation
       || !binding.implementation.resume || !previous.target.port?.input || !binding.target.port?.input
@@ -261,7 +231,7 @@ export class Control {
   async #pump(): Promise<void> {
     this.#available()
     for (const id of [...this.#active]) {
-      const pending = await this.#history.transaction(async transaction => {
+      await this.#history.transaction(async transaction => {
         this.#available()
         let execution = this.#execution(id)
         if (execution.view.outcome) return
@@ -280,19 +250,13 @@ export class Control {
           }
         }
         execution = this.#execution(id)
-        if (execution.ready) return this.#advance(transaction, execution.view)
+        const pending = this.#computing.get(id)
+        if (pending) {
+          if (!pending.computed) return
+          this.#computing.delete(id)
+          if (address(execution.view) === address(pending.execution)) await this.#advance(transaction, execution.view, pending.computed)
+        } else if (execution.ready) await this.#advance(transaction, execution.view)
       })
-      if (pending) {
-        // Pure computation may finish outside journal admission. Concurrent
-        // input, cancellation or results invalidate the snapshot, never effects.
-        let computed: () => Step
-        try { const step = await pending.proposal; computed = () => step }
-        catch (error) { computed = () => { throw error } }
-        await this.#history.transaction(async transaction => {
-          this.#available()
-          if (address(this.#execution(id).view) === address(pending.execution)) await this.#advance(transaction, pending.execution, computed)
-        })
-      }
     }
     for (const id of [...this.#active]) {
       if (this.#occupied() >= this.#capacity) break
@@ -342,7 +306,7 @@ export class Control {
     return this.#history.transaction(async transaction => {
       this.#available()
       validateReconciliation(reason)
-      const executionId = this.#callOwners.get(callId)
+      const executionId = this.#executions.owner(callId)
       if (!executionId) throw new Error('Unknown call')
       const call = this.view(executionId).calls.find(call => call.id === callId)!
       if (call.reconciliation) {
@@ -362,13 +326,14 @@ export class Control {
   close(): Promise<void> {
     if (this.#closing) return this.#closing
     this.#closed = true
-    this.#notifyAll(new Error('Machine closed during port subscription'))
+    this.#computing.clear()
+    this.#subscriptions.close(new Error('Machine closed during port subscription'))
     for (const controller of this.#inFlight.values()) controller.abort()
     this.#closing = this.#history.close()
     return this.#closing
   }
 
-  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<Readonly<{ execution: ExecutionView; proposal: Promise<Step> }> | void> {
+  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<void> {
     const configured = this.#bindings.get(execution.target.id)
     if (!configured || address(configured.target) !== address(execution.target) || !('step' in configured.implementation)) {
       await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
@@ -394,7 +359,18 @@ export class Control {
       const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls,
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
         messages: immutable(messages) }))
-      if (proposal instanceof Promise) return { execution, proposal }
+      if (proposal instanceof Promise) {
+        // One proposal belongs to this execution, not to the shared pump or
+        // journal queue. Only a later admission pass can accept its result.
+        const pending: { execution: ExecutionView; computed?: () => Step } = { execution }
+        this.#computing.set(execution.id, pending)
+        const failed = (error: unknown): void => { pending.computed = () => { throw error } }
+        void proposal.then(value => {
+          try { const held = immutable(value); pending.computed = () => held }
+          catch (error) { failed(error) }
+        }, failed)
+        return
+      }
       step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
       if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait'].includes(key))
@@ -436,9 +412,10 @@ export class Control {
       } else if (!step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
         throw new Error('Step has no continuation or pending call')
       }
-    } catch {
+    } catch (error) {
       if (expected !== this.revision) throw new Error('Stale step proposal')
-      await this.#finishTree(transaction, execution.id, failure('Program proposed an invalid transition'))
+      await this.#finishTree(transaction, execution.id, failure(`Program proposed an invalid transition: ${error instanceof Error
+        ? error.message.slice(0, 2048) : 'Step threw a non-Error value'}`))
       return
     }
     if (expected !== this.revision) throw new Error('Stale step proposal')
@@ -516,14 +493,14 @@ export class Control {
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
       if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, true))
-    }).catch(error => { this.#fault = error; this.#notifyAll(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
+    }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
     })
   }
 
   #endpoint(id: string) {
-    const execution = this.view(this.#executions.has(id) ? id : this.#callOwners.get(id) ?? '')
+    const execution = this.view(this.#executions.has(id) ? id : this.#executions.owner(id) ?? '')
     const call = id === execution.id ? undefined : execution.calls.find(call => call.id === id && !call.childId)
     const definition = id === execution.id ? execution.target.port : call?.target?.port
     const port = Object.hasOwn(execution.ports, id) ? execution.ports[id] : undefined
@@ -626,7 +603,7 @@ export class Control {
   }
 
   async #settle(transaction: Transaction, callId: string, outcome: Outcome, observed: boolean): Promise<void> {
-    const owner = this.#callOwners.get(callId)
+    const owner = this.#executions.owner(callId)
     if (!owner) throw new Error('Unknown call')
     const call = this.view(owner).calls.find(item => item.id === callId)!
     const at = this.#clock.now()
@@ -661,7 +638,7 @@ export class Control {
   #completionEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): void {
     events.push({ type: 'execution.completed', executionId: execution.id, outcome, at })
     if (execution.parentCallId) {
-      const owner = this.#callOwners.get(execution.parentCallId)!
+      const owner = this.#executions.owner(execution.parentCallId)!
       events.push({ type: 'call.completed', executionId: owner, callId: execution.parentCallId, outcome, at, observed: false })
     }
   }
@@ -679,7 +656,7 @@ export class Control {
     try { await transaction.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
       this.#fault = error
-      this.#notifyAll(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
+      this.#subscriptions.close(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
       throw error
     }
     this.#publish(frozen, projections)
@@ -699,7 +676,7 @@ export class Control {
         const execution = this.view(source.executionId)
         const callId = source.portId === execution.id ? execution.parentCallId : source.portId
         if (!callId) break
-        const owner = this.view(this.#callOwners.get(callId)!)
+        const owner = this.view(this.#executions.owner(callId)!)
         const call = owner.calls.find(call => call.id === callId)!
         if (!call.output) break
         const port = owner.ports[owner.id]!
@@ -732,12 +709,13 @@ export class Control {
             || event.rootId !== event.executionId || event.requestId !== undefined
             || previous.target.id !== event.target.id || previous.target.kind !== 'step' || event.target.kind !== 'step'
             || !previous.target.port?.input || !event.target.port?.input || previous.input !== event.input
-            || [...this.#executions.values(), ...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
+            || this.#executions.next(event.previousExecutionId) !== undefined
+            || [...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
             throw new Error('Invalid execution continuation')
           }
         }
         if (event.requestId !== undefined && (typeof event.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(event.requestId)
-          || event.parentCallId !== null || event.rootId !== event.executionId || this.#requests.has(event.requestId)
+          || event.parentCallId !== null || event.rootId !== event.executionId || this.#executions.request(event.requestId)
           || [...changed.values()].some(execution => execution.view.requestId === event.requestId))) throw new Error('Invalid or duplicate start receipt')
         validateDefinition(event.target.definition)
         if (event.input !== null) exists(event.input)
@@ -754,34 +732,31 @@ export class Control {
     return changed
   }
 
-  #publish(events: readonly Event[], changed: ReadonlyMap<string, Execution>): void {
-    for (const [id, execution] of changed) this.#executions.set(id, execution)
+  #publish(events: readonly Event[], changed: ReadonlyMap<string, Execution>, sequence = this.revision - 1): void {
+    this.#executions.publish(events, changed, sequence)
     for (const event of events) {
       if (event.type === 'execution.started') {
         this.#active.add(event.executionId)
-        if (event.requestId !== undefined) this.#requests.set(event.requestId, event.executionId)
         if (event.rootId === event.executionId) this.#usage.set(event.rootId, { calls: 0, steps: 0 })
       } else if (event.type === 'execution.stepped') {
         const usage = this.#usage.get(this.view(event.executionId).rootId)!
         usage.steps++
         usage.calls += event.calls.length
-        for (const call of event.calls) this.#callOwners.set(call.id, event.executionId)
-      } else if (event.type === 'execution.completed') this.#active.delete(event.executionId)
-      else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
+      } else if (event.type === 'execution.completed') {
+        this.#active.delete(event.executionId)
+        this.#computing.delete(event.executionId)
+      } else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
     const endpoints = new Set(events.flatMap(event => event.type === 'port.message' ? [event.portId]
       : event.type === 'call.completed' ? [event.callId] : event.type === 'execution.completed' ? [event.executionId] : []))
-    for (const id of endpoints) for (const notify of this.#subscriptions.get(id) ?? []) notify()
-  }
-
-  #notifyAll(error: Error): void {
-    for (const subscribers of this.#subscriptions.values()) for (const notify of subscribers) notify(error)
+    for (const id of endpoints) this.#subscriptions.notify(id)
+    this.#subscriptions.notify('machine')
   }
 
   #occupied(rootId?: string): number {
     const ids = new Set([...this.#inFlight.keys(), ...this.#unresolved])
-    return rootId === undefined ? ids.size : [...ids].filter(id => this.view(this.#callOwners.get(id)!).rootId === rootId).length
+    return rootId === undefined ? ids.size : [...ids].filter(id => this.view(this.#executions.owner(id)!).rootId === rootId).length
   }
 
   #execution(id: string): Execution {
@@ -792,8 +767,9 @@ export class Control {
 
   #validateOutcome(outcome: Outcome): void {
     immutable(outcome)
-    if (!outcome || !['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(outcome.status)
-      || !hasKeys(outcome, ['content', 'status'])) throw new Error('Invalid outcome')
+    if (!outcome || !hasKeys(outcome, ['content', 'status'])) throw new Error('Outcome must contain exactly status and content')
+    const statuses = ['completed', 'failed', 'cancelled', 'deadline', 'unknown']
+    if (!statuses.includes(outcome.status)) throw new Error(`Outcome status must be one of: ${statuses.join(', ')}`)
   }
 
   #available(): void {

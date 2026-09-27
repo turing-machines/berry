@@ -3,12 +3,33 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
-import type { ModelDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, type ModelDescriptor } from '../machine/models/catalog.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const send: typeof fetch = async () => { throw new Error('Catalog loading must not perform network IO') }
 const needs = { operation: 'generation' as const, tools: false, structured_output: false }
 const select = { select: { operation: 'generation' as const, input_modalities: ['text'] } }
+
+test('catalog selections pin preparation and execution methods without freezing adapter state', async () => {
+  const descriptor = (parse(source) as { models: ModelDescriptor[] }).models.find(d => d.operation === 'generation')!
+  assert.equal(descriptor.operation, 'generation')
+  if (descriptor.operation !== 'generation') throw new Error('Generation fixture missing')
+  const generation = {
+    definition: { name: 'generate', description: 'Original definition' },
+    prepared: 0,
+    prepare() { return ++this.prepared },
+    async execute() { return { isError: false, content: 'Original execution' } },
+  }
+  const catalog = new ModelCatalog([{ descriptor, generation }])
+  generation.prepare = () => 999
+  generation.execute = async () => ({ isError: false, content: 'Changed execution' })
+  generation.definition.description = 'Changed definition'
+  const selected = catalog.resolve({ provider: descriptor.provider, id: descriptor.id }, needs)
+  assert.equal(selected.generation.prepare({ instructions: '', tools: [], turns: [] }, selected.settings), 1)
+  assert.equal(generation.prepared, 1)
+  assert.equal(selected.generation.definition.description, 'Original definition')
+  assert.equal((await selected.generation.execute(undefined, { id: 'test', signal: new AbortController().signal })).content, 'Original execution')
+})
 
 test('YAML owns connections, settings, price metadata and preference without changing code', () => {
   const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }

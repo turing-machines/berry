@@ -3,18 +3,13 @@ import { createServer, type IncomingMessage, type ServerResponse, type Server as
 import { once } from 'node:events'
 import { timingSafeEqual } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
-import type { Clock } from '../machine/control/clock.ts'
-import type { Limits } from '../machine/control/limits.ts'
-import { address, immutable, type Json } from '../machine/memory/value.ts'
+import type { Agents } from '../machine/agents.ts'
+import { immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { Resource } from './resource.ts'
 
-type Configuration = Readonly<{
-  entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
-  exports?: readonly Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>[]
-  limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
+export type Configuration = Readonly<{
   token: string
-  executionId?: string
   clientOrigin?: string
 }>
 
@@ -56,7 +51,7 @@ async function body(request: IncomingMessage): Promise<unknown> {
 export class Server {
   readonly closed: Promise<void>
   readonly #machine: Machine
-  readonly #clock: Clock
+  readonly #agents: Agents
   readonly #configuration: Configuration
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
@@ -64,44 +59,11 @@ export class Server {
   readonly #reset: (() => void) | undefined
   #resetting = false
   #port: number | undefined
-  #running: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
 
-  // Public entries are a view of accepted configuration, not an agent registry.
-  #entries() {
-    const entries = new Map<string, Configuration['entry'] & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string }>>()
-    for (const entry of [this.#configuration.entry, ...(this.#configuration.exports ?? [])]) {
-      const target = this.#machine.targets.find(target => target.id === entry.target)
-      if (target) entries.set(target.id, { ...entry, definition: target.definition, available: true })
-    }
-    for (const { installation, available, reason } of this.#machine.installations) for (const entry of installation.exports) {
-      if (!entries.get(entry.target)?.available) entries.set(entry.target, { ...entry,
-        definition: installation.bindings.find(target => target.id === entry.target)!.definition, available,
-        ...(reason === undefined ? {} : { reason }) })
-    }
-    return entries
-  }
-
-  #conversation(target: string): string | undefined {
-    const requestId = `conversation:${address(target).slice(7)}`
-    let id = target === this.#configuration.entry.target ? this.#configuration.executionId : undefined
-    id ??= this.#machine.executions.find(execution => execution.requestId === requestId)?.id
-    for (const execution of this.#machine.executions) if (id && execution.previousExecutionId === id) id = execution.id
-    return id
-  }
-
-  #agents() {
-    return [...this.#entries().values()].map(entry => {
-      const executionId = this.#conversation(entry.target)
-      return { id: entry.target, name: entry.definition.name, description: entry.definition.description,
-        available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
-        conversation: entry.conversation === true, ...(executionId ? { executionId } : {}) }
-    })
-  }
-
-  constructor(machine: Machine, configuration: Configuration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, resources: readonly Resource[] = [], reset?: () => void) {
     this.#reset = reset
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
       || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
@@ -114,11 +76,8 @@ export class Server {
         throw new Error('Client origin must be HTTPS or loopback HTTP')
       }
     }
-    if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry.target) {
-      throw new Error('Startup execution does not match the configured entry')
-    }
     this.#machine = machine
-    this.#clock = clock
+    this.#agents = agents
     this.#configuration = immutable(configuration)
     let settle!: (error?: unknown) => void
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
@@ -145,7 +104,6 @@ export class Server {
       })
     })
     this.#port = (this.#http.address() as { port: number }).port
-    this.#drive()
     return `http://127.0.0.1:${this.#port}`
   }
 
@@ -155,10 +113,7 @@ export class Server {
     this.#closing = (async () => {
       const stopped = new Promise<void>(resolve => this.#http.close(() => resolve()))
       this.#http.closeAllConnections()
-      try { await this.#machine.close() }
-      catch (error) { this.#fault ??= error }
       await stopped
-      await this.#running
       this.#settle(this.#fault)
     })()
     return this.#closing
@@ -168,17 +123,6 @@ export class Server {
     if (this.#stopping) return
     this.#fault = error
     void this.close()
-  }
-
-  #drive(): void {
-    if (this.#running || this.#stopping) return
-    this.#running = (async () => {
-      while (!this.#stopping) {
-        const execution = this.#machine.executions.find(execution => execution.parentCallId === null && !execution.outcome)
-        if (!execution) return
-        await this.#machine.run(execution.id)
-      }
-    })().catch(error => this.#fail(error)).finally(() => { this.#running = undefined })
   }
 
   #authenticate(request: IncomingMessage): void {
@@ -232,13 +176,14 @@ export class Server {
       const [resource, id, action] = path
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
-      if ([...url.searchParams.keys()].some(key => !isPortRead || !['after', 'limit'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead) || !['after', 'limit'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
-        const executionId = this.#conversation(this.#configuration.entry.target)
+        const executionId = this.#agents.current(this.#agents.entry)
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
-          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#configuration.entry.target, agents: this.#agents(),
+          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(),
           ...(executionId === undefined ? {} : { executionId }) })
       } else if (resource === 'calls' && path.length === 1 && request.method === 'GET') {
         json(this.#machine.unresolvedCalls)
@@ -249,19 +194,26 @@ export class Server {
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         await this.#machine.reconcile(id, data['reason'])
         json({ unresolvedCalls: this.#machine.unresolvedCalls })
-        this.#drive()
       } else if (resource === 'agents' && id && action === 'open' && request.method === 'POST') {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const entry = this.#entries().get(id)
-        if (!entry?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
-        if (!entry.available) throw new HTTPError(409, entry.reason ?? 'Agent is unavailable')
-        const { timeout, ...limits } = this.#configuration.limits
-        const executionId = this.#conversation(id) ?? (await this.#machine.start(id, undefined, entry.permissions,
-          { ...limits, deadline: this.#clock.now() + timeout }, `conversation:${address(id).slice(7)}`))
+        const agent = this.#agents.list().find(agent => agent.id === id)
+        if (!agent?.conversation) throw new HTTPError(403, 'Agent does not expose a conversation')
+        if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
+        const executionId = await this.#agents.open(id)
         json({ machineId: this.#machine.id, executionId }, 202)
-        this.#drive()
+      } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
+        json(this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
+      } else if (resource === 'instances' && id && path.length === 2 && request.method === 'GET') {
+        json(this.#agents.instance(id))
+      } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
+        const data = object(await body(request), ['requestId', 'input'])
+        if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        const instanceId = await this.#agents.start(id, data.input, data.requestId)
+        json({ machineId: this.#machine.id, instanceId, executionId: this.#agents.instance(instanceId).executionId }, 202)
       } else if (resource === 'reset' && path.length === 1 && request.method === 'POST' && this.#reset) {
         const value = object(await body(request), ['generation'])
         lifetime.signal.throwIfAborted()
@@ -296,23 +248,18 @@ export class Server {
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const { entry, limits: { timeout, ...limits } } = this.#configuration
-        const executionId = await this.#machine.start(entry.target, value.input, entry.permissions,
-          { ...limits, deadline: this.#clock.now() + timeout }, value.requestId)
+        const executionId = await this.#agents.startEntry(value.input, value.requestId)
         json({ machineId: this.#machine.id, executionId }, 202)
-        this.#drive()
       } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const previous = this.#machine.inspect(id)
-        const entry = this.#entries().get(previous.target.id)
-        if (!entry?.conversation || previous.parentCallId !== null) throw new HTTPError(403, 'Continuation is outside the exposed conversations')
-        if (!entry.available) throw new HTTPError(409, entry.reason ?? 'Agent is unavailable')
-        const { timeout, ...limits } = this.#configuration.limits
-        const executionId = await this.#machine.resume(id, { ...limits, deadline: this.#clock.now() + timeout }, entry.permissions)
+        const agent = this.#agents.list().find(agent => agent.id === previous.target.id)
+        if (!agent?.conversation || previous.parentCallId !== null) throw new HTTPError(403, 'Continuation is outside the exposed conversations')
+        if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
+        const executionId = await this.#agents.resume(id)
         json({ machineId: this.#machine.id, executionId }, 202)
-        this.#drive()
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (action === 'cancel') {

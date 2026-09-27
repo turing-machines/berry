@@ -6,6 +6,8 @@ import type { Installations } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import type { ExecutionView } from './control/execution.ts'
 
+const noInstallations = Object.freeze([])
+
 export class Machine {
   readonly #control: Control
   readonly #installations: Installations | undefined
@@ -15,6 +17,8 @@ export class Machine {
   get revision(): number { return this.#control.revision }
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
+  get queries() { return this.#control.queries }
+  watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
   get targets() { return this.#control.targets }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
@@ -36,7 +40,7 @@ export class Machine {
   value(ref: string): Promise<Json> { return this.#control.value(ref) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
-  get installations() { return this.#installations?.entries ?? [] }
+  get installations() { return this.#installations?.entries ?? noInstallations }
   admit(bytes: Uint8Array): Promise<string> { return this.#content().admit(bytes) }
   install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#content().install(bytes, permissions) }
   startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {

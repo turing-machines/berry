@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { Browser } from '../adapters/browser/browser.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
@@ -21,7 +21,7 @@ const assets = await serveAssets(resolve('clients/app/dist'), 0)
 const browser = await Browser.create({ workspace: directory, profile: join(directory, 'profile'), headless: true, environment: { PATH: process.env.PATH! } })
 const clock = new SystemClock()
 const machine = new Machine((await Control.open((await History.open(new MemoryStore(), () => 'browser-ui')), new Bindings([ask]), clock, 1)))
-const server = new Server(machine, { ...configuration, clientOrigin: assets.url }, clock, [browser.view])
+const server = new Host(machine, { ...configuration, clientOrigin: assets.url }, clock, [browser.view])
 let saved = '', writes = 0
 const site = createServer((request, response) => {
   response.setHeader('content-type', 'text/html; charset=utf-8')

@@ -9,12 +9,14 @@ import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Installations, type CompositionLoader } from '../machine/installations.ts'
 import type { BundleLimits } from '../machine/memory/bundle.ts'
+import type { Clock } from '../machine/control/clock.ts'
 import type { Store } from '../machine/history/store.ts'
 
 type Options = Readonly<{
   bundle?: Uint8Array
   bundleLimits?: BundleLimits
   load?: CompositionLoader
+  clock?: Clock
 }>
 
 export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[]), capacity: number, options: Options = {}): Promise<Machine> {
@@ -22,7 +24,7 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const installations = await Installations.open(history, resources)
-    const machine = new Machine(await Control.open(history, resources, new SystemClock(), capacity), installations)
+    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations)
     if (typeof bindings === 'function') resources.prepare(bindings(machine))()
     if (options.load) await installations.bind(options.load)
     return machine

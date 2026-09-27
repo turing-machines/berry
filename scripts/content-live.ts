@@ -1,3 +1,4 @@
+import { developmentAccess } from '../composition/development.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -34,7 +35,7 @@ try {
     ], null, ['guide'], [], [], [{ uri: 'file:///table.json', mimeType: 'application/json',
       blob: readFileSync('bundles/resources/table.json').toString('base64') }])
     const installedLibrary = await machine.install(library, grants)
-    const tools = developmentTools(machine, grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 }, new SystemClock())
+    const tools = developmentTools(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 }, new SystemClock())
     const build = tools.find(tool => tool.id === 'build_agent')!
     assert.ok('tool' in build)
     const built = await build.tool.execute({ sources: [{ path: 'main.md', content: readFileSync('bundles/loading/main.md', 'utf8') }],

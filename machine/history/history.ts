@@ -107,6 +107,10 @@ export class History {
   get generation(): number { return this.#commits[0]!.sequence }
   get revision(): number { return (this.#commits.at(-1)?.sequence ?? -1) + 1 }
   get commits(): readonly Commit[] { return this.#commits.slice() }
+  at(sequence: number): Commit {
+    if (!Number.isSafeInteger(sequence) || sequence < this.generation || sequence >= this.revision) throw new Error('Invalid commit sequence')
+    return this.#commits[sequence - this.generation]!
+  }
   get roots(): readonly string[] { return [...this.#roots] }
   get available(): boolean { return !this.#closed && !this.#failed && !this.#resetting }
   get pending(): number { return this.#pending }
@@ -180,7 +184,10 @@ export class History {
     finally { this.#resetting = false }
   }
 
-  has(ref: string): boolean { return this.#index.has(ref) }
+  has(ref: string, before = this.revision): boolean {
+    const location = this.#index.get(ref)
+    return location !== undefined && location.sequence < before
+  }
   get cache() { return Object.freeze({ bytes: this.#cache.bytes, values: this.#cache.size }) }
 
   async value(ref: string): Promise<Json> {
@@ -238,18 +245,22 @@ export class History {
     })()
   }
 
-  async load(root: string): Promise<Memory> {
+  async load(root: string, allowance: BundleLimits = bundleLimits): Promise<Memory> {
     const memory = new Memory(), index = this.#index
+    const encoder = new BundleEncoder(root, allowance)
+    encoder.start()
     for (const ref of closure(root, ref => {
       const item = index.get(ref)
       if (!item) throw new Error(`Unknown value: ${ref}`)
       return item.edges
-    })) {
+    }, allowance.values)) {
       if (index !== this.#index) throw new Error('Machine generation changed during content loading')
       const value = await this.value(ref)
       if (index !== this.#index) throw new Error('Machine generation changed during content loading')
+      encoder.write(value)
       memory.put(value)
     }
+    encoder.end()
     return memory
   }
 

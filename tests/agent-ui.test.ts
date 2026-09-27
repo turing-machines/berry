@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { agentFixture } from './fixtures/agent-ui.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
@@ -20,7 +20,7 @@ async function until(condition: () => boolean) {
 test('unavailable installed agent remains discoverable without preventing healthy conversations', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-unavailable-ui-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'), true)
-  const server = new Server(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  const server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   const url = await server.listen(), api = new Api({ url, token }, fetch), signal = AbortSignal.timeout(5000)
   t.after(async () => { await server.close(); rmSync(dir, { recursive: true, force: true }) })
   const before = fixture.machine.revision
@@ -54,7 +54,7 @@ test('unavailable installed agent remains discoverable without preventing health
 test('native conversation metadata drives generic selection, isolated drafts, receipts, continuation and reopening', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-agent-ui-')), path = join(dir, 'machine.sqlite')
   let fixture = await agentFixture(path)
-  let server = new Server(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  let server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   const url = await server.listen(), storage = new Map<string, string>()
   const api = new Api({ url, token }, fetch), signal = AbortSignal.timeout(20000)
   let sequence = 0
@@ -103,7 +103,7 @@ test('native conversation metadata drives generic selection, isolated drafts, re
   await client.close()
   await server.close()
   fixture = await agentFixture(path)
-  server = new Server(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   await server.listen(Number(new URL(url).port))
   client = create()
   await client.connect()
@@ -120,7 +120,7 @@ test('native conversation metadata drives generic selection, isolated drafts, re
 test('a delayed selection write cannot replace a newer agent selection after reload', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-selection-'))
   const fixture = await agentFixture(join(directory, 'machine.sqlite'))
-  const server = new Server(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  const server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   const url = await server.listen(), api = new Api({ url, token }, fetch)
   await api.openAgent(fixture.entry.target, AbortSignal.timeout(5000))
   await api.openAgent(fixture.tutor.target, AbortSignal.timeout(5000))

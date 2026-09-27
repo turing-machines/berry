@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { compose } from '../../composition/compose.ts'
-import { Server } from '../../server/http.ts'
+import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import type { Binding } from '../../machine/control/step.ts'
 import { ask, configuration } from './server-bindings.ts'
@@ -23,7 +23,7 @@ const main: Binding = { id: 'main', version: '1', port: ask.port!,
     : { state: 'done', calls: [], consume: results.map(result => result.id), result: results[0]!.outcome },
 }
 const machine = await compose(path, [ask, worker, main], 2)
-const server = new Server(machine, { ...configuration,
+const server = new Host(machine, { ...configuration,
   entry: mode === 'native' ? configuration.entry : { target: 'main', permissions: ['worker'] } }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })
 console.log(JSON.stringify({ url: await server.listen(), machineId: machine.id }))

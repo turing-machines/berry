@@ -23,6 +23,7 @@
     "test:live": "node --env-file-if-exists=.env scripts/models-live.ts",
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
     "test:imports": "node --env-file-if-exists=.env scripts/imports-live.ts",
+    "eval:development": "node --env-file-if-exists=.env scripts/development-eval.ts",
     "test:content": "node --env-file-if-exists=.env scripts/content-live.ts",
     "test:workspace": "node --env-file-if-exists=.env scripts/workspace-live.ts",
     "test:context": "node --env-file-if-exists=.env scripts/context-live.ts",

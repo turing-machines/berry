@@ -3,14 +3,38 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { parseRoutine, parseSource } from '../routines/parse.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
+import { validateDefinition, validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
 
 const declarations = readFileSync('assemblies/models.yaml', 'utf8')
+test('authoring diagnostics identify misplaced model settings and the corrected source parses', () => {
+  const header = '---\nname: check\ndescription: Judge supplied evidence.\n'
+  const body = '\n---\nJudge the supplied candidate.'
+  assert.throws(() => parseSource(header + 'model: {select: {operation: generation}}\neffort: none' + body),
+    /\$\.effort: unsupported routine field.*inside model, alongside select/)
+  assert.throws(() => parseSource(header + 'model: {select: {operation: generation, effort: none}}' + body),
+    /model\.select\.effort: unsupported requirement.*alongside select, not inside it/)
+  assert.throws(() => parseSource(header + 'model: {select: {operation: generation, max_output_tokens: 1024}}' + body),
+    /model\.select\.max_output_tokens: unsupported requirement/)
+  const corrected = parseRoutine(header + 'model: {select: {operation: generation}, effort: none, max_output_tokens: 1024}' + body)
+  assert.equal(corrected.model.effort, 'none')
+  assert.equal(corrected.model.max_output_tokens, 1024)
+})
+
+test('untyped schema accepts JSON while retaining enums and rejecting unsupported validation', () => {
+  const generic = {name:'forward',description:'Forward JSON.',input:{}}
+  validateDefinition(generic)
+  for (const value of [null, 42, true, 'text', [1], {items:[{count:2}]}]) validateInput(generic, value)
+  assert.throws(() => validateInput(generic, undefined))
+  assert.throws(() => validateInput(generic, NaN))
+  validateDefinition({...generic,input:{enum:[null, 'text']}})
+  assert.throws(() => validateInput({...generic,input:{enum:[null, 'text']}}, 42), /expected one of/)
+  assert.throws(() => validateDefinition({...generic,input:{properties:{count:{type:'integer'}}}}), /Unsupported schema keyword/)
+})
 const definition: ToolDefinition = { name: 'echo', description: 'Echo a supplied value.',
   input: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'], additionalProperties: false } }
 const native = (provider: string) => parseRoutine(`---

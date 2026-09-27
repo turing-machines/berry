@@ -65,10 +65,10 @@ export function parseSource(source: string): SourceDefinition {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
   if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
   const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
-  if (!isObject(raw)
-    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language'].includes(k))) {
-    throw new Error('Unsupported routine field')
-  }
+  if (!isObject(raw)) throw new Error('Routine frontmatter must be an object')
+  const fields = ['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language']
+  const unsupported = Object.keys(raw).find(key => !fields.includes(key))
+  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported routine field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {
     const { language, tools = [], port, ...definition } = raw
     return readCode({ definition, language: language!, tools, code: match[2]!, ...(port === undefined ? {} : { port }) })

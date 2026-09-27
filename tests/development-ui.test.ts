@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { developmentFixture } from './fixtures/development.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
@@ -15,7 +15,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   const directory = mkdtempSync(join(tmpdir(), 'berry-development-ui-')), path = join(directory, 'machine.sqlite')
   const token = 'development-ui-owner-token-at-least-32-characters'
   let fixture = await developmentFixture(path)
-  const serverFor = () => new Server(fixture.machine, { entry: fixture.assembly.entry, exports: fixture.assembly.exports,
+  const serverFor = () => new Host(fixture.machine, { entry: fixture.assembly.entry, exports: fixture.assembly.exports,
     limits: fixture.assembly.limits, token, ...(fixture.executionId ? { executionId: fixture.executionId } : {}) }, new SystemClock())
   let server = serverFor()
   const url = await server.listen(), api = new Api({ url, token }, fetch), storage = new Map<string, string>()
@@ -43,6 +43,12 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
   const developerExecution = client.snapshot().executionId!
   await send('Create a notebook agent.', 'Verified notebook first revision.')
+  assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
+    ['Checking the requested agent.', 'Verified notebook first revision.'])
+  const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'developer_work')!
+  assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['developer_build', 'developer_check'])
+  assert.equal((work.outcome?.content as { attempts: number }).attempts, 1, 'Acceptance does not trigger another build')
+  assert.ok(work.calls.filter(call => call.target?.definition.name === 'inspect_agent').every(call => call.outcome?.status === 'completed'))
   await client.refreshAgents()
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
   assert.ok(first.conversation && first.available)
@@ -58,6 +64,17 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   await client.select(developer.id)
   assert.equal(client.snapshot().executionId, developerExecution)
   await send('Revise the notebook prefix.', 'Verified notebook second revision.')
+  const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'developer_work')!
+  const revisionInput = await fixture.machine.value(revisionWork.input!) as { goal: string; previous: { installations: string[] } }
+  assert.equal(revisionInput.goal, 'Revise the notebook prefix.')
+  const priorRoot = fixture.machine.installations[0]!.root
+  assert.deepEqual(revisionInput.previous.installations, [priorRoot])
+  const review = revisionWork.calls.find(call => call.target?.definition.name === 'developer_check')!
+  const inspected = (await fixture.machine.value(review.args!) as any).evidence
+  const codeAt = (root: string) => inspected.find((item: any) => item.target === root).outcome.content.sources
+    .find((source: any) => source.definition.name === 'format_note').code
+  assert.match(codeAt(priorRoot), /first:/, 'The checker receives the actual baseline, not only the revised artifact')
+  assert.match(codeAt(fixture.machine.installations[1]!.root), /second:/)
   await client.refreshAgents()
   const second = client.snapshot().agents!.find(agent => agent.description === 'Notebook second revision.')!
   assert.notEqual(first.id, second.id)

@@ -28,18 +28,21 @@ export function toolCall(id: string, name: string, tools: readonly ToolDefinitio
 }
 
 export function outputSchema(schema: Schema): Schema {
-  return { type: 'object', properties: { result: schema }, required: ['result'], additionalProperties: false }
+  return schema.type === 'object' ? schema : { type: 'object', properties: { result: schema }, required: ['result'], additionalProperties: false }
 }
 
 export function outputText(text: string, schema: Schema): string {
-  const wrapped = JSON.parse(text) as Record<string, Json>
-  if (!wrapped || !hasKeys(wrapped, ['result'])) throw new Error('Invalid output envelope')
-  validateValue(wrapped.result, schema)
-  return encode(wrapped.result)
+  try {
+    const parsed = JSON.parse(text) as Json
+    if (schema.type === 'object') { validateValue(parsed, schema); return encode(parsed) }
+    if (!isObject(parsed) || !hasKeys(parsed, ['result'])) throw new Error('Expected an object containing only result')
+    validateValue(parsed.result, schema)
+    return encode(parsed.result)
+  } catch (error) {
+    throw new Error(`Model output does not satisfy the requested schema: ${error instanceof SyntaxError ? 'Expected valid JSON' : (error as Error).message}`)
+  }
 }
 
-export function inputText(input: Json | undefined): string {
-  return input === undefined ? 'Execute the supplied instructions. No invocation argument was provided.'
-    : input === '' ? 'Execute the supplied instructions. The invocation argument is an empty string.'
-      : typeof input === 'string' ? input : encode(input)
+export function inputText(input: Json): string {
+  return typeof input === 'string' && input !== '' ? input : encode(input)
 }

@@ -1,3 +1,4 @@
+import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -137,7 +138,7 @@ test('development build imports an accepted installation without copying its gra
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 2, { load: compositionLoader(catalog, [], javascript) })
   try {
     const root = await machine.install(library(' installed'), [])
-    const tools = developmentTools(machine, [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock())
+    const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock())
     async function execute(name: string, args: Json) {
       const binding = tools.find(binding => binding.id === name)!
       assert.ok('tool' in binding)

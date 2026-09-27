@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { agentFixture } from '../tests/fixtures/agent-ui.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-agents-ui-'))
@@ -16,7 +16,7 @@ const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', im
 const assets = desktop ? undefined : await serveAssets(resolve('clients/app/dist'), 0)
 const client = assets?.url ?? 'http://127.0.0.1:17891'
 const token = randomBytes(32).toString('hex')
-const server = new Server(fixture.machine, { token, entry: fixture.entry, clientOrigin: client,
+const server = new Host(fixture.machine, { token, entry: fixture.entry, clientOrigin: client,
   limits: { calls: 16, steps: 64, concurrency: 2, timeout: 180000 } }, new SystemClock())
 try {
   const machine = await server.listen()

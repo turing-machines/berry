@@ -13,7 +13,7 @@ import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Machine } from '../machine/machine.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 
 // A bounded storage/control benchmark, with identical SQLite settings in both
 // placements. The reference adapter is confined to this benchmark.
@@ -24,7 +24,7 @@ const directory = await mkdtemp(join(tmpdir(), 'berry-storage-stress-'))
 const path = join(directory, 'history.sqlite')
 const elapsed = monitorEventLoopDelay({ resolution: 5 })
 const token = 'storage-stress-disposable-local-token'
-let server: Server | undefined, history: History | undefined, probe: Promise<void> | undefined
+let server: Host | undefined, history: History | undefined, probe: Promise<void> | undefined
 let probing = true, active = 0, peak = 0, queued = 0
 const effects = new Set<string>(), writes: number[] = [], http: number[] = []
 
@@ -97,7 +97,7 @@ try {
   history = await History.open(store, () => 'storage-stress')
   const clock = new SystemClock(), control = (await Control.open(history, new Bindings(bindings), clock, concurrency))
   const machine = new Machine(control)
-  server = new Server(machine, { entry: { target: 'stress', permissions: ['work'] }, token,
+  server = new Host(machine, { entry: { target: 'stress', permissions: ['work'] }, token,
     limits: { calls, steps: calls + 2, concurrency: 4, timeout } }, clock)
   const url = await server.listen()
   const request = async (resource: string, body?: object) => {

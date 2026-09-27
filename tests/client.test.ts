@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation, type Storage } from '../clients/app/src/conversation.ts'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
@@ -32,12 +32,12 @@ async function until(condition: () => boolean, timeout = 2000) {
   assert.fail('Client did not reach the expected state')
 }
 
-async function fixture(t: TestContext, request: typeof fetch = fetch) {
+async function fixture(t: TestContext, request: typeof fetch = fetch, program: Binding = chat) {
   const clock = new SystemClock()
   const history = await History.open(new MemoryStore(), () => 'client-machine')
-  const machine = new Machine((await Control.open(history, new Bindings([chat]), clock, 2)))
+  const machine = new Machine((await Control.open(history, new Bindings([program]), clock, 2)))
   const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
-  const server = new Server(machine, { token, executionId: id, entry: { target: 'chat', permissions: [], conversation: true },
+  const server = new Host(machine, { token, executionId: id, entry: { target: 'chat', permissions: [], conversation: true },
     limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)
   const url = await server.listen()
   const values = new Map<string, string>()
@@ -84,6 +84,28 @@ test('client replays media and complete answers after reconnect without duplicat
   await until(() => again.snapshot().messages.length === 4)
   assert.equal(again.snapshot().executionId, resumed)
   assert.equal(f.machine.executions.length, 2)
+})
+
+test('stopping a stream retains its visible text through continuation and replay', async t => {
+  const program: Binding = {...chat, step: ({messages}) => ({state:null, consume:[], calls:[], wait:true,
+    consumeMessages:messages.map(message => message.id),
+    updates:messages.map(message => ({kind:'message' as const, content:message.content === 'Start'
+      ? 'Already visible text.' : {type:'response.completed', response:{id:'response:'+message.id, content:'Later answer.'}}})),
+  })}
+  const f = await fixture(t, fetch, program), client = f.create()
+  await client.connect()
+  await client.edit({text:'Start', attachments:[]}); await client.send()
+  await until(() => client.snapshot().preview === 'Already visible text.')
+  await client.cancel()
+  await until(() => client.snapshot().messages.some(message => message.content === 'Already visible text.'))
+  assert.equal(client.snapshot().preview, '')
+  await client.edit({text:'Continue', attachments:[]}); await client.send()
+  await until(() => client.snapshot().messages.length === 4)
+  assert.deepEqual(client.snapshot().messages.map(message => message.content), ['Start','Already visible text.','Continue','Later answer.'])
+  const messages = client.snapshot().messages
+  client.close()
+  const restored = f.create(); await restored.connect()
+  assert.deepEqual(restored.snapshot().messages, messages)
 })
 
 test('lost input acknowledgement keeps one identity across retry and authoritative replay clears pending delivery', async t => {

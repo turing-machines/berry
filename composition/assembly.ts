@@ -1,3 +1,4 @@
+import { developmentAccess } from './development.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -142,7 +143,7 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.components.some(id => developmentNames.includes(id))
-      ? developmentTools(machine, permissions, data.limits, new SystemClock()) : []
+      ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock()) : []
     assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime)
     return assembly.bindings
   }
@@ -193,19 +194,26 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   if (updateConversations) {
     const entries = new Set([...(assembly.startup ? [assembly.entry.target] : []),
       ...assembly.exports.filter(entry => entry.conversation).map(entry => entry.target)])
-    for (const execution of machine.executions) {
+    for (const execution of [...activeExecutions(machine)]) {
       const entry = assembly.bindings.find(binding => binding.id === execution.target.id)
       if (!execution.outcome && execution.parentCallId === null && entries.has(execution.target.id)
         && entry && 'step' in entry && entry.resume
-        && (execution.requestId?.startsWith('startup:') || execution.requestId?.startsWith('conversation:') || execution.previousExecutionId)
+        && (execution.requestId?.startsWith('startup:') || execution.requestId?.startsWith('conversation:')
+          || execution.requestId?.startsWith('instance:') || execution.previousExecutionId)
         && address(execution.target) !== address(targetOf(entry))) await machine.cancel(execution.id)
     }
   }
   checkAssembly(machine, assembly)
   await machine.admit(assembly.bundle)
   if (!assembly.startup) return undefined
-  const existing = machine.executions.findLast(execution => execution.parentCallId === null
-    && (execution.requestId?.startsWith('startup:') || execution.previousExecutionId) && execution.target.id === assembly.entry.target)
+  let initial: string | undefined, cursor = 0
+  for (;;) {
+    const page = machine.queries.list({ target: assembly.entry.target, roots: true, after: cursor, limit: 128 })
+    for (const execution of page.items) if (execution.requestId?.startsWith('startup:')) initial = execution.id
+    if (!page.more) break
+    cursor = page.cursor
+  }
+  const existing = initial === undefined ? undefined : machine.inspect(machine.queries.latest(initial))
   const resumable = assembly.bindings.some(binding => binding.id === assembly.entry.target && 'step' in binding && binding.resume)
   // Continuing conversations retain their terminal tip until the next user
   // message requests fresh work. Opening an app never renews a work budget.
@@ -226,8 +234,7 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
   const check = (target: Target) => {
     if (targets.get(target.id) !== address(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
   }
-  for (const execution of machine.executions) {
-    if (execution.outcome) continue
+  for (const execution of activeExecutions(machine)) {
     const root = machine.inspect(execution.rootId)
     // Control terminates these trees before dispatch, preserving old outcomes
     // and unresolved attempts. An absent installation must not block its peers.
@@ -241,5 +248,15 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
       if (!targets.has(id) || !permitted.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
     }
     for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
+  }
+}
+
+function* activeExecutions(machine: Machine) {
+  let cursor = 0
+  for (;;) {
+    const page = machine.queries.list({ active: true, after: cursor, limit: 128 })
+    yield* page.items
+    if (!page.more) return
+    cursor = page.cursor
   }
 }

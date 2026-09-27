@@ -1,0 +1,102 @@
+import asyncio
+import json
+import os
+from pathlib import Path, PurePosixPath
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from harbor.models.task.config import TaskConfig
+from harbor.models.trial.config import TrialConfig
+
+from berry_terminal_bench.agent import BerryAgent, timeout_seconds
+from berry_terminal_bench.prepare import source_files, write_source, sha256, ROOT
+
+
+class AgentTests(unittest.TestCase):
+    def test_install_uploads_runtime_bytes_instead_of_a_host_cache_symlink(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            node = root / 'cached-node.tar.gz'
+            node.write_bytes(b'fixture runtime')
+            node.chmod(0o600)
+            package = root / 'package'
+            package.mkdir()
+            (package / 'node.tar.gz').symlink_to(node)
+            (package / 'agent.tar.gz').write_bytes(b'fixture source')
+            (package / 'manifest.json').write_text(json.dumps({'source_sha256': 'source-id',
+                'archive_sha256': sha256(b'fixture source'), 'node_sha256': sha256(b'fixture runtime')}))
+            uploaded = {}
+
+            async def upload(source, target):
+                # Docker cp preserves a link, so accepting one would leave the
+                # container pointing to an unavailable host cache path.
+                self.assertFalse(Path(source).is_symlink())
+                uploaded[target] = Path(source).read_bytes()
+
+            agent = SimpleNamespace(ensure_system_dependencies=AsyncMock(), exec_as_root=AsyncMock(),
+                exec_as_agent=AsyncMock(), _upload_config_text=AsyncMock(), environment_logs_dir=PurePosixPath('/logs/agent'))
+            with patch.dict(os.environ, {'BERRY_BENCH_PACKAGE': str(package)}):
+                asyncio.run(BerryAgent.install(agent, SimpleNamespace(upload_file=upload)))
+            self.assertEqual(uploaded['/tmp/berry-node.tar.gz'], b'fixture runtime')
+
+    def test_deadline_matches_pinned_harbor_precedence(self):
+        task = TaskConfig.model_validate({"agent": {"timeout_sec": 100}})
+        config = TrialConfig.model_validate({"task": {"path": "/task"}, "timeout_multiplier": 3,
+                                          "agent": {"override_timeout_sec": 200, "max_timeout_sec": 150}})
+        self.assertEqual(timeout_seconds(config, task), 450)
+        config.agent_timeout_multiplier = 2
+        self.assertEqual(timeout_seconds(config, task), 300)
+        config.agent.override_timeout_sec = None
+        self.assertEqual(timeout_seconds(config, task), 200)
+        config.agent_timeout_multiplier = 0.01
+        with self.assertRaises(ValueError):
+            timeout_seconds(config, task)
+
+    def test_snapshot_covers_new_runtime_without_legacy_state_or_keys(self):
+        files = source_files(ROOT)
+        self.assertIn("machine/machine.ts", files)
+        self.assertIn("bench/terminal-bench/src/task.ts", files)
+        self.assertIn("bundles/workspace/main.md", files)
+        self.assertFalse(any(name.startswith(("berry/", ".berry/", "workspace/", "node_modules/")) for name in files))
+        self.assertFalse(any(".env" in name or "datasets/" in name for name in files))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            first = write_source(path / "first.tar", files)
+            self.assertEqual(first, write_source(path / "second.tar", dict(reversed(list(files.items())))))
+            files["bench/terminal-bench/src/task.ts"] += b"\n// changed runner\n"
+            self.assertNotEqual(first, write_source(path / "third.tar", files))
+
+    def test_task_text_is_uploaded_as_data_and_credentials_are_only_in_env(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            task = root / "task"
+            task.mkdir()
+            (task / "task.toml").write_text('[agent]\ntimeout_sec = 90\n')
+            logs = root / "agent"
+            logs.mkdir()
+            (root / "config.json").write_text(json.dumps({"task": {"path": str(task)}}))
+            agent = SimpleNamespace(logs_dir=logs, environment_logs_dir=PurePosixPath('/logs/agent'),
+                model_name='deepseek/deepseek-v4-flash',
+                _get_env=lambda key: 'secret-fixture' if key == 'OPENROUTER_API_KEY' else None,
+                _upload_config_text=AsyncMock(), exec_as_agent=AsyncMock(return_value=SimpleNamespace(stdout='/app\n')))
+            instruction = 'literal $(touch /tmp/never) `echo never` "quotes"\nnew line'
+            asyncio.run(BerryAgent.run(agent, instruction, object(), object()))
+            config = json.loads(agent._upload_config_text.call_args_list[0].kwargs['content'])
+            self.assertEqual(config['instruction'], instruction)
+            self.assertEqual(config['workspace'], '/app')
+            self.assertNotIn('secret-fixture', str(agent._upload_config_text.call_args_list))
+            launched = agent.exec_as_agent.call_args.kwargs
+            self.assertNotIn(instruction, launched['command'])
+            self.assertEqual(launched['env'], {'OPENROUTER_API_KEY': 'secret-fixture'})
+
+    def test_missing_task_metadata_is_an_error_not_an_invented_timeout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            agent = SimpleNamespace(logs_dir=Path(temporary) / 'agent')
+            with self.assertRaises(FileNotFoundError):
+                asyncio.run(BerryAgent.run(agent, 'task', object(), object()))
+
+
+if __name__ == '__main__':
+    unittest.main()

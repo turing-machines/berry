@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { components } from '../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
@@ -20,7 +20,7 @@ mkdirSync(workspace)
 writeFileSync(join(workspace, 'note.txt'), 'pending\n')
 const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
 const token = randomBytes(32).toString('hex'), requests: { status: number }[] = [], pages: any[] = []
-let attempts = 0, server: Server | undefined
+let attempts = 0, server: Host | undefined
 let report: Record<string, unknown> = { status: 'failed' }
 try {
   const image = join(directory, 'chart.png')
@@ -40,7 +40,7 @@ try {
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
   let machine = firstMachine
   const id = (await startAssembly(machine, assembly, Date.now()))!, encoded = encodeURIComponent(id)
-  server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   let base = await server.listen()
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(125000),
@@ -79,7 +79,7 @@ try {
   await server.close()
   machine = (await open()).machine
   assert.equal(await startAssembly(machine, assembly, Date.now()), id)
-  server = new Server(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   base = await server.listen()
   assert.equal(machine.revision, firstRevision)
   assert.equal(attempts, firstAttempts)

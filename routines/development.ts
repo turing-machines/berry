@@ -12,9 +12,13 @@ import type { ResourceContent } from './resources.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'install_agent', 'start_agent', 'inspect_agent'])
 
+export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
+  observe: Machine['queries']['observe']
+}>
+
 // Starting an agent creates separate bounded work and returns its receipt. It
 // never holds a scheduler slot waiting for that work or claims to be a child call.
-export function developmentTools(machine: Machine, permissions: readonly string[],
+export function developmentTools(machine: DevelopmentAccess, permissions: readonly string[],
   allowance: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>, clock: Clock,
   defaults: readonly string[] = permissions): readonly Binding[] {
   const grants = immutable(permissions), limits = immutable(allowance), defaultGrants = immutable(defaults)
@@ -76,7 +80,7 @@ export function developmentTools(machine: Machine, permissions: readonly string[
     }),
     binding('start_agent', 'Start an installed export as separate bounded work. Returns immediately; inspect its execution to obtain the result.', {
       root: { type: 'string' }, entry: { type: 'string' },
-      input: { type: 'string', description: 'Optional text input for the exported routine.' },
+      input: { description: 'Invocation argument: pass the actual JSON value matching the export input schema. Do not stringify an object. Omit only when the export accepts no argument.' },
     }, ['root', 'entry'], async (args, call) => {
       authorized(args.root as string)
       const { timeout, ...budget } = limits
@@ -84,17 +88,26 @@ export function developmentTools(machine: Machine, permissions: readonly string[
         { ...budget, deadline: clock.now() + timeout }, `agent:${address(call.id).slice(7)}`)
       return { executionId }
     }),
-    binding('inspect_agent', 'Inspect work started through start_agent: terminal outcome or input wait with its latest output. Reading never restarts work.', {
-      executionId: { type: 'string' },
-    }, ['executionId'], async args => {
-      const execution = machine.inspect(args.executionId as string)
+    binding('inspect_agent', 'Inspect an installation root for retained sources, or a started execution ID for recorded tests. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
+      target: { type: 'string', description: 'Accepted installation root or execution ID returned by start_agent.' },
+      after: { type: 'integer', description: 'Continue the bounded call listing from a previous cursor when more is true.' },
+    }, ['target'], async (args, call) => {
+      const installation = machine.installations.find(item => item.root === args.target)
+      if (installation) {
+        authorized(installation.root)
+        const graph = importBundle(await machine.export(installation.installation.composition.$ref))
+        const source = readComposition(ref => graph.memory.get(ref), graph.root)
+        return { root: installation.root, available: installation.available,
+          ...(installation.available ? {} : { reason: installation.reason }),
+          composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })) }
+      }
+      const execution = machine.inspect(args.target as string)
       if (!execution.requestId?.startsWith('agent:')) throw new Error('Execution was not started through start_agent')
       const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === execution.target.id))
       if (!installed) throw new Error('Execution has no installed export')
       authorized(installed.root)
-      const output = execution.ports[execution.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
-      return { executionId: execution.id, outcome: execution.outcome, waitingInput: execution.waitingInput,
-        ...(output ? { output: await machine.value(output.content) } : {}) }
+      return { root: installed.root, ...await machine.observe(execution.id, { signal: call.signal, wait: 30000,
+        ...(args.after === undefined ? {} : { after: args.after as number }) }) }
     }),
   ]
 }

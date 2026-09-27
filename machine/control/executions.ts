@@ -1,0 +1,162 @@
+import { History } from '../history/history.ts'
+import { immutable, type Json } from '../memory/value.ts'
+import { Execution, type ExecutionView } from './execution.ts'
+import { readEvent, type Event } from './events.ts'
+import type { Clock } from './clock.ts'
+
+export type ExecutionQuery = Readonly<{ rootId?: string; target?: string; roots?: boolean; active?: boolean; after?: number; limit?: number }>
+
+// Disposable indexes over accepted events. Control publishes only after the
+// journal acknowledges the complete transition; queries never admit work.
+export class Executions {
+  readonly #history: History
+  readonly #clock: Clock
+  readonly #executions = new Map<string, Execution>()
+  readonly #ids: string[] = []
+  readonly #roots: string[] = []
+  readonly #active = new Set<string>()
+  readonly #trees = new Map<string, string[]>()
+  readonly #targets = new Map<string, string[]>()
+  readonly #requests = new Map<string, string>()
+  readonly #next = new Map<string, string>()
+  readonly #latest = new Map<string, string>()
+  readonly #first = new Map<string, string>()
+  readonly #owners = new Map<string, string>()
+  readonly #calls = new Map<string, string[]>()
+  readonly #sequences = new Map<string, number[]>()
+
+  constructor(history: History, clock: Clock) { this.#history = history; this.#clock = clock }
+  get(id: string): Execution | undefined { return this.#executions.get(id) }
+  has(id: string): boolean { return this.#executions.has(id) }
+  owner(callId: string): string | undefined { return this.#owners.get(callId) }
+  request(requestId: string): string | undefined { return this.#requests.get(requestId) }
+  next(id: string): string | undefined { return this.#next.get(id) }
+  latest(id: string): string { this.view(id); return this.#latest.get(this.#first.get(id)!)! }
+  all(): readonly ExecutionView[] { return this.#ids.map(id => this.view(id)) }
+  view(id: string): ExecutionView {
+    const execution = this.#executions.get(id)
+    if (!execution) throw new Error(`Unknown execution: ${id}`)
+    return execution.view
+  }
+
+  list(query: ExecutionQuery = {}) {
+    const active = query.active && query.rootId === undefined && query.target === undefined ? this.#active : undefined
+    const ids = query.rootId !== undefined ? this.#trees.get(query.rootId) ?? []
+      : query.target !== undefined ? this.#targets.get(query.target) ?? []
+      : query.roots ? this.#roots : this.#ids
+    const after = query.after ?? 0, limit = query.limit ?? 64
+    const size = active?.size ?? ids.length, iterator = active?.values()
+    this.#page(after, limit, size)
+    if (iterator) for (let index = 0; index < after; index++) iterator.next()
+    const items: ExecutionView[] = []
+    let cursor = after
+    const end = Math.min(size, after + limit)
+    while (cursor < end) {
+      const execution = this.view(iterator ? iterator.next().value! : ids[cursor]!)
+      cursor++
+      if (query.roots && execution.parentCallId !== null || query.active && execution.outcome
+        || query.target !== undefined && execution.target.id !== query.target) continue
+      items.push(execution)
+    }
+    return Object.freeze({ items: Object.freeze(items), cursor, more: cursor < size })
+  }
+
+  publish(events: readonly Event[], changed: ReadonlyMap<string, Execution>, sequence: number): void {
+    for (const [id, execution] of changed) {
+      this.#executions.set(id, execution)
+      let sequences = this.#sequences.get(id)
+      if (!sequences) { sequences = []; this.#sequences.set(id, sequences) }
+      sequences.push(sequence)
+    }
+    for (const event of events) {
+      const id = event.executionId
+      if (event.type === 'execution.started') {
+        this.#ids.push(id)
+        this.#active.add(id)
+        if (event.parentCallId === null) this.#roots.push(id)
+        for (const [index, key] of [[this.#trees, event.rootId], [this.#targets, event.target.id]] as const) {
+          let ids = index.get(key)
+          if (!ids) { ids = []; index.set(key, ids) }
+          ids.push(id)
+        }
+        const first = event.previousExecutionId === undefined ? id : this.#first.get(event.previousExecutionId)!
+        this.#first.set(id, first)
+        this.#latest.set(first, id)
+        if (event.previousExecutionId !== undefined) this.#next.set(event.previousExecutionId, id)
+        if (event.requestId !== undefined) this.#requests.set(event.requestId, id)
+        if (event.rootId === id) this.#calls.set(id, [])
+      } else if (event.type === 'execution.completed') this.#active.delete(id)
+      else if (event.type === 'execution.stepped') for (const call of event.calls) {
+        this.#owners.set(call.id, id)
+        this.#calls.get(this.view(id).rootId)!.push(call.id)
+      }
+    }
+  }
+
+  async at(id: string, revision: number): Promise<ExecutionView> {
+    if (!Number.isSafeInteger(revision) || revision <= this.#history.generation || revision > this.#history.revision) throw new Error('Invalid history revision')
+    let execution: Execution | undefined
+    for (const sequence of this.#sequences.get(id) ?? []) {
+      if (sequence >= revision) break
+      const exists = (ref: string): void => {
+        if (!this.#history.has(ref, sequence + 1)) throw new Error('Historical event references a later value')
+      }
+      const read = async (ref: string): Promise<Json> => { exists(ref); return this.#history.value(ref) }
+      for (const value of this.#history.at(sequence).events) {
+        if (!value || typeof value !== 'object' || !('executionId' in value) || value.executionId !== id) continue
+        const event = await readEvent(value, read)
+        if (event.type === 'execution.started') execution = new Execution(event)
+        else await execution?.apply(event, read, exists)
+      }
+    }
+    if (!execution) throw new Error('Execution did not exist at this revision')
+    return execution.view
+  }
+
+  async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number }>) {
+    const wait = options.wait ?? 0
+    if (!Number.isSafeInteger(wait) || wait < 0 || wait > 30000) throw new Error('Invalid observation wait')
+    let execution = this.view(id)
+    if (execution.parentCallId !== null) throw new Error('Observation requires a root execution')
+    const calls = this.#calls.get(id) ?? []
+    const readCall = (callId: string) => {
+      const executionId = this.owner(callId)!
+      return { executionId, call: this.view(executionId).calls.find(call => call.id === callId)! }
+    }
+    // An observing Tool must not retain the slot needed by queued work. Only
+    // already dispatched IO can make progress while this observer waits.
+    for (let elapsed = 0; elapsed < wait && !execution.outcome && !execution.waitingInput; elapsed += 50) {
+      options.signal.throwIfAborted()
+      let running = false, queued = false
+      for (const callId of calls) {
+        const { call } = readCall(callId)
+        if (call.dispatched && call.outcome === null) running = true
+        if (!call.childId && !call.dispatched && call.outcome === null) { queued = true; break }
+      }
+      if (!running || queued) break
+      await this.#clock.wait(Math.min(50, wait - elapsed), options.signal)
+      execution = this.view(id)
+    }
+    options.signal.throwIfAborted()
+    const size = calls.length, after = options.after ?? 0, limit = options.limit ?? 128
+    this.#page(after, limit, size)
+    const selected = calls.slice(after, after + limit).map(readCall), cursor = after + selected.length
+    const output = execution.ports[id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
+    return immutable({ executionId: id, entry: execution.target.definition.name,
+      ...(execution.input === null ? {} : { input: await this.#history.value(execution.input) }),
+      outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
+      calls: await Promise.all(selected.map(async ({ executionId, call }) => ({
+        executionId, id: call.id, name: call.target?.definition.name ?? null,
+        kind: call.target?.kind ?? null, childId: call.childId,
+        status: call.outcome?.status ?? (call.dispatched ? 'running' : 'pending'),
+        ...(call.target?.kind === 'step' && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
+        ...(call.outcome && (call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
+      }))),
+      ...(output ? { output: await this.#history.value(output.content) } : {}) })
+  }
+
+  #page(after: number, limit: number, size: number): void {
+    if (!Number.isSafeInteger(after) || after < 0 || after > size
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error('Invalid execution page')
+  }
+}

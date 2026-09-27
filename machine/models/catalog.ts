@@ -63,7 +63,11 @@ export class ModelCatalog {
       if ((d.operation === 'generation') !== ('generation' in connection)
         || (d.operation === 'classification') !== ('classification' in connection)) throw new Error('Model operation binding mismatch')
       ids.add(d.connection)
-      return Object.freeze({ ...connection, descriptor: d }) as ModelConnection
+      const operation = 'generation' in connection ? connection.generation : connection.classification
+      const configured = Object.freeze({ definition: immutable(operation.definition),
+        prepare: operation.prepare.bind(operation), execute: operation.execute.bind(operation) })
+      return Object.freeze({ descriptor: d, ...('generation' in connection
+        ? { generation: configured } : { classification: configured }) }) as ModelConnection
     })
     if (new Set(preference).size !== preference.length || preference.some(id => !ids.has(id))) throw new Error('Invalid model preference')
     this.#preference = Object.freeze([...preference])
@@ -144,10 +148,13 @@ export function validateSelection(value: ModelSelection): void {
   if (!isObject(value)) throw new Error('Invalid model selection')
   if (value.select !== undefined) {
     const s = value.select
-    if (value.id !== undefined || value.provider !== undefined || !s || !['generation', 'classification'].includes(s.operation)
-      || Object.keys(s).some(k => !['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'context_length'].includes(k))) {
-      throw new Error('Use explicit provider and id, or select requirements')
-    }
+    if (value.id !== undefined || value.provider !== undefined) throw new Error('Use explicit provider and id, or select requirements, not both')
+    if (!isObject(s)) throw new Error('model.select: expected an object of requirements')
+    const fields = ['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'context_length']
+    const unsupported = Object.keys(s).find(key => !fields.includes(key))
+    if (unsupported !== undefined) throw new Error(`model.select.${unsupported}: unsupported requirement; expected one of: ${fields.join(', ')}. Model settings belong alongside select, not inside it.`)
+    const operations = ['generation', 'classification']
+    if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
     if (s.interaction !== undefined && !['request', 'stream'].includes(s.interaction)) throw new Error('Invalid interaction requirement')
     for (const list of [s.input_modalities, s.output_modalities, s.supported_parameters]) {
       if (list !== undefined && (!Array.isArray(list) || list.some(v => typeof v !== 'string'))) throw new Error('Invalid model requirement')

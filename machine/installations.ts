@@ -12,7 +12,7 @@ import { validatePort } from './ports/port.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[] }>
-export type CompositionLoader = (read: (ref: string) => Json, root: string, permissions: readonly string[], resources: Bindings) => BoundComposition
+export type CompositionLoader = (read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[]) => BoundComposition
 export type Installation = Readonly<{
   implementation: 'installation-v1'
   composition: Reference
@@ -20,6 +20,7 @@ export type Installation = Readonly<{
   bindings: readonly Target[]
   exports: readonly Entry[]
 }>
+type Installed = Readonly<{ root: string; installation: Installation; available: boolean; reason?: string }>
 
 function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
@@ -59,6 +60,7 @@ export class Installations {
   readonly #bindings: Bindings
   #load: CompositionLoader | undefined
   readonly #installed = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
+  #entries: readonly Installed[] | undefined
 
   private constructor(history: History, bindings: Bindings) {
     this.#history = history
@@ -84,7 +86,7 @@ export class Installations {
       for (const [root, { installation }] of this.#installed) {
         try {
           const content = await this.#history.load(installation.composition.$ref)
-          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, candidates)
+          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze(candidates.implementations))
           const rebound = new Map(bound.bindings.map(binding => [binding.id, targetOf(binding)]))
           for (const target of installation.bindings) {
             if (!rebound.has(target.id) || address(rebound.get(target.id)) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
@@ -100,14 +102,15 @@ export class Installations {
       this.#bindings.prepare(candidates.implementations)()
       for (const [root, observed] of observations) this.#installed.set(root, observed)
       this.#load = load
+      this.#entries = undefined
     })
   }
 
   get entries() {
-    return [...this.#installed].map(([root, observed]) => {
+    return this.#entries ??= Object.freeze([...this.#installed].map(([root, observed]) => {
       const reason = this.#load ? observed.reason : 'Composition loader is not configured'
       return Object.freeze({ root, installation: observed.installation, available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
-    })
+    }))
   }
 
   async admit(bytes: Uint8Array): Promise<string> {
@@ -124,12 +127,13 @@ export class Installations {
     return this.#history.transaction(async transaction => {
       if (!this.#load) throw new Error('No composition loader is configured')
       const { memory, root } = importBundle(held)
-      const bound = this.#load(ref => memory.get(ref), root, grants, this.#bindings)
+      const bound = this.#load(ref => memory.get(ref), root, grants, Object.freeze(this.#bindings.implementations))
       const installed = description(root, grants, bound), id = memory.put(installed)
       const publish = this.#bindings.prepare(bound.bindings)
       if (!this.#installed.has(id)) await transaction.admit(exportBundle(memory, id))
       publish()
       this.#installed.set(id, { installation: installed })
+      this.#entries = undefined
       return id
     })
   }

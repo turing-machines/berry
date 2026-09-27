@@ -30,7 +30,7 @@ export class OpenRouterGeneration implements Generation {
     this.#descriptor = immutable(descriptor)
     this.#clock = clock
     this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
-      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
+      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, timeout: 1800000, logLevel: 'off' })
   }
 
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
@@ -40,14 +40,22 @@ export class OpenRouterGeneration implements Generation {
     if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
-    const content = (value: Json | undefined) => userContent(value, this.#descriptor.input_modalities)
-    const messages: Json[] = [{ role: 'system', content: input.instructions }, { role: 'user', content: content(input.input) }]
+    const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
+    const schema = input.output === undefined ? undefined : outputSchema(input.output)
+    const instructions = schema === undefined ? input.instructions : `${input.instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
+    const messages: Json[] = [{ role: 'system', content: instructions }]
+    if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
-      if (contextChanged && (continuation.reasoning || Array.isArray(continuation.reasoning_details) && continuation.reasoning_details.length)) {
+      // Plain reasoning text is replayable data. Encrypted, signed or unknown
+      // detail blocks can depend on the old prefix and must not cross an edit.
+      if (contextChanged && continuation.reasoning_details != null
+        && (!Array.isArray(continuation.reasoning_details) || continuation.reasoning_details.some(detail =>
+          !detail || typeof detail !== 'object' || Array.isArray(detail) || detail.type !== 'reasoning.text'
+          || typeof detail.text !== 'string' || Object.keys(detail).some(key => !['type', 'text', 'format', 'index'].includes(key))))) {
         throw new Error('Context edit cannot replay OpenRouter reasoning under a changed prefix')
       }
       messages.push(continuation)
@@ -62,14 +70,16 @@ export class OpenRouterGeneration implements Generation {
       const message = value as Record<string, Json>
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type === 'file')
     })
+    const plugins: Json[] = files ? [{ id: 'file-parser', pdf: { engine: 'native' } }] : []
+    if (schema && !streaming) plugins.push({ id: 'response-healing' })
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
-      ...(files ? { plugins: [{ id: 'file-parser', pdf: { engine: 'native' } }] } : {}),
+      ...(plugins.length ? { plugins } : {}),
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
       provider: { require_parameters: true, allow_fallbacks: false },
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
       ...(input.output === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
-        name: 'routine_output', strict: true, schema: outputSchema(input.output),
+        name: 'routine_output', strict: true, schema: schema!,
       } } }),
       ...(input.tools.length === 0 ? {} : { tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
@@ -124,7 +134,7 @@ export class OpenRouterGeneration implements Generation {
     }
     if (status === 'completed' && request.output) {
       try { text = outputText(text, request.output) }
-      catch { return { isError: true, content: 'Model output does not satisfy the requested schema' } }
+      catch (error) { return { isError: true, content: (error as Error).message } }
     }
     return { isError: false, content: { status, text, calls, continuation: message,
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),

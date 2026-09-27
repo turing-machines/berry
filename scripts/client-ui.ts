@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
-import { Server } from '../server/http.ts'
+import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
@@ -35,9 +35,13 @@ const chat: Binding = {
   id: 'chat', version: '1', definition: { name: 'chat', description: 'Controlled UI acceptance' },
   resume: () => null,
   port: { input: true, output: true, limits: { messages: 64, bytes: 8_388_608, pending: 4 } },
-  step: ({ messages }) => ({ state: null, consume: [], calls: [], wait: true, consumeMessages: messages.map(message => message.id),
-    updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id, content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : 'Attachments received.' } } })),
-  }),
+  step: ({ messages }) => {
+    if (messages.some(message => message.content === 'Fail this response')) throw new Error('Controlled response failure')
+    return { state: null, consume: [], calls: [], wait: true, consumeMessages: messages.map(message => message.id),
+      updates: messages.map(message => ({ kind: 'message', content: { type: 'response.completed', response: { id: 'reply:' + message.id,
+        content: message.content === 'Continue after stopping' ? 'Continued in the same chat.' : message.content === 'Continue after failure' ? 'Recovered in the same chat.' : 'Attachments received.' } } })),
+    }
+  },
 }
 const machine = new Machine((await Control.open((await History.open(new MemoryStore(), () => 'client-ui')), new Bindings([chat]), clock, 2)))
 const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 180000 })
@@ -45,7 +49,7 @@ const cdp = process.env.BERRY_CLIENT_CDP
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = cdp ? undefined : await serveAssets(resolve('clients/app/dist'), 0)
 const client = assets?.url ?? 'http://127.0.0.1:17891'
-const server = new Server(machine, { token, executionId: id, clientOrigin: client, entry: { target: 'chat', permissions: [], conversation: true },
+const server = new Host(machine, { token, executionId: id, clientOrigin: client, entry: { target: 'chat', permissions: [], conversation: true },
   limits: { calls: 4, steps: 32, concurrency: 2, timeout: 180000 } }, clock)
 const windowsPath = (path: string) => spawnSync('wslpath', ['-w', path], { encoding: 'utf8' }).stdout.trim()
 try {
@@ -63,7 +67,11 @@ try {
   assert.equal((await machine.read(id)).records.filter(record => record.direction === 'input').length, 1)
   const successor = machine.executions.find(execution => execution.previousExecutionId === id)!
   assert.ok(successor)
-  assert.equal((await machine.read(successor.id)).records.filter(record => record.direction === 'input').length, 1)
+  assert.equal((await machine.read(successor.id)).records.filter(record => record.direction === 'input').length, 2)
+  assert.equal(successor.outcome?.status, 'failed')
+  const recovered = machine.executions.find(execution => execution.previousExecutionId === successor.id)!
+  assert.ok(recovered)
+  assert.equal((await machine.read(recovered.id)).records.filter(record => record.direction === 'input').length, 1)
   assert.deepEqual(readFileSync(file('downloaded.png')), readFileSync(file('chart.png')))
-  console.log('Client UI passed: keyboard input, stop/continue in one chat, upload, media preview, download, themes, drafts and replay')
+  console.log('Client UI passed: keyboard input, stop/fail/continue in one chat, Activity diagnostics, upload, media preview, download, themes, drafts and replay')
 } finally { await server.close(); await assets?.close() }

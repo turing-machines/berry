@@ -4,14 +4,14 @@ import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { components } from './components.ts'
 import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
-import { Server } from '../server/http.ts'
+import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Reset } from './reset.ts'
 
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
 const endpoint = join(directory, 'connection.json')
-let host: Server | undefined, installed: Awaited<ReturnType<typeof components>> | undefined
+let host: Host | undefined, installed: Awaited<ReturnType<typeof components>> | undefined
 let stopping = false
 const stop = () => { stopping = true; void host?.close() }
 process.on('disconnect', stop)
@@ -40,7 +40,7 @@ try {
     const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code)
     try {
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
-      host = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,
+      host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }

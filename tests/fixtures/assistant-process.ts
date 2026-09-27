@@ -1,6 +1,6 @@
 import { components } from '../../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
-import { Server } from '../../server/http.ts'
+import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { token } from './server-bindings.ts'
 
@@ -10,7 +10,7 @@ const installed = await components({ workspace, state, environment: { PATH: proc
 const { assembly, machine } = await openAssembly(state, buildAssembly('assemblies/assistant.yaml'), installed.bind,
   { openrouter: 'fixture' }, (_url, init) => fetch(endpoint, init), installed.code)
 const executionId = (await startAssembly(machine, assembly, Date.now()))!
-const server = new Server(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, executionId }, new SystemClock())
+const server = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, executionId }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })
 try {
   console.log(JSON.stringify({ url: await server.listen(), machineId: machine.id, executionId }))

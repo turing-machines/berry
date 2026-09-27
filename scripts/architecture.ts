@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'utils', 'clients/cli']
+const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
@@ -14,6 +14,9 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
+  if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
+    || to.startsWith('adapters/') || to.startsWith('utils/')
+    || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts'].includes(to)
     || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
@@ -36,7 +39,7 @@ function allowed(from: string, to: string): boolean {
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
-    || ['machine/machine.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
+    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
   if (from.startsWith('routines/')) return from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
     || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
@@ -53,7 +56,7 @@ function allowed(from: string, to: string): boolean {
   ].includes(to)
   if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/')
     || ['machine/machine.ts', 'machine/memory/bundle.ts'].includes(to) || to.startsWith('node:')
-  return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/')))
+  return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/') && !area.startsWith('bench/')))
 }
 
 const api = new API({ cwd: root })
