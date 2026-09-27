@@ -43,6 +43,11 @@ requires a matching existing catalog connection:
 BERRY_BENCH_CONNECTION=openrouter-haiku \
   BENCH_MODEL=anthropic/claude-haiku-4.5 \
   bench/terminal-bench/run.sh -i constraints-scheduling
+
+# Explicitly select DeepSeek V4.1 Flash, which accepts images as well as text.
+BERRY_BENCH_CONNECTION=openrouter-deepseek-v4.1-flash \
+  BENCH_MODEL=deepseek/deepseek-v4.1-flash \
+  bench/terminal-bench/run.sh -i chess-best-move
 ```
 
 `BERRY_BENCH_CALLS` and `BERRY_BENCH_STEPS` set finite root budgets; defaults are

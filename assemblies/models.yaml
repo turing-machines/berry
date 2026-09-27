@@ -7,10 +7,37 @@ preference:
   - openrouter-deepseek-flash
   - openrouter-deepseek-flash-stream
   - openrouter-deepseek-flash-non-thinking
+  - openrouter-deepseek-v4.1-flash
   - openrouter-haiku-stream
   - openrouter-jev
   - openrouter-gemini
 models:
+  # Separate model identity: the original V4 Flash slug remains text-only.
+  - connection: openrouter-deepseek-v4.1-flash
+    version: openai-chat-sdk-v4-media
+    provider: openrouter
+    id: deepseek/deepseek-v4.1-flash
+    operation: generation
+    input_modalities: [text, image]
+    output_modalities: [text]
+    interaction: request
+    tools: true
+    structured_output: true
+    context_length: 1040000
+    max_output_tokens: 131072
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
+      required: [max_output_tokens]
+      additionalProperties: false
+    defaults: {max_output_tokens: 8192}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.035'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.29'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.001'}
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-27'
   - connection: openrouter-deepseek-flash
     version: openai-chat-sdk-v4-media
     provider: openrouter
