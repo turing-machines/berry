@@ -1,5 +1,5 @@
 ---
-name: summarize
+name: compaction
 description: Summarize completed exchanges so a task can continue with less context.
 model:
   select:

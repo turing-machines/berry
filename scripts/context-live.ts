@@ -37,7 +37,7 @@ if (mode === 'worker') {
       assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + 180_000 }))
     if (!executionId) {
       const end = Date.now() + 90_000
-      while (!machine.inspect(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed')) {
+      while (!machine.inspect(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed')) {
         if (Date.now() > end || machine.inspect(id).outcome) throw new Error('No accepted summary before completion or timeout')
         await control.pump()
         await setTimeout(5)
@@ -65,8 +65,8 @@ if (mode === 'worker') {
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku'] },
     components: ['list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec'],
-    routines: [join(directory, 'main.md'), resolve('bundles/context/summarize.md')], entry: 'workspace-task',
-    permissions: ['openrouter-haiku', 'list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec', 'summarize'],
+    routines: [join(directory, 'main.md'), resolve('bundles/compaction/main.md')], entry: 'workspace-task',
+    permissions: ['openrouter-haiku', 'list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec', 'compaction'],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout: 180000 } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],
@@ -101,7 +101,7 @@ if (mode === 'worker') {
     const outcomes = events.filter(event => event.type === 'call.completed').map(event => event.callId)
     assert.equal(new Set(dispatched).size, dispatched.length)
     assert.equal(new Set(outcomes).size, outcomes.length)
-    assert.ok(events.filter(event => event.type === 'execution.started' && event.target.id === 'summarize').length > 0)
+    assert.ok(events.filter(event => event.type === 'execution.started' && event.target.id === 'compaction').length > 0)
     const last = run('completed-resume', first.id)
     assert.equal(last.requests, 0)
     assert.deepEqual(await records(), completed)

@@ -116,7 +116,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     identities.set(name, ref)
     sources.set(ref, compiled)
     if (isCallable(compiled.source) && !callable.has(ref)) throw new Error('Referenced routine is absent from the composition')
-    for (const id of [...(compiled.source.tools ?? []), ...('context' in compiled.source && compiled.source.context?.summary ? [compiled.source.context.summary] : [])]) {
+    for (const id of [...(compiled.source.tools ?? []), ...('compaction' in compiled.source && compiled.source.compaction?.summary ? [compiled.source.compaction.summary] : [])]) {
       if (!names.has(id) && !imported.has(id)) required.add(id)
     }
     pending.push(...compiled.references)

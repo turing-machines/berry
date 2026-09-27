@@ -8,7 +8,7 @@ model:
     output_modalities: [text]
   max_output_tokens: 2048
 tools: [list_directory, read_text_file, write_file, edit_file, exec]
-context: {max_tokens: 120000, keep_turns: 2, summary: summarize}
+compaction: {max_tokens: 120000, keep_turns: 2, summary: compaction}
 port:
   input: true
   output: true

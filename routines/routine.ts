@@ -7,7 +7,7 @@ import { readGeneration } from '../machine/models/generation.ts'
 import { readClassification } from '../machine/models/classification.ts'
 import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
 import type { RoutineDefinition } from './parse.ts'
-import { compactUntil, summaryInput } from './context.ts'
+import { compactUntil, summaryInput } from './compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
 import { contentTools, contentMessages, retainContent, type ContentBindings, type Dependency } from './content.ts'
 
@@ -118,8 +118,8 @@ export class Routine {
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const before = new Context(state.context)
     let context = this.#context ? before.select(this.#context.select(before)) : before
-    if (this.#source.context) {
-      const end = compactUntil(context, this.#source.context)
+    if (this.#source.compaction) {
+      const end = compactUntil(context, this.#source.compaction)
       if (end > context.selection.start) {
         if (this.#summary) return { state: { ...state, phase: 'summary', summaryUntil: end }, consume,
           calls: [{ target: this.#summary.target.id, permissions: this.#summary.permissions,

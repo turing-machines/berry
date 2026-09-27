@@ -101,7 +101,7 @@ test('the same routine is readable content and independently callable; retained 
     assert.match(offered(input), /^tool_[0-9a-f]{32}$/)
     return index === 1 ? call({ name: offered(input), args: 'Task' }) : answer('Done')
   })
-  const bytes = buildComposition([main({ context: { max_tokens: 1, keep_turns: 0 } }), guide(), check()], 'main', ['guide'])
+  const bytes = buildComposition([main({ compaction: { max_tokens: 1, keep_turns: 0 } }), guide(), check()], 'main', ['guide'])
   const b = bound(bytes, f.catalog), { control, history } = await setup(b.bindings)
   try {
     await history.admit(bytes)

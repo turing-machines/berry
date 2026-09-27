@@ -2,7 +2,7 @@ models:
   catalog: models.yaml
   connections: [openrouter-deepseek-flash]
 components: [word-count, build_agent, install_agent, start_agent, inspect_agent]
-routines: [../bundles/development/main.md, ../bundles/context/summarize.md]
+routines: [../bundles/development/main.md, ../bundles/compaction/main.md]
 entry: developer
-permissions: [openrouter-deepseek-flash, word-count, summarize, build_agent, install_agent, start_agent, inspect_agent]
+permissions: [openrouter-deepseek-flash, word-count, compaction, build_agent, install_agent, start_agent, inspect_agent]
 limits: {calls: 64, steps: 192, concurrency: 2, timeout: 180000}

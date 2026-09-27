@@ -59,7 +59,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     return [...dependencies]
   }
   const dependencies = (source: CallableDefinition) => [...new Set([...source.tools, ...readable(source),
-    ...('context' in source && source.context?.summary ? [source.context.summary] : [])])]
+    ...('compaction' in source && source.compaction?.summary ? [source.compaction.summary] : [])])]
   for (const [name, policy] of policies) {
     if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
       throw new Error('Invalid routine context policy')
@@ -77,10 +77,10 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       return { source, compiled: code.compile(source.code) }
     }
     if (source.questions !== undefined && policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
-    if (source.context && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
-    if (source.context?.summary) {
-      const summary = sources.find(candidate => candidate.definition.name === source.context!.summary) ?? imports.get(source.context.summary)?.source
-      if (!summary || !('model' in summary) || summary.questions || summary.tools.length || summary.context || summary.port || summary.definition.input || summary.definition.output
+    if (source.compaction && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
+    if (source.compaction?.summary) {
+      const summary = sources.find(candidate => candidate.definition.name === source.compaction!.summary) ?? imports.get(source.compaction.summary)?.source
+      if (!summary || !('model' in summary) || summary.questions || summary.tools.length || summary.compaction || summary.port || summary.definition.input || summary.definition.output
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     const model = source.questions === undefined
@@ -155,8 +155,8 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
     return new Routine(source, model, composition,
     source.tools.map(id => ({ target: targets.get(id)!, permissions: granted(id), ...(imports.has(id) ? { name: id } : {}) })),
-    granted(source.definition.name), policies.get(source.definition.name), source.context?.summary
-      ? { target: targets.get(source.context.summary)!, permissions: granted(source.context.summary) } : undefined,
+    granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
+      ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,
     identity(source.definition.name), presentation)
   })
   return Object.freeze({ routines: Object.freeze(routines), interfaces })

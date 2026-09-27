@@ -161,10 +161,10 @@ test('port bounds reject the entire publication step before its requested effect
 })
 
 test('compaction uses its child privately and does not publish reasoning, tool results or summary text', async () => {
-  const summary = parseRoutine('---\nname: summarize\ndescription: Private summary\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize.\n')
+  const summary = parseRoutine('---\nname: compaction\ndescription: Private summary\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize.\n')
   const first = reply('Visible commentary.', ['echo'])
   const f = fixture([first, reply('private summary'), reply('done')],
-    port + 'context: {max_tokens: 10, keep_turns: 0, summary: summarize}\n', undefined, [summary])
+    port + 'compaction: {max_tokens: 10, keep_turns: 0, summary: compaction}\n', undefined, [summary])
   const { control } = await setup(f.bindings)
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {

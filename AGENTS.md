@@ -461,7 +461,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/revision/` | Portable body-code example: generation, classification, a reusable structured-input JS routine, and final generation. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
-| `bundles/context/` | A plain text summary routine used by declared context policies. |
+| `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
 | `bundles/development/` | Native development-agent instructions using build, install, start and inspection Tools. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |

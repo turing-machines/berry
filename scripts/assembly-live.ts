@@ -108,9 +108,9 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     writeFileSync(join(path, 'main.md'), prompt)
     const tools = name === 'workspace' ? ['list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec'] : []
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: [connection] },
-      components: tools, routines: [join(path, 'main.md'), ...(name === 'workspace' ? [resolve('bundles/context/summarize.md')] : [])],
+      components: tools, routines: [join(path, 'main.md'), ...(name === 'workspace' ? [resolve('bundles/compaction/main.md')] : [])],
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
-      permissions: [connection, ...tools, ...(name === 'workspace' ? ['summarize'] : [])],
+      permissions: [connection, ...tools, ...(name === 'workspace' ? ['compaction'] : [])],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))
     installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
     const assembly = loadAssembly(join(path, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {

@@ -14,10 +14,10 @@ port:
   input: true
   output: true
   limits: {messages: 8192, bytes: 16777216, pending: 16}
-context:
+compaction:
   max_tokens: 120000
   keep_turns: 4
-  summary: summarize
+  summary: compaction
 ---
 You are the user's personal assistant, running on their Berry language machine.
 Help them understand information, plan work, maintain notes, and carry out concrete

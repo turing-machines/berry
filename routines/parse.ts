@@ -6,7 +6,7 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
 import { readQuestions, type Questions } from '../machine/models/classification.ts'
-import { readContextOptions, type ContextOptions } from './context.ts'
+import { readCompactionOptions, type CompactionOptions } from './compaction.ts'
 import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
 
 export type RoutineDefinition = Readonly<{
@@ -15,7 +15,7 @@ export type RoutineDefinition = Readonly<{
   tools: readonly string[]
   instructions: string
   questions?: Questions
-  context?: ContextOptions
+  compaction?: CompactionOptions
   port?: PortDefinition
   conversation?: true
 }>
@@ -66,7 +66,7 @@ export function parseSource(source: string): SourceDefinition {
   if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
   const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
   if (!isObject(raw)
-    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'context', 'port', 'conversation', 'language'].includes(k))) {
+    || Object.keys(raw).some(k => !['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language'].includes(k))) {
     throw new Error('Unsupported routine field')
   }
   if (Object.hasOwn(raw, 'language')) {
@@ -77,9 +77,9 @@ export function parseSource(source: string): SourceDefinition {
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], questions, context, port, conversation, ...definition } = raw
+  const { model, tools = [], questions, compaction, port, conversation, ...definition } = raw
   return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!,
-    ...(questions === undefined ? {} : { questions }), ...(context === undefined ? {} : { context }),
+    ...(questions === undefined ? {} : { questions }), ...(compaction === undefined ? {} : { compaction }),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
 
@@ -98,10 +98,10 @@ export function readInstructions(value: Json): Instructions {
 export function readRoutine(value: Json): RoutineDefinition {
   const raw = immutable(value) as RoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'questions', 'context', 'port', 'conversation'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'questions', 'compaction', 'port', 'conversation'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
-  const { definition, model, tools, instructions, questions, context, port, conversation } = raw
+  const { definition, model, tools, instructions, questions, compaction, port, conversation } = raw
   validateDefinition(definition as ToolDefinition)
   validateSelection(model as ModelSelection)
   if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
@@ -109,8 +109,8 @@ export function readRoutine(value: Json): RoutineDefinition {
   }
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
   const parsed = questions === undefined ? undefined : readQuestions(questions)
-  const window = context === undefined ? undefined : readContextOptions(context)
-  if (window && parsed) throw new Error('Generation context options cannot be used for classification')
+  const window = compaction === undefined ? undefined : readCompactionOptions(compaction)
+  if (window && parsed) throw new Error('Generation compaction options cannot be used for classification')
   if (port !== undefined) {
     validatePort(port as PortDefinition)
     if (parsed) throw new Error('Native routine ports require generation')
@@ -121,6 +121,6 @@ export function readRoutine(value: Json): RoutineDefinition {
   if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object' || operation === 'generation'
     : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
-    ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { context: window }),
+    ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { compaction: window }),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }

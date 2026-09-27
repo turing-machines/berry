@@ -34,8 +34,8 @@ class Model implements Generation {
 }
 function fixture(extra = '', echo = tool(async () => ({ isError: false, content: 'evidence' }))) {
   const model = new Model(), catalog = new ModelCatalog([{ descriptor, generation: model }])
-  const definitions = [source('main', port + 'tools: [echo]\n' + extra), source('summarize')]
-  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize']).routines
+  const definitions = [source('main', port + 'tools: [echo]\n' + extra), source('compaction')]
+  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
@@ -143,9 +143,9 @@ test('queued input and committed input requests recover with one consumption and
 })
 
 test('compaction includes earlier input while new messages wait outside the summary and survive reopening', async () => {
-  const f = fixture('context: {max_tokens: 100, keep_turns: 0, summary: summarize}\n')
+  const f = fixture('compaction: {max_tokens: 100, keep_turns: 0, summary: compaction}\n')
   let finish!: (value: GenerationResult) => void
-  f.model.respond = input => input.instructions.trim() === 'summarize' ? new Promise(resolve => { finish = resolve })
+  f.model.respond = input => input.instructions.trim() === 'compaction' ? new Promise(resolve => { finish = resolve })
     : input.summary ? answer('done') : ask()
   const store = new MemoryStore(), first = await setup(f.bindings, store)
   const id = await first.control.start('main', 'Task', f.main.permissions, limits)
@@ -159,7 +159,7 @@ test('compaction includes earlier input while new messages wait outside the summ
     assert.equal(JSON.stringify(summaryInput).includes('New constraint.'), false)
     assert.deepEqual(await consumed(store), ['early'])
     finish(answer('Prior task and constraint.'))
-    await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed'))
+    await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed'))
   } finally { await first.control.close() }
   const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
   try {
@@ -176,8 +176,8 @@ test('native ports are explicit and pinned; unsupported ports and interactive su
   assert.equal(f.main.binding.port?.input, true)
   for (const invalid of [port.replace('input: true', 'input: false'),
     port.replace('pending: 4', 'pending: 0')]) assert.throws(() => source('invalid', invalid))
-  assert.throws(() => composeRoutines([source('main', port + 'context: {max_tokens: 100, keep_turns: 0, summary: summarize}\n'),
-    source('summarize', port)], f.catalog, [], ['model', 'summarize']).routines, /Summary must/)
+  assert.throws(() => composeRoutines([source('main', port + 'compaction: {max_tokens: 100, keep_turns: 0, summary: compaction}\n'),
+    source('compaction', port)], f.catalog, [], ['model', 'compaction']).routines, /Summary must/)
   const changed = composeRoutines([source('main', port.replace('pending: 4', 'pending: 3'))], f.catalog, [], ['model']).routines[0]!
   const original = composeRoutines([source('main', port)], f.catalog, [], ['model']).routines[0]!
   assert.notEqual(changed.binding.version, original.binding.version)

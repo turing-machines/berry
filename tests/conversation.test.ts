@@ -28,7 +28,7 @@ function fixture(responses: Json[], extra = '') {
     return { isError: false, content: 'Tool evidence' }
   })
   const definitions = [parseRoutine(source(extra))]
-  if (extra.includes('summary:')) definitions.push(parseRoutine('---\nname: summarize\ndescription: Summarize\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize only.\n'))
+  if (extra.includes('summary:')) definitions.push(parseRoutine('---\nname: compaction\ndescription: Summarize\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\n---\nSummarize only.\n'))
   const routines = composeRoutines(definitions, catalog, [echo], ['openrouter-haiku', 'echo', ...definitions.slice(1).map(source => source.definition.name)]).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { main, catalog, echo, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)], requests, effects: () => effects }
@@ -168,7 +168,7 @@ test('answer schemas and output bounds fail before publishing a complete answer'
 
 test('compaction between conversation answers waits for new input and consumes it after the summary', async () => {
   const f = fixture([reply('First answer'), reply('Summary of the first exchange'), reply('Second answer')],
-    'context: {max_tokens: 1, keep_turns: 0, summary: summarize}\n')
+    'compaction: {max_tokens: 1, keep_turns: 0, summary: compaction}\n')
   const { control } = await setup(f.bindings)
   const id = await control.start('main', undefined, f.main.permissions, limits)
   try {

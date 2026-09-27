@@ -10,7 +10,7 @@ import { userContent as anthropic } from '../adapters/anthropic/content.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { setup, limits } from './helpers.ts'
-import { compactUntil, summaryInput } from '../routines/context.ts'
+import { compactUntil, summaryInput } from '../routines/compaction.ts'
 import { Context } from '../machine/context/context.ts'
 
 const source = readFileSync('assemblies/models.yaml', 'utf8')

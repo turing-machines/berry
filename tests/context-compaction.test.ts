@@ -32,11 +32,11 @@ class Model implements Generation {
     return { isError: false, content: this.respond(input) }
   }
 }
-function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: summarize}', echo = tool(async args => ({ isError: false, content: String(args) }))) {
+function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: compaction}', echo = tool(async args => ({ isError: false, content: String(args) }))) {
   const model = new Model()
   const catalog = new ModelCatalog([{ descriptor, generation: model }])
-  const definitions = [source('main', `tools: [echo]\ncontext: ${options}\n`), source('summarize')]
-  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'summarize']).routines
+  const definitions = [source('main', `tools: [echo]\ncompaction: ${options}\n`), source('compaction')]
+  const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
 }
@@ -65,16 +65,16 @@ test('adapters normalize observed usage including cached input without inventing
 })
 
 test('usage threshold summarizes only the newly excluded prefix, preserves a suffix and original evidence', async () => {
-  const f = fixture('{max_tokens: 100, keep_turns: 1, summary: summarize}')
+  const f = fixture('{max_tokens: 100, keep_turns: 1, summary: compaction}')
   let primary = 0, summaries = 0
-  f.model.respond = input => input.instructions.trim() === 'summarize' ? answer(`Summary ${++summaries}`)
+  f.model.respond = input => input.instructions.trim() === 'compaction' ? answer(`Summary ${++summaries}`)
     : ++primary === 1 ? ask('alpha', 40) : primary === 2 ? ask('beta') : primary === 3 ? ask('gamma') : answer('done')
   const { control } = await setup(f.bindings)
   const id = await control.start('main', 'Original task', f.main.permissions, { ...limits, steps: 30 })
   try {
     assert.deepEqual(await control.run(id), { status: 'completed', content: 'done' })
     assert.equal(summaries, 2)
-    const summaryInputs = f.model.inputs.filter(input => input.instructions.trim() === 'summarize').map(input => JSON.parse(String(input.input)))
+    const summaryInputs = f.model.inputs.filter(input => input.instructions.trim() === 'compaction').map(input => JSON.parse(String(input.input)))
     assert.equal(summaryInputs[0].input, 'Original task')
     assert.equal(summaryInputs[0].previous_summary, null)
     assert.deepEqual(summaryInputs[0].exchanges.map((turn: any) => turn.results[0].outcome.content), ['alpha'])
@@ -83,7 +83,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
     const shown = f.model.inputs.at(-1)!
     assert.equal(shown.summary, 'Summary 2')
     assert.deepEqual(shown.turns.map(turn => turn.results[0]!.outcome.content), ['gamma'])
-    assert.equal(shown.tools.some(tool => tool.name === 'summarize'), false)
+    assert.equal(shown.tools.some(tool => tool.name === 'compaction'), false)
     const state = (await control.value(control.view(id).state!)) as any
     assert.deepEqual(state.context.turns.map((turn: any) => turn.results[0].outcome.content), ['alpha', 'beta', 'gamma'])
     assert.equal(state.context.selection.start, 2)
@@ -97,7 +97,7 @@ test('compaction waits for all tool results before starting its child', async ()
   let tools = 0
   const f = fixture(undefined, tool(async () => ++tools === 1 ? { isError: false, content: 'first' }
     : new Promise(resolve => { finish = resolve })))
-  f.model.respond = input => input.instructions.trim() === 'summarize' ? answer('Both results') : input.summary ? answer('done')
+  f.model.respond = input => input.instructions.trim() === 'compaction' ? answer('Both results') : input.summary ? answer('done')
     : { ...ask('one'), calls: [{ id: 'one', name: 'echo' }, { id: 'two', name: 'echo' }] }
   const { control } = await setup(f.bindings)
   const id = await control.start('main', undefined, f.main.permissions, limits)
@@ -106,7 +106,7 @@ test('compaction waits for all tool results before starting its child', async ()
     assert.equal(control.executions.length, 1)
     finish({ isError: false, content: 'second' })
     assert.equal((await control.run(id)).status, 'completed')
-    const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'summarize')!.input))
+    const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'compaction')!.input))
     assert.deepEqual(summary.exchanges[0].results.map((result: any) => result.outcome.content), ['first', 'second'])
   } finally { await control.close() }
 })
@@ -114,11 +114,11 @@ test('compaction waits for all tool results before starting its child', async ()
 test('accepted summary and undispatched continuation each reopen without repeating inference or tools', async () => {
   for (const stopAfterSelection of [false, true]) {
     const f = fixture()
-    f.model.respond = input => input.instructions.trim() === 'summarize' ? answer('Recorded summary') : input.summary ? answer('done') : ask('original evidence')
+    f.model.respond = input => input.instructions.trim() === 'compaction' ? answer('Recorded summary') : input.summary ? answer('done') : ask('original evidence')
     const store = new FaultStore()
     const first = await setup(f.bindings, store)
     const id = await first.control.start('main', 'Task', f.main.permissions, limits)
-    await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'summarize' && call.outcome?.status === 'completed'))
+    await until(first.control, () => first.control.view(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed'))
     assert.equal(f.model.inputs.length, 2)
     let prepared: Json | undefined
     if (stopAfterSelection) {
@@ -142,7 +142,7 @@ test('accepted summary and undispatched continuation each reopen without repeati
 
 test('unknown usage, low usage, and retained-only history do not trigger summaries; omission is explicit', async () => {
   for (const [usage, keep, omission] of [[null, 0, false], [99, 0, false], [100, 1, false], [100, 0, true]] as const) {
-    const f = fixture(`{max_tokens: 100, keep_turns: ${keep}${omission ? '' : ', summary: summarize'}}`)
+    const f = fixture(`{max_tokens: 100, keep_turns: ${keep}${omission ? '' : ', summary: compaction'}}`)
     let primary = 0
     f.model.respond = () => ++primary === 1 ? ask('evidence', usage) : answer('done')
     const { control } = await setup(f.bindings)
@@ -160,7 +160,7 @@ test('unknown usage, low usage, and retained-only history do not trigger summari
 test('empty and failed summaries terminate without a continuation or automatic retry', async () => {
   for (const failed of [false, true]) {
     const f = fixture()
-    f.model.respond = input => input.instructions.trim() === 'summarize'
+    f.model.respond = input => input.instructions.trim() === 'compaction'
       ? { ...answer(''), status: failed ? 'incomplete' : 'completed' } : ask('evidence')
     const { control } = await setup(f.bindings)
     const id = await control.start('main', undefined, f.main.permissions, limits)
@@ -171,17 +171,17 @@ test('empty and failed summaries terminate without a continuation or automatic r
   }
 })
 
-test('context settings and summary dependencies are validated and pinned in the composition', () => {
+test('compaction settings and summary dependencies are validated and pinned in the composition', () => {
   for (const options of ['{}', '{max_tokens: 0, keep_turns: 0}', '{max_tokens: 10, keep_turns: -1}',
     '{max_tokens: 10, keep_turns: 0, extra: true}', '{max_tokens: 10, keep_turns: 0, summary: ""}']) assert.throws(() => fixture(options))
   const f = fixture()
   assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo']).routines, /not granted/)
-  assert.throws(() => composeRoutines([f.definitions[0]!, source('summarize', 'tools: [echo]\n')], f.catalog, [f.echo], ['model', 'echo', 'summarize']).routines, /Summary must/)
+  assert.throws(() => composeRoutines([f.definitions[0]!, source('compaction', 'tools: [echo]\n')], f.catalog, [f.echo], ['model', 'echo', 'compaction']).routines, /Summary must/)
   assert.throws(() => composeRoutines([f.definitions[0]!], f.catalog, [f.echo], ['model', 'echo']).routines, /Summary must/)
-  assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo', 'summarize'],
+  assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo', 'compaction'],
     new Map([['main', { version: '1', select: context => context.selection }]])).routines, /one context policy/)
-  assert.notEqual(f.main.binding.version, fixture('{max_tokens: 101, keep_turns: 0, summary: summarize}').main.binding.version)
-  const changed = composeRoutines([f.definitions[0]!, source('summarize', '', 'Changed summary instructions')], f.catalog, [f.echo], ['model', 'echo', 'summarize']).routines
+  assert.notEqual(f.main.binding.version, fixture('{max_tokens: 101, keep_turns: 0, summary: compaction}').main.binding.version)
+  const changed = composeRoutines([f.definitions[0]!, source('compaction', '', 'Changed summary instructions')], f.catalog, [f.echo], ['model', 'echo', 'compaction']).routines
   assert.notEqual(f.main.binding.version, changed.find(routine => routine.binding.id === 'main')!.binding.version)
 })
 
@@ -192,7 +192,7 @@ test('cancellation or loss of a pending summary cannot restart its inference or 
     const bindings = f.bindings.map(binding => binding.id !== 'model' ? binding : { ...binding, tool: {
       definition: f.model.definition,
       async execute(args: unknown, call: { signal: AbortSignal }) {
-        if ((args as { input: GenerationInput }).input.instructions.trim() !== 'summarize') return f.model.execute(args)
+        if ((args as { input: GenerationInput }).input.instructions.trim() !== 'compaction') return f.model.execute(args)
         summaries++
         return new Promise<never>((_resolve, reject) => call.signal.addEventListener('abort', () => reject(new Error('Aborted summary')), { once: true }))
       },

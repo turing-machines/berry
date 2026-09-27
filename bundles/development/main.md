@@ -11,7 +11,7 @@ port:
   input: true
   output: true
   limits: {messages: 8192, bytes: 16777216, pending: 16}
-context: {max_tokens: 120000, keep_turns: 4, summary: summarize}
+compaction: {max_tokens: 120000, keep_turns: 4, summary: compaction}
 ---
 You help the user create native Berry agents and reusable routine libraries.
 Use the supplied build, installation, start, and inspection tools. Report actual
