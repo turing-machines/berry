@@ -474,6 +474,10 @@ Jev evaluates the declared acceptance criteria in one classification request.
 Code collects rejected choices without another model-generated explanation.
 Rejection returns concrete criteria to the next attempt; acceptance stops
 rebuilding. The loop allows at most three attempts.
+The conversation selects the work action; code reads its retained invocation
+context and forwards the original user request and prior report. Models do not
+regenerate these arguments. Earlier conversation is supplied separately for
+follow-ups, and duplicate work for one input is rejected before rebuilding.
 
 The scenarios cover:
 
@@ -492,10 +496,11 @@ actual calls and values. The printed directory retains reports, authored builds,
 executions, and history bundles, including failed cases. These evaluations are
 separate from `npm run check` and do not reset the desktop machine.
 
-On 2026-09-27, feedback and resources passed with Jev review. Reuse failed because
-the conversation rewrote an original constraint before calling the coordinator;
-prompt instructions do not guarantee verbatim delegation. The failure and full
-results are retained in [Development](docs/DEVELOPMENT.md#verification).
+On 2026-09-27, feedback and resources passed with Jev review. An earlier reuse run
+failed because the conversation rewrote a constraint; delegation now forwards
+retained data in code, and the full reuse case subsequently passed. Failed and
+subsequent runs remain distinguished in
+[Development](docs/DEVELOPMENT.md#verification).
 
 `npm run test:live` separately runs paid, real-provider checks using configured
 keys, including the optional root `.env`. Cases run sequentially with at most

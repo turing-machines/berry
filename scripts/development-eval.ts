@@ -131,14 +131,14 @@ class Evaluation {
         assert.equal(output.type, 'response.completed')
         writeFileSync(join(this.path, `answer-${this.sequence}.json`), JSON.stringify({ id, text, output }, null, 2))
         if (name === 'developer') {
-          assert.equal(view.calls.slice(before).filter(call => call.target?.definition.name === 'developer_work' && call.childId).length, 1,
+          assert.equal(view.calls.slice(before).filter(call => call.target?.definition.name === 'developer_request' && call.childId).length, 1,
             'One development request must not silently restart its bounded work loop')
           const work = this.tree(id).findLast(item => item.target.definition.name === 'developer_work')
           assert.ok(work?.input)
           const args = await this.machine.value(work.input) as { goal: string; previous: { installations?: readonly string[] } }
-          assert.ok(args.goal.replace(/\s+/g, ' ').includes(text.replace(/\s+/g, ' ')),
+          assert.equal(args.goal, text,
             'The coordinator must receive the original user request without rewritten or omitted constraints')
-          const prior = view.calls.slice(0, before).findLast(call => call.target?.definition.name === 'developer_work')
+          const prior = view.calls.slice(0, before).findLast(call => call.target?.definition.name === 'developer_request')
           if (prior?.outcome?.status === 'completed') assert.deepEqual(args.previous.installations,
             (prior.outcome.content as { report: { installations: readonly string[] } }).report.installations,
             'A follow-up must retain its prior installation roots')

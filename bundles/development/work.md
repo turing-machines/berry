@@ -1,13 +1,17 @@
 ---
 name: developer_work
-description: Build, inspect, check and revise agents in at most three attempts. Copy the user's request into goal and the preceding work report into previous.
+description: Build, inspect, check and revise agents in at most three attempts against the supplied goal and prior artifact report.
 language: javascript
 input:
   type: object
   properties:
     goal:
       type: string
-      description: Copy the current user message exactly. Do not change, omit or add words. Put the prior work report in previous.
+      description: The original development requirement, supplied by the calling composition.
+    context:
+      type: array
+      items: {}
+      description: Retained prior conversation for resolving follow-ups; the current goal takes precedence.
     previous:
       type: object
       description: The preceding developer_work report for a follow-up, or an empty object for the first request.
@@ -38,13 +42,13 @@ export function step({state, input, calls, results}) {
       done: problems.length === 0, problems, report, attempts,
     }})
     return next({phase: 'build', attempts: attempts + 1}, 'developer_build',
-      {goal: input.goal, previous: report, problems})
+      {goal: input.goal, context: input.context ?? [], previous: report, problems})
   }
   const missing = (report, reason = 'Report must identify available installations and real test executions.') =>
     review(report, [reason], state.attempts)
   const baseline = input.previous.installations ?? []
   if (state === null) return next({phase: 'build', attempts: 1}, 'developer_build',
-    {goal: input.goal, previous: input.previous, problems: []})
+    {goal: input.goal, context: input.context ?? [], previous: input.previous, problems: []})
   if (state.phase === 'inspect') {
     const batch = calls.slice(state.offset, state.offset + state.pending.length)
     if (batch.some(call => call.outcome === null)) return {state, consume, calls: []}
@@ -88,6 +92,7 @@ export function step({state, input, calls, results}) {
     // complete before semantic review; the builder's summary is not evidence.
     const evidence = [{id: 'goal', text: input.goal}]
     const add = (id, value, body = '') => evidence.push({id, text: JSON.stringify(value, null, 2) + (body ? '\n' + body : '')})
+    for (const [index, message] of (input.context ?? []).entries()) add('conversation:' + (index + 1), message)
     const roots = [...new Set([...state.report.installations, ...baseline])]
     for (const [index, root] of roots.entries()) {
       const {sources, ...artifact} = observed(root)

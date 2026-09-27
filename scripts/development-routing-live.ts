@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseRoutine, parseSource } from '../routines/parse.ts'
+import { parseSource, isCallable } from '../routines/parse.ts'
+import { contextTool } from '../routines/context.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
 import { Control } from '../machine/control/control.ts'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
@@ -34,16 +36,22 @@ const worker = {id: 'developer_work', version: '1', tool: {
     return {isError: false, content: {done: true, problems: [], attempts: 1, report: fixture.report} as Json}
   },
 }}
-const {routines} = composeRoutines(['main', '../compaction/main'].map(name => parseRoutine(readFileSync(`bundles/development/${name}.md`, 'utf8'))),
-  catalog, [worker], [...selected, 'developer_work', 'compaction'])
-const bindings = new Bindings([...catalog.bindings, worker, ...routines.map(item => item.binding)])
+const code = new JavaScript()
+let control: Control
+const context = contextTool({ atCall: id => control.queries.atCall(id), value: ref => control.value(ref) })
+const {routines} = composeRoutines(['main', 'request', '../compaction/main'].map(name => {
+  const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
+  assert.ok(isCallable(source))
+  return source
+}), catalog, [worker, context], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction'], new Map(), false, new Map(), code)
+const bindings = new Bindings([...catalog.bindings, worker, context, ...routines.map(item => item.binding)])
 const path = join(directory, 'machine.sqlite')
 const open = async () => Control.open(await History.open(new FileStore(path), () => 'routing-live'), bindings, new SystemClock(), 2)
-let control = await open()
+control = await open()
 const deadline = Date.now() + 300000
 try {
   const main = routines.find(item => item.binding.id === 'developer')!
-  const id = await control.start('developer', undefined, main.permissions, {calls: 12, steps: 32, concurrency: 2, deadline})
+  const id = await control.start('developer', undefined, main.permissions, {calls: 20, steps: 40, concurrency: 2, deadline})
   for (const [index, text] of [fixture.goal, fixture.followup].entries()) {
     await control.send(id, {id: `request-${index}`, content: text})
     for (;;) {
@@ -74,4 +82,5 @@ try {
 } finally {
   writeFileSync(join(directory, 'inputs.json'), JSON.stringify(seen, null, 2))
   await control.close()
+  await code.close()
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Tool } from '../machine/control/tool.ts'
+import type { Json } from '../machine/memory/value.ts'
 import { parseSource } from '../routines/parse.ts'
 import { limits, setup } from './helpers.ts'
 
@@ -25,7 +26,7 @@ const observation = {root: 'installation', executionId: 'execution', calls: [], 
   outcome: {status: 'completed', content: 'Observed test.'}}
 
 async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'developer_check', Tool['execute']>> = {},
-  previous: { installations?: string[]; summary?: string; tests?: string[] } = {}) {
+  previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = []) {
   assert.ok('code' in work)
   const implementations: Record<string, Tool['execute']> = {
     developer_build: async () => ({ isError: false, content: report }),
@@ -41,7 +42,7 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
     ...definitions.map(definition => ({ id: definition.name, version: '1', tool: { definition, execute: implementations[definition.name]! } })),
   ])
   t.after(() => control.close())
-  const id = await control.start('developer_work', { goal, previous }, work.tools, { ...limits, calls: 30, steps: 60 })
+  const id = await control.start('developer_work', { goal, previous, context }, work.tools, { ...limits, calls: 30, steps: 60 })
   const outcome = await control.run(id)
   return { outcome, calls: control.view(id).calls }
 }
@@ -188,4 +189,22 @@ test('each failed classification criterion reaches the builder without diagnosti
     assert.equal(builds, failed.length ? 3 : 1)
     assert.equal(calls.filter(call => call.target?.definition.name === 'developer_check').length, builds)
   }
+})
+
+test('earlier user decisions reach both builder and checker separately from the current goal', async t => {
+  const context = [{role: 'user', content: 'The library prefix must be V1:.'}, {role: 'assistant', content: 'Understood.'}]
+  const {outcome} = await run(t, {
+    developer_build: async args => {
+      assert.deepEqual((args as {context: Json[]}).context, context)
+      assert.equal((args as {goal: string}).goal, goal)
+      return {isError: false, content: report}
+    },
+    developer_check: async args => {
+      const records = (args as {evidence: {id: string; text: string}[]}).evidence
+      assert.equal(records[0]!.text, goal)
+      assert.deepEqual(records.filter(item => item.id.startsWith('conversation:')).map(item => JSON.parse(item.text)), context)
+      return {isError: false, content: verdict()}
+    },
+  }, {}, context)
+  assert.equal((outcome.content as {done: boolean}).done, true)
 })

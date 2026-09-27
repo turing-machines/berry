@@ -1,7 +1,7 @@
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
-import type { Call, Outcome } from '../machine/control/call.ts'
+import type { Call, Outcome, Target } from '../machine/control/call.ts'
 import type { ModelConnection } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import { readClassification } from '../machine/models/classification.ts'
@@ -34,6 +34,23 @@ function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[
 }
 
 export class Routine {
+  // Read only the context accepted with a native tool proposal. Later messages,
+  // compaction and continuation cannot change this immutable snapshot.
+  static context(state: Json, target: Target) {
+    const saved = state as State | null
+    const composition = saved?.composition as { implementation?: string; routines?: { source: RoutineDefinition }[] } | undefined
+    if (!saved || saved.phase !== 'tools' || !saved.pending
+      || composition?.implementation !== 'routine-v1' || address(saved.composition) !== target.version
+      || !composition.routines?.some(node => node.source.definition.name === target.definition.name && node.source.model)) {
+      throw new Error('Caller has no native model context')
+    }
+    const context = new Context(saved.context)
+    const visible = (turn: Omit<ContextTurn, 'results'>) => ({ id: turn.id,
+      ...(turn.messages ? { messages: turn.messages } : {}),
+      response: { text: turn.response.text, calls: turn.response.calls } })
+    return immutable({ turns: context.turns.map(turn => ({ ...visible(turn), results: turn.results })), pending: visible(saved.pending) })
+  }
+
   readonly binding: Binding
   readonly permissions: readonly string[]
   readonly #content: ContentBindings | undefined

@@ -549,9 +549,14 @@ records; the builder's summary is not proof. Jev owns named criteria and their
 rejection labels; code collects failed answers without a second decision table
 or generated explanation. These are bundle rules, not new machine primitives.
 Keep live quality and latency evidence separate from controlled lifecycle tests.
-The full reuse evaluation still detected conversation-to-worker goal rewriting;
-do not treat passing classifier checks or isolated routing trials as proof that
-the original user request reached the worker intact.
+Development delegation (2026-09-27): the conversation calls a code routine with
+no generated specification. The explicitly granted native `get_context` reads its
+caller's recorded context at invocation; code forwards the original external input,
+prior report and earlier conversation separately. Do not restore model copying of
+those values or add a diagnostic generator. Context reads use the current call
+receipt, never an arbitrary model-supplied conversation ID. Keep duplicate-work
+protection in the composition and paid task-quality checks separate from exact
+data forwarding. [Content](docs/CONTENT.md) owns the read boundary.
 [Development](docs/DEVELOPMENT.md) owns the contract.
 
 Shared application data (2026-09-27): `machine/history/state.ts` owns versioned

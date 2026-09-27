@@ -9,6 +9,7 @@ input:
   type: object
   properties:
     goal: {type: string}
+    context: {type: array, items: {}}
     previous: {type: object}
     problems: {type: array, items: {type: string}}
   required: [goal, previous, problems]
@@ -26,7 +27,9 @@ output:
   required: [summary, installations, tests]
   additionalProperties: false
 ---
-Implement the supplied goal in this machine. This is one finite development
+Implement the supplied goal in this machine. Use retained conversation context
+to resolve follow-ups; the latest goal takes precedence over earlier decisions.
+This is one finite development
 attempt. A separate checker decides acceptance. Address its problems when
 provided; keep working artifacts that already satisfy the goal. Inspect previous
 installation roots to retrieve their exact retained sources before revising.

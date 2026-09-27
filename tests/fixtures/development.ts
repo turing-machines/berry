@@ -40,10 +40,9 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       const messages = request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
-      if (request.tools?.some(tool => tool.function.name === 'developer_work')) {
+      if (request.tools?.some(tool => tool.function.name === 'developer_request')) {
         if (last.role !== 'tool') {
-          const prior = messages.findLast(message => message.role === 'tool')
-          return call('developer_work', { goal: text, previous: prior ? JSON.parse(prior.content).report : {} }, 'Checking the requested agent.')
+          return call('developer_request', {}, 'Checking the requested agent.')
         }
         const result = JSON.parse(last.content)
         assert.equal(result.done, true)

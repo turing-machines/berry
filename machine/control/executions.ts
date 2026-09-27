@@ -21,14 +21,19 @@ export class Executions {
   readonly #next = new Map<string, string>()
   readonly #latest = new Map<string, string>()
   readonly #first = new Map<string, string>()
-  readonly #owners = new Map<string, string>()
+  readonly #owners = new Map<string, Readonly<{ id: string; revision: number }>>()
   readonly #calls = new Map<string, string[]>()
   readonly #sequences = new Map<string, number[]>()
 
   constructor(history: History, clock: Clock) { this.#history = history; this.#clock = clock }
   get(id: string): Execution | undefined { return this.#executions.get(id) }
   has(id: string): boolean { return this.#executions.has(id) }
-  owner(callId: string): string | undefined { return this.#owners.get(callId) }
+  owner(callId: string): string | undefined { return this.#owners.get(callId)?.id }
+  atCall(callId: string): Promise<ExecutionView> {
+    const owner = this.#owners.get(callId)
+    if (!owner) throw new Error('Unknown call')
+    return this.at(owner.id, owner.revision)
+  }
   request(requestId: string): string | undefined { return this.#requests.get(requestId) }
   next(id: string): string | undefined { return this.#next.get(id) }
   first(id: string): string { this.view(id); return this.#first.get(id)! }
@@ -88,7 +93,7 @@ export class Executions {
         if (event.rootId === id) this.#calls.set(id, [])
       } else if (event.type === 'execution.completed') this.#active.delete(id)
       else if (event.type === 'execution.stepped') for (const call of event.calls) {
-        this.#owners.set(call.id, id)
+        this.#owners.set(call.id, { id, revision: sequence + 1 })
         this.#calls.get(this.view(id).rootId)!.push(call.id)
       }
     }
