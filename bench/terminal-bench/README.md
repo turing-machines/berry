@@ -63,6 +63,13 @@ Harbor options follow the wrapper options: `-n` changes concurrent containers,
 the result directory. Run `--help` for the pinned Harbor CLI. Keep local
 concurrency modest; the default is 1. No results are uploaded automatically.
 
+Native model routines retry transient HTTP/connection failures at most three
+times, respecting `Retry-After` or exponential backoff. Every retry is a separate
+recorded model call under the original task budgets. SDK retries and Harbor
+trial retries stay disabled; previously completed commands are not replayed.
+Cancellation, deadline, permanent errors and interrupted streams stop retries.
+See the [first-ten report](reports/2026-09-27-first10.md) for the run-by-run changes.
+
 ## Reproducibility and boundaries
 
 - Harbor is pinned to **0.23.0**, with Python dependencies in `uv.lock`.

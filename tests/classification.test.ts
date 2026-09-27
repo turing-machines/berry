@@ -93,7 +93,7 @@ test('TypeSafe SDK sends the recorded System One request with cancellation and r
   }
 })
 
-test('classification errors do not retry, reveal error bodies, or turn incomplete answers into success', { timeout: 5000 }, async () => {
+test('classification adapters make one attempt, sanitize error bodies and reject incomplete answers', { timeout: 5000 }, async () => {
   let requests = 0
   for (const status of [429, 500]) {
     const selected = models(declaration, { openrouter: 'fixture-key' }, async () => {
@@ -101,7 +101,8 @@ test('classification errors do not retry, reveal error bodies, or turn incomplet
       return Response.json({ error: 'fixture-key' }, { status })
     }).resolve(selection, needs)
     assert.deepEqual(await selected.classification.execute(selected.classification.prepare({ state: '', questions }, {}), call),
-      { isError: true, content: `OpenRouter classification failed with HTTP ${status}` })
+      { isError: true, content: { error: { type: 'api_error', message: `OpenRouter classification request failed with HTTP ${status}`,
+        status, retryable: true, retry_after_ms: null } } })
   }
   assert.equal(requests, 2)
   const invalid = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ ...classification, answers: { problem: answers.problem } })).resolve(selection, needs)

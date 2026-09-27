@@ -145,6 +145,30 @@ test('port publication failure stops the process and rejects success', async t =
   await waitFor(() => stopped(pid))
 })
 
+test('unconfirmed cleanup refuses later commands before effects and retains its diagnostic', { skip: process.platform === 'win32' }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-cleanup-')), workspace = new Workspace(root)
+  const processes = new Processes(workspace, { PATH: '/usr/bin:/bin' }, clock), exec = processTools(processes)[0]!
+  let escaped = 0
+  t.after(async () => {
+    if (escaped) { try { process.kill(escaped, 'SIGKILL') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } }
+    await assert.rejects(processes.close(), /Process cleanup could not be confirmed/)
+    await workspace.close()
+    await rm(root, { recursive: true, force: true })
+  })
+  // Deliberately leave the supported process group while retaining its pipe.
+  const code = `const child = require('node:child_process').spawn(process.execPath,
+    ['-e', 'console.log(process.pid); setInterval(() => {}, 1000)'],
+    { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); child.unref();`
+  await assert.rejects(exec.execute({ command: process.execPath, args: ['-e', code] }, {
+    id: 'uncertain', signal, port: port(message => { escaped = Number((message.content as { text: string }).text.trim()); return 1 }),
+  }), /Process closure not observed/)
+  assert.ok(escaped > 0)
+  const refused = await exec.execute({ command: process.execPath, args: ['-e', `require('node:fs').writeFileSync('must-not-exist', 'effect')`] }, { id: 'refused', signal })
+  assert.equal(refused.isError, true)
+  assert.match(String(refused.content), /Process cleanup could not be confirmed: Process closure not observed/)
+  await assert.rejects(readFile(join(root, 'must-not-exist')), { code: 'ENOENT' })
+})
+
 test('recorded exec progress survives recovery without repeating a possibly executed command', async t => {
   const f = await fixture(t)
   const binding: Binding = { id: 'exec', version: f.processes.version, tool: f.exec, port: commandPort }

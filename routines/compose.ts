@@ -11,6 +11,7 @@ import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
 import type { Dependency } from './content.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
+import { modelRetryPolicy } from './retry.ts'
 
 export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = CompiledRoutine & Readonly<{ source?: CallableDefinition }>
@@ -112,6 +113,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1',
+    retry: modelRetryPolicy,
     ...(content ? { content: content.reader.root } : {}),
     routines: nodes.map(({ source, model }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
       permissions: required.get(source.definition.name)!,

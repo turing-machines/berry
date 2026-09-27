@@ -10,8 +10,10 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion } from './stream.ts'
 import { toolSchema, toolCall, outputSchema, outputText } from '../models/format.ts'
 import { userContent } from './content.ts'
+import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import type { Retry } from '../../machine/models/error.ts'
 
-type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
+type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
 export class OpenRouterGeneration implements Generation {
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
@@ -85,7 +87,8 @@ export class OpenRouterGeneration implements Generation {
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
         return { type: 'function', function: { name: tool.name, description: tool.description, parameters: toolSchema(tool) } }
       }) }) }
-    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }) })
+    const retry = readRetry(input.retry)
+    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
@@ -95,21 +98,34 @@ export class OpenRouterGeneration implements Generation {
       || request.body.stream && (!call.port || !this.#descriptor.port)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
-    let body: Record<string, Json>
+    await waitForRetry(request.retry, this.#clock, call.signal)
+    let response
     try {
       // OpenRouter extensions remain in the prepared body and opaque response.
       // The SDK serializes them without filtering by its OpenAI-specific types.
-      body = request.body.stream
-        ? await streamCompletion(this.#client, request.body, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes)
+      response = request.body.stream
+        ? await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: call.signal })
         : await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
-          { signal: call.signal }) as unknown as Record<string, Json>
+          { signal: call.signal })
     } catch (error) {
+      call.signal.throwIfAborted()
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
-        return { isError: true, content: `OpenRouter request failed with HTTP ${error.status}` }
+        return { isError: true, content: apiError('OpenRouter', error.status, error.headers, this.#clock.now()) }
       }
+      if (error instanceof OpenAI.APIConnectionError) return { isError: true, content: apiError('OpenRouter', undefined) }
       throw error
     }
-    if (body?.error) return { isError: true, content: 'OpenRouter returned a generation error' }
+    // Once HTTP streaming has begun, errors cannot replay a possibly visible answer.
+    const body = request.body.stream
+      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes)
+      : response as unknown as Record<string, Json>
+    if (body?.error) {
+      const status = (body.error as { code?: number }).code
+      if (Number.isInteger(status) && typeof status === 'number' && status >= 400 && status <= 599 && !body.choices) {
+        return { isError: true, content: apiError('OpenRouter', status) }
+      }
+      return { isError: true, content: 'OpenRouter returned a generation error' }
+    }
     if (!body || !Array.isArray(body.choices) || body.choices.length !== 1) throw new Error('Malformed model response')
     const choice = body.choices[0] as Record<string, Json>
     const message = choice?.message as Record<string, Json>

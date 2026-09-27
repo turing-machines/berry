@@ -10,12 +10,14 @@ import type { RoutineDefinition } from './parse.ts'
 import { compactUntil, summaryInput } from './compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
 import { contentTools, contentMessages, retainContent, type ContentBindings, type Dependency } from './content.ts'
+import { modelRetry } from './retry.ts'
+import type { Retry } from '../machine/models/error.ts'
 
 export type ContextPolicy = Readonly<{ version: string; select: (context: Context) => ContextSelection }>
 
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
-  contextChanged?: true }>
+  contextChanged?: true; retry?: Retry }>
 
 function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
   // Only executable proposals enter Control. Adapter rejections stay in the
@@ -130,10 +132,10 @@ export class Routine {
     return this.#generate(state, consume, input, context, messages)
   }
 
-  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[]): Step {
+  #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], retry?: Retry): Step {
     if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
     const before = state.context.selection
-    const { contextChanged, ...current } = state
+    const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const retained = [...state.messages, ...messages]
@@ -143,12 +145,12 @@ export class Routine {
       tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
       ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
     let args: Json
-    try { args = this.#model.generation.prepare(prepared, this.#model.settings, changed) }
+    try { args = this.#model.generation.prepare({ ...prepared, ...(retry ? { retry } : {}) }, this.#model.settings, changed) }
     catch (error) {
       return { state, consume, calls: [], result: { status: 'failed',
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
-    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state }, consume,
+    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state, ...(retry ? { retry } : {}) }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: this.#model.descriptor.connection,
         ...(source.port?.output && this.#model.descriptor.interaction === 'stream' ? { output: true } : {}),
@@ -164,6 +166,11 @@ export class Routine {
         }, this.#model.settings), permissions: [] }] }
       if (results.length !== 1) throw new Error('Routine expects one pending classification')
       const received = results[0]!
+      const retry = modelRetry(received, (state as { retry?: Retry }).retry)
+      if (retry) return { state: { composition: this.#composition, retry }, consume: [received.id],
+        calls: [{ target: this.#model.descriptor.connection, args: this.#model.classification.prepare({
+          state: { instructions: source.instructions, ...(input === undefined ? {} : { input }) }, questions: source.questions!, retry,
+        }, this.#model.settings), permissions: [] }] }
       let outcome = received.outcome
       if (outcome.status === 'completed') {
         try {
@@ -207,6 +214,8 @@ export class Routine {
       return this.#generate(saved, consume, input, context, messages)
     }
     if (saved.phase === 'generation') {
+      const retry = modelRetry(received, saved.retry)
+      if (retry) return this.#generate(saved, consume, input, new Context(saved.context), [], retry)
       if (received.outcome.status !== 'completed') return finish(received.outcome)
       const response = readGeneration(received.outcome.content)
       if (response.status !== 'tool_calls') {

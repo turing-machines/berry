@@ -1,4 +1,3 @@
-import type OpenAI from 'openai'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
@@ -6,9 +5,8 @@ import type { Port } from '../../machine/ports/port.ts'
 // The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
 // Accumulate the gateway's fields here, then use the ordinary result validator.
-export async function streamCompletion(client: OpenAI, body: Readonly<Record<string, Json>>,
+export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly<{ controller: AbortController }>,
   call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number): Promise<Record<string, Json>> {
-  const stream = await client.chat.completions.create(body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: call.signal })
   let failure: unknown
   let bytes = 0, sequence = 0
   let finish: string | null = null

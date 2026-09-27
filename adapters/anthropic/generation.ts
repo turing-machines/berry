@@ -7,16 +7,20 @@ import type { Generation, GenerationInput, GenerationResult } from '../../machin
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { toolSchema, toolCall, outputSchema, outputText } from '../models/format.ts'
 import { userContent } from './content.ts'
+import type { Clock } from '../../machine/control/clock.ts'
+import type { Retry } from '../../machine/models/error.ts'
+import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 
-type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema }>
+type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
 export class AnthropicGeneration implements Generation {
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #descriptor: GenerationDescriptor
   readonly #client: Anthropic
+  readonly #clock: Clock
 
-  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('Anthropic API key is required')
     if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'file'].includes(modality))
@@ -24,6 +28,7 @@ export class AnthropicGeneration implements Generation {
       throw new Error('Unsupported Anthropic generation modalities')
     }
     this.#descriptor = immutable(descriptor)
+    this.#clock = clock
     this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: 'https://api.anthropic.com',
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
@@ -71,7 +76,8 @@ export class AnthropicGeneration implements Generation {
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) throw new Error('Tool name is not supported by Anthropic')
         return { name: tool.name, description: tool.description, input_schema: toolSchema(tool) }
       }) }
-    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }) })
+    const retry = readRetry(input.retry)
+    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
@@ -79,14 +85,17 @@ export class AnthropicGeneration implements Generation {
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
+    await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
     try {
       body = await this.#client.messages.create(request.body as unknown as Anthropic.MessageCreateParamsNonStreaming,
         { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
+      call.signal.throwIfAborted()
       if (error instanceof Anthropic.APIError && error.status !== undefined) {
-        return { isError: true, content: `Anthropic request failed with HTTP ${error.status}` }
+        return { isError: true, content: apiError('Anthropic', error.status, error.headers, this.#clock.now()) }
       }
+      if (error instanceof Anthropic.APIConnectionError) return { isError: true, content: apiError('Anthropic', undefined) }
       throw error
     }
     if (!body || !Array.isArray(body.content) || typeof body.stop_reason !== 'string') throw new Error('Malformed model response')

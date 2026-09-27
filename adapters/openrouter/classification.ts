@@ -1,7 +1,9 @@
-import { TypeSafeClient, APIError, type SystemOneRequestPayload } from '@typesafe-ai/sdk'
+import { TypeSafeClient, APIError, APIConnectionError, type SystemOneRequestPayload } from '@typesafe-ai/sdk'
 import { immutable, type Json } from '../../machine/memory/value.ts'
 import { validateValue, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
+import type { Clock } from '../../machine/control/clock.ts'
+import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
 import { readQuestions, readClassification, type Classification, type ClassificationInput } from '../../machine/models/classification.ts'
 
@@ -10,13 +12,15 @@ export class OpenRouterClassification implements Classification {
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #descriptor: ClassificationDescriptor
   readonly #client: TypeSafeClient
+  readonly #clock: Clock
 
-  constructor(descriptor: ClassificationDescriptor, key: string, send: typeof fetch) {
+  constructor(descriptor: ClassificationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('OpenRouter API key is required')
     if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'classification' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'decisions'
       || Object.keys(descriptor.settings.properties ?? {}).length) throw new Error('Unsupported System One connection')
     this.#descriptor = immutable(descriptor)
+    this.#clock = clock
     this.#client = new TypeSafeClient({ apiKey: key, baseURL: 'https://openrouter.ai/api', defaultModel: descriptor.id,
       retry: { maxRetries: 0 }, timeout: 10_000, logLevel: 'off', fetch: (url, init) => send(url, { ...init, redirect: 'error' }) })
   }
@@ -30,23 +34,28 @@ export class OpenRouterClassification implements Classification {
         || question.type === 'score' && question.criteria.length > 10) throw new Error('System One question exceeds the supported number of criteria')
     }
     if (input.state !== null && typeof input.state !== 'string' && typeof input.state !== 'object') throw new Error('Unsupported System One state')
-    return immutable({ model: this.#descriptor.id, state: input.state, questions })
+    const retry = readRetry(input.retry)
+    return immutable({ model: this.#descriptor.id, state: input.state, questions, ...(retry ? { retry } : {}) })
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
     let request: Json
     try {
       const value = immutable(args) as { model: string; state: Json; questions: ClassificationInput['questions'] }
-      if (!value || value.model !== this.#descriptor.id || Object.keys(value).some(k => !['model', 'state', 'questions'].includes(k))) {
+      if (!value || value.model !== this.#descriptor.id || Object.keys(value).some(k => !['model', 'state', 'questions', 'retry'].includes(k))) {
         throw new Error('Invalid classification request')
       }
       request = this.prepare(value, {})
     } catch { return { isError: true, content: 'Invalid prepared classification request' } }
+    const { retry, ...payload } = request as Record<string, Json>
+    await waitForRetry(retry, this.#clock, call.signal)
     let wire: Record<string, Json>
     try {
-      wire = await this.#client.systemOne(request as unknown as SystemOneRequestPayload, { signal: call.signal }) as unknown as Record<string, Json>
+      wire = await this.#client.systemOne(payload as unknown as SystemOneRequestPayload, { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
-      if (error instanceof APIError) return { isError: true, content: `OpenRouter classification failed with HTTP ${error.status}` }
+      call.signal.throwIfAborted()
+      if (error instanceof APIError) return { isError: true, content: apiError('OpenRouter classification', error.status, error.headers, this.#clock.now()) }
+      if (error instanceof APIConnectionError) return { isError: true, content: apiError('OpenRouter classification', undefined) }
       throw error
     }
     try {

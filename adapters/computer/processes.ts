@@ -101,7 +101,8 @@ export class Processes {
 
   #invoke(call: Invocation, operation: (signal: AbortSignal) => Promise<ToolResult>): Promise<ToolResult> {
     if (this.#closed) return Promise.reject(new Error('Computer is closed'))
-    if (this.#failures.length) return Promise.reject(new Error('Process cleanup could not be confirmed', { cause: this.#failures[0] }))
+    if (this.#failures.length) return Promise.resolve({ isError: true,
+      content: `Process cleanup could not be confirmed: ${this.#failures[0]!.message}. No operation was performed.` })
     const abort = new AbortController(), signal = AbortSignal.any([call.signal, abort.signal])
     const result = (async () => {
       signal.throwIfAborted()

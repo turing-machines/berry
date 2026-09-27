@@ -1,0 +1,171 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { models } from '../composition/models.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import { setup, limits } from './helpers.ts'
+import { setTimeout } from 'node:timers/promises'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { apiError, readRetry, waitForRetry } from '../adapters/models/retry.ts'
+import { modelRetry } from '../routines/retry.ts'
+import type { Binding } from '../machine/control/step.ts'
+import { classification } from './fixtures/classification.ts'
+
+async function fixture(t: TestContext, send: typeof fetch, provider = 'openrouter', streaming = false) {
+  const catalog = models(catalogSource, { [provider]: 'fixture-key' }, send)
+  const model = streaming ? 'select: {operation: generation, interaction: stream}' : `provider: ${provider}\n  id: ${provider === 'openrouter' ? 'deepseek/deepseek-v4.1-flash' : 'claude-haiku-4-5-20251001'}`
+  const definition = parseRoutine(`---\nname: retry-witness\ndescription: Retry witness\nmodel:\n  ${model}\n---\nComplete the task.`)
+  const [routine] = composeRoutines([definition], catalog, [], catalog.bindings.map(binding => binding.id)).routines
+  const bindings = [...catalog.bindings, routine!.binding]
+  const c = await setup(bindings)
+  t.after(() => c.control.close())
+  const start = (calls = 20) => c.control.start('retry-witness', 'input', routine!.permissions, { ...limits, calls })
+  return { ...c, bindings, start }
+}
+
+async function until(check: () => boolean) {
+  for (let index = 0; index < 300; index++) { if (check()) return; await setTimeout(10) }
+  throw new Error('Retry witness did not reach its boundary')
+}
+
+const catalogSource = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+
+test('retryable model HTTP failures admit separate bounded attempts without repeating a completed tool', async t => {
+  const requests: unknown[] = []
+  let effects = 0
+  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    if ([1, 3].includes(requests.length)) return Response.json({ error: { message: 'fixture-key' } },
+      { status: 429, headers: { 'retry-after': '0' } })
+    return Response.json({ choices: [{ finish_reason: requests.length === 2 ? 'tool_calls' : 'stop', message: requests.length === 2
+      ? { role: 'assistant', content: null, tool_calls: [{ id: 'effect', type: 'function', function: { name: 'effect', arguments: '{}' } }] }
+      : { role: 'assistant', content: 'done' } }] })
+  })
+  const effect: Binding = { id: 'effect', version: '1', tool: { definition: { name: 'effect', description: 'Count one effect', input: { type: 'object' } },
+    async execute() { effects++; return { isError: false, content: 'recorded' } } } }
+  const definition = parseRoutine('---\nname: retry-witness\ndescription: Retry witness\nmodel:\n  provider: openrouter\n  id: deepseek/deepseek-v4.1-flash\ntools: [effect]\n---\nComplete the task.')
+  const [routine] = composeRoutines([definition], catalog, [effect], ['openrouter-deepseek-v4.1-flash', 'effect']).routines
+  const { control } = await setup([...catalog.bindings, effect, routine!.binding])
+  t.after(() => control.close())
+  const id = await control.start('retry-witness', 'input', routine!.permissions, limits)
+  assert.deepEqual(await control.run(id), { status: 'completed', content: 'done' })
+  assert.equal(effects, 1)
+  assert.equal(requests.length, 4)
+  assert.deepEqual(requests[0], requests[1])
+  assert.deepEqual(requests[2], requests[3])
+  const calls = control.view(id).calls
+  assert.equal(calls.length, 5)
+  assert.ok(calls.every(call => call.dispatched))
+  assert.deepEqual(calls.map(call => call.outcome!.status), ['failed', 'completed', 'completed', 'failed', 'completed'])
+  assert.equal(JSON.stringify(calls).includes('fixture-key'), false)
+})
+
+test('permanent failures stop once; transient failures exhaust three retries under both generation providers', async t => {
+  for (const provider of ['openrouter', 'anthropic']) for (const status of [400, 401, 402, 403, 429, 500, 503]) {
+    let requests = 0
+    const f = await fixture(t, async () => { requests++; return Response.json({ error: { message: 'fixture-key' } },
+      { status, headers: { 'retry-after': '0' } }) }, provider)
+    const id = await f.start()
+    const result = await f.control.run(id)
+    assert.equal(result.status, 'failed')
+    assert.equal(requests, status === 429 || status >= 500 ? 4 : 1)
+    assert.equal(f.control.view(id).calls.length, requests)
+    assert.equal(JSON.stringify(result).includes('fixture-key'), false)
+  }
+})
+
+test('Retry-After, cancellation, deadline, call allowance and restart cannot send an unadmitted retry', async t => {
+  for (const stop of ['cancel', 'deadline', 'calls', 'restart']) {
+    let requests = 0
+    const f = await fixture(t, async () => { requests++; return Response.json({ error: { message: 'limited' } },
+      { status: 429, headers: { 'retry-after': '60' } }) })
+    const id = await f.start(stop === 'calls' ? 1 : 20)
+    const running = f.control.run(id)
+    if (stop !== 'calls') {
+      await until(() => f.control.view(id).calls.length === 2 && f.control.view(id).calls[1]!.dispatched)
+      assert.equal(requests, 1, 'the second accepted call waits before sending')
+      const records = stop === 'restart' ? await Array.fromAsync(f.store.read()) : undefined
+      if (stop === 'deadline') { f.clock.time = limits.deadline; await f.control.pump() }
+      else await f.control.cancel(id)
+      if (records) {
+        await running
+        await f.control.close()
+        const restored = await setup(f.bindings, new MemoryStore(records))
+        t.after(() => restored.control.close())
+        assert.equal((await restored.control.run(id)).status, 'unknown')
+      }
+    }
+    assert.notEqual((await running).status, 'completed')
+    assert.equal(requests, 1)
+  }
+})
+
+test('retry delays validate headers, use exponential backoff and stop before sending on abort', async () => {
+  const now = Date.parse('2026-09-27T00:00:00Z')
+  const failure = (header?: string) => apiError('Fixture', 429, new Headers(header === undefined ? {} : { 'retry-after': header }), now)
+  assert.equal(failure('2').error.retry_after_ms, 2000)
+  assert.equal(failure('Sun, 27 Sep 2026 00:00:03 GMT').error.retry_after_ms, 3000)
+  assert.equal(failure('Sun, 27 Sep 2026 00:00:00 GMT').error.retry_after_ms, 0)
+  assert.equal(failure('invalid').error.retry_after_ms, null)
+  assert.equal(failure('999999999').error.retryable, false, 'an unrepresentable wait must not retry early')
+  const received = { id: 'observed-failure', outcome: { status: 'failed' as const, content: failure() } }
+  const first = modelRetry(received)!, second = modelRetry(received, first)!, third = modelRetry(received, second)!
+  assert.ok(first.delay_ms >= 1000 && first.delay_ms <= 1500)
+  assert.equal(second.delay_ms - first.delay_ms, 1000)
+  assert.equal(third.delay_ms - second.delay_ms, 2000)
+  assert.equal(modelRetry(received, third), undefined)
+  assert.equal(modelRetry({ ...received, outcome: { ...received.outcome, status: 'unknown' } }), undefined)
+  for (const bad of [{ attempt: 0, delay_ms: 1 }, { attempt: 1, delay_ms: -1 }, { attempt: 1, delay_ms: 1, extra: true }]) assert.throws(() => readRetry(bad))
+  const abort = new AbortController(); abort.abort()
+  await assert.rejects(waitForRetry(first, { now: () => now, wait: async () => { throw new Error('must not wait') } }, abort.signal), /abort/i)
+})
+
+test('an interrupted stream keeps accepted text and cannot restart inference', async t => {
+  let requests = 0
+  const f = await fixture(t, async () => {
+    requests++
+    if (requests === 1) return Response.json({ error: { message: 'limited' } }, { status: 429, headers: { 'retry-after': '0' } })
+    const chunk = { id: 'partial', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: 'Already visible.' }, finish_reason: null }] }
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: {"error":{"code":429,"message":"limited mid-stream"}}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+  }, 'openrouter', true)
+  const id = await f.start()
+  assert.equal((await f.control.run(id)).status, 'unknown')
+  assert.equal(requests, 2)
+  const second = f.control.view(id).calls[1]!
+  assert.equal((await f.control.read(second.id)).records.length, 1)
+})
+
+test('classification uses the same retry admission without sending retry metadata to the provider', async t => {
+  const requests: unknown[] = []
+  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return requests.length === 1 ? Response.json({ error: 'fixture-key' }, { status: 503, headers: { 'retry-after': '0' } })
+      : Response.json(classification)
+  })
+  const definition = parseRoutine(readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8'))
+  const [routine] = composeRoutines([definition], catalog, [], ['openrouter-jev']).routines
+  const { control } = await setup([...catalog.bindings, routine!.binding])
+  t.after(() => control.close())
+  const id = await control.start(routine!.binding.id, 'input', routine!.permissions, limits)
+  assert.equal((await control.run(id)).status, 'completed')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests[0], requests[1])
+  assert.equal(Object.hasOwn(requests[1] as object, 'retry'), false)
+  assert.deepEqual(control.view(id).calls.map(call => call.outcome!.status), ['failed', 'completed'])
+})
+
+test('connection failures retry inference once under each provider without recording the raw exception', async t => {
+  for (const provider of ['openrouter', 'anthropic']) {
+    let requests = 0
+    const f = await fixture(t, async () => {
+      if (++requests === 1) throw new Error('fixture-key connection failure')
+      return Response.json(provider === 'anthropic' ? { content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }
+        : { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'done' } }] })
+    }, provider)
+    const id = await f.start()
+    assert.deepEqual(await f.control.run(id), { status: 'completed', content: 'done' })
+    assert.equal(requests, 2)
+    assert.equal(JSON.stringify(f.control.view(id).calls).includes('fixture-key'), false)
+  }
+})

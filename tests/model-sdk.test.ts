@@ -159,7 +159,9 @@ for (const selection of connections) {
       }).resolve(selection, needs)
       const response = await selected.generation.execute(selected.generation.prepare(input, selected.settings),
         { id: 'http-failure', signal: new AbortController().signal })
-      assert.deepEqual(response, { isError: true, content: `${selection.provider === 'anthropic' ? 'Anthropic' : 'OpenRouter'} request failed with HTTP ${status}` })
+      assert.deepEqual(response, { isError: true, content: { error: { type: 'api_error',
+        message: `${selection.provider === 'anthropic' ? 'Anthropic' : 'OpenRouter'} request failed with HTTP ${status}`,
+        status, retryable: true, retry_after_ms: null } } })
     }
     assert.equal(attempts, 2)
 

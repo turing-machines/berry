@@ -35,11 +35,11 @@ export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof
   const connections: ModelConnection[] = []
   for (const descriptor of data.models) {
     if (descriptor.provider === 'anthropic' && descriptor.operation === 'generation') {
-      if (keys.anthropic) connections.push({ descriptor, generation: new AnthropicGeneration(descriptor, keys.anthropic, send) })
+      if (keys.anthropic) connections.push({ descriptor, generation: new AnthropicGeneration(descriptor, keys.anthropic, send, new SystemClock()) })
     } else if (descriptor.provider === 'openrouter') {
       if (keys.openrouter) connections.push(descriptor.operation === 'generation'
         ? { descriptor, generation: new OpenRouterGeneration(descriptor, keys.openrouter, send, new SystemClock()) }
-        : { descriptor, classification: new OpenRouterClassification(descriptor, keys.openrouter, send) })
+        : { descriptor, classification: new OpenRouterClassification(descriptor, keys.openrouter, send, new SystemClock()) })
     } else throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
   }
   const available = new Set(connections.map(c => c.descriptor.connection))

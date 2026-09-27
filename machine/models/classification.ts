@@ -1,6 +1,7 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 import type { Tool } from '../control/tool.ts'
+import type { Retry } from './error.ts'
 
 export type Question = Readonly<{ instructions: Json }> & (
   | Readonly<{ type: 'noul'; criteria?: Readonly<{ true?: Json; false?: Json }> }>
@@ -12,7 +13,7 @@ export type Answer =
   | Readonly<{ type: 'noul'; noul: number }>
   | Readonly<{ type: 'choice'; choice: string; probabilities: Readonly<Record<string, number>>; confidence: number }>
   | Readonly<{ type: 'score'; score: number; probabilities: Readonly<Record<string, number>>; confidence: number; legend: Readonly<Record<string, Json>> }>
-export type ClassificationInput = Readonly<{ state: Json; questions: Questions }>
+export type ClassificationInput = Readonly<{ state: Json; questions: Questions; retry?: Retry }>
 export type ClassificationResult = Readonly<{ answers: Readonly<Record<string, Answer>>; usage: Json; metadata: Json }>
 
 export interface Classification extends Tool {
