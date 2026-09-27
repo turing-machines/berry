@@ -128,9 +128,10 @@ node clients/cli/main.ts inspect /absolute/path/to/trial/agent/berry/machine.sql
 
 This integration does not yet export ATIF trajectories or support Harbor session
 resume/handoff. Linux x64 is the supported container target. Process Tools are
-bounded pipe sessions, not a PTY. The selected DeepSeek connection declares text
-input; this run configuration does not establish image-task support. Benchmark
-quality and a full-suite score require actual evaluated attempts. The ordinary
+bounded pipe sessions, not a PTY. The default V4 Flash connection is text-only;
+the separately selected V4.1 Flash connection also declares image input. The
+[next-ten report](reports/2026-09-27-next10.md) records the evaluated image task.
+Benchmark quality and a full-suite score require actual evaluated attempts. The ordinary
 workspace routine retains its port limits of 128 messages and 1 MiB; those are
 additional bounds, independent of the root's call and step allowances.
 
