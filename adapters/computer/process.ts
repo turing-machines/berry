@@ -1,0 +1,209 @@
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { join } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
+import type { Clock } from '../../machine/control/clock.ts'
+import { Refusal } from '../workspace/workspace.ts'
+
+type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number; bytes: number }>
+
+// A live host handle and bounded observations. Accepted calls remain in History.
+export class Process {
+  readonly ready: Promise<void>
+  readonly done: Promise<void>
+  readonly #child: ChildProcessWithoutNullStreams
+  readonly #clock: Clock
+  readonly #environment: Readonly<Record<string, string>>
+  readonly #fragments: Fragment[] = []
+  readonly #observers = new Set<() => void>()
+  readonly #timer = new AbortController()
+  readonly #closure: Promise<void>
+  readonly #failed: Promise<never>
+  readonly #reject: (error: Error) => void
+  #stop: Promise<void> | undefined
+  #writes: Promise<unknown> = Promise.resolve()
+  #closed = false
+  #finished = false
+  #ended = false
+  #timedOut = false
+  #truncated = false
+  #failure: Error | undefined
+  #cleanupFailure: Error | undefined
+
+  constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
+    emit?: (fragment: Fragment) => Promise<void>) {
+    this.#clock = clock
+    this.#environment = environment
+    this.#child = spawn(launch.command, launch.args ?? [], { cwd: launch.cwd, env: environment,
+      shell: false, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    this.ready = new Promise((resolve, reject) => {
+      this.#child.once('spawn', resolve)
+      this.#child.once('error', reject)
+    })
+    void this.ready.catch(() => {})
+    this.#closure = new Promise(resolve => this.#child.once('close', () => { this.#closed = true; resolve() }))
+    let reject!: (error: Error) => void
+    this.#failed = new Promise<never>((_, fail) => { reject = fail })
+    this.#reject = reject
+    this.#child.stdin.on('error', () => {})
+    this.#child.once('error', error => {
+      this.#failure = this.#child.pid === undefined ? new Refusal('Executable could not be started') : error
+      void this.stop().catch(() => {})
+    })
+    this.#child.once('exit', () => { void this.stop().catch(() => {}) })
+    let size = 0
+    const streams = (['stdout', 'stderr'] as const).map(async stream => {
+      const decoder = new StringDecoder('utf8')
+      const publish = async (text: string) => {
+        if (!text) return
+        if (this.#fragments.length >= 8192) { this.#truncated = true; void this.stop().catch(() => {}); return }
+        const fragment = { stream, text }
+        this.#fragments.push(fragment)
+        this.#wake()
+        await emit?.(fragment)
+      }
+      try {
+        for await (const value of this.#child[stream]) {
+          const data = value as Buffer, keep = data.subarray(0, Math.max(0, launch.bytes - size))
+          size += keep.length
+          for (let start = 0; start < keep.length; start += 4096) await publish(decoder.write(keep.subarray(start, start + 4096)))
+          if (keep.length < data.length) { this.#truncated = true; void this.stop().catch(() => {}) }
+        }
+        await publish(decoder.end())
+      } catch (error) {
+        this.#failure ??= error instanceof Error ? error : new Error('Process output failed')
+        void this.stop().catch(() => {})
+      }
+    })
+    void clock.wait(launch.timeout, this.#timer.signal).then(() => {
+      if (!this.#finished) { this.#timedOut = true; void this.stop().catch(() => {}) }
+    }, error => {
+      if (!this.#timer.signal.aborted) {
+        this.#failure = error
+        void this.stop().catch(() => {})
+      }
+    })
+    const closure = this.#closure, failed = this.#failed
+    this.done = (async () => {
+      try {
+        await Promise.race([closure, failed])
+        await this.stop()
+        await Promise.all(streams)
+        if (this.#failure) throw this.#failure
+      } finally {
+        this.#timer.abort()
+        this.#finished = true
+        this.#wake()
+      }
+    })()
+    void this.done.catch(() => {})
+  }
+
+  get finished(): boolean { return this.#finished }
+  get cleanupFailure(): Error | undefined { return this.#cleanupFailure }
+
+  read(after = 0) {
+    if (!Number.isSafeInteger(after) || after < 0 || after > this.#fragments.length) throw new Refusal('Invalid process output cursor')
+    if (this.#finished && this.#failure) throw this.#failure
+    const output = { stdout: '', stderr: '' }
+    let cursor = after, bytes = 0
+    while (cursor < this.#fragments.length) {
+      const fragment = this.#fragments[cursor]!, size = Buffer.byteLength(fragment.text)
+      if (bytes + size > 65536) break
+      output[fragment.stream] += fragment.text
+      bytes += size
+      cursor++
+    }
+    return { ...output, cursor, more: cursor < this.#fragments.length, state: this.#finished ? 'exited' : 'running',
+      exitCode: this.#child.exitCode, signal: this.#child.signalCode, timedOut: this.#timedOut, truncated: this.#truncated }
+  }
+
+  async observe(after: number, milliseconds: number, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const current = this.read(after)
+    if (current.cursor !== after || this.#finished || milliseconds === 0) return current
+    const lifetime = new AbortController()
+    let wake!: () => void
+    const changed = new Promise<void>(resolve => { wake = resolve })
+    this.#observers.add(wake)
+    try {
+      await Promise.race([changed, this.#clock.wait(milliseconds, AbortSignal.any([signal, lifetime.signal]))])
+      signal.throwIfAborted()
+      return this.read(after)
+    } finally { this.#observers.delete(wake); lifetime.abort() }
+  }
+
+  write(chars: string, end: boolean, signal: AbortSignal): Promise<void> {
+    const result = this.#writes.then(async () => {
+      signal.throwIfAborted()
+      if (!chars && !end) return
+      if (Buffer.byteLength(chars) > 65536) throw new Refusal('Process input exceeds 64 KiB')
+      if (Buffer.from(chars).toString('utf8') !== chars) throw new Refusal('Process input must be valid UTF-8 text')
+      if (this.#ended || this.#closed || this.#stop || this.#child.stdin.destroyed) throw new Refusal('Process stdin is closed')
+      if (end) this.#ended = true
+      await new Promise<void>((resolve, reject) => {
+        const abort = () => finish(new Error('Process input aborted; delivery may be partial'))
+        const closed = () => finish(new Error('Process closed during input; delivery may be partial'))
+        const finish = (error?: Error | null) => {
+          signal.removeEventListener('abort', abort)
+          this.#child.removeListener('close', closed)
+          this.#child.stdin.removeListener('error', finish)
+          if (error) reject(error); else resolve()
+        }
+        signal.addEventListener('abort', abort, { once: true })
+        this.#child.once('close', closed)
+        this.#child.stdin.once('error', finish)
+        if (end) this.#child.stdin.end(chars, () => finish())
+        else this.#child.stdin.write(chars, finish)
+      })
+    })
+    this.#writes = result.catch(() => {})
+    return result
+  }
+
+  stop(): Promise<void> {
+    if (this.#stop) return this.#stop
+    this.#stop = (async () => {
+      const child = this.#child
+      if (process.platform === 'win32') {
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          const systemRoot = this.#environment.SystemRoot
+          if (!systemRoot) throw new Error('Windows process cleanup requires SystemRoot')
+          await new Promise<void>((resolve, reject) => {
+            execFile(join(systemRoot, 'System32', 'taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+              { windowsHide: true, timeout: 3000, maxBuffer: 16384, env: this.#environment }, error => {
+                if (error && child.exitCode === null && child.signalCode === null) reject(new Error('Windows process tree could not be stopped'))
+                else resolve()
+              })
+          })
+        }
+      } else if (child.pid) {
+        const signal = (name: NodeJS.Signals) => {
+          try { process.kill(-child.pid!, name) }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error }
+        }
+        signal('SIGTERM')
+        await this.#clock.wait(100)
+        signal('SIGKILL')
+      }
+      if (!this.#closed) {
+        const lifetime = new AbortController()
+        try {
+          await Promise.race([this.#closure, this.#clock.wait(1000, lifetime.signal).then(() => { throw new Error('Process closure not observed') })])
+        } finally { lifetime.abort() }
+      }
+    })()
+    void this.#stop.catch(error => {
+      this.#failure = error instanceof Error ? error : new Error('Process cleanup failed')
+      this.#cleanupFailure = this.#failure
+      this.#child.stdout.destroy()
+      this.#child.stderr.destroy()
+      this.#child.stdin.destroy()
+      this.#child.unref()
+      this.#reject(this.#failure)
+    })
+    return this.#stop
+  }
+
+  #wake(): void { for (const wake of this.#observers) wake() }
+}

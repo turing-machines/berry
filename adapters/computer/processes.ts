@@ -1,0 +1,128 @@
+import { randomUUID } from 'node:crypto'
+import type { Clock } from '../../machine/control/clock.ts'
+import type { Tool, ToolResult } from '../../machine/control/tool.ts'
+import { digest, encode } from '../../machine/memory/value.ts'
+import { Workspace, Refusal } from '../workspace/workspace.ts'
+import { Process } from './process.ts'
+
+type Invocation = Parameters<Tool['execute']>[1]
+export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; timeout?: number; yield_time_ms?: number }>
+export type Input = Readonly<{ session_id: string; chars?: string; end?: boolean; terminate?: boolean; after?: number; yield_time_ms?: number }>
+type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
+
+// The host owns yielded processes. A tool invocation only owns its bounded wait.
+export class Processes {
+  readonly version: string
+  readonly #workspace: Workspace
+  readonly #environment: Readonly<Record<string, string>>
+  readonly #clock: Clock
+  readonly #sessions = new Map<string, Session>()
+  readonly #live = new Set<Process>()
+  readonly #operations = new Map<AbortController, Promise<ToolResult>>()
+  readonly #failures: Error[] = []
+  #closed = false
+
+  constructor(workspace: Workspace, environment: Readonly<Record<string, string>>, clock: Clock) {
+    this.#workspace = workspace
+    this.#environment = Object.freeze({ ...environment })
+    this.#clock = clock
+    this.version = digest(encode({ implementation: 2, platform: process.platform, workspace: workspace.version, environment,
+      timeout: 900000, finiteTimeout: 30000, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
+  }
+
+  exec(args: Command, call: Invocation): Promise<ToolResult> {
+    return this.#invoke(call, async signal => {
+      if (!args.command || args.command.includes('\0') || args.args?.some(value => value.includes('\0'))) throw new Refusal('Expected an executable and arguments without NUL bytes')
+      const yielded = args.yield_time_ms !== undefined
+      const timeout = args.timeout ?? (yielded ? 120000 : 30000)
+      if (!yielded && timeout > 30000) throw new Refusal('Commands over 30 seconds require yield_time_ms and an explicit process session')
+      const cwd = await this.#workspace.directory(args.cwd ?? '.')
+      signal.throwIfAborted()
+      if (this.#closed) throw new Refusal('Computer is closed')
+      if (this.#live.size >= 8) throw new Refusal('Computer process capacity reached')
+      let sequence = 0
+      const deadline = this.#clock.now() + timeout
+      const process = new Process({ command: args.command, ...(args.args ? { args: args.args } : {}), cwd, timeout,
+        bytes: yielded ? 1048576 : 65536 }, this.#environment, this.#clock,
+      yielded ? undefined : async fragment => {
+        signal.throwIfAborted()
+        await call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: fragment })
+      })
+      this.#live.add(process)
+      const settled = () => { this.#live.delete(process); if (process.cleanupFailure) this.#failures.push(process.cleanupFailure) }
+      void process.done.then(settled, settled)
+      const abort = () => { void process.stop().catch(() => {}) }
+      signal.addEventListener('abort', abort, { once: true })
+      try {
+        await process.ready.catch(() => { throw new Refusal('Executable could not be started') })
+        signal.throwIfAborted()
+        if (!yielded) {
+          await process.write('', true, signal)
+          await process.done
+          signal.throwIfAborted()
+          let page = process.read(), stdout = page.stdout, stderr = page.stderr
+          while (page.more) { page = process.read(page.cursor); stdout += page.stdout; stderr += page.stderr }
+          return { isError: false, content: { stdout, stderr, exitCode: page.exitCode, signal: page.signal,
+            timedOut: page.timedOut, truncated: page.truncated } }
+        }
+        const page = await process.observe(0, args.yield_time_ms!, signal)
+        signal.throwIfAborted()
+        // Old completed handles may be evicted; a live process is never evicted.
+        while (this.#sessions.size >= 32) {
+          const ended = [...this.#sessions].find(([, session]) => session.process.finished)
+          if (!ended) throw new Refusal('Retained process capacity reached')
+          this.#sessions.delete(ended[0])
+        }
+        const session_id = randomUUID()
+        this.#sessions.set(session_id, { process, cwd, deadline })
+        return { isError: false, content: { session_id, cwd, deadline, ...page } }
+      } catch (error) {
+        await process.stop()
+        await process.done.catch(() => {})
+        signal.throwIfAborted()
+        throw error
+      } finally { signal.removeEventListener('abort', abort) }
+    })
+  }
+
+  write(args: Input, call: Invocation): Promise<ToolResult> {
+    return this.#invoke(call, async signal => {
+      const session = this.#sessions.get(args.session_id)
+      if (!session) throw new Refusal('Unknown process session; it may have expired or the host restarted. Do not assume the command completed or retry its effects.')
+      const after = args.after ?? 0, process = session.process
+      process.read(after)
+      if (args.terminate && (args.chars || args.end)) throw new Refusal('Termination cannot include process input')
+      if (args.terminate) { await process.stop(); await process.done }
+      else await process.write(args.chars ?? '', args.end ?? false, signal)
+      const page = await process.observe(after, args.yield_time_ms ?? 1000, signal)
+      return { isError: false, content: { session_id: args.session_id, cwd: session.cwd, deadline: session.deadline, ...page } }
+    })
+  }
+
+  #invoke(call: Invocation, operation: (signal: AbortSignal) => Promise<ToolResult>): Promise<ToolResult> {
+    if (this.#closed) return Promise.reject(new Error('Computer is closed'))
+    if (this.#failures.length) return Promise.reject(new Error('Process cleanup could not be confirmed', { cause: this.#failures[0] }))
+    const abort = new AbortController(), signal = AbortSignal.any([call.signal, abort.signal])
+    const result = (async () => {
+      signal.throwIfAborted()
+      try { return await operation(signal) }
+      catch (error) {
+        if (error instanceof Refusal) return { isError: true, content: error.message }
+        throw error
+      }
+    })()
+    this.#operations.set(abort, result)
+    void result.then(() => this.#operations.delete(abort), () => this.#operations.delete(abort))
+    return result
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    const operations = [...this.#operations]
+    for (const [abort] of operations) abort.abort()
+    await Promise.allSettled([...this.#live].map(async process => { await process.stop(); await process.done }))
+    await Promise.allSettled(operations.map(([, result]) => result))
+    this.#sessions.clear()
+    if (this.#failures.length) throw new Error('Process cleanup could not be confirmed', { cause: this.#failures[0] })
+  }
+}

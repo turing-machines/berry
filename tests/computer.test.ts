@@ -1,0 +1,149 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { Processes } from '../adapters/computer/processes.ts'
+import { processTools } from '../adapters/computer/tools.ts'
+import { Workspace } from '../adapters/workspace/workspace.ts'
+import { SystemClock } from '../adapters/clock/system.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import type { Json } from '../machine/memory/value.ts'
+import type { Binding } from '../machine/control/step.ts'
+import { setup } from './helpers.ts'
+
+type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;
+  state: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean; deadline: number }
+const clock = new SystemClock(), signal = new AbortController().signal
+const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'berry-computer-')), workspace = new Workspace(root)
+  const processes = new Processes(workspace, environment, clock), tools = processTools(processes)
+  t.after(async () => { await processes.close(); await workspace.close(); await rm(root, { recursive: true, force: true }) })
+  let calls = 0
+  const call = (name: string, args: Json, abort = signal) => tools.find(tool => tool.definition.name === name)!
+    .execute(args, { id: `computer-${++calls}`, signal: abort })
+  const start = async (code: string, fields: Record<string, Json> = {}, abort = signal) => {
+    const result = await call('exec', { command: process.execPath, args: ['-e', code], yield_time_ms: 0, timeout: 5000, ...fields }, abort)
+    assert.equal(result.isError, false, JSON.stringify(result.content))
+    return result.content as Observation
+  }
+  const observe = async (id: string, fields: Record<string, Json> = {}, abort = signal) => {
+    const result = await call('write_stdin', { session_id: id, yield_time_ms: 100, ...fields }, abort)
+    assert.equal(result.isError, false, JSON.stringify(result.content))
+    return result.content as Observation
+  }
+  const drain = async (initial: Observation, until: (value: Observation) => boolean) => {
+    let result = initial, stdout = result.stdout, stderr = result.stderr
+    const deadline = Date.now() + 7000
+    while (!until(result) || result.more) {
+      assert.ok(Date.now() < deadline, 'Process witness reached its deadline')
+      result = await observe(result.session_id, { after: result.cursor })
+      stdout += result.stdout; stderr += result.stderr
+    }
+    return { ...result, stdout, stderr }
+  }
+  return { root, workspace, processes, tools, call, start, observe, drain }
+}
+
+test('yielded sessions preserve exact stdin, EOF, output cursors and a fixed lifetime after the launching call ends', async t => {
+  const f = await fixture(t), launch = new AbortController()
+  const first = await f.start(`process.stdout.write('ready'); process.stdin.setEncoding('utf8');
+    let input = ''; process.stdin.on('data', data => { input += data; process.stdout.write(data) });
+    process.stdin.on('end', () => { require('node:fs').writeFileSync('input.txt', input); process.stderr.write('finished'); process.exitCode = 7 })`, {}, launch.signal)
+  launch.abort()
+  const ready = await f.drain(first, page => page.stdout.includes('ready'))
+  const again = await f.observe(first.session_id, { after: 0, yield_time_ms: 0 })
+  assert.equal(again.stdout, ready.stdout)
+  assert.equal(again.deadline, first.deadline)
+  const sent = await f.observe(first.session_id, { chars: '🌍 exact', after: ready.cursor })
+  const closed = await f.observe(first.session_id, { end: true, after: sent.cursor })
+  const done = await f.drain(closed, page => page.state === 'exited')
+  assert.equal(done.exitCode, 7)
+  assert.equal(done.timedOut, false)
+  assert.equal(done.deadline, first.deadline)
+  assert.equal(await readFile(join(f.root, 'input.txt'), 'utf8'), '🌍 exact')
+  assert.equal((await f.call('write_stdin', { session_id: first.session_id, chars: 'late' })).isError, true)
+})
+
+test('output pages preserve Unicode and can be replayed without consuming a hidden cursor', async t => {
+  const f = await fixture(t), expected = '🌍'.repeat(22000)
+  const first = await f.start(`process.stdout.write('🌍'.repeat(22000)); process.stderr.write('diagnostic')`)
+  const done = await f.drain(first, page => page.state === 'exited')
+  assert.equal(done.stdout, expected)
+  assert.equal(done.stderr, 'diagnostic')
+  assert.equal(done.truncated, false)
+  const replay = await f.drain(await f.observe(first.session_id, { after: 0 }), page => page.state === 'exited')
+  assert.equal(replay.stdout, expected)
+  assert.equal(replay.cursor, done.cursor)
+})
+
+test('a cancelled observation leaves the session alive; explicit termination stops it', async t => {
+  const f = await fixture(t)
+  const first = await f.start(`process.stdout.write('ready'); process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
+  const ready = await f.drain(first, page => page.stdout.includes('ready'))
+  const abort = new AbortController()
+  const waiting = f.observe(first.session_id, { after: ready.cursor, yield_time_ms: 30000 }, abort.signal)
+  const cancelled = assert.rejects(waiting, /abort/i)
+  abort.abort()
+  await cancelled
+  const echoed = await f.drain(await f.observe(first.session_id, { chars: 'still alive', after: ready.cursor }), page => page.stdout.includes('still alive'))
+  assert.equal(echoed.state, 'running')
+  const ended = await f.observe(first.session_id, { terminate: true, after: echoed.cursor })
+  assert.equal(ended.state, 'exited')
+  assert.equal(ended.timedOut, false)
+})
+
+test('invalid cursors and conflicting operations reject input before effects', async t => {
+  const f = await fixture(t)
+  const first = await f.start(`let text = ''; process.stdin.on('data', data => { text += data });
+    process.stdin.on('end', () => { require('node:fs').writeFileSync('observed.txt', text) })`)
+  for (const fields of [{ after: 999, chars: 'wrong' }, { terminate: true, chars: 'wrong' }]) {
+    assert.equal((await f.call('write_stdin', { session_id: first.session_id, ...fields })).isError, true)
+  }
+  await f.drain(await f.observe(first.session_id, { chars: 'accepted', end: true }), page => page.state === 'exited')
+  assert.equal(await readFile(join(f.root, 'observed.txt'), 'utf8'), 'accepted')
+})
+
+test('session timeout, output overflow and host capacity have finite observable outcomes', async t => {
+  const f = await fixture(t)
+  const timeout = await f.drain(await f.start(`setInterval(() => {}, 1000)`, { timeout: 150 }), page => page.state === 'exited')
+  assert.equal(timeout.timedOut, true)
+  const overflow = await f.drain(await f.start(`process.stdout.write('x'.repeat(1100000)); setInterval(() => {}, 1000)`), page => page.state === 'exited')
+  assert.equal(overflow.truncated, true)
+  assert.equal(overflow.stdout.length, 1048576)
+  for (let count = 0; count < 8; count++) await f.start(`setInterval(() => {}, 1000)`)
+  const refused = await f.call('exec', { command: process.execPath, args: ['-e', 'throw Error("must not launch")'], yield_time_ms: 0 })
+  assert.equal(refused.isError, true)
+  assert.match(String(refused.content), /capacity/)
+  await f.processes.close()
+})
+
+test('accepted process observations survive recovery while host handles are never reconstructed or commands replayed', async t => {
+  const f = await fixture(t)
+  const main: Binding = { id: 'launch', version: '1', definition: { name: 'launch', description: 'Launch a computer session', output: { type: 'object' } },
+    step: ({ state, results }) => state === null ? { state: true, consume: [], calls: [{ target: 'exec', args: {
+      command: process.execPath, args: ['-e', `require('node:fs').appendFileSync('effects', 'x'); process.stdout.write('recorded'); setInterval(() => {}, 1000)`],
+      yield_time_ms: 1000, timeout: 5000,
+    } }] } : { state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome } }
+  const bindings = f.tools.map(tool => ({ id: tool.definition.name, version: f.processes.version, tool }))
+  const first = await setup([main, ...bindings])
+  const id = await first.control.start('launch', undefined, ['exec'], { calls: 1, steps: 4, concurrency: 1, deadline: 10000 })
+  const outcome = await first.control.run(id)
+  assert.equal(outcome.status, 'completed')
+  const session = outcome.content as Observation
+  assert.equal(session.stdout, 'recorded')
+  await first.control.close()
+  await f.processes.close()
+  const fresh = new Processes(f.workspace, environment, clock), tools = processTools(fresh)
+  t.after(() => fresh.close())
+  const restored = await setup([main, ...tools.map(tool => ({ id: tool.definition.name, version: fresh.version, tool }))],
+    new MemoryStore(await Array.fromAsync(first.store.read())))
+  t.after(() => restored.control.close())
+  assert.deepEqual(await restored.control.run(id), outcome)
+  const lost = await tools[1]!.execute({ session_id: session.session_id }, { id: 'read-after-restart', signal })
+  assert.equal(lost.isError, true)
+  assert.match(String(lost.content), /Unknown process session/)
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'x')
+})

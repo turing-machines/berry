@@ -322,15 +322,20 @@ Supply an existing directory separately from the machine state:
 npm run cli -- run /tmp/berry-project.sqlite "Inspect the project, fix the failing test and verify it" --assembly assemblies/workspace.yaml --workspace /path/to/project
 ```
 
-This assembly provides `list_directory`, `read_text_file`, `write_file`,
-`edit_file` and `exec`. Reads return whole-file versions; mutations refuse stale
-versions. Commands run with closed stdin, at most 30 seconds and 64 KiB of output.
-Stdout/stderr fragments use the common call port. The CLI prints the final answer.
-Cancellation and host close terminate the POSIX process group and join cleanup.
+This assembly provides `create_directory`, `list_directory`, `read_text_file`,
+`read_media_file`, `write_file`, `edit_file`, `exec` and `write_stdin`. Text reads
+return whole-file versions; mutations refuse stale versions. Media reads return
+native content parts. Finite commands close stdin and allow at most 30 seconds
+and 64 KiB of output. Their stdout/stderr fragments use the common call port.
+Explicit `yield_time_ms` returns a process session for later input and observation.
+Sessions have a fixed timeout (default two minutes, maximum fifteen), bounded
+output and explicit termination; host close joins cleanup. The CLI prints the
+agent's final answer.
 
 Commands execute with the host account's authority; the workspace is not an OS
-sandbox. State must be outside it. Windows, interactive terminals, detached jobs
-and process reattachment are not implemented. See [Workspace](docs/WORKSPACE.md)
+sandbox. State must be outside it. Pipes use POSIX process groups or the Windows
+live-tree termination boundary. PTYs and crash-surviving process reattachment
+remain separate work. See [Workspace](docs/WORKSPACE.md)
 for publication, cleanup and recovery guarantees.
 
 `npm run test:workspace` runs a paid Haiku acceptance in a fresh temporary
@@ -423,7 +428,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Content](docs/CONTENT.md): addressed reads, retained references and native interface presentation.
 - [Tools](docs/TOOLS.md): schemas, continuations, call and result contracts.
 - [Ports](docs/PORTS.md): running input, intermediate output, progress and reconnect limits.
-- [Workspace](docs/WORKSPACE.md): versioned text files, finite commands and process cleanup.
+- [Workspace](docs/WORKSPACE.md): files, media reads, finite commands and bounded process sessions.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
 - [Compositions](docs/COMPOSITIONS.md): classifier-led cascade and dynamic evidence selection.
 - [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.

@@ -2,6 +2,7 @@ import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from './workspace.ts'
+import { readContent } from '../../machine/ports/content.ts'
 
 const text: Schema = { type: 'string' }
 const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000 }
@@ -20,11 +21,21 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
     } }
   }
   return [
+    tool('create_directory', 'Create workspace directories, including missing parents. Existing directories are accepted; links and files are refused.',
+      { path: text }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
     tool('list_directory', 'List a bounded page of workspace directory entries. Paths are relative to the workspace.',
       { path: text, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
     tool('read_text_file', 'Read a UTF-8 file window and its whole-file version. Use the version for writes. Lines are zero-based.',
       { path: text, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],
       (a, s) => workspace.window(a.path as string, a.offset as number ?? 0, a.limit as number ?? 200, s)),
+    tool('read_media_file', 'Read at most 1 MiB of file bytes as native media content. Supply its MIME mediaType; the selected model must support it. Does not infer MIME type or fetch a URL.',
+      { path: text, mediaType: text }, ['path', 'mediaType'], async (a, s) => {
+        const path = a.path as string, mediaType = a.mediaType as string
+        readContent({ parts: [{ mediaType, raw: '', filename: path }] })
+        const file = await workspace.bytes(path, s)
+        return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes }) },
+          { mediaType, raw: file.content.toString('base64'), filename: path }] }
+      }),
     tool('write_file', 'Write UTF-8 text. Omit version only to create a new file; provide the last read version to replace an existing file.',
       { path: text, content: text, version: text }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),

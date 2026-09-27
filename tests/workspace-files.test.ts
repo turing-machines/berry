@@ -102,7 +102,31 @@ test('host composition requires workspace separation from storage and pins physi
   const first = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } })
   const second = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } })
   t.after(async () => { await first.close(); await second.close() })
-  assert.equal(first.bindings.length, 18)
+  assert.equal(first.bindings.length, 21)
   assert.notEqual(first.bindings.find(b => b.id === 'exec')!.version, second.bindings.find(b => b.id === 'exec')!.version)
   assert.equal(first.bindings.find(b => b.id === 'read_text_file')!.version, second.bindings.find(b => b.id === 'read_text_file')!.version)
+})
+
+test('directory creation and media reads share workspace boundaries and preserve exact bytes', async t => {
+  const f = await fixture(t)
+  assert.equal((await f.call('create_directory', { path: 'project/assets' })).isError, false)
+  assert.equal((await f.call('create_directory', { path: 'project/assets' })).isError, false)
+  const bytes = Buffer.from([0, 255, 128, 10, 42])
+  await writeFile(join(f.root, 'project/assets/input.bin'), bytes)
+  const read = await f.call('read_media_file', { path: 'project/assets/input.bin', mediaType: 'application/octet-stream' })
+  assert.equal(read.isError, false)
+  const parts = (read.content as { parts: { text?: string; raw?: string; mediaType?: string }[] }).parts
+  assert.deepEqual(Buffer.from(parts[1]!.raw!, 'base64'), bytes)
+  assert.equal(parts[1]!.mediaType, 'application/octet-stream')
+  assert.equal(JSON.parse(parts[0]!.text!).version, `sha256:${createHash('sha256').update(bytes).digest('hex')}`)
+  assert.equal((await f.call('read_text_file', { path: 'project/assets/input.bin' })).isError, true)
+  await symlink(join(f.root, 'project'), join(f.root, 'alias'))
+  for (const path of ['../escape', join(f.root, 'absolute'), 'alias/child', 'project/assets/input.bin/child']) {
+    assert.equal((await f.call('create_directory', { path })).isError, true)
+  }
+  assert.equal((await f.call('read_media_file', { path: 'alias/assets/input.bin', mediaType: 'application/octet-stream' })).isError, true)
+  const abort = new AbortController()
+  abort.abort()
+  await assert.rejects(f.workspace.createDirectory('cancelled/nested', abort.signal), /abort/i)
+  assert.equal((await readdir(f.root)).includes('cancelled'), false)
 })

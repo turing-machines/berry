@@ -3,7 +3,8 @@ import { definition, report } from '../bundles/text/report.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
-import { Exec } from '../adapters/workspace/exec.ts'
+import { Processes } from '../adapters/computer/processes.ts'
+import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
@@ -17,7 +18,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
     { id: 'word-count', version: '1', tool: new WordCount() },
     { id: 'text-report', version: '1', definition, step: report },
   ]
-  let workspace: Workspace | undefined, exec: Exec | undefined, browser: Browser | undefined
+  let workspace: Workspace | undefined, processes: Processes | undefined, browser: Browser | undefined
   if (options) {
     workspace = new Workspace(options.workspace)
     // Resolve the existing prefix too: a symlink must not place history in the workspace.
@@ -28,21 +29,22 @@ export async function components(options?: Readonly<{ workspace: string; environ
     if (!state || state !== '..' && !state.startsWith(`..${sep}`)) {
       throw new Error('Machine state must be outside the workspace')
     }
-    exec = new Exec(workspace, options.environment, new SystemClock())
+    processes = new Processes(workspace, options.environment, new SystemClock())
     bindings.push(...fileTools(workspace).map(tool => ({ id: tool.definition.name, version: workspace!.version, tool })),
-      { id: exec.definition.name, version: exec.version, port: exec.port, tool: exec })
+      ...processTools(processes).map(tool => ({ id: tool.definition.name, version: processes!.version, tool,
+        ...(tool.definition.name === 'exec' ? { port: commandPort } : {}) })))
     try {
       browser = await Browser.create({ workspace: workspace.root, profile: `${physical(resolve(options.state))}.browser`,
         environment: options.environment, headless: options.browser?.headless ?? true,
         ...(options.browser?.cdpEndpoint ? { cdpEndpoint: options.browser.cdpEndpoint } : {}),
         ...(options.browser?.executablePath ? { executablePath: options.browser.executablePath } : {}) })
       bindings.push(...browser.tools.map(tool => ({ id: tool.definition.name, version: browser!.version, tool })))
-    } catch (error) { await exec.close(); await workspace.close(); throw error }
+    } catch (error) { await processes.close(); await workspace.close(); throw error }
   }
   const code = new JavaScript()
   return { bindings: bindings as readonly Binding[], code, resources: browser ? [browser.view] : [], async close(): Promise<void> {
     try { await code.close() } finally {
-      try { await browser?.close() } finally { try { await exec?.close() } finally { await workspace?.close() } }
+      try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
     }
   } }
 }

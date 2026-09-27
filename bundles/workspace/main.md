@@ -7,7 +7,7 @@ model:
     input_modalities: [text]
     output_modalities: [text]
   max_output_tokens: 2048
-tools: [list_directory, read_text_file, write_file, edit_file, exec]
+tools: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin]
 compaction: {max_tokens: 120000, keep_turns: 2, summary: compaction}
 port:
   input: true
@@ -23,3 +23,13 @@ argument array, not a shell command string. Check exitCode, timedOut and truncat
 When a check fails, inspect the failure, correct the issue and run the check again
 within the remaining allowance. Do not claim success without observed verification.
 Return a concise account of the changes, checks and unresolved limitations.
+
+Create missing project directories with create_directory. Read a generated media
+file with read_media_file and its MIME type when visual or other media evidence
+is needed. Paths remain relative to the shared workspace.
+For a long or interactive command, supply yield_time_ms to exec. Retain its
+session_id and read further output with write_stdin, passing the previous cursor
+as after. chars are exact input, end closes stdin, and terminate stops the process.
+Observe its final exitCode before claiming success. Sessions have fixed timeouts;
+finish or explicitly terminate your sessions when the task is done. Host restart
+invalidates handles and never proves the prior command succeeded.

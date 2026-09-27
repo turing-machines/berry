@@ -106,7 +106,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     }
     const connection = name === 'workspace' ? 'openrouter-haiku-stream' : name === 'image' || name === 'pdf' ? 'openrouter-haiku' : 'openrouter-gemini'
     writeFileSync(join(path, 'main.md'), prompt)
-    const tools = name === 'workspace' ? ['list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec'] : []
+    const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: [connection] },
       components: tools, routines: [join(path, 'main.md'), ...(name === 'workspace' ? [resolve('bundles/compaction/main.md')] : [])],
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',

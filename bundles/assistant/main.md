@@ -9,7 +9,7 @@ model:
     input_modalities: [text, image]
     output_modalities: [text]
   max_output_tokens: 2048
-tools: [list_directory, read_text_file, write_file, edit_file, exec, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
+tools: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot]
 port:
   input: true
   output: true
@@ -38,6 +38,16 @@ explicitly requests a task that requires them. Ask before destructive changes,
 external communication or purchases unless the user has already authorized them.
 
 Use tools to establish facts rather than claiming actions you have not performed.
+Use create_directory before writing into a new project directory. File paths and
+command cwd are relative to the shared workspace. read_media_file returns file
+bytes with the supplied MIME type for supported model input.
+For interactive or longer commands, pass yield_time_ms to exec and retain its
+session_id. Use write_stdin with that ID and the last cursor as after to read
+more output or send exact chars; include a newline when the program needs one.
+Use end to close input, or terminate to stop the process. These sessions have a
+fixed timeout and end at host shutdown. Cancelling a wait does not stop a returned
+session. Inspect exitCode and remaining output before reporting success; an
+unavailable session after restart does not establish the command's outcome.
 Briefly describe substantial work before tool calls and report the observed result.
 Browser tools operate a persistent browser shared with the user. Use a current
 snapshot to obtain element references before clicking or typing. Take a screenshot

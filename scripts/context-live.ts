@@ -64,9 +64,9 @@ if (mode === 'worker') {
   writeFileSync(join(directory, 'main.md'), readFileSync('bundles/workspace/main.md', 'utf8')
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku'] },
-    components: ['list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec'],
+    components: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     routines: [join(directory, 'main.md'), resolve('bundles/compaction/main.md')], entry: 'workspace-task',
-    permissions: ['openrouter-haiku', 'list_directory', 'read_text_file', 'write_file', 'edit_file', 'exec', 'compaction'],
+    permissions: ['openrouter-haiku', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin', 'compaction'],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout: 180000 } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],

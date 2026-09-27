@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DesktopMachine } from '../clients/desktop/machine.mjs'
 import { Workspace } from '../adapters/workspace/workspace.ts'
-import { Exec } from '../adapters/workspace/exec.ts'
+import { Processes } from '../adapters/computer/processes.ts'
+import { processTools } from '../adapters/computer/tools.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 const runtime = resolve(process.argv[2])
@@ -13,7 +14,7 @@ console.log(`Native runtime acceptance: ${directory}`)
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
 const options = { directory, runtime, environment: { ...environment, BERRY_SERVER_PORT: '0' }, origin: 'http://127.0.0.1:17891', credentials: async () => ({ openrouter: 'controlled-no-inference' }) }
 const machine = new DesktopMachine(options), attached = new DesktopMachine(options)
-let exec, workspace
+let processes, workspace
 try {
   const [first, duplicate] = await Promise.all([machine.ensure(), machine.ensure()])
   assert.deepEqual(first, duplicate)
@@ -22,7 +23,8 @@ try {
   const info = await (await fetch(first.url + '/machine', { headers: { authorization: `Bearer ${first.token}` }, signal: AbortSignal.timeout(3000) })).json()
   assert.ok(info.executionId)
   workspace = new Workspace(join(directory, 'workspace'))
-  exec = new Exec(workspace, environment, new SystemClock())
+  processes = new Processes(workspace, environment, new SystemClock())
+  const exec = processTools(processes)[0]
   const call = { id: 'native-test', signal: AbortSignal.timeout(10000) }
   const result = await exec.execute({ command: process.execPath, args: ['-e', 'process.stdout.write(process.platform)'] }, call)
   assert.equal(result.content.stdout, process.platform)
@@ -43,4 +45,4 @@ try {
   assert.equal(reopened.machineId, info.machineId)
   assert.equal(reopened.executionId, info.executionId)
   console.log(`PASS ${process.platform}: native startup, one backend, attached owner, exec, timeout, file IO, shutdown and reopening`)
-} finally { await exec?.close(); await workspace?.close(); await machine.stop() }
+} finally { await processes?.close(); await workspace?.close(); await machine.stop() }

@@ -1,6 +1,7 @@
 import { compare } from '../../utils/string.ts'
 import { constants, realpathSync, statSync } from 'node:fs'
-import { lstat, open, opendir, mkdtemp, link, rename, rm } from 'node:fs/promises'
+import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { digest, encode } from '../../machine/memory/value.ts'
 
@@ -64,13 +65,13 @@ export class Workspace {
     return { path, entries, truncated }
   }
 
-  async read(path: string, signal: AbortSignal) {
+  async bytes(path: string, signal: AbortSignal) {
     const target = await this.path(path)
     signal.throwIfAborted()
     const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const before = await handle.stat()
-      if (!before.isFile() || before.size > this.maxBytes) throw new Refusal('Expected a regular text file of at most 1 MiB')
+      if (!before.isFile() || before.size > this.maxBytes) throw new Refusal('Expected a regular file of at most 1 MiB')
       const buffer = Buffer.alloc(this.maxBytes + 1)
       let bytes = 0
       while (bytes < buffer.length) {
@@ -83,12 +84,38 @@ export class Workspace {
       if (bytes > this.maxBytes) throw new Refusal('File exceeds 1 MiB')
       if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
         || current.dev !== after.dev || current.ino !== after.ino) throw new Refusal('File changed during read')
-      let content: string
-      try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, bytes)) }
-      catch { throw new Refusal('File is not valid UTF-8') }
-      if (content.includes('\0')) throw new Refusal('Binary files are not supported')
-      return { content, version: digest(content), bytes, mode: before.mode & 0o777 }
+      const content = buffer.subarray(0, bytes)
+      return { content, version: `sha256:${createHash('sha256').update(content).digest('hex')}`, bytes, mode: before.mode & 0o777 }
     } finally { await handle.close() }
+  }
+
+  async read(path: string, signal: AbortSignal) {
+    const value = await this.bytes(path, signal)
+    let content: string
+    try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(value.content) }
+    catch { throw new Refusal('File is not valid UTF-8') }
+    if (content.includes('\0')) throw new Refusal('Binary files are not supported')
+    return { ...value, content }
+  }
+
+  createDirectory(path: string, signal: AbortSignal) {
+    return this.#serialize(async () => {
+      signal.throwIfAborted()
+      if (!path || path.includes('\0') || isAbsolute(path)) throw new Refusal('Expected a relative workspace path')
+      const rel = relative(this.root, resolve(this.root, path))
+      if (rel === '..' || rel.startsWith(`..${sep}`)) throw new Refusal('Path leaves the workspace')
+      await this.directory('.')
+      let current = '.'
+      for (const part of rel ? rel.split(sep) : []) {
+        current = join(current, part)
+        const target = await this.path(current, true)
+        signal.throwIfAborted()
+        try { await mkdir(target, { mode: 0o700 }) }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+        await this.directory(current)
+      }
+      return { path }
+    })
   }
 
   async window(path: string, offset: number, limit: number, signal: AbortSignal) {

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { Exec } from '../adapters/workspace/exec.ts'
+import { Processes } from '../adapters/computer/processes.ts'
+import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -19,12 +20,13 @@ function port(emit: (message: Parameters<Port['emit']>[0]) => number | Promise<n
 }
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-exec-'))
-  const exec = new Exec(new Workspace(root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock)
-  t.after(async () => { await exec.close(); await rm(root, { recursive: true, force: true }) })
+  const processes = new Processes(new Workspace(root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, clock)
+  const exec = processTools(processes)[0]!
+  t.after(async () => { await processes.close(); await rm(root, { recursive: true, force: true }) })
   const run = (code: string, options: { signal?: AbortSignal; port?: Port; timeout?: number } = {}) => exec.execute({
     command: process.execPath, args: ['-e', code], ...(options.timeout ? { timeout: options.timeout } : {}),
   }, { id: 'exec-test', signal: options.signal ?? signal, ...(options.port ? { port: options.port } : {}) })
-  return { root, exec, run }
+  return { root, exec, processes, run }
 }
 async function waitFor(check: () => boolean | Promise<boolean>, timeout = 3000): Promise<void> {
   const deadline = Date.now() + timeout
@@ -92,7 +94,7 @@ test('cancellation and host close join process-group cleanup including descendan
     })
     const rejected = assert.rejects(running, /abort/i)
     await waitFor(() => pids.length === 2)
-    if (hostClose) await f.exec.close()
+    if (hostClose) await f.processes.close()
     else abort.abort()
     await rejected
     for (const pid of pids) await waitFor(() => stopped(pid))
@@ -125,7 +127,7 @@ test('port publication failure stops the process and rejects success', async t =
 
 test('recorded exec progress survives recovery without repeating a possibly executed command', async t => {
   const f = await fixture(t)
-  const binding: Binding = { id: 'exec', version: f.exec.version, tool: f.exec, port: f.exec.port }
+  const binding: Binding = { id: 'exec', version: f.processes.version, tool: f.exec, port: commandPort }
   const main = program(({ state, results }) => state === null ? { state: 'waiting', consume: [], calls: [{ target: 'exec', args: {
     command: process.execPath, args: ['-e', `require('node:fs').appendFileSync('effects', 'x'); console.log('accepted'); setInterval(() => {}, 1000)`],
   } }] } : { state: 'done', consume: results.map(result => result.id), calls: [],
@@ -137,10 +139,11 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   await waitFor(async () => (await first.control.read(call)).records.length > 0)
   const records = await Array.fromAsync(first.store.read())
   await first.control.close()
-  await f.exec.close()
+  await f.processes.close()
   const observed = await readFile(join(f.root, 'effects'), 'utf8')
-  const fresh = new Exec(new Workspace(f.root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock)
-  t.after(async () => await fresh.close())
+  const freshProcesses = new Processes(new Workspace(f.root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock)
+  const fresh = processTools(freshProcesses)[0]!
+  t.after(async () => await freshProcesses.close())
   let dispatches = 0
   const recovered = await setup([main, { ...binding, tool: { definition: fresh.definition, execute(args, call) {
     dispatches++

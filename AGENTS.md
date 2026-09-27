@@ -450,6 +450,8 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
+| `adapters/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
+| `adapters/workspace/` | Shared workspace paths, versioned text mutations, directory creation and bounded file/media reads. |
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
 | `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, packaged read-only resources, development Tools, composition permissions, and durable generation/classification execution. |
 | `routines/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
