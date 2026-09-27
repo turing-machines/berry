@@ -29,9 +29,12 @@ models:
       type: object
       properties:
         max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-      required: [max_output_tokens]
+        effort: {type: string, enum: [low, high, max]}
+      required: [max_output_tokens, effort]
       additionalProperties: false
-    defaults: {max_output_tokens: 8192}
+    # DeepSeek's thinking default is 64K; reasoning and visible text share it.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    defaults: {max_output_tokens: 65536, effort: high}
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.035'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.29'}

@@ -35,7 +35,7 @@ test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared
   const result = readGeneration((await selected.generation.execute(prepared, call)).content)
   assert.deepEqual(result.usage, { prompt_tokens: 10, completion_tokens: 3, total_tokens: 13, cost: 0.00002 })
   assert.deepEqual(result.calls, [{ id: 'remote-call', name: 'echo', args: 'some text' }])
-  assert.deepEqual(result.metadata, { id: 'response-id', model: 'served-model', provider: 'served-provider' })
+  assert.deepEqual(result.metadata, { id: 'response-id', model: 'served-model', provider: 'served-provider', finish_reason: 'tool_calls' })
   assert.deepEqual(result.continuation, message)
   const next = selected.generation.prepare({ ...input, turns: [{ response: result, results: [{ id: 'remote-call', outcome: { status: 'completed', content: 'done' } }] }] }, selected.settings)
   const body = (next as { body: { messages: Json[] } }).body
@@ -49,6 +49,7 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
   const cases = [
     { finish_reason: 'stop', message: { role: 'assistant', content: '{"result":7}' }, expected: 'completed' },
     { finish_reason: 'length', message: { role: 'assistant', content: '{"result":' }, expected: 'incomplete' },
+    { finish_reason: 'insufficient_system_resource', message: { role: 'assistant', content: null }, expected: 'incomplete' },
     { finish_reason: 'content_filter', message: { role: 'assistant', content: null }, expected: 'refused' },
   ]
   for (const { expected, ...choice } of cases) {
@@ -56,6 +57,7 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
     const request = selected.generation.prepare({ ...input, output: { type: 'integer' } }, selected.settings)
     const result = readGeneration((await selected.generation.execute(request, call)).content)
     assert.equal(result.status, expected)
+    assert.equal((result.metadata as { finish_reason: string }).finish_reason, choice.finish_reason)
     if (expected === 'completed') assert.equal(result.text, '7')
   }
   const selected = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ choices: [{ finish_reason: 'tool_calls',

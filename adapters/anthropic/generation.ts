@@ -112,6 +112,6 @@ export class AnthropicGeneration implements Generation {
     }
     return { isError: false, content: { status, text, calls, continuation: body.content,
       usage: normalizeUsage(body.usage ?? null, ['input_tokens', 'output_tokens'], ['cache_creation_input_tokens', 'cache_read_input_tokens']),
-      metadata: { id: body.id ?? null, model: body.model ?? null, provider: 'anthropic' } } }
+      metadata: { id: body.id ?? null, model: body.model ?? null, provider: 'anthropic', stop_reason: body.stop_reason } } }
   }
 }

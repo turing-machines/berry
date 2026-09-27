@@ -127,7 +127,7 @@ test('OpenRouter SDK streams recorded text before completion, flushes short frag
   const terminal = (await reader.read()).value!
   const result = readGeneration(terminal.outcome!.content)
   assert.deepEqual(result.usage, { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12, cost: 0.001 })
-  assert.deepEqual(result.metadata, { id: 'generation-1', model: 'served-model', provider: 'served-provider' })
+  assert.deepEqual(result.metadata, { id: 'generation-1', model: 'served-model', provider: 'served-provider', finish_reason: 'stop' })
   assert.equal((await reader.read()).done, true)
   assert.equal(c.requests.length, 1)
 })
@@ -276,6 +276,7 @@ test('stream completion distinguishes schema validation, truncation and refusal 
     if ('content' in scenario) assert.equal(outcome.content, scenario.content)
     if (scenario.finish !== 'stop') {
       const recorded = readGeneration(c.control.view(c.id).calls[0]!.outcome!.content)
+      assert.equal((recorded.metadata as { finish_reason: string }).finish_reason, scenario.finish)
       if (scenario.finish === 'length') assert.equal(recorded.status, 'incomplete')
       if (scenario.finish === 'content_filter') assert.equal(recorded.status, 'refused')
     }

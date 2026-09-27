@@ -50,6 +50,12 @@ BERRY_BENCH_CONNECTION=openrouter-deepseek-v4.1-flash \
   bench/terminal-bench/run.sh -i chess-best-move
 ```
 
+The V4.1 connection uses explicit high reasoning and a 65,536-token output
+allowance, shared by reasoning and visible output. Its first ten-task probe used
+8,192 and exposed a main-model truncation before any visible answer. The updated
+allowance follows DeepSeek's documented thinking default; it changes model
+configuration, not the benchmark's task deadlines or call limits.
+
 `BERRY_BENCH_CALLS` and `BERRY_BENCH_STEPS` set finite root budgets; defaults are
 1,024 calls and 2,048 steps, shared with child executions. Tool concurrency is 2.
 Harbor options follow the wrapper options: `-n` changes concurrent containers,

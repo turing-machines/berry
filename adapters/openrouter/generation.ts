@@ -138,6 +138,6 @@ export class OpenRouterGeneration implements Generation {
     }
     return { isError: false, content: { status, text, calls, continuation: message,
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
-      metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null } } }
+      metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason } } }
   }
 }
