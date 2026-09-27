@@ -25,7 +25,8 @@ Return a concise account of the changes, checks and unresolved limitations.
 
 Create missing project directories with create_directory. Read a generated media
 file with read_media_file and its MIME type when visual or other media evidence
-is needed. Paths remain relative to the shared workspace.
+is needed. File tools name the workspace root; use paths relative to that root or
+absolute paths within it. The same rule applies to command cwd.
 For a long or interactive command, supply yield_time_ms to exec. Retain its
 session_id and read further output with write_stdin, passing the previous cursor
 as after. chars are exact input, end closes stdin, and terminate stops the process.

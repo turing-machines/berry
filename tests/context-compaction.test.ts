@@ -1,4 +1,6 @@
 import { test } from 'node:test'
+import { Context } from '../machine/context/context.ts'
+import { summaryInput } from '../routines/compaction.ts'
 import assert from 'node:assert/strict'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
@@ -109,6 +111,23 @@ test('compaction waits for all tool results before starting its child', async ()
     const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'compaction')!.input))
     assert.deepEqual(summary.exchanges[0].results.map((result: any) => result.outcome.content), ['first', 'second'])
   } finally { await control.close() }
+})
+
+test('summary input preserves semantic exchanges once while transport and accounting remain in history', () => {
+  const response = { ...ask('requested action'), text: 'Observed progress', continuation: {
+    content: 'Observed progress', reasoning_content: 'private provider reasoning', tool_calls: [{ arguments: 'requested action' }],
+  }, metadata: { provider: 'transport-only' } }
+  const result = { id: 'provider-id', outcome: { status: 'completed' as const, content: { usage: 'task evidence', text: 'result' } } }
+  const context = new Context({ selection: { start: 0 }, turns: [{ id: 'turn', response, results: [result],
+    messages: [{ id: 'followup', content: 'User clarification' }] }] })
+  const input = summaryInput(context, 1, 'Instructions', 'Original task')
+  assert.equal(input.includes('private provider reasoning'), false)
+  assert.equal(input.includes('transport-only'), false)
+  assert.equal(input.split('Observed progress').length - 1, 1)
+  assert.equal(input.split('requested action').length - 1, 1)
+  assert.deepEqual(JSON.parse(input).exchanges, [{ id: 'turn', messages: [{ id: 'followup', content: 'User clarification' }],
+    response: { status: response.status, text: response.text, calls: response.calls }, results: [result] }])
+  assert.deepEqual(context.turns[0]!.response, response)
 })
 
 test('accepted summary and undispatched continuation each reopen without repeating inference or tools', async () => {

@@ -33,5 +33,8 @@ export function summaryInput(context: Context, end: number, instructions: string
   const original = content ? { parts: content.parts.map(part => 'text' in part ? part
     : { text: `[Original ${part.mediaType} input remains attached to primary model requests.]` }) } : input ?? null
   return encode({ instructions, input: original, previous_summary: context.selection.summary ?? null,
-    exchanges: context.turns.slice(context.selection.start, end) })
+    exchanges: context.turns.slice(context.selection.start, end).map(({ id, messages, response, results }) => ({
+      id, ...(messages === undefined ? {} : { messages }),
+      response: { status: response.status, text: response.text, calls: response.calls }, results,
+    })) })
 }

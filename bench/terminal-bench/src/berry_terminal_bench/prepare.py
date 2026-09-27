@@ -19,18 +19,22 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def source_files(root: Path) -> dict[str, bytes]:
-    paths = [root / "package.json", root / "package-lock.json"]
-    for name in (*SOURCE_DIRS, "bench/terminal-bench/src"):
-        paths.extend(path for path in (root / name).rglob("*")
-                     if path.suffix in {".ts", ".md", ".yaml", ".json", ".py"}
-                     and not path.name.endswith('.test.ts') and path.is_file())
-    paths += [root / "bench/terminal-bench/pyproject.toml", root / "bench/terminal-bench/uv.lock"]
+def source_files(root: Path, commit: str = "HEAD") -> dict[str, bytes]:
+    required = {"package.json", "package-lock.json", "bench/terminal-bench/pyproject.toml", "bench/terminal-bench/uv.lock"}
+    data = subprocess.check_output(["git", "archive", "--format=tar", commit, "--", *sorted(required),
+                                    *SOURCE_DIRS, "bench/terminal-bench/src"], cwd=root, timeout=30)
     result = {}
-    for path in sorted(paths):
-        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-            raise ValueError(f"Source must be a regular project file: {path}")
-        result[path.relative_to(root).as_posix()] = path.read_bytes()
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for entry in archive:
+            path = Path(entry.name)
+            if entry.isdir() or entry.name not in required and (path.suffix not in {".ts", ".md", ".yaml", ".json", ".py"}
+                                                               or path.name.endswith('.test.ts')):
+                continue
+            if not entry.isfile() or path.is_absolute() or '..' in path.parts:
+                raise ValueError(f"Source must be a regular project file: {entry.name}")
+            result[entry.name] = archive.extractfile(entry).read()
+    if not required <= result.keys():
+        raise ValueError("Selected commit lacks required runtime manifests")
     return result
 
 
@@ -68,17 +72,24 @@ def node_runtime(cache: Path) -> tuple[Path, str]:
     return target, expected
 
 
-def prepare(root: Path, cache: Path) -> Path:
+def prepare(root: Path, cache: Path, revision: str = "HEAD") -> Path:
+    commit = subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"],
+                                     cwd=root, text=True, timeout=30).strip()
     cache.mkdir(parents=True, exist_ok=True)
     node, node_hash = node_runtime(cache)
-    files = source_files(root)
+    files = source_files(root, commit)
     with tempfile.TemporaryDirectory(dir=cache, prefix="prepare-") as temporary:
         stage = Path(temporary)
         source = stage / "source.tar"
         source_hash = write_source(source, files)
-        package = cache / source_hash
+        package = cache / commit / source_hash
+        package.parent.mkdir(parents=True, exist_ok=True)
         if package.exists():
             manifest = json.loads((package / "manifest.json").read_text())
+            if (manifest["git_head"] != commit or manifest["source_sha256"] != source_hash
+                    or manifest["node_sha256"] != node_hash or manifest["node_version"] != NODE_VERSION
+                    or manifest["files"] != {name: sha256(content) for name, content in files.items()}):
+                raise RuntimeError("Prepared agent manifest differs from selected commit or runtime")
             if sha256((package / "agent.tar.gz").read_bytes()) != manifest["archive_sha256"]:
                 raise RuntimeError("Prepared agent archive checksum mismatch; remove this cache entry and prepare again")
             return package
@@ -100,7 +111,6 @@ def prepare(root: Path, cache: Path) -> Path:
         frozen.mkdir()
         with tarfile.open(frozen / "agent.tar.gz", "w:gz") as archive:
             archive.add(app, arcname=".")
-        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
         manifest = {"source_sha256": source_hash, "git_head": commit,
                     "node_version": NODE_VERSION, "node_sha256": node_hash,
                     "archive_sha256": sha256((frozen / "agent.tar.gz").read_bytes()),

@@ -6,7 +6,6 @@ model:
     operation: generation
     input_modalities: [text]
     output_modalities: [text]
-  max_output_tokens: 1024
 ---
 Summarize the supplied completed exchanges together with any previous summary.
 Preserve the original task, constraints, completed actions and observed results,

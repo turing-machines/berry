@@ -8,7 +8,7 @@ export function processTools(processes: Processes): readonly Tool[] {
   const exec: Tool = {
     definition: {
       name: 'exec',
-      description: 'Run an executable with an argument array in the workspace. No implicit shell. Without yield_time_ms, stdin closes and the command ends within 30 seconds. With yield_time_ms, return a host-owned session_id for write_stdin; the process keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.',
+      description: 'Run an executable with an argument array in the workspace. cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes and the command ends within 30 seconds. With yield_time_ms, return a host-owned session_id for write_stdin; the process keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.',
       input: { type: 'object', properties: {
         command: { type: 'string' }, args: { type: 'array', items: { type: 'string' } }, cwd: { type: 'string' },
         timeout: { type: 'integer', minimum: 1, maximum: 900000 },

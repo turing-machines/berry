@@ -56,6 +56,31 @@ test('benchmark host refuses mislabeled model runs before dispatch', async t => 
     async () => { throw new Error('Must not dispatch') }), /Harbor model must match/)
 })
 
+test('production compaction uses catalog output allowance and resumes with a recorded summary', async t => {
+  const config = fixture(t)
+  const allowances: number[] = []
+  const send: typeof fetch = async input => {
+    const body = await (input as Request).json() as { messages: unknown[]; max_tokens: number }
+    allowances.push(body.max_tokens)
+    const count = allowances.length, tools = count <= 3, summary = count === 4
+    if (count === 5) assert.match(JSON.stringify(body.messages), /Retained findings/)
+    return Response.json({ id: `generation-${count}`, model: config.model, provider: 'fixture',
+      choices: [{ finish_reason: tools ? 'tool_calls' : summary && body.max_tokens < 8192 ? 'length' : 'stop',
+        message: { role: 'assistant', content: tools ? '' : summary ? 'Retained findings' : 'Done.',
+          ...(tools ? { tool_calls: [{ id: `list-${count}`, type: 'function', function: {
+            name: 'list_directory', arguments: '{}',
+          } }] } : {}),
+        } }], usage: { prompt_tokens: tools ? 120000 : 100, completion_tokens: 20 } })
+  }
+  const result = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
+  assert.equal(result.outcome.status, 'completed')
+  assert.deepEqual(allowances, [8192, 8192, 8192, 8192, 8192])
+  const reopened = await compose(join(config.logs, 'machine.sqlite'), [], 1)
+  try {
+    assert.equal(reopened.executions.find(execution => execution.target.id === 'compaction')?.outcome?.status, 'completed')
+  } finally { await reopened.close() }
+})
+
 test('benchmark timeout cancels inference and preserves the terminal outcome', async t => {
   const config = { ...fixture(t), deadline: Date.now() + 300 }
   let aborted = false

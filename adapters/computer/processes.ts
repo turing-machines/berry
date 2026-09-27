@@ -54,7 +54,7 @@ export class Processes {
       const abort = () => { void process.stop().catch(() => {}) }
       signal.addEventListener('abort', abort, { once: true })
       try {
-        await process.ready.catch(() => { throw new Refusal('Executable could not be started') })
+        await process.ready
         signal.throwIfAborted()
         if (!yielded) {
           await process.write('', true, signal)

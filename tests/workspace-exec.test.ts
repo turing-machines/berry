@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Processes } from '../adapters/computer/processes.ts'
@@ -76,6 +76,26 @@ test('output overflow and timeout terminate commands within finite bounds', asyn
   assert.equal((timeout.content as { timedOut: boolean }).timedOut, true)
   assert.equal((timeout.content as { signal: string }).signal, 'SIGKILL')
   assert.ok(Date.now() - began < 2500)
+})
+
+test('spawn refusals retain OS diagnostics in both command modes and release capacity', async t => {
+  const f = await fixture(t)
+  const blocked = join(f.root, 'not-executable')
+  await writeFile(blocked, 'not an executable', { mode: 0o600 })
+  for (const yielded of [false, true]) {
+    const cases = [[join(f.root, 'missing'), 'ENOENT'], ...(process.platform === 'win32' ? [] : [[blocked, 'EACCES']])]
+    for (const [command, code] of cases) {
+      for (let attempt = 0; attempt < 9; attempt++) {
+        const result = await f.exec.execute({ command: command!, ...(yielded ? { yield_time_ms: 0 } : {}) }, { id: 'spawn', signal })
+        assert.equal(result.isError, true)
+        assert.match(String(result.content), new RegExp(code!))
+        assert.ok(String(result.content).includes(command!))
+      }
+    }
+  }
+  const result = await f.exec.execute({ command: process.execPath, args: ['-e', 'console.log(process.cwd())'], cwd: f.root }, { id: 'healthy', signal })
+  assert.equal(result.isError, false)
+  assert.equal((result.content as { stdout: string }).stdout.trim(), f.root)
 })
 
 test('cancellation and host close join process-group cleanup including descendants', async t => {

@@ -21,13 +21,19 @@ export class Workspace {
     const stat = statSync(this.root)
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
-    this.version = digest(encode({ implementation: 1, root: this.root, identity: this.#identity, maxBytes: this.maxBytes }))
+    this.version = digest(encode({ implementation: 1, root: this.root, identity: this.#identity, maxBytes: this.maxBytes,
+      paths: ['relative', 'absolute'] }))
+  }
+
+  #resolve(path: string): string {
+    if (typeof path !== 'string' || !path || path.includes('\0')) throw new Refusal('Expected a workspace path without NUL bytes')
+    const target = resolve(this.root, path), rel = relative(this.root, target)
+    if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Refusal(`Path leaves the workspace: ${this.root}`)
+    return target
   }
 
   async path(path: string, absent = false): Promise<string> {
-    if (typeof path !== 'string' || !path || path.includes('\0') || isAbsolute(path)) throw new Refusal('Expected a relative workspace path')
-    const target = resolve(this.root, path), rel = relative(this.root, target)
-    if (rel === '..' || rel.startsWith(`..${sep}`)) throw new Refusal('Path leaves the workspace')
+    const target = this.#resolve(path), rel = relative(this.root, target)
     const root = await lstat(this.root)
     if (!root.isDirectory() || `${root.dev}:${root.ino}` !== this.#identity) throw new Refusal('Workspace root has changed')
     const parts = rel ? rel.split(sep) : []
@@ -102,9 +108,7 @@ export class Workspace {
   createDirectory(path: string, signal: AbortSignal) {
     return this.#serialize(async () => {
       signal.throwIfAborted()
-      if (!path || path.includes('\0') || isAbsolute(path)) throw new Refusal('Expected a relative workspace path')
-      const rel = relative(this.root, resolve(this.root, path))
-      if (rel === '..' || rel.startsWith(`..${sep}`)) throw new Refusal('Path leaves the workspace')
+      const rel = relative(this.root, this.#resolve(path))
       await this.directory('.')
       let current = '.'
       for (const part of rel ? rel.split(sep) : []) {

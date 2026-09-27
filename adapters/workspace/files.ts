@@ -10,7 +10,8 @@ const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000 }
 export function fileTools(workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
     perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>): Tool {
-    const definition = { name, description, input: { type: 'object' as const, properties, required, additionalProperties: false }, output: { type: 'object' as const } }
+    const definition = { name, description: `${description} Workspace root: ${JSON.stringify(workspace.root)}. Paths may be relative to this root or absolute within it.`,
+      input: { type: 'object' as const, properties, required, additionalProperties: false }, output: { type: 'object' as const } }
     return { definition, async execute(args, call) {
       validateInput(definition, args)
       try { return { isError: false, content: await perform(args as Record<string, Json>, call.signal) } }
@@ -23,7 +24,7 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
   return [
     tool('create_directory', 'Create workspace directories, including missing parents. Existing directories are accepted; links and files are refused.',
       { path: text }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
-    tool('list_directory', 'List a bounded page of workspace directory entries. Paths are relative to the workspace.',
+    tool('list_directory', 'List a bounded page of workspace directory entries.',
       { path: text, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
     tool('read_text_file', 'Read a UTF-8 file window and its whole-file version. Use the version for writes. Lines are zero-based.',
       { path: text, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],

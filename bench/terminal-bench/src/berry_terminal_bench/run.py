@@ -1,4 +1,4 @@
-"""Prepare an immutable local snapshot, then hand the trial lifecycle to Harbor."""
+"""Prepare a committed source snapshot, then hand the trial lifecycle to Harbor."""
 import os
 from pathlib import Path
 import platform
@@ -17,8 +17,8 @@ def main() -> None:
     bench = ROOT / "bench/terminal-bench"
     if "--help" in args or "-h" in args:
         os.execv(sys.executable, [sys.executable, "-c", "from harbor.cli.main import app; app()", "run", "--help"])
-    package = prepare(ROOT, bench / ".cache")
-    print(f"Berry source snapshot: {package.name}", flush=True)
+    package = prepare(ROOT, bench / ".cache", os.environ.get("BENCH_COMMIT", "HEAD"))
+    print(f"Berry commit: {package.parent.name}; source snapshot: {package.name}", flush=True)
     if args == ["--prepare-only"]:
         print(package, flush=True)
         return

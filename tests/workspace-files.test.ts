@@ -56,6 +56,26 @@ test('create, exact edit, external change and stale writes obey optimistic versi
   assert.deepEqual(await readdir(f.root), ['x'])
 })
 
+test('absolute and relative paths address the same workspace files without widening authority', async t => {
+  const f = await fixture(t)
+  assert.equal((await f.call('create_directory', { path: f.root })).isError, false)
+  assert.equal((await f.call('create_directory', { path: join(f.root, 'project/assets') })).isError, false)
+  const path = join(f.root, 'project/assets/answer.txt')
+  const created = await f.workspace.write(path, 'one', undefined, signal)
+  assert.equal(await readFile(path, 'utf8'), 'one')
+  assert.equal((await f.workspace.read('project/assets/answer.txt', signal)).version, created.version)
+  const edited = await f.workspace.edit('project/assets/answer.txt', created.version, 'one', 'two', signal)
+  assert.equal((await f.workspace.read(path, signal)).version, edited.version)
+  assert.equal((await f.workspace.list(join(f.root, 'project/assets'), 10, signal)).entries[0]!.name, 'answer.txt')
+  await assert.rejects(f.workspace.write(path, 'stale', created.version, signal), /Version conflict/)
+  await symlink(join(f.root, 'project'), join(f.root, 'alias'))
+  for (const outside of [join(f.root + '-sibling', 'child'), join(f.root, '..', 'escape'), join(f.root, 'alias/child')]) {
+    await assert.rejects(f.workspace.createDirectory(outside, signal))
+    await assert.rejects(f.workspace.write(outside, 'escape', undefined, signal))
+  }
+  assert.equal(await readFile(path, 'utf8'), 'two')
+})
+
 test('concurrent writes have one winner; ambiguous edits and pre-cancelled writes leave bytes intact', async t => {
   const f = await fixture(t)
   const { version } = await f.workspace.write('x', 'same same', undefined, signal)
@@ -121,7 +141,7 @@ test('directory creation and media reads share workspace boundaries and preserve
   assert.equal(JSON.parse(parts[0]!.text!).version, `sha256:${createHash('sha256').update(bytes).digest('hex')}`)
   assert.equal((await f.call('read_text_file', { path: 'project/assets/input.bin' })).isError, true)
   await symlink(join(f.root, 'project'), join(f.root, 'alias'))
-  for (const path of ['../escape', join(f.root, 'absolute'), 'alias/child', 'project/assets/input.bin/child']) {
+  for (const path of ['../escape', join(f.root + '-outside', 'child'), 'alias/child', 'project/assets/input.bin/child']) {
     assert.equal((await f.call('create_directory', { path })).isError, true)
   }
   assert.equal((await f.call('read_media_file', { path: 'alias/assets/input.bin', mediaType: 'application/octet-stream' })).isError, true)

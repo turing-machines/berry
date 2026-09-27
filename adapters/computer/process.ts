@@ -38,7 +38,11 @@ export class Process {
       shell: false, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.ready = new Promise((resolve, reject) => {
       this.#child.once('spawn', resolve)
-      this.#child.once('error', reject)
+      this.#child.once('error', error => {
+        this.#failure = this.#child.pid === undefined ? new Refusal(error.message) : error
+        reject(this.#failure)
+        void this.stop().catch(() => {})
+      })
     })
     void this.ready.catch(() => {})
     this.#closure = new Promise(resolve => this.#child.once('close', () => { this.#closed = true; resolve() }))
@@ -46,10 +50,6 @@ export class Process {
     this.#failed = new Promise<never>((_, fail) => { reject = fail })
     this.#reject = reject
     this.#child.stdin.on('error', () => {})
-    this.#child.once('error', error => {
-      this.#failure = this.#child.pid === undefined ? new Refusal('Executable could not be started') : error
-      void this.stop().catch(() => {})
-    })
     this.#child.once('exit', () => { void this.stop().catch(() => {}) })
     let size = 0
     const streams = (['stdout', 'stderr'] as const).map(async stream => {

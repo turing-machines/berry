@@ -28,6 +28,9 @@ bench/terminal-bench/run.sh -k 5
 
 # Prepare the exact source/runtime/dependency snapshot without inference.
 bench/terminal-bench/run.sh --prepare-only
+
+# Run a specified committed revision (default: HEAD).
+BENCH_COMMIT=9068e913 bench/terminal-bench/run.sh -i constraints-scheduling
 ```
 
 Default model: `deepseek/deepseek-v4-flash`, catalog connection
@@ -56,9 +59,11 @@ concurrency modest; the default is 1. No results are uploaded automatically.
   `7131e4375048a0e408a8fb404b5f499d726b695b`; a changed cached dataset is refused.
   `BENCH_DATASET_PATH=/absolute/path/to/tasks` explicitly selects another local
   dataset. Such a run is not identified as the default pinned dataset.
-- The runner freezes the current source bytes, including uncommitted source,
-  before launching Harbor. It records every included file's SHA-256 and the
-  archive hash. `git_head` is context, **not** a claim that the worktree is clean.
+- The runner reads source from `git archive` at the resolved `BENCH_COMMIT`
+  (default `HEAD`). Uncommitted and untracked source cannot enter that snapshot.
+  It records the exact commit, every included file's SHA-256 and the archive hash.
+  Cache identity includes both the commit and source hash, so even identical
+  runtime bytes in different commits retain the correct provenance.
   One source snapshot supplies both the host Python adapter and container runner.
   Legacy, datasets, credentials, user history and host `node_modules` are excluded.
 - Node **24.20.0**, Linux x64, is checked against the official distribution's

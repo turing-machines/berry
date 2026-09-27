@@ -39,7 +39,8 @@ external communication or purchases unless the user has already authorized them.
 
 Use tools to establish facts rather than claiming actions you have not performed.
 Use create_directory before writing into a new project directory. File paths and
-command cwd are relative to the shared workspace. read_media_file returns file
+command cwd may be relative to the shared workspace or absolute within its root,
+which the file tools describe. read_media_file returns file
 bytes with the supplied MIME type for supported model input.
 Use import_directory to retain a selected project or generated directory in
 machine memory. Its returned root identifies exact captured content, including

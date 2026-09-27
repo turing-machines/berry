@@ -1,8 +1,11 @@
 import asyncio
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import tempfile
+import subprocess
+import tarfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -11,10 +14,55 @@ from harbor.models.task.config import TaskConfig
 from harbor.models.trial.config import TrialConfig
 
 from berry_terminal_bench.agent import BerryAgent, timeout_seconds
-from berry_terminal_bench.prepare import source_files, write_source, sha256, ROOT
+from berry_terminal_bench.prepare import source_files, write_source, sha256, prepare, ROOT, SOURCE_DIRS, NODE_VERSION
 
 
 class AgentTests(unittest.TestCase):
+    def test_snapshot_uses_committed_bytes_and_cache_keeps_commit_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'repo'
+            root.mkdir()
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Witness', '-c', 'user.email=witness@example.invalid',
+                                                *args], cwd=root, text=True).strip()
+            git('init', '-q')
+            for directory in (*SOURCE_DIRS, 'bench/terminal-bench/src'):
+                path = root / directory / 'fixture.ts'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('committed bytes')
+            for name in ('package.json', 'package-lock.json', 'bench/terminal-bench/pyproject.toml', 'bench/terminal-bench/uv.lock'):
+                (root / name).write_text('{}')
+            git('add', '.')
+            git('commit', '-qm', 'First')
+            first = git('rev-parse', 'HEAD')
+            # Uncommitted and untracked files cannot enter a commit-pinned run.
+            (root / 'machine/fixture.ts').write_text('dirty bytes')
+            (root / 'machine/untracked.ts').write_text('untracked bytes')
+            files = source_files(root)
+            self.assertEqual(files['machine/fixture.ts'], b'committed bytes')
+            self.assertNotIn('machine/untracked.ts', files)
+            node = Path(temporary) / 'node.tar.gz'
+            with tarfile.open(node, 'w:gz') as archive:
+                content = b'#!/bin/sh\nexit 0\n'
+                entry = tarfile.TarInfo(f'node-v{NODE_VERSION}-linux-x64/bin/node')
+                entry.size, entry.mode = len(content), 0o755
+                archive.addfile(entry, io.BytesIO(content))
+            with patch('berry_terminal_bench.prepare.node_runtime', return_value=(node, sha256(node.read_bytes()))):
+                cache = Path(temporary) / 'cache'
+                a = prepare(root, cache)
+                git('commit', '--allow-empty', '-qm', 'Same source, new commit')
+                second = git('rev-parse', 'HEAD')
+                b = prepare(root, cache)
+                ma, mb = [json.loads((p / 'manifest.json').read_text()) for p in (a, b)]
+                self.assertEqual(ma['git_head'], first)
+                self.assertEqual(mb['git_head'], second)
+                self.assertEqual(ma['source_sha256'], mb['source_sha256'])
+                self.assertNotEqual(a, b)
+                self.assertEqual(prepare(root, cache), b)
+                (b / 'agent.tar.gz').write_bytes(b'corrupt cache')
+                with self.assertRaisesRegex(RuntimeError, 'checksum'):
+                    prepare(root, cache)
+
     def test_install_uploads_runtime_bytes_instead_of_a_host_cache_symlink(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
