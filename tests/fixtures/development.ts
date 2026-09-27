@@ -89,8 +89,11 @@ export function step({input}) {
         const installation = messages.findLast((message, index) => message.role === 'tool'
           && messages[index - 1]?.tool_calls?.[0]?.function.name === 'install_agent')
         assert.ok(installation)
+        const root = JSON.parse(installation.content).root
+        const prior = JSON.parse(text).previous?.installations?.[0]
+        const selection = opened.machine.selections.find(item => item.root === prior)
         return answer(JSON.stringify({ summary: `Verified notebook ${revision} revision.`,
-          installations: [JSON.parse(installation.content).root], tests: [result.executionId] }))
+          installations: [root], tests: [result.executionId], selections: [{id: selection?.id ?? root, version: selection?.version ?? 0, root}] }))
       }
       assert.ok(!result.outcome, JSON.stringify(result))
       return call('inspect_agent', { target: result.executionId })

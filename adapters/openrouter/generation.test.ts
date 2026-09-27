@@ -81,3 +81,19 @@ test('composition chooses only configured connections and preserves an explicit 
   assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
   assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
 })
+
+test('M3 tool use keeps final schema validation without constraining intermediate replies to JSON', async () => {
+  for (const tools of [[], input.tools]) {
+    const catalog = models(declaration, {openrouter: 'fixture-key'}, async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      assert.equal(!!body.response_format, tools.length === 0)
+      assert.equal(!!body.plugins?.some((plugin: {id: string}) => plugin.id === 'response-healing'), tools.length === 0)
+      assert.match(body.messages[0].content, /Final response format/)
+      return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'not JSON'}}]})
+    }, ['openrouter-minimax-m3'])
+    const selected = catalog.resolve({select: {operation: 'generation', interaction: 'request'}, max_output_tokens: 512},
+      {operation: 'generation', tools: tools.length > 0, structured_output: true})
+    const result = await selected.generation.execute(selected.generation.prepare({...input, tools, output: {type: 'integer'}}, selected.settings), call)
+    assert.equal(result.isError, true, 'Omitting wire constraints must not accept an invalid final result')
+  }
+})

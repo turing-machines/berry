@@ -20,7 +20,7 @@ export type RoutineDefinition = Readonly<{
   conversation?: true
 }>
 
-export type Instructions = Readonly<{ definition: Readonly<{ name: string; description: string }>; instructions: string; tools?: readonly string[] }>
+export type Instructions = Readonly<{ definition: Readonly<Pick<ToolDefinition, 'name' | 'title' | 'description'>>; instructions: string; tools?: readonly string[] }>
 export type CodeDefinition = Readonly<{
   definition: ToolDefinition
   language: 'javascript'
@@ -66,7 +66,7 @@ export function parseSource(source: string): SourceDefinition {
   if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
   const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
   if (!isObject(raw)) throw new Error('Routine frontmatter must be an object')
-  const fields = ['name', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language']
+  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language']
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
   if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported routine field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {
@@ -87,7 +87,7 @@ export function readInstructions(value: Json): Instructions {
   const data = immutable(value) as Instructions
   if (!isObject(data)
     || !hasKeys(data, ['definition', 'instructions', ...(data.tools === undefined ? [] : ['tools'])])
-    || !data.definition || !hasKeys(data.definition, ['description', 'name'])
+    || !data.definition || !hasKeys(data.definition, ['description', 'name', ...(data.definition.title === undefined ? [] : ['title'])])
     || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
   validateDefinition(data.definition)
   if (data.tools !== undefined && (!Array.isArray(data.tools) || data.tools.some(name => typeof name !== 'string' || !name)

@@ -1,7 +1,7 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, encode, immutable, type Json } from '../memory/value.ts'
 import { isReference, reference, type Reference } from '../memory/memory.ts'
-import { History } from './history.ts'
+import { History, type Transaction } from './history.ts'
 
 type Change = Readonly<{type: 'state.updated'; namespace: string; key: string; previous: number; value: Reference}>
 type Head = Readonly<{version: number; value: Reference}>
@@ -51,18 +51,25 @@ export class State {
   }
 
   set(namespace: string, key: string, version: number, value: Json, signal?: AbortSignal): Promise<StateValue> {
+    const held = immutable(value)
+    return this.#history.transaction(transaction => this.commit(transaction, namespace, key, version, held, [], signal))
+  }
+
+  // A domain owner may include newly prepared content in the same accepted
+  // transition. The caller holds this History's transaction; no nested queue.
+  async commit(transaction: Transaction, namespace: string, key: string, version: number, value: Json,
+    values: readonly Json[] = [], signal?: AbortSignal): Promise<StateValue> {
+    this.#history.assertTransaction(transaction)
     const name = location(namespace, key), held = immutable(value)
     if (!Number.isSafeInteger(version) || version < 0) throw new Error('Invalid state version')
     if (new TextEncoder().encode(encode(held)).byteLength > this.maxBytes) throw new Error('State value exceeds byte limit')
-    return this.#history.transaction(async transaction => {
-      signal?.throwIfAborted()
-      if (this.#history.generation !== this.#generation) throw new Error('Machine generation changed; reopen state')
-      if ((this.#heads.get(name)?.version ?? 0) !== version) throw new Error('State version conflict; read current state before writing')
-      const ref = reference(address(held))
-      const commit = await transaction.commit(this.#history.revision,
-        [{type: 'state.updated', namespace, key, previous: version, value: ref}], [held])
-      this.#heads.set(name, {version: commit.sequence, value: ref})
-      return immutable({version: commit.sequence, value: held})
-    })
+    signal?.throwIfAborted()
+    if (this.#history.generation !== this.#generation) throw new Error('Machine generation changed; reopen state')
+    if ((this.#heads.get(name)?.version ?? 0) !== version) throw new Error('State version conflict; read current state before writing')
+    const ref = reference(address(held))
+    const commit = await transaction.commit(this.#history.revision,
+      [{type: 'state.updated', namespace, key, previous: version, value: ref}], [...values, held])
+    this.#heads.set(name, {version: commit.sequence, value: ref})
+    return immutable({version: commit.sequence, value: held})
   }
 }

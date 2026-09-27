@@ -6,8 +6,8 @@ export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
 export type Observation = Awaited<ReturnType<Machine['queries']['observe']>>
 export type Connection = Readonly<{ url: string; token: string }>
-export type Agent = Readonly<{ id: string; name: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined }>
-export type Instance = Readonly<{ id: string; target: string; executionId: string; conversation: boolean; available: boolean }>
+export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
+export type Instance = Readonly<Pick<Agent, 'id' | 'target' | 'name' | 'title' | 'description' | 'conversation' | 'available' | 'reason'> & {executionId: string}>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 
 export class ApiError extends Error {
@@ -56,7 +56,8 @@ export class Api {
     const value = await this.#json('/machine', signal) as MachineInfo
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
     if (typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
-      || typeof agent.id !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
+      || typeof agent.id !== 'string' || typeof agent.target !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
+      || agent.title !== undefined && typeof agent.title !== 'string'
       || typeof agent.available !== 'boolean' || agent.reason !== undefined && typeof agent.reason !== 'string'
       || agent.instanceId !== undefined && typeof agent.instanceId !== 'string'
       || typeof agent.conversation !== 'boolean' || agent.executionId !== undefined && typeof agent.executionId !== 'string')
@@ -77,17 +78,21 @@ export class Api {
       const page = await this.#json(`/instances?after=${after}&limit=128`, signal) as { items: Instance[]; cursor: number; more: boolean }
       if (!Array.isArray(page.items) || !Number.isSafeInteger(page.cursor) || page.cursor < after
         || typeof page.more !== 'boolean' || page.more && page.cursor <= after
-        || page.items.some(item => !item || typeof item.id !== 'string' || typeof item.target !== 'string'
+        || page.items.some(item => !item || typeof item.id !== 'string' || typeof item.target !== 'string' || typeof item.name !== 'string'
+          || typeof item.description !== 'string' || item.title !== undefined && typeof item.title !== 'string'
           || typeof item.executionId !== 'string' || typeof item.conversation !== 'boolean' || typeof item.available !== 'boolean')) throw new Error('Invalid instance listing')
       items.push(...page.items)
       if (!page.more) return items
       after = page.cursor
     }
   }
-  async startAgent(id: string, requestId: string, signal: AbortSignal): Promise<string> {
-    const value = await this.#json(`/agents/${encodeURIComponent(id)}/start`, signal, { requestId }) as { instanceId?: unknown }
+  async startAgent(id: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
+    const value = await this.#json(`/agents/${encodeURIComponent(id)}/start`, signal, { requestId, ...(input === undefined ? {} : {input}) }) as { instanceId?: unknown }
     if (typeof value.instanceId !== 'string') throw new Error('Invalid instance receipt')
     return value.instanceId
+  }
+  async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<void> {
+    await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root})
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

@@ -19,6 +19,16 @@ input:
         summary: {type: string}
         installations: {type: array, items: {type: string}}
         tests: {type: array, items: {type: string}}
+        selections:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string}
+              version: {type: integer, minimum: 0}
+              root: {type: string}
+            required: [id, version, root]
+            additionalProperties: false
       additionalProperties: false
   required: [goal, previous]
   additionalProperties: false
@@ -31,13 +41,16 @@ output:
     attempts: {type: integer, minimum: 1, maximum: 3}
   required: [done, problems, report, attempts]
   additionalProperties: false
-tools: [developer_build, inspect_agent, developer_check]
+tools: [developer_build, inspect_agent, developer_check, select_agent]
 ---
 export function step({state, input, calls, results}) {
   const consume = results.map(result => result.id)
   const next = (state, target, args) => ({state, consume, calls: [{target, args}]})
   const finish = result => ({state, consume, calls: [], result})
   const review = (report, problems, attempts) => {
+    const selections = report.selections ?? []
+    if (!problems.length && selections.length) return {state: {phase: 'select', report, attempts, offset: calls.length}, consume,
+      calls: selections.map(args => ({target: 'select_agent', args}))}
     if (!problems.length || attempts >= 3) return finish({status: 'completed', content: {
       done: problems.length === 0, problems, report, attempts,
     }})
@@ -49,6 +62,13 @@ export function step({state, input, calls, results}) {
   const baseline = input.previous.installations ?? []
   if (state === null) return next({phase: 'build', attempts: 1}, 'developer_build',
     {goal: input.goal, context: input.context ?? [], previous: input.previous, problems: []})
+  if (state.phase === 'select') {
+    const batch = calls.slice(state.offset, state.offset + state.report.selections.length)
+    if (batch.some(call => call.outcome === null)) return {state, consume, calls: []}
+    const problems = batch.filter(call => call.outcome.status !== 'completed')
+      .map(call => 'Installation selection failed: ' + JSON.stringify(call.outcome))
+    return finish({status: 'completed', content: {done: problems.length === 0, problems, report: state.report, attempts: state.attempts}})
+  }
   if (state.phase === 'inspect') {
     const batch = calls.slice(state.offset, state.offset + state.pending.length)
     if (batch.some(call => call.outcome === null)) return {state, consume, calls: []}
@@ -85,6 +105,9 @@ export function step({state, input, calls, results}) {
           && (result.outcome != null || result.waitingInput && result.output?.type === 'response.completed')
       })
     if (!verified) return missing(state.report)
+    const selections = state.report.selections ?? []
+    if (new Set(selections.map(item => item.id)).size !== selections.length
+      || selections.some(item => !state.report.installations.includes(item.root))) return missing(state.report, 'Selections must identify distinct local entries and inspected deliverable installations.')
     const callable = state.report.installations.some(root => observed(root).sources.some(source => source.model || source.language))
     if (callable && !state.report.tests.some(id => state.report.installations.includes(observed(id).root)))
       return missing(state.report, 'Callable artifacts need observed tests of the current installation, not a build report alone.')
@@ -97,7 +120,8 @@ export function step({state, input, calls, results}) {
     for (const [index, root] of roots.entries()) {
       const {sources, ...artifact} = observed(root)
       const id = 'artifact:' + (index + 1)
-      add(id, {...artifact, current: state.report.installations.includes(root), baseline: baseline.includes(root)})
+      add(id, {...artifact, current: state.report.installations.includes(root), baseline: baseline.includes(root),
+        proposedSelections: selections.filter(item => item.root === root)})
       for (const [index, source] of sources.entries()) {
         const {code, instructions, ...metadata} = source
         add(id + '/source:' + (index + 1), metadata, code ?? instructions ?? '')

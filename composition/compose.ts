@@ -25,7 +25,7 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const state = new State(history)
-    const installations = await Installations.open(history, resources)
+    const installations = await Installations.open(history, resources, state)
     const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations, state)
     if (typeof bindings === 'function') resources.prepare(bindings(machine))()
     if (options.load) await installations.bind(options.load)

@@ -19,13 +19,13 @@ const verdict = (failed: readonly string[] = []) => Object.fromEntries(Object.en
   return [name, {type: 'choice', choice, confidence: 1,
     probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
 }))
-const report = { summary: 'Observed artifact.', installations: ['installation'], tests: ['execution'] }
+const report = { summary: 'Observed artifact.', installations: ['installation'], tests: ['execution'], selections: [] }
 const goal = 'Create and test the requested agent.'
 const artifact = {root: 'installation', available: true, composition: {}, sources: [{language: 'javascript', code: 'Observed source.'}]}
 const observation = {root: 'installation', executionId: 'execution', calls: [], cursor: 0, more: false,
   outcome: {status: 'completed', content: 'Observed test.'}}
 
-async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'developer_check', Tool['execute']>> = {},
+async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'developer_check' | 'select_agent', Tool['execute']>> = {},
   previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = []) {
   assert.ok('code' in work)
   const implementations: Record<string, Tool['execute']> = {
@@ -33,10 +33,12 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
     inspect_agent: async args => ({ isError: false, content: (args as { target: string }).target === 'installation'
       ? artifact : observation }),
     developer_check: async () => ({isError: false, content: verdict()}),
+    select_agent: async args => ({isError: false, content: args as Json}),
     ...overrides,
   }
   const definitions = [build.definition, { name: 'inspect_agent', description: 'Controlled artifact observation.',
-    input: { type: 'object' as const }, output: { type: 'object' as const } }, check.definition]
+    input: { type: 'object' as const }, output: { type: 'object' as const } }, check.definition,
+    {name: 'select_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}}]
   const { control } = await setup([
     { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code) },
     ...definitions.map(definition => ({ id: definition.name, version: '1', tool: { definition, execute: implementations[definition.name]! } })),
@@ -92,7 +94,7 @@ test('missing test observations return feedback without spending a checker call'
       developer_build: async args => {
         const {problems} = args as {problems: string[]}
         assert.equal(problems.length, builds++ ? 1 : 0)
-        return {isError: false, content: empty ? {summary: 'No artifacts.', installations: [], tests: []} : report}
+        return {isError: false, content: empty ? {...report, summary: 'No artifacts.', installations: [], tests: []} : report}
       },
       inspect_agent: async args => ({isError: false, content: (args as {target: string}).target === 'installation'
         ? artifact
@@ -207,4 +209,29 @@ test('earlier user decisions reach both builder and checker separately from the 
     },
   }, {}, context)
   assert.equal((outcome.content as {done: boolean}).done, true)
+})
+
+test('only accepted work selects deliverables; a selection conflict ends without another build', async t => {
+  const selections = [{id: 'notebook', version: 17, root: 'installation'}]
+  for (const mode of ['accepted', 'rejected', 'conflict'] as const) {
+    let reviewed = false, published = 0
+    const {outcome, calls} = await run(t, {
+      developer_build: async () => ({isError: false, content: {...report, selections}}),
+      developer_check: async args => {
+        const records = (args as {evidence: {id: string; text: string}[]}).evidence
+        assert.deepEqual(JSON.parse(records.find(item => item.id === 'artifact:1')!.text).proposedSelections, selections)
+        reviewed = true
+        return {isError: false, content: verdict(mode === 'rejected' ? ['interfaces'] : [])}
+      },
+      select_agent: async args => {
+        assert.equal(reviewed, true)
+        assert.deepEqual(args, selections[0])
+        published++
+        return {isError: mode === 'conflict', content: mode === 'conflict' ? 'Selection changed' : args as Json}
+      },
+    })
+    assert.equal(published, mode === 'rejected' ? 0 : 1)
+    assert.equal((outcome.content as {done: boolean}).done, mode === 'accepted')
+    assert.equal(calls.filter(call => call.target?.definition.name === 'developer_build').length, mode === 'rejected' ? 3 : 1)
+  }
 })

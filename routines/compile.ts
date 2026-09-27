@@ -130,7 +130,7 @@ export class Compiler {
           const imported = typeof part === 'string' ? undefined : imports.get(part.name)
           const metadata = typeof part === 'string' ? undefined : (imported?.source ?? source(part.name)).definition
           const text = typeof part === 'string' ? part
-            : `${metadata!.name} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${imported?.ref ?? addresses.get(part.name)!})`
+            : `${metadata!.name}${metadata!.title ? ` (${metadata!.title})` : ''} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${imported?.ref ?? addresses.get(part.name)!})`
           size += new TextEncoder().encode(text).length
           if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
           return text

@@ -163,7 +163,7 @@ test('queries reconstruct only the selected execution, page results, and survive
   assert.equal(page.more, true)
   assert.equal(machine.queries.list({ after: page.cursor }).items.length, 23)
   assert.throws(() => machine.queries.list({ limit: 129 }), /page/)
-  assert.deepEqual(Object.keys(developmentAccess(machine)).sort(), ['admit', 'export', 'inspect', 'install', 'installations', 'observe', 'startInstalled'])
+  assert.deepEqual(Object.keys(developmentAccess(machine)).sort(), ['admit', 'export', 'inspect', 'install', 'installations', 'observe', 'selectInstallation', 'selections', 'startInstalled'])
   assert.equal(Object.isFrozen(developmentAccess(machine)), true)
 })
 

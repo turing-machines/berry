@@ -69,4 +69,10 @@ class MiniMaxText implements TextDecoder {
   #emit(text: string): string { this.#value += text; return text }
 }
 
-export const minimaxDialect: Dialect = { tool: jsonTool, text: () => new MiniMaxText() }
+export const minimaxDialect: Dialect = {
+  tool: jsonTool,
+  // On the evaluated M3 route response_format suppresses native tool calls.
+  // Keep the final schema in instructions and validate it after tool use.
+  output: (schema, tools) => tools ? undefined : schema,
+  text: () => new MiniMaxText(),
+}

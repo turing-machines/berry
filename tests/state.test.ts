@@ -39,7 +39,7 @@ test('state serializes competing writes, detects ABA, isolates scopes and retain
   t.after(() => restored.close())
   assert.deepEqual(await new State(restored).get('shared', 'counter'), third)
   assert.throws(() => new State(history, 0), /limit/)
-  assert.throws(() => new State(history, 4).set('shared', 'x', 0, 'too large'), /byte limit/)
+  await assert.rejects(new State(history, 4).set('shared', 'x', 0, 'too large'), /byte limit/)
 })
 
 test('state publishes only acknowledged writes and reconciles uncertain append by reopening', async t => {
@@ -55,6 +55,18 @@ test('state publishes only acknowledged writes and reconciles uncertain append b
   const recovered = new State(reopened)
   assert.equal((await recovered.get('shared', 'key')).value, 'retained')
   await assert.rejects(recovered.set('shared', 'key', 0, 'duplicate'), /conflict/)
+})
+
+test('a State transition cannot publish through another History transaction', async t => {
+  const own = await History.open(new MemoryStore(), () => 'owner'), other = await History.open(new MemoryStore(), () => 'other')
+  t.after(async () => {await own.close(); await other.close()})
+  const state = new State(own)
+  await other.transaction(async transaction => {
+    await assert.rejects(state.commit(transaction, 'shared', 'key', 0, 'forged'), /active History/)
+  })
+  assert.equal(own.revision, 1)
+  assert.equal(other.revision, 1)
+  assert.deepEqual(await state.get('shared', 'key'), {version: 0, value: null})
 })
 
 test('queued cancellation and machine reset cannot publish stale state', async t => {

@@ -15,6 +15,7 @@ export type Schema = Readonly<{
 
 export type ToolDefinition = Readonly<{
   name: string
+  title?: string
   description: string
   input?: Schema
   output?: Schema
@@ -26,7 +27,8 @@ export function validateDefinition(definition: ToolDefinition): void {
     throw new Error('Tool name must contain 1–128 letters, digits, underscores, dots or hyphens')
   }
   if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
-  if (Object.keys(definition).some(key => !['name', 'description', 'input', 'output'].includes(key))) {
+  if (definition.title !== undefined && (typeof definition.title !== 'string' || !definition.title.trim() || definition.title.length > 256)) throw new Error('Tool title must contain 1–256 characters')
+  if (Object.keys(definition).some(key => !['name', 'title', 'description', 'input', 'output'].includes(key))) {
     throw new Error('Unsupported tool definition field')
   }
   if (definition.input !== undefined) validateSchema(definition.input)

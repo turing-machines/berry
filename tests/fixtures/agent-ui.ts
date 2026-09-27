@@ -3,6 +3,8 @@ import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
 import { buildComposition } from '../../routines/build.ts'
 import { compositionLoader } from '../../routines/load.ts'
+import { Agents } from '../../machine/agents.ts'
+import { SystemClock } from '../../adapters/clock/system.ts'
 
 // Real native source, loader, SDK, and journal; only provider responses are controlled.
 export async function agentFixture(path: string, unavailable = false) {
@@ -27,7 +29,10 @@ ${name}` })
       async execute() { throw new Error('Unavailable agent must not execute') } } }
     const previous = await compose(path, [...catalog.bindings, retired], 2,
       { load: compositionLoader(catalog, ['openrouter-haiku', 'retired']) })
-    try { await previous.install(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), ['openrouter-haiku', 'retired']) }
+    try {
+      const root = await previous.install(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), ['openrouter-haiku', 'retired'])
+      await previous.selectInstallation('unavailable', 0, root)
+    }
     finally { await previous.close() }
   }
   const machine = await compose(path, catalog.bindings, 2, { load: compositionLoader(catalog, ['openrouter-haiku']) })
@@ -35,5 +40,8 @@ ${name}` })
     'assistant', ['tutor', 'finite']), ['openrouter-haiku'])
   const exports = machine.installations.find(item => item.root === root)!.installation.exports
   const entry = exports.find(entry => entry.name === 'assistant')!
-  return { machine, entry, requests, tutor: exports.find(entry => entry.name === 'tutor')!, finite: exports.find(entry => entry.name === 'finite')! }
+  if (!machine.selections.some(item => item.id === 'fixture')) await machine.selectInstallation('fixture', 0, root)
+  const agents = new Agents(machine, {entry, limits: {calls: 16, steps: 64, concurrency: 2, timeout: 180000}}, new SystemClock()).list()
+  const publicEntry = (name: string) => ({...exports.find(entry => entry.name === name)!, id: agents.find(agent => agent.name === name)!.id})
+  return { machine, entry, requests, tutor: publicEntry('tutor'), finite: publicEntry('finite') }
 }

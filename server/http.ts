@@ -157,6 +157,14 @@ export class Server {
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
           revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(),
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'installations' && path.length === 1 && request.method === 'GET') {
+        json({items: this.#machine.installations, selections: this.#machine.selections})
+      } else if (resource === 'installations' && id && path.length === 2 && request.method === 'POST') {
+        const data = object(await body(request), ['version', 'root'])
+        if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string') throw new HTTPError(400, 'Selection requires version and root or null')
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        json(await this.#machine.selectInstallation(id, data.version as number, data.root as string | null))
       } else if (resource === 'calls' && path.length === 1 && request.method === 'GET') {
         json(this.#machine.unresolvedCalls)
       } else if (resource === 'calls' && id && action === 'reconcile' && request.method === 'POST') {
@@ -226,10 +234,6 @@ export class Server {
         object(await body(request), [])
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const previous = this.#machine.inspect(id)
-        const agent = this.#agents.list().find(agent => agent.id === previous.target.id)
-        if (!agent?.conversation || previous.parentCallId !== null) throw new HTTPError(403, 'Continuation is outside the exposed conversations')
-        if (!agent.available) throw new HTTPError(409, agent.reason ?? 'Agent is unavailable')
         const executionId = await this.#agents.resume(id)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (isCallRead && id) {

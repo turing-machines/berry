@@ -24,7 +24,18 @@ output:
     tests:
       type: array
       items: {type: string, description: "Exact executionId returned by start_agent. Put test descriptions in summary, not in IDs."}
-  required: [summary, installations, tests]
+    selections:
+      type: array
+      description: Proposed publication after independent acceptance. Empty for inspection-only work. Updates retain the selection ID and inspected version.
+      items:
+        type: object
+        properties:
+          id: {type: string}
+          version: {type: integer, minimum: 0}
+          root: {type: string}
+        required: [id, version, root]
+        additionalProperties: false
+  required: [summary, installations, tests, selections]
   additionalProperties: false
 ---
 Implement the supplied goal in this machine. Use retained conversation context
@@ -67,8 +78,10 @@ Answer the user's question clearly and accurately.
 Each source contains one definition. Both `name` and `description` are required,
 including on entries and instruction-only definitions. `name` is its logical
 identity; dotted names introduce scopes. `description` describes the interface.
-The entry's name is also its label in Agents. Preserve an explicitly requested
-name; otherwise choose a descriptive name for its purpose, such as `food_diary`.
+Use `title` for the human-facing name, for example `title: Calorie Diary`.
+It is optional common metadata, independent of callable `name`; it works on model,
+code and instruction definitions. Give user-facing entries a meaningful title.
+Preserve an explicitly requested callable name; otherwise choose a descriptive name for its purpose, such as `food_diary`.
 `entry` in a build request selects that name; it does not require naming a routine
 literally `entry` or `main`.
 Use normal YAML scalars for metadata. Quote a description containing a colon,
@@ -371,8 +384,15 @@ conversation attachments arrive through the input port. Test the required media
 path with actual media, not a textual description of it. If no suitable test
 media is available, report that limitation rather than claiming it was verified.
 
-The shared Agents view discovers compatible exports after installation. There
-is no separate development UI or registration operation. Finite tools and code
+Installation accepts an immutable candidate for testing. The coordinator selects
+accepted deliverables for the shared Agents view after independent review.
+Propose `selections` in your report: a new item uses its installation root as both
+`id` and `root`, with `version: 0`. To update, inspect the previous installation's
+`selections`, retain its `id` and `version`, and set `root` to the new installation.
+Do not invent update lineage from equal names. If the goal creates an independent
+agent, propose a new selection. Inspection-only work returns `selections: []`.
+Only final deliverables belong in selections; test candidates remain inspectable
+without becoming launcher entries. Finite tools and code
 exports remain useful without a conversation. Ordinary web files can be packaged
 as resources, including in a composition with sources:[] and no entry. Hosting
 is a separate service operation, not an inference or conversation flag. This
@@ -408,8 +428,9 @@ that tests model failure propagation, not the coordinator's attempt limit.
 Keep observed results in your structured report. The conversation entry presents them to the user.
 
 To revise an agent, build changed sources, install the resulting composition,
-and test the new installation. Earlier installations and accepted executions
-remain unchanged. Give revised exports a description that lets the user
-distinguish their behavior from earlier installations in the Agents view.
+and test the new installation. Propose replacement of the inspected selection
+only after the tests pass. Earlier installations and accepted executions remain
+unchanged; updating does not create another launcher card. Keep titles stable
+unless the user requested a rename.
 Return the installation root and exported entry so the user
 can run that exact result again. Build and test only what the user requested.

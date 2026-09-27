@@ -1,9 +1,10 @@
 import { compare } from '../utils/string.ts'
 import { hasKeys } from '../utils/object.ts'
 import { History } from './history/history.ts'
+import { State, stateChange } from './history/state.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
-import { exportBundle, importBundle } from './memory/bundle.ts'
+import { importBundle } from './memory/bundle.ts'
 import { Bindings, UnavailableBinding } from './control/bindings.ts'
 import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
@@ -21,6 +22,7 @@ export type Installation = Readonly<{
   exports: readonly Entry[]
 }>
 type Installed = Readonly<{ root: string; installation: Installation; available: boolean; reason?: string }>
+export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null }>
 
 function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
@@ -54,26 +56,37 @@ function description(root: string, permissions: readonly string[], bound: BoundC
     exports: [...bound.exports].sort((a, b) => compare(a.name, b.name)) } as Json)
 }
 
-// This is a projection of admitted roots, not a second installation store.
+// Installation acceptance and current selection are recorded through State.
+// Merely retaining installation-shaped content grants no executable authority.
 export class Installations {
   readonly #history: History
+  readonly #state: State
   readonly #bindings: Bindings
   #load: CompositionLoader | undefined
   readonly #installed = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
   #entries: readonly Installed[] | undefined
+  readonly #selections = new Map<string, InstallationSelection>()
+  #selected: readonly InstallationSelection[] | undefined
 
-  private constructor(history: History, bindings: Bindings) {
+  private constructor(history: History, bindings: Bindings, state: State) {
     this.#history = history
     this.#bindings = bindings
+    this.#state = state
   }
 
-  static async open(history: History, bindings: Bindings): Promise<Installations> {
-    const installations = new Installations(history, bindings)
-    for (const root of history.roots) {
-      const value = await history.value(root)
-      if (!value || typeof value !== 'object' || !('implementation' in value) || value.implementation !== 'installation-v1') continue
-      const installed = readInstallation(value)
-      installations.#installed.set(root, { installation: installed })
+  static async open(history: History, bindings: Bindings, state = new State(history)): Promise<Installations> {
+    const installations = new Installations(history, bindings, state)
+    for (let sequence = history.generation; sequence < history.revision; sequence++) for (const event of history.at(sequence).events) {
+      const change = stateChange(event)
+      if (!change || !['installations', 'selected.installations'].includes(change.namespace)) continue
+      const value = await history.value(change.value.$ref)
+      if (change.namespace === 'installations') {
+        if (change.previous !== 0 || !isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
+        installations.#installed.set(value.$ref, {installation: readInstallation(await history.value(value.$ref))})
+      } else {
+        if (value !== null && (!isReference(value) || !installations.#installed.has(value.$ref))) throw new Error('Invalid selected installation')
+        installations.#selections.set(change.key, immutable({id: change.key, version: sequence, root: value === null ? null : value.$ref}))
+      }
     }
     return installations
   }
@@ -113,13 +126,23 @@ export class Installations {
     }))
   }
 
-  async admit(bytes: Uint8Array): Promise<string> {
-    const { memory, root } = importBundle(bytes)
-    const value = memory.get(root)
-    if (value && typeof value === 'object' && 'implementation' in value && value.implementation === 'installation-v1') {
-      throw new Error('Installation roots require resource binding and grants')
-    }
-    return this.#history.admit(bytes)
+  get selections(): readonly InstallationSelection[] { return this.#selected ??= Object.freeze([...this.#selections.values()]) }
+
+  select(id: string, version: number, root: string | null): Promise<InstallationSelection> {
+    return this.#history.transaction(async transaction => {
+      if (root !== null) {
+        const installed = this.#installed.get(root)
+        if (!installed) throw new Error('Unknown installation')
+        if (!this.#load || installed.reason !== undefined) throw new UnavailableBinding(installed.reason ?? 'Composition loader is not configured')
+      }
+      const current = this.#selections.get(id)
+      if (current?.version === version && current.root === root) return current
+      const selected = await this.#state.commit(transaction, 'selected.installations', id, version, root === null ? null : reference(root))
+      const result = immutable({id, version: selected.version, root})
+      this.#selections.set(id, result)
+      this.#selected = undefined
+      return result
+    })
   }
 
   async install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> {
@@ -130,7 +153,8 @@ export class Installations {
       const bound = this.#load(ref => memory.get(ref), root, grants, Object.freeze(this.#bindings.implementations))
       const installed = description(root, grants, bound), id = memory.put(installed)
       const publish = this.#bindings.prepare(bound.bindings)
-      if (!this.#installed.has(id)) await transaction.admit(exportBundle(memory, id))
+      if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
+        Array.from(memory.closure(id), ref => memory.get(ref)))
       publish()
       this.#installed.set(id, { installation: installed })
       this.#entries = undefined

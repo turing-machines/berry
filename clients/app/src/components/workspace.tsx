@@ -46,11 +46,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     return () => clearTimeout(timer)
   }, [dockWidth, resizing, environment])
   useEffect(() => { setPanel(undefined); setConfirmReset(false); setServiceId(undefined); setPlace('chat') }, [state.generation])
-  const agent = state.agents?.find(agent => agent.id === state.agentId)
-  const opened = (state.instances ?? []).flatMap(instance => {
-    const entry = state.agents?.find(item => item.id === instance.target)
-    return entry ? [{ ...entry, ...instance }] : []
-  })
+  const agent = state.instances?.find(instance => instance.id === state.instanceId) ?? state.agents?.find(agent => agent.id === state.agentId)
+  const opened = state.instances ?? []
   useEffect(() => {
     setPanel(undefined)
     following.current = true
@@ -89,8 +86,9 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', paddingVertical: 10 }}>
       <ScrollView style={{ flex: 1, width: '100%' }} contentContainerStyle={{ alignItems: 'center', gap: 8, paddingBottom: 16 }}>
         {opened.map(item => {
-          const peers = opened.filter(other => other.name === item.name)
-          const label = peers.length > 1 ? `${item.name} ${peers.findIndex(other => other.id === item.id) + 1}` : item.name
+          const title = item.title ?? item.name
+          const peers = opened.filter(other => (other.title ?? other.name) === title)
+          const label = peers.length > 1 ? `${title} ${peers.findIndex(other => other.id === item.id) + 1}` : title
           const selected = place === 'chat' && item.id === state.instanceId
           const disabled = !!state.resetting
           return <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={`Switch to ${label}`}
@@ -140,12 +138,12 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       </View>)}
       {!!(scheduleError || schedules.value?.error) && <Text style={{color: color.danger}}>{scheduleError || schedules.value?.error}</Text>}
       {(state.agents ?? []).map(item => {
-        const peers = state.agents!.filter(other => other.name === item.name)
-        const label = peers.length > 1 ? `${item.name} ${peers.findIndex(other => other.id === item.id) + 1}` : item.name
+        const label = item.title ?? item.name
+        const peers = state.agents!.filter(other => (other.title ?? other.name) === label)
         return <View key={item.id} style={{ padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: item.id === state.agentId ? color.accent : color.border, backgroundColor: color.surface }}>
         <Text style={{ color: color.ink, fontSize: 17, fontWeight: '600' }}>{label}</Text>
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
-        {peers.length > 1 && <Text selectable style={{ color: color.muted, fontSize: 12 }}>Separate installation · {item.id.split('/')[0]?.replace('sha256:', '').slice(0, 12)}</Text>}
+        {peers.length > 1 && <Text selectable style={{ color: color.muted, fontSize: 12 }}>Installation · {item.selection?.id ?? item.name}</Text>}
         {!item.available && <Text style={{ color: color.danger, lineHeight: 21 }}>Unavailable: {item.reason}</Text>}
         {item.conversation ? <View style={{ flexDirection: 'row', gap: 8 }}><Button label={`Open ${label}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
           onPress={() => { void conversation.select(item.id).then(() => { if (conversation.snapshot().status === 'connected') setPlace('chat') }) }} />
@@ -153,6 +151,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
             onPress={() => { void conversation.launch(item.id).then(() => { if (conversation.snapshot().status === 'connected' && !conversation.snapshot().error) setPlace('chat') }) }} />}
           </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
+        {item.selection && <Button label={`Remove ${label}`} icon="remove-circle-outline" disabled={state.status !== 'connected' || !!state.resetting}
+          onPress={() => { void conversation.removeAgent(item.id) }} />}
       </View>})}
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
     </ScrollView> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected} /> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
@@ -195,7 +195,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </View>}
       </ScrollView>
       <View style={{ position: 'absolute', left: 0, right: 0, top: 0, minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: color.ground }}>
-        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>{agent?.name ?? 'Berry'}</Text><Text style={{ fontSize: 10, color: failure ? color.danger : color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : failure ? responseStatus : 'Conversation' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
+        <View><Text style={{ fontSize: 17, fontWeight: '600', color: color.ink }}>{agent?.title ?? agent?.name ?? 'Berry'}</Text><Text style={{ fontSize: 10, color: failure ? color.danger : color.muted }}>{state.status === 'connected' || state.status === 'connecting' && state.execution ? working ? 'Working' : failure ? responseStatus : 'Conversation' : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status}</Text></View>
         <View style={{ flexDirection: 'row', gap: 4 }}>
           {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type === 'browser'} onPress={() => setPanel(panel?.type === 'browser' ? undefined : { type: 'browser' })} />}
           <Button label="Activity" icon="pulse-outline" compact selected={panel?.type === 'activity'} onPress={() => setPanel(panel?.type === 'activity' ? undefined : { type: 'activity' })} />

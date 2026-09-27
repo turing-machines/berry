@@ -29,17 +29,21 @@ const definition: ToolDefinition = { name: 'record', description: 'Record typed 
 const expected = { label: 'null', payload: [null, false, 0, '', 'null', '42', { items: [1, '🌍'] }], options: { '-A': 1, nested: { enabled: false } } }
 let error = ''
 try {
-  for (const interaction of ['request', 'stream'] as const) {
+  for (const interaction of ['request', 'stream'] as const) for (const structured of [false, true]) {
     const selected = catalog.resolve({ select: { operation: 'generation', interaction }, max_output_tokens: 4096 },
-      { operation: 'generation', tools: true, structured_output: false })
-    const input: GenerationInput = { instructions: 'Call record exactly once with the supplied values. Respect the tool schema and its JSON encoding instructions. After its result, return exactly READY and nothing else.',
-      input: `The exact typed values to record are: ${JSON.stringify(expected)}`, tools: [definition], turns: [] }
+      { operation: 'generation', tools: true, structured_output: structured })
+    const input: GenerationInput = { instructions: 'Call record exactly once with the supplied values. Respect the tool schema and its JSON encoding instructions. After its result, '
+      + (structured ? 'return the string READY using the required JSON response format.' : 'return exactly READY and nothing else.'),
+      input: `The exact typed values to record are: ${JSON.stringify(expected)}`, tools: [definition], turns: [],
+      ...(structured ? {output: {type: 'string' as const}} : {}) }
     const shown: Json[] = []
     const port: Port = { async emit(message) { shown.push(message.content); return shown.length },
       async emitBatch() { throw new Error('Unexpected batch') }, async receive() { throw new Error('Unexpected input') } }
     const call = { id: interaction, signal: AbortSignal.timeout(90000), ...(interaction === 'stream' ? { port } : {}) }
-    const first = readGeneration((await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)).content)
-    results.push({ interaction, stage: 'tool', result: first, shown: [...shown] })
+    const firstResult = await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)
+    assert.equal(firstResult.isError, false, JSON.stringify(firstResult.content))
+    const first = readGeneration(firstResult.content)
+    results.push({ interaction, structured, stage: 'tool', result: first, shown: [...shown] })
     assert.equal((first.metadata as { provider: string }).provider, 'Together')
     assert.equal(first.status, 'tool_calls')
     assert.equal(first.calls.length, 1)
@@ -48,15 +52,17 @@ try {
     assert.equal(proposal.error, undefined)
     validateInput(definition, proposal.args)
     assert.deepEqual(proposal.args, expected)
-    if (interaction === 'stream') assert.equal(shown.join(''), first.text)
+    if (interaction === 'stream' && !structured) assert.equal(shown.join(''), first.text)
     shown.length = 0
-    const second = readGeneration((await selected.generation.execute(selected.generation.prepare({ ...input, turns: [
-      { response: first, results: [{ id: proposal.id, outcome: { status: 'completed', content: 'Recorded exactly. Return READY.' } }] },
-    ] }, selected.settings), call)).content)
-    results.push({ interaction, stage: 'continuation', result: second, shown: [...shown] })
+    const secondResult = await selected.generation.execute(selected.generation.prepare({ ...input, turns: [
+      { response: first, results: [{ id: proposal.id, outcome: { status: 'completed', content: 'Recorded exactly.' } }] },
+    ] }, selected.settings), call)
+    assert.equal(secondResult.isError, false, JSON.stringify(secondResult.content))
+    const second = readGeneration(secondResult.content)
+    results.push({ interaction, structured, stage: 'continuation', result: second, shown: [...shown] })
     assert.equal(second.status, 'completed')
-    assert.equal(second.text.trim(), 'READY')
-    if (interaction === 'stream') assert.equal(shown.join(''), second.text)
+    assert.equal(structured ? JSON.parse(second.text) : second.text.trim(), 'READY')
+    if (interaction === 'stream' && !structured) assert.equal(shown.join(''), second.text)
     const sent = requests.at(-1) as { messages: { role: string }[] }
     assert.deepEqual(sent.messages.find(message => message.role === 'assistant'), first.continuation)
   }

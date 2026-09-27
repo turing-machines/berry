@@ -493,7 +493,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `machine/memory/` | Generic immutable values, explicit references, graph linking, shared closure traversal, bounded value cache and canonical bundle encoding, independent of execution and History. |
 | `machine/content.ts` | Generic `load` Tool over an explicitly injected immutable graph; no native-format interpretation. |
-| `machine/installations.ts` | Accepted installation projection and resource rebinding over History's content roots; no independent persistent registry. |
+| `machine/installations.ts` | Explicit installation acceptance, resource rebinding and current selections over History/State; no independent persistent registry. |
 | `machine/agents.ts` | Public exports, independent native instance projection and launch policy; reconstructed from accepted roots and continuation links. |
 | `machine/services.ts` | History-backed service intent and disposable driver handles; durable start/stop admission, bounded ownership and explicit uncertainty. |
 | `machine/schedules.ts` | Finite interval occurrences, overlap/missed-event policy and recovery through ordinary Machine start receipts. |
@@ -566,6 +566,20 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+Installation foundation (2026-09-27): a bundle is generic graph content; retaining
+bytes cannot install executable authority through root shape. Explicit accepted
+installations and current selections are distinct State records in the existing
+History. Installations owns their validation; UI and Tools use the same operation.
+Updates identify a stable local selection plus expected version, never a matching
+title or inferred newest timestamp. Candidates stay outside the launcher until
+selected. Removal, stopping, authority revocation and deletion are different acts.
+Instances retain exact targets, transcripts and drafts independently of launcher
+membership. `name` is the callable identifier; optional `title` is common display
+metadata following MCP. Keep the common bundle format and v1 markers unchanged.
+The developer coordinator selects proposed deliverables only after independent
+acceptance; failed selection is reported without silently rebuilding accepted work.
+[Bundles](docs/BUNDLES.md) and [Development](docs/DEVELOPMENT.md) own the contract.
 
 Browser evidence direction (2026-09-27): any agent with the relevant tools may
 create or repair a site. Browser console/network observations belong in ordinary

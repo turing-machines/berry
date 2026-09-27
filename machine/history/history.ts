@@ -46,6 +46,7 @@ export class History {
   readonly #capacity: number
   #pending = 0
   #tail: Promise<void> = Promise.resolve()
+  #transaction: Transaction | undefined
   #closing: Promise<void> | undefined
 
   private constructor(store: Store, capacity: number, cacheBytes: number) {
@@ -136,8 +137,10 @@ export class History {
         commit: (expected, events, values = []) => write(() => this.#commit(expected, events, values)),
         admit: bytes => write(() => this.#admit(bytes)),
       })
+      this.#transaction = transaction
       try { return await apply(transaction) } finally {
         active = false
+        this.#transaction = undefined
         // Even a caller that returns early cannot release an outstanding write.
         await writing
       }
@@ -145,6 +148,10 @@ export class History {
     const settled = operation.finally(() => { this.#pending-- })
     this.#tail = settled.then(() => {}, () => {})
     return settled
+  }
+
+  assertTransaction(transaction: Transaction): void {
+    if (transaction !== this.#transaction) throw new Error('Transaction does not belong to the active History admission')
   }
 
   async admit(bytes: Uint8Array): Promise<string> {

@@ -1,0 +1,129 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {compose} from '../composition/compose.ts'
+import {Agents} from '../machine/agents.ts'
+import {Machine} from '../machine/machine.ts'
+import {History} from '../machine/history/history.ts'
+import {State} from '../machine/history/state.ts'
+import {Memory, reference} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+import {Control} from '../machine/control/control.ts'
+import {Bindings} from '../machine/control/bindings.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import type {CompositionLoader} from '../machine/installations.ts'
+import {parseSource} from '../routines/parse.ts'
+import {FaultStore, TestClock} from './helpers.ts'
+
+const clock = new TestClock()
+const limits = {calls: 16, steps: 64, concurrency: 2, timeout: 60000}
+const bytes = (revision: string) => {
+  const memory = new Memory(), root = memory.put({revision})
+  return exportBundle(memory, root)
+}
+// A small independent root interpreter; no native format, code worker or model.
+const load: CompositionLoader = (read, root) => {
+  const {revision} = read(root) as {revision: string}
+  const id = root + '/entry'
+  return {bindings: [{id, version: root, definition: {name: 'entry', title: 'Calorie Diary', description: revision},
+    port: {input: true, output: true, limits: {messages: 64, bytes: 8192, pending: 8}},
+    step: ({state, messages}) => ({state, consume: [], calls: [], wait: true,
+      consumeMessages: messages.map(message => message.id),
+      updates: messages.map(message => ({kind: 'message', content: `${revision}: ${message.content}`}))}),
+    resume: ({state}) => state,
+  }], exports: [{name: 'entry', target: id, permissions: [], conversation: true}]}
+}
+
+test('a bare machine admits arbitrary bundle data; installation-shaped bytes carry no authority after transfer', async t => {
+  const source = await compose(new MemoryStore(), [], 1, {load, clock})
+  const root = await source.install(bytes('first'), [])
+  const artifact = await source.export(root)
+  const history = await History.open(new MemoryStore(), () => 'plain-content')
+  const machine = new Machine(await Control.open(history, new Bindings([]), clock, 1))
+  t.after(async () => {await source.close(); await machine.close()})
+  assert.equal(await machine.admit(artifact), root)
+  assert.deepEqual(machine.installations, [])
+  const state = new State(history), first = await state.set('documents', 'current', 0, reference(root))
+  assert.equal((first.value as {$ref: string}).$ref, root)
+  const restored = await compose(new MemoryStore(), [], 1, {bundle: await machine.export(), load, clock})
+  t.after(() => restored.close())
+  assert.deepEqual(restored.installations, [])
+  assert.deepEqual(await restored.export(root), artifact)
+  await assert.rejects(restored.selectInstallation('forged', 0, root), /Unknown installation/)
+  assert.throws(() => restored.startInstalled(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
+})
+
+test('selection replacement, copies, removal and rollback preserve exact instances and survive reopening', async t => {
+  let machine = await compose(new MemoryStore(), [], 2, {load, clock})
+  t.after(() => machine.close())
+  const first = await machine.install(bytes('first'), [])
+  const second = await machine.install(bytes('second'), [])
+  const configuration = {entry: {target: 'absent-startup', permissions: []}, limits}
+  let agents = new Agents(machine, configuration, clock)
+  assert.deepEqual(agents.list(), [], 'Test candidates do not enter the launcher')
+  const selected = await machine.selectInstallation('diary', 0, first)
+  const entry = agents.list()[0]!
+  assert.equal(entry.name, 'entry')
+  assert.equal(entry.title, 'Calorie Diary')
+  const old = await agents.open(entry.id)
+  const updated = await machine.selectInstallation('diary', selected.version, second)
+  assert.equal(agents.list().length, 1)
+  assert.equal(agents.list()[0]!.id, entry.id, 'Logical launcher identity survives revision changes')
+  assert.equal(await agents.open(entry.id), old, 'Opening existing work does not migrate it')
+  const newer = await agents.start(entry.id, undefined, 'new-instance')
+  assert.notEqual(machine.inspect(old).target.id, machine.inspect(newer).target.id)
+  assert.equal(agents.instance(old).description, 'first')
+  assert.equal(agents.instance(newer).description, 'second')
+  const independent = await machine.selectInstallation('another-diary', 0, second)
+  assert.equal(agents.list().length, 2, 'Equal titles and content do not merge explicit independent selections')
+  await machine.selectInstallation('another-diary', independent.version, null)
+  const removed = await machine.selectInstallation('diary', updated.version, null)
+  assert.deepEqual(agents.list(), [])
+  assert.equal(agents.instances().items.length, 2)
+  assert.equal(await agents.start(entry.id, undefined, 'new-instance'), newer, 'Lost receipt remains idempotent after removal')
+  await machine.cancel(old)
+  const resumed = await agents.resume(old)
+  assert.equal(machine.inspect(resumed).target.id, machine.inspect(old).target.id)
+  const rollback = await machine.selectInstallation('diary', removed.version, first)
+  await assert.rejects(machine.selectInstallation('diary', selected.version, second), /version conflict/, 'ABA cannot conceal an intervening update')
+  const snapshot = await machine.export()
+  await machine.close()
+  machine = await compose(new MemoryStore(), [], 2, {bundle: snapshot, load, clock})
+  agents = new Agents(machine, configuration, clock)
+  assert.deepEqual(machine.selections.find(item => item.id === 'diary'), rollback)
+  assert.equal(agents.list()[0]!.target, entry.target)
+  assert.equal(agents.instances().items.length, 2)
+  assert.equal(agents.instance(old).executionId, resumed)
+  assert.deepEqual(await machine.export(), snapshot)
+})
+
+test('competing and failed selection commits never silently replace a chosen revision', async t => {
+  for (const after of [false, true]) {
+    const store = new FaultStore(), machine = await compose(store, [], 1, {load, clock})
+    t.after(() => machine.close())
+    const first = await machine.install(bytes('first'), []), second = await machine.install(bytes('second'), [])
+    const selected = await machine.selectInstallation('diary', 0, first)
+    const outcomes = await Promise.allSettled([
+      machine.selectInstallation('diary', selected.version, second),
+      machine.selectInstallation('diary', selected.version, null),
+    ])
+    assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1)
+    const current = machine.selections.find(item => item.id === 'diary')!
+    store.failAt = machine.revision; store.after = after
+    await assert.rejects(machine.selectInstallation('diary', current.version, first), /Injected/)
+    assert.deepEqual(machine.selections.find(item => item.id === 'diary'), current)
+    await machine.close()
+    const restored = await compose(new MemoryStore(await Array.fromAsync(store.read())), [], 1, {load, clock})
+    t.after(() => restored.close())
+    assert.equal(restored.selections.find(item => item.id === 'diary')!.root, after ? first : current.root)
+  }
+})
+
+test('a display title is shared callable metadata, independent of the entry name and implementation', () => {
+  for (const body of ['language: javascript\n---\nexport function step() {}',
+    'model: {select: {operation: generation}}\n---\nAnswer the user.', '---\nReusable instructions.']) {
+    const parsed = parseSource(`---\nname: entry\ntitle: Calorie Diary\ndescription: Track meals.\n${body}`)
+    assert.equal(parsed.definition.name, 'entry')
+    assert.equal(parsed.definition.title, 'Calorie Diary')
+  }
+  assert.throws(() => parseSource('---\nname: entry\ntitle: 42\ndescription: Meals\n---\nInstructions'), /title/)
+})

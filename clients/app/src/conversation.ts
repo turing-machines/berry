@@ -103,15 +103,22 @@ export class Conversation {
       const selected = this.#selected ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
       lifetime.signal.throwIfAborted()
       let instance = instances.find(item => item.id === selected)
-      const agent = info.agents.find(agent => agent.id === (instance?.target ?? selected)) ?? info.agents.find(agent => agent.id === info.entry)
+      const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.target === instance.target : agent.id === selected)
+      instance ??= instances.find(item => item.id === listed?.instanceId)
+      const agent: Agent | undefined = instance ? {...instance, id: listed?.id ?? instance.target,
+        ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
       if (!agent) throw new Error('Machine has no available entry')
       this.#selected = instance?.id ?? agent.id
       this.#startup = info.entry
-      // The default conversation also owns its draft before it is launched.
-      // Explicit independent instances have their own stable root identity.
-      const independent = instance && instance.id !== agent.instanceId ? instance : undefined
-      const key = independent ? `${scope}/instances/${independent.id}` : agent.id === info.entry ? scope : `${scope}/agents/${agent.id}`
-      const text = await this.#storage.read(key)
+      // Before launch a draft belongs to the launcher entry. Once launched,
+      // the initial execution owns it, including after update or removal.
+      const pendingKey = agent.id === info.entry ? scope : `${scope}/agents/${agent.id}`
+      let key = instance && agent.id !== info.entry ? `${scope}/instances/${instance.id}` : pendingKey
+      let text = await this.#storage.read(key)
+      if (text === null && instance && instance.id === agent.instanceId) {
+        const pending = await this.#storage.read(pendingKey)
+        if (pending !== null && JSON.parse(pending).executionId === instance.executionId) text = pending
+      }
       const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
       if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
         || saved.executionId !== undefined && typeof saved.executionId !== 'string'
@@ -128,6 +135,8 @@ export class Conversation {
         instance = instances.find(item => item.executionId === id)
       }
       lifetime.signal.throwIfAborted()
+      if (instance && agent.id !== info.entry) key = `${scope}/instances/${instance.id}`
+      this.#key = key
       this.#saved = { ...this.#saved, executionId: id }
       await this.#write(`${scope}/selected-agent`, this.#selected)
       lifetime.signal.throwIfAborted()
@@ -137,6 +146,8 @@ export class Conversation {
         resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
+      if (key !== pendingKey && (instance?.id === agent.instanceId || selected === agent.id))
+        await this.#write(pendingKey, JSON.stringify({draft: empty}))
       lifetime.signal.throwIfAborted()
       if (id) {
         const execution = await this.#api.inspect(id, lifetime.signal)
@@ -211,6 +222,18 @@ export class Conversation {
     }
   }
 
+  async removeAgent(id: string): Promise<void> {
+    const selected = this.#snapshot.agents?.find(agent => agent.id === id)?.selection
+    if (!selected || this.#snapshot.resetting) return
+    const signal = this.#lifetime.signal
+    try {
+      await this.#api.selectInstallation(selected.id, selected.version, null, signal)
+      await this.refreshAgents()
+    } catch (error) {
+      if (!signal.aborted) this.#publish({error: errorText(error)})
+    }
+  }
+
   refresh(): void {
     // A wake-up replaces only observation. An in-flight submission keeps its
     // lifetime and receipt identity, and the rendered chat keeps its cursor.
@@ -240,7 +263,8 @@ export class Conversation {
 
   async send(): Promise<void> {
     let id = this.#snapshot.executionId
-    const agent = this.#snapshot.agents?.find(agent => agent.id === this.#snapshot.agentId)
+    const agent = this.#snapshot.instances?.find(instance => instance.id === this.#snapshot.instanceId)
+      ?? this.#snapshot.agents?.find(agent => agent.id === this.#snapshot.agentId)
     if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
     const signal = this.#lifetime.signal
     try {

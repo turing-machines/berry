@@ -10,9 +10,9 @@ import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
 import type { ResourceContent } from './resources.ts'
 
-export const developmentNames = Object.freeze(['build_agent', 'install_agent', 'start_agent', 'inspect_agent'])
+export const developmentNames = Object.freeze(['build_agent', 'install_agent', 'start_agent', 'inspect_agent', 'select_agent'])
 
-export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
+export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
   observe: Machine['queries']['observe']
 }>
 
@@ -63,7 +63,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
         name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
       }))), args.resources as readonly ResourceContent[] | undefined ?? [])) })),
-    binding('install_agent', 'Bind a retained composition to permitted machine resources. Returns an immutable installation, callable exports, and public content addresses.', {
+    binding('install_agent', 'Bind a retained composition to permitted machine resources for execution and testing. Returns an immutable installation. Does not select it for the launcher.', {
       root: { type: 'string' }, permissions: strings,
     }, ['root'], async args => {
       const requested = args.permissions as readonly string[] | undefined ?? defaultGrants
@@ -77,6 +77,17 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const root = await machine.install(bytes, requested)
       return { root, exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values }
+    }),
+    binding('select_agent', 'Select an accepted installation for use, replace an explicitly identified selection, or remove it with root:null. New selections use version:0. Does not alter retained installations, instances or data.', {
+      id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},
+      version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
+      root: {description: 'Accepted installation root, or null to remove the selection.'},
+    }, ['id', 'version', 'root'], async args => {
+      if (args.root !== null && typeof args.root !== 'string') throw new Error('Selection root must be an installation address or null')
+      const previous = machine.selections.find(item => item.id === args.id)
+      if (previous?.root) authorized(previous.root)
+      if (args.root !== null) authorized(args.root)
+      return machine.selectInstallation(args.id as string, args.version as number, args.root)
     }),
     binding('start_agent', 'Start an installed export as separate bounded work. Returns immediately; inspect its execution to obtain the result.', {
       root: { type: 'string' }, entry: { type: 'string' },
@@ -98,6 +109,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         const graph = importBundle(await machine.export(installation.installation.composition.$ref))
         const source = readComposition(ref => graph.memory.get(ref), graph.root)
         return { root: installation.root, available: installation.available,
+          selections: machine.selections.filter(item => item.root === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),
           composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })) }
       }

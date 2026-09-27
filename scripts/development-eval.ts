@@ -25,7 +25,7 @@ import type { Binding } from '../machine/control/step.ts'
 type Request = { model: string; stream: boolean; start: number; end?: number }
 const directory = mkdtempSync(join(tmpdir(), 'berry-development-eval-'))
 const selected = process.argv[2]
-if (process.argv.length > 3 || selected && !['feedback', 'reuse', 'resources'].includes(selected)) throw new Error('Optional case: feedback | reuse | resources')
+if (process.argv.length > 3 || selected && !['feedback', 'reuse', 'resources', 'selection'].includes(selected)) throw new Error('Optional case: feedback | reuse | resources | selection')
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required; load the root .env')
 console.log(directory)
 
@@ -38,6 +38,7 @@ class Evaluation {
   host!: Awaited<ReturnType<typeof components>>
   machine!: Machine
   server!: Host
+  api!: Api
   client!: Conversation
   sequence = 0
   readonly name: string
@@ -77,7 +78,8 @@ class Evaluation {
     this.server = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
       ...(executionId ? { executionId } : {}) }, new SystemClock())
     const url = await this.server.listen()
-    this.client = new Conversation(new Api({ url, token }, fetch), {
+    this.api = new Api({url, token}, fetch)
+    this.client = new Conversation(this.api, {
       read: async key => this.storage.get(key) ?? null,
       write: async (key, value) => { this.storage.set(key, value) },
     }, () => `evaluation-${++this.sequence}`)
@@ -131,8 +133,9 @@ class Evaluation {
         assert.equal(output.type, 'response.completed')
         writeFileSync(join(this.path, `answer-${this.sequence}.json`), JSON.stringify({ id, text, output }, null, 2))
         if (name === 'developer') {
-          assert.equal(view.calls.slice(before).filter(call => call.target?.definition.name === 'developer_request' && call.childId).length, 1,
-            'One development request must not silently restart its bounded work loop')
+          const workCalls = view.calls.slice(before).filter(call => call.target?.definition.name === 'developer_request' && call.childId)
+            .flatMap(call => this.machine.inspect(call.childId!).calls.filter(child => child.target?.definition.name === 'developer_work' && child.childId))
+          assert.equal(workCalls.length, 1, 'One input must not restart work; refused duplicate proposals are allowed')
           const work = this.tree(id).findLast(item => item.target.definition.name === 'developer_work')
           assert.ok(work?.input)
           const args = await this.machine.value(work.input) as { goal: string; previous: { installations?: readonly string[] } }
@@ -173,6 +176,33 @@ class Evaluation {
 }
 
 const scenarios: Record<string, (e: Evaluation) => Promise<Json>> = {
+  async selection(e) {
+    await e.ask('developer', `Create a deterministic JavaScript routine named notebook with the display title Personal Notebook. It accepts a string and returns "V1: " followed by the uppercase input. Make notebook the composition entry. No conversation, models, external tools, files or shared state in this deliverable. Build, install and test it with "hello", then select the final installation for use. No extra features.`)
+    await e.client.refreshAgents()
+    const first = e.client.snapshot().agents!.find(agent => agent.name === 'notebook')!
+    assert.equal(first.title, 'Personal Notebook')
+    assert.ok(first.selection)
+    const instance = await e.api.startAgent(first.id, 'first-notebook', AbortSignal.timeout(5000), 'hello')
+    const target = e.machine.inspect(instance).target.id
+    await e.ask('developer', `Update the notebook you just created: change only its prefix from "V1: " to "V2: ". Preserve its name, title, string interface and exports. Test "hello" again. Replace the existing selection; do not create another independent notebook.`)
+    await e.client.refreshAgents()
+    const entries = e.client.snapshot().agents!.filter(agent => agent.name === 'notebook')
+    assert.equal(entries.length, 1)
+    const second = entries[0]!
+    assert.equal(second.id, first.id)
+    assert.equal(second.title, first.title)
+    assert.notEqual(second.target, first.target)
+    assert.equal(e.machine.inspect(instance).target.id, target)
+    assert.equal((await e.run('notebook', 'hello')).value, 'V2: HELLO')
+    const next = await e.api.startAgent(second.id, 'second-notebook', AbortSignal.timeout(5000), 'hello')
+    assert.notEqual(next, instance)
+    assert.equal(e.machine.inspect(next).target.id, second.target)
+    await e.client.removeAgent(second.id)
+    await e.client.selectInstance(instance)
+    assert.equal(e.client.snapshot().instanceId, instance)
+    assert.ok(!e.client.snapshot().agents!.some(agent => agent.id === first.id))
+    return {first: first.selection!, second: second.selection!, instance, target}
+  },
   async feedback(e) {
     await e.ask('developer', `Create a conversational agent reviewer and a public review_work export for testing.
 review_work is a JavaScript composition with object input {goal: string, candidate: string}. First call a separate classification routine review_check on the supplied candidate. On rejection, call another model routine review_draft with goal, candidate and problems, then check again. Allow at most three checks; after the third rejection return done:false without another draft. Output is {done:boolean, candidate:string, problems:string[], attempts:integer}; attempts counts completed checks, including the initial check, not draft calls. Exhaustion means three checks, two drafts, attempts=3. The checker uses Jev classification with a choice question named completion: complete or incomplete, and object output. The coordinator derives done from that choice and supplies feedback about unmet requirements to the draft. Preserve failed child outcomes as failures. The reviewer conversation uses this composition, passing an empty candidate when none was supplied. Generation uses MiniMax M3 from the catalog; classification uses Jev. No external tools. Build, install and test an achievable goal: return exactly READY, starting with candidate WRONG. If a goal requires unavailable facts, the worker must briefly identify the missing evidence without inventing it, and the checker must classify it incomplete.`)

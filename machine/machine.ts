@@ -43,15 +43,17 @@ export class Machine {
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
   get installations() { return this.#installations?.entries ?? noInstallations }
-  admit(bytes: Uint8Array): Promise<string> { return this.#content().admit(bytes) }
-  install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#content().install(bytes, permissions) }
+  admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
+  get selections() { return this.#installations?.selections ?? [] }
+  selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
+  install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().install(bytes, permissions) }
   startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {
-    const accepted = this.#content().entry(root, entry)
+    const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId)
   }
   close(): Promise<void> { return this.#control.close() }
-  #content(): Installations {
-    if (!this.available || !this.#installations) throw new Error('Machine content admission is unavailable')
+  #installed(): Installations {
+    if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')
     return this.#installations
   }
 }

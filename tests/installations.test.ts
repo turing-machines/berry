@@ -587,7 +587,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       await machine.run(trial)
       // A test ID masquerading as an installation must fail identity checks
       // before invoking the semantic checker.
-      report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial] }
+      report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
         return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text

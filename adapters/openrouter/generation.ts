@@ -55,6 +55,7 @@ export class OpenRouterGeneration implements Generation {
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
+    const wireSchema = schema === undefined ? undefined : this.#dialect.output(schema, input.tools.length > 0)
     const instructions = schema === undefined ? input.instructions : `${input.instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
     const messages: Json[] = [{ role: 'system', content: instructions }]
     if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
@@ -86,15 +87,15 @@ export class OpenRouterGeneration implements Generation {
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type === 'file')
     })
     const plugins: Json[] = files ? [{ id: 'file-parser', pdf: { engine: 'native' } }] : []
-    if (schema && !streaming) plugins.push({ id: 'response-healing' })
+    if (wireSchema && !streaming) plugins.push({ id: 'response-healing' })
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
       ...(plugins.length ? { plugins } : {}),
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
       provider: { ...routing, require_parameters: true, allow_fallbacks: false },
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
-      ...(input.output === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
-        name: 'routine_output', strict: true, schema: schema!,
+      ...(wireSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
+        name: 'routine_output', strict: true, schema: wireSchema,
       } } }),
       ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }) }
     const retry = readRetry(input.retry)

@@ -93,6 +93,7 @@ export class Control {
   }
 
   value(ref: string): Promise<Json> { return this.#history.value(ref) }
+  admit(bytes: Uint8Array): Promise<string> { this.#available(); return this.#history.admit(bytes) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#history.exportStream(root, allowance) }
 

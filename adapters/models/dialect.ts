@@ -12,6 +12,7 @@ export interface TextDecoder {
 
 export interface Dialect {
   tool(schema: Schema): ToolCodec
+  output(schema: Schema, tools: boolean): Schema | undefined
   text(): TextDecoder
 }
 
@@ -25,5 +26,6 @@ class PlainText implements TextDecoder {
 
 export const plainDialect: Dialect = {
   tool: schema => ({ schema, decode: value => value }),
+  output: schema => schema,
   text: () => new PlainText(),
 }

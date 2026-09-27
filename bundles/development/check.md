@@ -34,7 +34,7 @@ questions:
       correct_logic_or_calculation: An expression, condition or data transformation produces a wrong result for a required case.
   interfaces:
     type: choice
-    instructions: Do names, exports, input/output schemas, conversation declarations and tool declarations match the requested interfaces? Required media capabilities must be declared in model.select.input_modalities or established by an explicit model binding. A port or a prompt mentioning photos does not establish vision. Model selection uses catalog queries; generate is internal transport. Judge actual source declarations, not incidental storage addresses.
+    instructions: Do names, titles, exports, input/output schemas, conversation declarations and tool declarations match the requested interfaces? For a user-facing deliverable, proposedSelections must select it for use after acceptance. A revision retains the prior selection id; independent copies use different ids. Inspection-only work need not propose selections. Required media capabilities must be declared in model.select.input_modalities or established by an explicit model binding. A port or a prompt mentioning photos does not establish vision. Model selection uses catalog queries; generate is internal transport. Judge actual source declarations, not incidental storage addresses.
     criteria:
       complete: The requested interfaces and declarations are present and compatible.
       correct_declared_interfaces: A required name, export, schema, conversation or tool declaration is missing or incompatible.
@@ -65,6 +65,9 @@ Artifact records identify current and baseline installations; their source
 records contain exact definitions and bodies. Test records identify their artifact
 and contain input, ordered calls and observed results. Installation and test
 identities have already been checked by code. All call pages are included.
+Artifact proposedSelections describe the changes the coordinator will apply
+after acceptance. Judge whether those proposals provide the requested installation
+or update; do not reject work because that later selection is not recorded yet.
 
 Classify completion from concrete requirements and evidence. Do not invent a
 requirement or demand optional improvements. Sources and observations take
