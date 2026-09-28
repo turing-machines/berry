@@ -2,6 +2,7 @@ import type { Outcome } from '../machine/control/call.ts'
 import type { APIError, Retry } from '../machine/models/error.ts'
 
 export const modelRetryPolicy = Object.freeze({ max_retries: 3, initial_delay_ms: 1000 })
+export const generationFeedbackPolicy = Object.freeze({ max_retries: 2 })
 
 export function modelRetry(received: Readonly<{ id: string; outcome: Outcome }>, previous?: Retry): Retry | undefined {
   const { outcome } = received, error = (outcome.content as APIError | null)?.error

@@ -180,7 +180,7 @@ test('guest exceptions and output schema diagnostics survive worker transport an
     { load: compositionLoader(new ModelCatalog([]), [], javascript) })
   try {
     for (const [body, diagnostic] of [
-      ['export function step(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined/],
+      ['export function step(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined.*routine\.js:1/],
       ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"completed",content:42}} }', /string/],
       ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"error",content:"Problem"}} }', /Outcome status must be one of: completed, failed, cancelled, deadline, unknown/],
       ['export function step(){ throw new Error("x".repeat(10000)) }', /xxx/],

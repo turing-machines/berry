@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation } from '../api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
+import { activityUsage } from '../activity.ts'
 
 // The journal owns call identities and parentage. This view only observes;
 // closing or switching it aborts reads without cancelling execution.
@@ -58,7 +59,9 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
       </View>}
-      {rows.map(({call, depth}) => <View key={call.id} accessibilityLabel={`${call.name ?? 'Call'}: ${call.status}`}
+      {rows.map(({call, depth}) => {
+        const usage = activityUsage(call, Date.now())
+        return <View key={call.id} accessibilityLabel={`${call.name ?? 'Call'}: ${call.status}`}
         style={{flexDirection: 'row', gap: depthWidth ? 6 : 0}}>
         <View accessibilityLabel={`Nesting level ${depth}`} style={{width: depthWidth, flexDirection: 'row', gap: 3}}>
           {Array.from({length: depth}, (_, index) => <View key={index} style={{width: 1, backgroundColor: color.muted}} />)}
@@ -66,10 +69,14 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
         <View style={{flex: 1, gap: 4}}>
           <Text selectable style={{color: color.ink, fontSize: 13}}>{call.name ?? 'Call'}</Text>
           <Text style={{color: call.status === 'failed' || call.status === 'unknown' ? color.danger : color.muted, fontSize: 12}}>{call.status}</Text>
+          {usage && <Text selectable style={{color: color.secondary, fontSize: 12, fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
+          {usage?.detail && <Text style={{color: color.muted, fontSize: 11}}>{usage.detail}</Text>}
+          {!usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
+            && <Text style={{color: color.muted, fontSize: 11}}>Waiting for provider data…</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
             && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{typeof call.outcome.content === 'string' ? call.outcome.content : JSON.stringify(call.outcome.content)}</Text>}
         </View>
-      </View>)}
+      </View>})}
       {!rows.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}
     </ScrollView>
   </View>

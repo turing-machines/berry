@@ -20,4 +20,4 @@ run(windows ? 'powershell.exe' : '/mnt/c/Windows/System32/WindowsPowerShell/v1.0
   ['-NoProfile', '-NonInteractive', '-Command',
     "$ErrorActionPreference='Stop'; $owned=@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }); foreach($p in $owned) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { throw } }; $p.WaitForExit(10000) | Out-Null }; if (@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }).Count) { throw 'Berry is still running' }"], 30_000)
 const count = deployDesktop('clients/desktop/release/win-unpacked', target, args[0] === '--replace')
-console.log(`Deployed ${count} distribution files to ${target}`)
+console.log(`Updated ${count} distribution files in ${target}`)

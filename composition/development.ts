@@ -10,6 +10,6 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     selectInstallation: machine.selectInstallation.bind(machine),
     admit: machine.admit.bind(machine), install: machine.install.bind(machine),
     export: machine.export.bind(machine), startInstalled: machine.startInstalled.bind(machine),
-    inspect: machine.inspect.bind(machine), observe: machine.queries.observe,
+    inspect: machine.inspect.bind(machine), observe: machine.queries.observe, atCall: machine.queries.atCall,
   })
 }

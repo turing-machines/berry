@@ -10,7 +10,7 @@ const engine = await getQuickJS()
 export const evaluator = Object.freeze({
   version,
   compile(source: string) {
-    if (Buffer.byteLength(source) > limits.bytes) throw new Error('JavaScript source limit exceeded')
+    if (Buffer.byteLength(source) > limits.source) throw new Error('JavaScript source limit exceeded')
     return input => {
       const { input: value, ...recorded } = input
       const encoded = encode({ ...recorded, ...(value === undefined ? {} : { input: value }) })

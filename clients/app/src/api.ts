@@ -4,7 +4,7 @@ import type { Json } from '../../../machine/memory/value.ts'
 
 export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
-export type Observation = Awaited<ReturnType<Machine['queries']['observe']>>
+export type Observation = Awaited<ReturnType<Machine['observe']>>
 export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
 export type Instance = Readonly<Pick<Agent, 'id' | 'target' | 'name' | 'title' | 'description' | 'conversation' | 'available' | 'reason'> & {executionId: string}>

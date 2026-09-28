@@ -53,7 +53,28 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
         return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
       }
       const revision = text.includes('Revise') ? 'second' : 'first'
-      if (last.role === 'user') return call('build_agent', { entry: 'notebook', sources: [
+      if (last.role === 'user') {
+        assert.ok(request.tools?.some(tool => tool.function.name === 'write_stdin'), 'The builder must be able to continue its process sessions')
+        assert.ok(request.tools?.some(tool => tool.function.name === 'browser_handle_dialog'), 'The builder must be able to answer browser dialogs')
+        return call('exec', {command: process.execPath, args: ['-e',
+          "process.stdout.write('ready\\n');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>process.stdout.write('done:'+input));"], yield_time_ms: 0})
+      }
+      assert.equal(last.role, 'tool')
+      const result = JSON.parse(last.content)
+      assert.equal(result.error, undefined)
+      const previous = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
+      if (previous === 'exec') {
+        assert.equal(result.state, 'running')
+        return call('write_stdin', {session_id: result.session_id, after: result.cursor, chars: 'pipeline', end: true, yield_time_ms: 1000})
+      }
+      if (previous === 'write_stdin') {
+        if (result.state === 'running') return call('write_stdin', {session_id: result.session_id, after: result.cursor, yield_time_ms: 1000})
+        assert.equal(result.exitCode, 0)
+        const output = messages.filter((message, index) => message.role === 'tool'
+          && messages[index - 1]?.tool_calls?.[0]?.function.name === 'write_stdin')
+          .map(message => JSON.parse(message.content).stdout).join('')
+        assert.match(output, /done:pipeline/)
+        return call('build_agent', { entry: 'notebook', sources: [
         { path: 'main.md', content: `---
 name: notebook
 description: Notebook ${revision} revision.
@@ -73,10 +94,7 @@ export function step({input}) {
   return {state: null, consume: [], calls: [], result: {status: 'completed', content: '${revision}: ' + input.toUpperCase()}}
 }` },
       ] })
-      assert.equal(last.role, 'tool')
-      const result = JSON.parse(last.content)
-      assert.equal(result.error, undefined)
-      const previous = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
+      }
       if (previous === 'build_agent') return call('install_agent', { root: result.root })
       if (previous === 'install_agent') {
         const schema = request.tools!.find(tool => tool.function.name === 'start_agent').function.parameters
@@ -97,7 +115,7 @@ export function step({input}) {
       }
       assert.ok(!result.outcome, JSON.stringify(result))
       return call('inspect_agent', { target: result.executionId })
-    }, host.code)
+    }, host.code, host.environment)
     const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
     return { ...opened, executionId, requests, host, bytes }
   } catch (error) { await host.close(); throw error }

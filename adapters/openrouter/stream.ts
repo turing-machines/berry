@@ -2,6 +2,7 @@ import { encode, type Json } from '../../machine/memory/value.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import type { TextDecoder } from '../models/dialect.ts'
+import { tokenUsage } from '../../machine/models/usage.ts'
 
 // The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
@@ -18,6 +19,8 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
   const calls = new Map<number, Record<string, Json>>()
   let timer: AbortController | undefined
   let publication = Promise.resolve()
+  let received = 0, reported = clock.now(), progress = 0
+  let phase = 'content'
   const flush = async () => {
     timer?.abort()
     timer = undefined
@@ -121,6 +124,32 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
             if (!timeout.aborted) { failure = error; stream.controller.abort() }
           })
         }
+      }
+      // Count payload text, never SSE packets as tokens. Reasoning may be
+      // mirrored in reasoning_details; count one representation only.
+      const reasoning = typeof delta.reasoning === 'string' ? delta.reasoning.length
+        : Array.isArray(delta.reasoning_details) ? delta.reasoning_details.reduce((n, item) => {
+          const detail = item as Record<string, Json>
+          return n + (typeof detail.text === 'string' ? detail.text.length : typeof detail.summary === 'string' ? detail.summary.length : 0)
+        }, 0) : 0
+      const argumentsLength = Array.isArray(delta.tool_calls) ? delta.tool_calls.reduce((n, item) => {
+        const fn = (item as Record<string, Json>).function as Record<string, Json> | undefined
+        return n + (typeof fn?.arguments === 'string' ? fn.arguments.length : 0)
+      }, 0) : 0
+      received += reasoning + argumentsLength + (typeof delta.content === 'string' ? delta.content.length : 0)
+      if (reasoning) phase = 'reasoning'
+      if (argumentsLength) phase = 'tool_calls'
+      if (delta.content) phase = 'content'
+      const now = clock.now()
+      if (received && now - reported >= 1000) {
+        reported = now
+        const usage = tokenUsage(chunk.usage)
+        await call.port.emit({id: call.id + '/usage/' + progress++, kind: 'progress', content: {
+          type: 'usage', at: now, phase, received_chars: received,
+          input_tokens: usage?.input_tokens ?? null,
+          output_tokens: usage?.output_tokens ?? Math.ceil(received / 4),
+          estimated: usage?.output_tokens == null,
+        }})
       }
       if (choice.finish_reason !== null) finish = choice.finish_reason as string
     }

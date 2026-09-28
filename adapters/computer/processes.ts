@@ -13,6 +13,8 @@ type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
 // The host owns yielded processes. A tool invocation only owns its bounded wait.
 export class Processes {
   readonly version: string
+  readonly platform = process.platform
+  readonly runtime = process.execPath
   readonly #workspace: Workspace
   readonly #environment: Readonly<Record<string, string>>
   readonly #clock: Clock
@@ -26,7 +28,7 @@ export class Processes {
     this.#workspace = workspace
     this.#environment = Object.freeze({ ...environment })
     this.#clock = clock
-    this.version = digest(encode({ implementation: 2, platform: process.platform, workspace: workspace.version, environment,
+    this.version = digest(encode({ implementation: 2, platform: this.platform, runtime: this.runtime, workspace: workspace.version, environment,
       timeout: 900000, finiteTimeout: 30000, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
   }
 

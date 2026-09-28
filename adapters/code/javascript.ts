@@ -19,7 +19,7 @@ export class JavaScript implements CodeRuntime {
 
   compile(source: string) {
     if (this.#closed) throw new Error('JavaScript runtime is closed')
-    if (Buffer.byteLength(source) > limits.bytes) throw new Error('JavaScript source limit exceeded')
+    if (Buffer.byteLength(source) > limits.source) throw new Error('JavaScript source limit exceeded')
     return (input: StepInput): Promise<Step> => {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       const { input: value, ...recorded } = input

@@ -35,7 +35,7 @@ try {
     const response = await fetch(url, init)
     requests.push({ status: response.status })
     return response
-  }, installed.code)
+  }, installed.code, installed.environment)
   const { assembly: loaded, machine: firstMachine } = await open()
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
   let machine = firstMachine

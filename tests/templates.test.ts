@@ -1,0 +1,145 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseTemplate, renderTemplate } from '../utils/template.ts'
+import { buildComposition, readComposition } from '../routines/build.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
+import { compositionLoader, loadComposition } from '../routines/load.ts'
+import { parseSource } from '../routines/parse.ts'
+import { models } from '../composition/models.ts'
+import { compose } from '../composition/compose.ts'
+import { classification } from './fixtures/classification.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
+import { ModelCatalog } from '../machine/models/catalog.ts'
+
+const render = (text: string, values: readonly (readonly [string, string])[] = [], limit = 4096) =>
+  renderTemplate(parseTemplate(text, 'env', limit), new Map(values), limit)
+
+test('text substitution is bounded, exact, single-pass and independent of native source syntax', () => {
+  assert.equal(render('{{source}} [[source]] {"x":1} {{env.host.platform}} {{ env.host.platform }}', [['host.platform', '<win32>']]),
+    '{{source}} [[source]] {"x":1} <win32> <win32>')
+  assert.equal(render('{{env.x}}', [['x', '{{env.y}} [[other]] {{other}}']]), '{{env.y}} [[other]] {{other}}')
+  assert.equal(render('a{{env.empty}}b', [['empty', '']]), 'ab')
+  assert.equal(render('\\{{env.x}}'), '{{env.x}}')
+  assert.equal(render('{{env}}'), '{{env}}', 'only the qualified namespace belongs to text rendering')
+  assert.equal(render('\\\\{{env.x}}', [['x', 'value']]), '\\\\value')
+  assert.equal(renderTemplate(parseTemplate('{{params.name}} {{env.name}}', 'params', 100), new Map([['name', 'Ada']]), 100), 'Ada {{env.name}}')
+  assert.throws(() => render('{{env.missing}}'), /missing.*offset 0/)
+  assert.throws(() => render('{{env.toString}}'), /Missing string/)
+  for (const text of ['{{env..x}}', '{{env.x || fallback}}', '{{env.x', '{{env.x.y[0]}}']) {
+    assert.throws(() => render(text), /Invalid template reference/)
+  }
+  assert.throws(() => render('é', [], 1), /input byte limit/)
+  assert.equal(render('é', [], 2), 'é')
+  assert.equal(renderTemplate(parseTemplate('{{env.x}}', 'env', 32), new Map([['x', '🍓']]), 4), '🍓')
+  assert.throws(() => renderTemplate(parseTemplate('{{env.x}}', 'env', 32), new Map([['x', '🍓']]), 3), /output byte limit/)
+  assert.throws(() => render('{{env.x}}{{env.x}}', [['x', 'a'.repeat(30)]], 40), /output byte limit/)
+  for (const limit of [-1, NaN, Infinity, 1.5]) assert.throws(() => render('x', [], limit), /Invalid template byte limit/)
+})
+
+const model = (body: string) => ({ path: 'main.md', content: `---
+name: main
+description: Rendered generation witness.
+model: {select: {operation: generation, interaction: request}}
+---
+${body}` })
+const instructions = { path: 'guidance.md', content: '---\nname: guidance\ndescription: Shared guidance.\n---\n{{env.host.platform}}' }
+const note = { path: 'note.md', content: '---\nname: note\ntitle: Review\ndescription: Review the result.\n---\nRetained definition.' }
+const sourceBytes = () => buildComposition([model('{{guidance}}\n[[note]]\n{{env.composition.workspace}}\n\\{{env.literal}}'), instructions, note], 'main')
+const allowance = () => ({ calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 15000 })
+const catalogText = readFileSync('assemblies/models.yaml', 'utf8')
+
+test('native build resolves language constructs and preserves environment tags without looking up values', () => {
+  const bytes = sourceBytes(), { memory, root } = importBundle(bytes)
+  const built = readComposition(ref => memory.get(ref), root)
+  const main = built.routines[0]!
+  assert.ok('instructions' in main)
+  assert.match(main.instructions, /^{{env.host.platform}}\nnote \(Review\) — Review the result\. \(reference: sha256:/)
+  assert.match(main.instructions, /\\{{env.literal}}$/)
+  assert.equal(built.sources.size, 2, 'inline-only instructions are expanded, not a runtime source registry')
+  assert.deepEqual(sourceBytes(), bytes)
+  assert.throws(() => buildComposition([model('{{missing}}')], 'main'), /Unresolved source reference/)
+  assert.throws(() => buildComposition([model('[[env.host.platform]]')], 'main'), /Unresolved source reference/)
+  assert.throws(() => parseSource('---\nname: env.host.platform\ndescription: Invalid source.\n---\nbody'), /reserved env/)
+  assert.throws(() => buildComposition([model('{{env..x}}')], 'main'), /main.md: Invalid template reference/)
+})
+
+test('receivers bind the same portable content to explicit snapshots; only used environment changes identity', async () => {
+  const requests: any[] = []
+  const catalog = models(catalogText, { openrouter: 'fixture' }, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'done' } }] })
+  })
+  const grants = catalog.bindings.map(item => item.id)
+  const { memory, root } = importBundle(sourceBytes())
+  const bind = (environment: ReadonlyMap<string, string>) => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, environment)
+  const environment = new Map([['host.platform', 'win32'], ['composition.workspace', 'C:\\Workspace']])
+  const first = bind(environment)
+  const identical = bind(new Map([...environment, ['unused', 'different']]))
+  const linux = bind(new Map([...environment, ['host.platform', 'linux']]))
+  assert.deepEqual(first.exports, identical.exports)
+  assert.notEqual(first.exports[0]!.target, linux.exports[0]!.target)
+  assert.throws(() => bind(new Map()), /Missing string template value/)
+  const path = mkdtempSync(join(tmpdir(), 'berry-template-'))
+  const load = compositionLoader(catalog, grants, undefined, environment)
+  // The receiving loader captures configuration; later caller mutation is not a rebind.
+  environment.set('host.platform', 'unexpected')
+  let machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2, { load })
+  try {
+    const installed = await machine.install(sourceBytes(), grants)
+    const id = await machine.startInstalled(installed, 'main', '{{env.user_text}}', allowance())
+    assert.equal((await machine.run(id)).status, 'completed')
+    const system = requests[0].messages.find((message: any) => message.role === 'system').content
+    assert.match(system, /^win32\n/)
+    assert.match(system, /C:\\Workspace\n{{env.literal}}$/)
+    assert.equal(requests[0].messages.find((message: any) => message.role === 'user').content, '{{env.user_text}}')
+    const before = machine.inspect(id)
+    await machine.close()
+    machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2, { load })
+    assert.deepEqual(machine.inspect(id), before)
+    assert.equal((await machine.run(id)).status, 'completed')
+    assert.equal(requests.length, 1)
+    await machine.close()
+    machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2,
+      { load: compositionLoader(catalog, grants, undefined, new Map([['host.platform', 'linux'], ['composition.workspace', '/workspace']])) })
+    assert.equal(machine.installations.find(item => item.root === installed)!.available, false)
+    assert.deepEqual(machine.inspect(id), before, 'new environment cannot rewrite accepted work')
+  } finally { await machine.close(); rmSync(path, { recursive: true, force: true }) }
+})
+
+test('classification receives rendered instructions through the same native binding', async () => {
+  const requests: any[] = []
+  const catalog = models(catalogText, { openrouter: 'fixture' }, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json(classification)
+  })
+  const source = readFileSync('bundles/text/classify.md', 'utf8') + '\n{{env.machine.policy}}'
+  const name = parseSource(source).definition.name
+  const path = mkdtempSync(join(tmpdir(), 'berry-template-classify-'))
+  const machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2,
+    { load: compositionLoader(catalog, ['openrouter-jev'], undefined, new Map([['machine.policy', 'Explicit policy.']])) })
+  try {
+    const root = await machine.install(buildComposition([{path: 'classify.md', content: source}], name), ['openrouter-jev'])
+    const id = await machine.startInstalled(root, name, 'Classify this.', allowance())
+    assert.equal((await machine.run(id)).status, 'completed')
+    assert.match(requests[0].state.instructions, /Explicit policy\.$/)
+    assert.equal(requests[0].model, 'typesafe/jev-1.13')
+  } finally { await machine.close(); rmSync(path, { recursive: true, force: true }) }
+})
+
+test('JavaScript bodies remain literal and do not request environment values', async () => {
+  const runtime = new JavaScript(), path = mkdtempSync(join(tmpdir(), 'berry-template-code-'))
+  const machine = await compose(join(path, 'state.sqlite'), [], 2, { load: compositionLoader(new ModelCatalog([]), [], runtime) })
+  try {
+    const root = await machine.install(buildComposition([{path:'code.md', content:`---
+name: literal
+description: Literal text in code.
+language: javascript
+---
+export function step() { return {state:null, consume:[], calls:[], result:{status:'completed',content:'{{env.missing}} [[missing]] {{missing}}'}} }`}], 'literal'), [])
+    const id = await machine.startInstalled(root, 'literal', undefined, allowance())
+    assert.deepEqual(await machine.run(id), {status:'completed', content:'{{env.missing}} [[missing]] {{missing}}'})
+  } finally { await machine.close(); await runtime.close(); rmSync(path, {recursive:true, force:true}) }
+})

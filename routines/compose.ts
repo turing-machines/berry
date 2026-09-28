@@ -11,7 +11,10 @@ import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
 import type { Dependency } from './content.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
-import { modelRetryPolicy } from './retry.ts'
+import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
+import { parseTemplate, renderTemplate } from '../utils/template.ts'
+import { bundleLimits } from '../machine/memory/bundle.ts'
+import { compactionPolicy } from '../machine/context/compaction.ts'
 
 export type CompiledRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = CompiledRoutine & Readonly<{ source?: CallableDefinition }>
@@ -19,7 +22,8 @@ export type ImportedBinding = CompiledRoutine & Readonly<{ source?: CallableDefi
 export function composeRoutines(definitions: readonly CallableDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
-  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>): Readonly<{
+  content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
+  environment: ReadonlyMap<string, string> = new Map()): Readonly<{
     routines: readonly CompiledRoutine[]; interfaces: ReadonlyMap<string, readonly Dependency[]>
   }> {
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
@@ -87,7 +91,12 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     const model = source.questions === undefined
       ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined }, grants)
       : catalog.resolve(source.model, { operation: 'classification' }, grants)
-    return { source, model }
+    const parts = parseTemplate(source.instructions, 'env', bundleLimits.bytes)
+    let instructions: string
+    try { instructions = renderTemplate(parts, environment, bundleLimits.bytes) }
+    catch (error) { throw new UnavailableBinding(`${source.definition.name}: ${error instanceof Error ? error.message : 'Invalid environment'}`) }
+    const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' ? [] : [[part.key, environment.get(part.key)!]]))
+    return { source, model, instructions, environment: used }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
   const required = new Map<string, readonly string[]>()
@@ -113,9 +122,12 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1',
+    compaction: compactionPolicy,
     retry: modelRetryPolicy,
+    feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+    routines: nodes.map(({ source, model, environment }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+      ...(environment && Object.keys(environment).length ? { environment } : {}),
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
     tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
@@ -140,7 +152,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     interfaces.set(ref, tools)
   }
   const presentation = content ? { content: content.reader, interfaces, readers: content.readers } : undefined
-  const routines = nodes.map(({ source, model, compiled }) => {
+  const routines = nodes.map(({ source, model, compiled, instructions }) => {
     if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
       id: identity(source.definition.name), version, definition: source.definition,
       ...(source.port ? { port: source.port } : {}),
@@ -155,7 +167,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       },
     }) })
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
-    return new Routine(source, model, composition,
+    return new Routine(immutable({ ...source, instructions: instructions! }), model, composition,
     source.tools.map(id => ({ target: targets.get(id)!, permissions: granted(id), ...(imports.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,

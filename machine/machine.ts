@@ -6,6 +6,8 @@ import type { Installations } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import type { ExecutionView } from './control/execution.ts'
 import type { State } from './history/state.ts'
+import { tokenUsage } from './models/usage.ts'
+import { isObject } from '../utils/object.ts'
 
 const noInstallations = Object.freeze([])
 
@@ -20,6 +22,17 @@ export class Machine {
   get generation(): number { return this.#control.generation }
   get executions() { return this.#control.executions }
   get queries() { return this.#control.queries }
+  // Public observation adds model accounting without teaching Control model
+  // response formats or exposing native continuation and private reasoning.
+  async observe(id: string, options: Parameters<Control['queries']['observe']>[1]) {
+    const view = await this.queries.observe(id, options)
+    return {...view, calls: view.calls.map(call => {
+      const result = this.inspect(call.executionId).calls.find(item => item.id === call.id)?.outcome
+      const usage = call.kind === 'tool' && call.status === 'completed' && result?.status === 'completed'
+        && isObject(result.content) ? tokenUsage(result.content.usage) : undefined
+      return {...call, ...(usage ? {usage} : {})}
+    })}
+  }
   watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
   get targets() { return this.#control.targets }
   get unresolvedCalls() { return this.#control.unresolvedCalls }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, existsSync } from 'node:fs'
+import { mkdtempSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DesktopMachine } from '../clients/desktop/machine.mjs'
@@ -7,12 +7,19 @@ import { Workspace } from '../adapters/workspace/workspace.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools } from '../adapters/computer/tools.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
+import { chromium } from 'playwright-core'
 
 const runtime = resolve(process.argv[2])
 const directory = mkdtempSync(join(tmpdir(), 'berry-native-runtime-'))
 console.log(`Native runtime acceptance: ${directory}`)
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
-const options = { directory, runtime, environment: { ...environment, BERRY_SERVER_PORT: '0' }, origin: 'http://127.0.0.1:17891', credentials: async () => ({ openrouter: 'controlled-no-inference' }) }
+const browserDirectory = join(directory, 'browser')
+const browser = await chromium.launchPersistentContext(browserDirectory, {
+  channel: 'chromium', headless: true, args: ['--remote-debugging-port=0'],
+})
+const [browserPort, browserPath] = readFileSync(join(browserDirectory, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/)
+const options = { directory, runtime, environment: { ...environment, BERRY_SERVER_PORT: '0' }, origin: 'http://127.0.0.1:17891',
+  browserEndpoint: `ws://127.0.0.1:${browserPort}${browserPath}`, credentials: async () => ({ openrouter: 'controlled-no-inference' }) }
 const machine = new DesktopMachine(options), attached = new DesktopMachine(options)
 let processes, workspace
 try {
@@ -45,4 +52,4 @@ try {
   assert.equal(reopened.machineId, info.machineId)
   assert.equal(reopened.executionId, info.executionId)
   console.log(`PASS ${process.platform}: native startup, one backend, attached owner, exec, timeout, file IO, shutdown and reopening`)
-} finally { await processes?.close(); await workspace?.close(); await machine.stop() }
+} finally { try { await processes?.close(); await workspace?.close(); await machine.stop() } finally { await browser.close() } }

@@ -37,6 +37,37 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Context management correction (2026-09-28): the user rejected opt-in context
+compaction as a requirement placed on each agent author. Working-context capacity
+is a machine responsibility and must work for nested generation by default.
+`machine/context/compaction.ts` owns descriptor-based planning, semantic evidence
+projection and bounded fragments; native execution coordinates recorded calls
+through the already selected model. Explicit policies remain overrides, not a
+prerequisite. Preserve full history, completed Tool exchanges, grants, budgets,
+media modality and recovery; do not introduce hidden provider requests. Summaries
+are derived and potentially lossy. A single protected input or classification
+evidence set cannot silently become a different task to satisfy a capacity limit.
+The full photo-app product gate remains required after this foundation change.
+
+Template direction (2026-09-28): the user requested the reusable template engine
+first, with model instructions rendered from explicitly supplied variables; host
+platform information is the first later variable source. Keep this operation
+independent of platform discovery, model adapters and Control. The requested
+architecture and delivered boundary are recorded in [Text templates](docs/TEMPLATES.md),
+including the existing source-inclusion syntax collision, strict rendering and
+binding/replay boundaries. `utils/template.ts` provides pure namespace-selected
+parsing and substitution; native binding supplies explicit fixed values. Host
+platform/runtime and workspace come from their existing owners. Dynamic execution
+variables and automatic catalog descriptions remain outside this first integration.
+The user clarified that `{{name}}` instruction inclusion and `[[name]]` rendered
+references are native language constructs resolved during build, not environment
+variables. Keep compilation, environment preparation and text rendering separate;
+never resolve a missing source through environment or a missing environment value
+through source lookup. Explain this boundary directly without classical analogies.
+Native instructions use `env.*`; host processes do not automatically expose
+their environment. The loader captures a snapshot and only referenced values
+affect native binding identity. Do not re-render accepted historical requests.
+
 The user set these decisions on 2026-09-24:
 
 - Build the new implementation at the repository root, `/home/costa-al/berry`.
@@ -146,6 +177,28 @@ Keep call labels aligned near the left edge; show nesting with one thin vertical
 bar per level, without progressively indenting the text or parent captions.
 Both views project the existing journal; neither owns a second execution registry.
 
+Product acceptance clarification (2026-09-28): after the user's repeated desktop
+failures, acceptance must follow the complete installed desktop journey with real
+MiniMax M3 generation and Jev review, including creation through Conversation UI,
+opening the produced web UI, real UI interactions and persistence. The requested
+calorie-tracker scenario requires five consecutive successful runs after fixes;
+controlled tests and separate browser checks do not substitute for that gate.
+The user's corrected goal is a beautiful consumer calorie diary with photo
+upload and automatic agent analysis. Verify the actual web UI → authored process
+→ native agent/model → durable diary → process → UI chain. A manual calorie
+entry form or direct site API bypass does not satisfy this scenario. The shipped
+development agent must create and connect the application; the evaluator may
+observe receipts but must not author or attach the missing components for it.
+Activity must expose input/output accounting and live progress. Distinguish
+reported tokens from estimates and silence; never expose private reasoning or
+animate a fictitious counter. Selected model constraints must be consulted before
+dispatch; context adjustment belongs to the consuming composition, never silent
+evidence loss or blind retries of an unchanged oversized request.
+Retained application records must survive backend/service restart and changes
+of client. Browser storage alone does not satisfy this; [Web runtime](docs/WEB_RUNTIME.md)
+owns the origin and durable-data boundary. Preserve observed UI results during
+review compression, including when console/screenshot calls follow the last DOM snapshot.
+
 Development UI clarification (2026-09-26): create and revise agents inside the
 already running machine through the shared Conversation UI. The developer is
 an ordinary exported routine in the startup bundle, with one source of
@@ -187,6 +240,22 @@ IDs are `minimax/minimax-m3` and
 `typesafe/jev-1.13`. Model metadata and grants remain in YAML catalog/assembly.
 Verify the actual operation and dispatched model in live acceptance. Controlled
 protocol tests remain independent of paid inference.
+
+Generation recovery clarification (2026-09-28): the user requested observation
+and corrective feedback for reasoning-only exhaustion and similar received-model
+failures. Keep this in the common native Routine: diagnose known output exhaustion,
+empty completion, schema violations and fully received invalid model representations;
+give concrete feedback and bounded fresh
+generation attempts under the existing execution allowance. Retain prior effects,
+visible output and all observed failures. Do not retry cancellation, refusal,
+unknown effects or an interrupted stream as if no work happened. The final user
+selection remains MiniMax M3 generation and Jev classification; the intervening
+Sonnet 5 switch request was withdrawn before deployment. Never execute tool markup
+from prose; surface the adapter diagnostic through common generation feedback.
+The developer's builder
+allows 65,536 output tokens and can host/check its web deliverables through the
+ordinary hosting/browser Tools. Independent review reads actual action evidence
+and retained resource source, excluding repeated inference transport bodies.
 
 Model dialect research (2026-09-27): the user requested comparison with legacy
 MiniMax fixes and official guidance before designing M3 dialect support.
@@ -315,7 +384,8 @@ Explicit context selection and provider compilation are described in
 Running-execution input, intermediate output, progress, live subscriptions,
 atomic fragment batches, port limits and recovery
 are described in [docs/PORTS.md](docs/PORTS.md). These are general machine
-mechanisms; Computer and stdio are future concrete integrations.
+mechanisms; current process stdio connections reuse them through the boundary in
+[Process IO](docs/PROCESS_IO_REVIEW.md). External harness integrations remain deferred.
 Local network access, start receipts, SSE reconnect and hosting lifecycle are
 specified in [docs/SERVER.md](docs/SERVER.md). The server module lives beside
 the machine; its process entrypoint belongs in composition.
@@ -496,6 +566,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `machine/installations.ts` | Explicit installation acceptance, resource rebinding and current selections over History/State; no independent persistent registry. |
 | `machine/agents.ts` | Public exports, independent native instance projection and launch policy; reconstructed from accepted roots and continuation links. |
 | `machine/services.ts` | History-backed service intent and disposable driver handles; durable start/stop admission, bounded ownership and explicit uncertainty. |
+| `machine/endpoint.ts` | Transport-independent recipient binding over existing start, input and observation operations; context remains owned by the recipient. |
 | `machine/schedules.ts` | Finite interval occurrences, overlap/missed-event policy and recovery through ordinary Machine start receipts. |
 | `machine/control/executions.ts` | Accepted execution projections, disposable query indexes, historical views and bounded observation; Control alone publishes accepted changes. |
 | `machine/ports/subscriptions.ts` | Transient observer wakeups and cleanup; no payload queue or durable cursor. |
@@ -524,13 +595,14 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
 | `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |
 | `composition/hosting.ts` | HTTP/process service drivers, hosting Tools, scoped installed-routine requests and client resource observations. |
+| `composition/service-connections.ts` | Live process-to-machine wiring, exclusive observation, authority, transport replies and explicit disconnection; no second durable inbox. |
 | `composition/development.ts` | Frozen capability surface supplied to native development Tools; no full owner Machine object crosses that boundary. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `bench/terminal-bench/` | Harbor installed-agent adapter, frozen source/runtime preparation and Terminal-Bench 2.1 runs over the ordinary workspace composition. Dataset, cache and results stay untracked; legacy is not a dependency. |
-| `utils/` | Object shape checks, deterministic string ordering and strict YAML parsing; no machine state or domain policy. |
+| `utils/` | Object shape checks, deterministic string ordering, strict YAML parsing and bounded text substitution; no machine state or domain policy. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
 | `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |
 
@@ -566,6 +638,17 @@ or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
 
 ## Invariants
+
+IO routing clarification (2026-09-28): the existing machine port is generic input
+and output for computation, never a chat-specific base class. Source, recipient,
+state/context policy and transport are independent. A recipient can be an existing
+resident execution or a fresh invocation of an installed export; either may contain
+models, code, chains and fan-outs. Context selection/retention stays in routines.
+`machine/endpoint.ts` composes existing admission and port operations;
+`composition/service-connections.ts` connects process IO without another durable
+queue or history. Transport acceptance is not processing completion. Explicit
+stdin actions remain recorded Tools; transport replies only report accepted facts.
+[Ports](docs/PORTS.md) and [Process IO](docs/PROCESS_IO_REVIEW.md) own the boundaries.
 
 Installation foundation (2026-09-27): a bundle is generic graph content; retaining
 bytes cannot install executable authority through root shape. Explicit accepted
@@ -728,5 +811,11 @@ When new client delivery commands are established, a packaged desktop UI change
 requires the full build and deployment. A loose renderer update or typecheck
 alone cannot establish what the installed application contains. Do not invoke
 legacy build or deployment scripts for new-implementation work.
+User clarification (2026-09-28): a full build does not require copying every
+distribution file again. Deploy only new or changed contents; retire obsolete
+manifest-owned files and preserve unrelated files and user state. Compare the
+build manifest with the last successful deployment receipt; do not scan thousands
+of unchanged installation files through WSL. Verify changed artifacts and keep
+ordinary deployment distinct from an explicit integrity audit.
 
 Never print or commit `.env` or provider keys.

@@ -78,7 +78,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   const inspected = (await fixture.machine.value(review.args!) as any).evidence
   const codeAt = (root: string) => {
     const artifact = inspected.find((item: any) => /^artifact:\d+$/.test(item.id) && JSON.parse(item.text).root === root)
-    return inspected.find((item: any) => item.id.startsWith(artifact.id + '/source:') && item.text.includes('"name": "format_note"')).text
+    return inspected.find((item: any) => item.id.startsWith(artifact.id + '/source:') && /"name":\s*"format_note"/.test(item.text)).text
   }
   assert.match(codeAt(priorRoot), /first:/, 'The checker receives the actual baseline, not only the revised artifact')
   assert.match(codeAt(fixture.machine.installations[1]!.root), /second:/)

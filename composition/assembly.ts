@@ -108,12 +108,14 @@ export function buildAssembly(path: string): Uint8Array {
   return exportBundle(memory, root)
 }
 
-export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
-  return loadBundle(buildAssembly(path), installed, keys, send, runtime)
+export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+  environment: ReadonlyMap<string, string> = new Map()): Assembly {
+  return loadBundle(buildAssembly(path), installed, keys, send, runtime, environment)
 }
 
-export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
-  return bindAssembly(bytes, readAssembly(bytes), installed, keys, send, runtime)
+export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+  environment: ReadonlyMap<string, string> = new Map()): Assembly {
+  return bindAssembly(bytes, readAssembly(bytes), installed, keys, send, runtime, environment)
 }
 
 function readAssembly(bytes: Uint8Array) {
@@ -129,22 +131,24 @@ function readAssembly(bytes: Uint8Array) {
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime) {
+export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[]) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+  environment: ReadonlyMap<string, string> = new Map()) {
   const content = readAssembly(bytes), { data, memory } = content
+  const snapshot = new Map(environment)
   if (typeof installed !== 'function' && !data.components.some(id => developmentNames.includes(id))) {
-    const assembly = bindAssembly(bytes, content, installed, keys, send, runtime)
+    const assembly = bindAssembly(bytes, content, installed, keys, send, runtime, snapshot)
     const machine = await compose(path, assembly.bindings, data.limits.concurrency, { load: assembly.load })
     return { machine, assembly }
   }
   let assembly!: Assembly
   const bind = (machine: Machine) => {
-    const supplied = typeof installed === 'function' ? installed(machine) : installed
+    const supplied = typeof installed === 'function' ? installed(machine, data.permissions) : installed
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.components.some(id => developmentNames.includes(id))
       ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock()) : []
-    assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime)
+    assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime, snapshot)
     return assembly.bindings
   }
   const options = { load: (...args: Parameters<CompositionLoader>) => assembly.load(...args) }
@@ -157,7 +161,8 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
 }
 
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
-  keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime): Assembly {
+  keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+  environment: ReadonlyMap<string, string> = new Map()): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -170,7 +175,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const native = loadComposition(ref => memory.get(ref), data.composition.$ref, catalog, code.filter(binding => 'tool' in binding),
-    data.permissions.filter(id => !steps.has(id)), runtime, false)
+    data.permissions.filter(id => !steps.has(id)), runtime, false, environment)
   const configured = new Bindings([...code, ...catalog.bindings])
   configured.prepare(native.bindings)()
   const bindings = configured.implementations
@@ -180,7 +185,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   if (data.startup) validateInput(entry.definition, undefined)
   const exported = native.exports.find(entry => entry.target === data.entry)
   return Object.freeze({ bundle: bytes.slice(), catalog, ...(runtime ? { code: runtime } : {}),
-    load: compositionLoader(catalog, data.permissions, runtime), bindings: Object.freeze(bindings), exports: native.exports,
+    load: compositionLoader(catalog, data.permissions, runtime, environment), bindings: Object.freeze(bindings), exports: native.exports,
     entry: immutable({ target: data.entry, permissions: exported?.permissions ?? data.permissions,
       ...(exported?.conversation ? { conversation: true as const } : {}) }),
     permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],

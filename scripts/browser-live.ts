@@ -37,7 +37,7 @@ const { assembly, machine } = await openAssembly(state, buildAssembly(fileURLToP
     const response = await fetch(url, init)
     responses.push(response.status)
     return response
-  }, installed.code)
+  }, installed.code, installed.environment)
 const id = (await startAssembly(machine, { ...assembly, limits: { calls: 28, steps: 80, concurrency: 2, timeout: 180000 } }, Date.now()))!
 const signal = AbortSignal.timeout(180000)
 let running: Promise<unknown> | undefined

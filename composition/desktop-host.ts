@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { components } from './components.ts'
@@ -29,6 +29,7 @@ try {
   if (stopping) throw new Error('Desktop startup was cancelled')
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+  environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? '')
   const token = randomBytes(32).toString('hex')
   const reset = new Reset(directory)
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
@@ -37,7 +38,7 @@ try {
     mkdirSync(workspace, { recursive: true })
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
     const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
-    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code)
+    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment)
     try {
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,

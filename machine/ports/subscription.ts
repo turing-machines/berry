@@ -34,7 +34,7 @@ export class Subscription<T extends Readonly<{
       controller.error(error)
       stop()
     }
-    const aborted = () => fail(new Error('Port subscription aborted', { cause: signal.reason }))
+    const aborted = () => fail(Object.assign(new Error('Port subscription aborted', { cause: signal.reason }), {name: 'AbortError'}))
     this.stream = new ReadableStream<T>({
       start: target => { controller = target },
       pull: async target => {

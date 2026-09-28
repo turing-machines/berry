@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { Context } from '../machine/context/context.ts'
-import { summaryInput } from '../routines/compaction.ts'
+import { summaryInput } from '../machine/context/compaction.ts'
 import assert from 'node:assert/strict'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
@@ -120,7 +120,7 @@ test('summary input preserves semantic exchanges once while transport and accoun
   const result = { id: 'provider-id', outcome: { status: 'completed' as const, content: { usage: 'task evidence', text: 'result' } } }
   const context = new Context({ selection: { start: 0 }, turns: [{ id: 'turn', response, results: [result],
     messages: [{ id: 'followup', content: 'User clarification' }] }] })
-  const input = summaryInput(context, 1, 'Instructions', 'Original task')
+  const input = summaryInput(context, 1, 'Instructions', 'Original task') as string
   assert.equal(input.includes('private provider reasoning'), false)
   assert.equal(input.includes('transport-only'), false)
   assert.equal(input.split('Observed progress').length - 1, 1)
@@ -176,7 +176,7 @@ test('unknown usage, low usage, and retained-only history do not trigger summari
   }
 })
 
-test('empty and failed summaries terminate without a continuation or automatic retry', async () => {
+test('empty summaries get bounded generation feedback; failed summaries cannot resume the parent', async () => {
   for (const failed of [false, true]) {
     const f = fixture()
     f.model.respond = input => input.instructions.trim() === 'compaction'
@@ -185,7 +185,7 @@ test('empty and failed summaries terminate without a continuation or automatic r
     const id = await control.start('main', undefined, f.main.permissions, limits)
     try {
       assert.equal((await control.run(id)).status, 'failed')
-      assert.equal(f.model.inputs.length, 2)
+      assert.equal(f.model.inputs.length, failed ? 2 : 4)
     } finally { await control.close() }
   }
 })

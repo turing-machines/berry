@@ -84,7 +84,7 @@ test('failed site response remains evidence but cannot dispatch a write or becom
     const id = await c.control.start('author', 'Create a site.', composed.permissions, limits)
     assert.equal((await c.control.run(id)).status, 'failed')
     assert.equal(writes, 0)
-    assert.equal(requests, 1)
+    assert.equal(requests, 3, 'Malformed received output permits only two corrective attempts')
     const call = c.control.view(id).calls[0]!
     const result = readGeneration(call.outcome!.content)
     assert.equal(result.status, 'incomplete')
@@ -92,6 +92,7 @@ test('failed site response remains evidence but cannot dispatch a write or becom
     assert.deepEqual(result.calls, [])
     assert.equal((result.continuation as { content: string }).content, failed.choices[0].message.content)
     assert.match((result.metadata as { error: string }).error, /native tool markup/)
+    assert.match(result.error!, /native tool markup/)
     if (stream) assert.deepEqual((await c.control.read(call.id)).records, [])
   }
   // Independent counterfactual: bypass the injected dialect on the same fixture.
@@ -100,6 +101,46 @@ test('failed site response remains evidence but cannot dispatch a write or becom
   const raw = readGeneration((await identity.execute(identity.prepare(empty, selected.settings), { id: 'identity', signal: new AbortController().signal })).content)
   assert.equal(raw.status, 'completed')
   assert.match(raw.text, /<function_calls>/)
+})
+
+test('received tool markup gets bounded feedback while prior effects remain accepted and refusals stay terminal', async t => {
+  for (const stream of [false, true]) for (const finish of ['stop', 'tool_calls', 'content_filter', 'insufficient_system_resource']) {
+    const requests: any[] = []
+    let writes = 0
+    const catalog = models(source, {openrouter: 'test-key'}, async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      requests.push(body)
+      if (requests.length === 1) return response(reply(null, [{id: 'saved', type: 'function', function: {name: 'write_file', arguments: '{}'}}]), stream)
+      if (requests.length === 2) {
+        const malformed = structuredClone(failed)
+        malformed.choices[0].finish_reason = finish
+        return response(malformed, stream)
+      }
+      return response(reply('Ready.'), stream)
+    })
+    const write = {id: 'write_file', version: '1', tool: {definition: {name: 'write_file', description: 'Write', input: {type: 'object' as const, additionalProperties: false}},
+      async execute() {writes++; return {isError: false, content: 'saved once'}}}}
+    const program = parseRoutine(`---\nname: author\ndescription: Author\nmodel: {select: {operation: generation, interaction: ${stream ? 'stream' : 'request'}}}\ntools: [write_file]\n---\nSave once and report.`)
+    const routine = composeRoutines([program], catalog, [write], [...catalog.bindings.map(b => b.id), 'write_file']).routines[0]!
+    const c = await setup([...catalog.bindings, write, routine.binding])
+    t.after(() => c.control.close())
+    const id = await c.control.start('author', 'Work', routine.permissions, limits)
+    const outcome = await c.control.run(id)
+    const recoverable = ['stop', 'tool_calls'].includes(finish)
+    assert.equal(outcome.status, recoverable ? 'completed' : 'failed', `${stream}/${finish}`)
+    assert.equal(requests.length, recoverable ? 3 : 2)
+    assert.equal(writes, 1)
+    if (recoverable) {
+      const messages = JSON.stringify(requests[2].messages)
+      assert.match(messages, /No tool calls from that response were executed/)
+      assert.match(messages, /saved once/)
+      assert.equal(messages.includes('<function_calls>'), false)
+    }
+    const observed = c.control.view(id).calls.filter(call => call.target?.definition.name === 'generate')
+    const rejected = readGeneration(observed[1]!.outcome!.content)
+    assert.equal(!!rejected.error, recoverable)
+    assert.equal(rejected.status, finish === 'content_filter' ? 'refused' : 'incomplete')
+  }
 })
 
 test('native argument type errors still come from Control and feed back without executing the tool', async t => {

@@ -67,6 +67,13 @@ export class Site {
         || request.headers.origin !== undefined && request.headers.origin !== this.#url) throw new HTTPError(403, 'Host or Origin is not allowed')
       if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
       const url = new URL(request.url, this.#url)
+      // Browsers probe this origin-level URL when a document has no icon link.
+      // It exposes no packaged content or capabilities outside the scoped path.
+      if (request.url === '/favicon.ico' && (request.method === 'GET' || request.method === 'HEAD')) {
+        response.writeHead(204)
+        response.end()
+        return
+      }
       const parts = url.pathname.split('/')
       const supplied = Buffer.from(parts[1] ?? '')
       const expected = Buffer.from(this.#key)

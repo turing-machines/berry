@@ -10,7 +10,6 @@ port:
   input: true
   output: true
   limits: {messages: 8192, bytes: 16777216, pending: 16}
-compaction: {max_tokens: 120000, keep_turns: 4, summary: compaction}
 ---
 Help the user create and revise native Berry agents and libraries. Reply in the
 user's language. For a development request, call developer_request once with {}.

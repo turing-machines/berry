@@ -94,6 +94,6 @@ test('M3 tool use keeps final schema validation without constraining intermediat
     const selected = catalog.resolve({select: {operation: 'generation', interaction: 'request'}, max_output_tokens: 512},
       {operation: 'generation', tools: tools.length > 0, structured_output: true})
     const result = await selected.generation.execute(selected.generation.prepare({...input, tools, output: {type: 'integer'}}, selected.settings), call)
-    assert.equal(result.isError, true, 'Omitting wire constraints must not accept an invalid final result')
+    assert.match(readGeneration(result.content).error!, /schema/, 'Omitting wire constraints must retain the validation failure')
   }
 })

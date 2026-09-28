@@ -58,7 +58,10 @@ test('OpenRouter derives final-answer guidance and transport validation from the
   assert.equal(result.isError, false)
   assert.equal((result.content as {text:string}).text, '{"done":true}')
   valid = false
-  assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true, content:'Model output does not satisfy the requested schema: Expected valid JSON'})
+  const invalid = await selected.generation.execute(prepared, call)
+  assert.equal(invalid.isError, false, 'The completed inference retains a correctable content error')
+  assert.equal((invalid.content as {error: string}).error, 'Model output does not satisfy the requested schema: Expected valid JSON')
+  assert.equal((invalid.content as {text: string}).text, 'Everything is ready.')
 })
 
 for (const selection of connections) {
@@ -79,9 +82,13 @@ for (const selection of connections) {
     assert.equal(accepted.isError, false)
     assert.equal((accepted.content as {text:string}).text, '{"done":true}')
     value = {done:'true'}
-    assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true,content:'Model output does not satisfy the requested schema: $.done: expected boolean'})
+    const wrongType = await selected.generation.execute(prepared, call)
+    assert.equal(wrongType.isError, false)
+    assert.equal((wrongType.content as {error: string}).error, 'Model output does not satisfy the requested schema: $.done: expected boolean')
     value = {result:{done:true}}
-    assert.deepEqual(await selected.generation.execute(prepared, call), {isError:true,content:'Model output does not satisfy the requested schema: $: missing done (expected boolean)'})
+    const wrongShape = await selected.generation.execute(prepared, call)
+    assert.equal(wrongShape.isError, false)
+    assert.equal((wrongShape.content as {error: string}).error, 'Model output does not satisfy the requested schema: $: missing done (expected boolean)')
   })
 
   test(`${selection.provider} sends real conversation input without a fabricated initial message`, () => {

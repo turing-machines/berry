@@ -5,7 +5,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { Refusal } from '../workspace/workspace.ts'
 
 type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
-export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number }>
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number }>
 
 // A live host handle and bounded observations. Accepted calls remain in History.
 export class Process {
@@ -14,6 +14,7 @@ export class Process {
   readonly #child: ChildProcessWithoutNullStreams
   readonly #clock: Clock
   readonly #environment: Readonly<Record<string, string>>
+  readonly #inputBytes: number
   readonly #fragments: Fragment[] = []
   readonly #observers = new Set<() => void>()
   readonly #timer = new AbortController()
@@ -29,11 +30,14 @@ export class Process {
   #truncated = false
   #failure: Error | undefined
   #cleanupFailure: Error | undefined
+  #offset = 0
+  #bytes = 0
 
   constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
     emit?: (fragment: Fragment) => Promise<void>) {
     this.#clock = clock
     this.#environment = environment
+    this.#inputBytes = launch.inputBytes ?? 65536
     this.#child = spawn(launch.command, launch.args ?? [], { cwd: launch.cwd, env: environment,
       shell: false, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.ready = new Promise((resolve, reject) => {
@@ -53,12 +57,19 @@ export class Process {
     this.#reject = reject
     this.#child.stdin.on('error', () => {})
     this.#child.once('exit', () => { void this.stop().catch(() => {}) })
-    let size = 0
     const streams = (['stdout', 'stderr'] as const).map(async stream => {
       const decoder = new StringDecoder('utf8')
       const publish = async (text: string) => {
-        if (!text) return
+        if (!text || this.#truncated) return
         if (this.#fragments.length >= 8192) { this.#truncated = true; void this.stop().catch(() => {}); return }
+        const available = Math.max(0, launch.bytes - this.#bytes), bytes = Buffer.from(text)
+        if (bytes.length > available) {
+          text = new StringDecoder('utf8').write(bytes.subarray(0, available))
+          this.#truncated = true
+          void this.stop().catch(() => {})
+        }
+        if (!text) return
+        this.#bytes += Buffer.byteLength(text)
         const fragment = { stream, text }
         this.#fragments.push(fragment)
         this.#wake()
@@ -66,10 +77,8 @@ export class Process {
       }
       try {
         for await (const value of this.#child[stream]) {
-          const data = value as Buffer, keep = data.subarray(0, Math.max(0, launch.bytes - size))
-          size += keep.length
-          for (let start = 0; start < keep.length; start += 4096) await publish(decoder.write(keep.subarray(start, start + 4096)))
-          if (keep.length < data.length) { this.#truncated = true; void this.stop().catch(() => {}) }
+          const data = value as Buffer
+          for (let start = 0; start < data.length && !this.#truncated; start += 4096) await publish(decoder.write(data.subarray(start, start + 4096)))
         }
         await publish(decoder.end())
       } catch (error) {
@@ -103,21 +112,30 @@ export class Process {
 
   get finished(): boolean { return this.#finished }
   get cleanupFailure(): Error | undefined { return this.#cleanupFailure }
+  get cursor(): number { return this.#offset }
 
-  read(after = 0) {
-    if (!Number.isSafeInteger(after) || after < 0 || after > this.#fragments.length) throw new Refusal('Invalid process output cursor')
+  read(after = this.#offset) {
+    if (!Number.isSafeInteger(after) || after < this.#offset || after > this.#offset + this.#fragments.length) throw new Refusal('Invalid process output cursor')
     if (this.#finished && this.#failure) throw this.#failure
     const output = { stdout: '', stderr: '' }
     let cursor = after, bytes = 0
-    while (cursor < this.#fragments.length) {
-      const fragment = this.#fragments[cursor]!, size = Buffer.byteLength(fragment.text)
+    while (cursor < this.#offset + this.#fragments.length) {
+      const fragment = this.#fragments[cursor - this.#offset]!, size = Buffer.byteLength(fragment.text)
       if (bytes + size > 65536) break
       output[fragment.stream] += fragment.text
       bytes += size
       cursor++
     }
-    return { ...output, cursor, more: cursor < this.#fragments.length, state: this.#finished ? 'exited' : 'running',
+    return { ...output, cursor, more: cursor < this.#offset + this.#fragments.length, state: this.#finished ? 'exited' : 'running',
       exitCode: this.#child.exitCode, signal: this.#child.signalCode, timedOut: this.#timedOut, truncated: this.#truncated }
+  }
+
+  // Only an acknowledged consumer may release bytes. Cursors never rewind or
+  // silently skip output; finite command sessions retain their existing pages.
+  discard(after: number): void {
+    this.read(after)
+    for (const fragment of this.#fragments.splice(0, after - this.#offset)) this.#bytes -= Buffer.byteLength(fragment.text)
+    this.#offset = after
   }
 
   async observe(after: number, milliseconds: number, signal: AbortSignal) {
@@ -139,7 +157,7 @@ export class Process {
     const result = this.#writes.then(async () => {
       signal.throwIfAborted()
       if (!chars && !end) return
-      if (Buffer.byteLength(chars) > 65536) throw new Refusal('Process input exceeds 64 KiB')
+      if (Buffer.byteLength(chars) > this.#inputBytes) throw new Refusal(`Process input exceeds ${this.#inputBytes} bytes`)
       if (Buffer.from(chars).toString('utf8') !== chars) throw new Refusal('Process input must be valid UTF-8 text')
       if (this.#ended || this.#closed || this.#stop || this.#child.stdin.destroyed) throw new Refusal('Process stdin is closed')
       if (end) this.#ended = true

@@ -6,8 +6,10 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
 import { readQuestions, type Questions } from '../machine/models/classification.ts'
-import { readCompactionOptions, type CompactionOptions } from './compaction.ts'
+import { readCompactionOptions, type CompactionOptions } from '../machine/context/compaction.ts'
 import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
+import { parseTemplate } from '../utils/template.ts'
+import { bundleLimits } from '../machine/memory/bundle.ts'
 
 export type RoutineDefinition = Readonly<{
   definition: ToolDefinition
@@ -43,6 +45,7 @@ export function readCode(value: Json): CodeDefinition {
     || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
     || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
   validateDefinition(raw.definition)
+  validateName(raw.definition.name)
   if (raw.port !== undefined) validatePort(raw.port)
   if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
   const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
@@ -90,6 +93,8 @@ export function readInstructions(value: Json): Instructions {
     || !data.definition || !hasKeys(data.definition, ['description', 'name', ...(data.definition.title === undefined ? [] : ['title'])])
     || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
   validateDefinition(data.definition)
+  validateName(data.definition.name)
+  parseTemplate(data.instructions, 'env', bundleLimits.bytes)
   if (data.tools !== undefined && (!Array.isArray(data.tools) || data.tools.some(name => typeof name !== 'string' || !name)
     || new Set(data.tools).size !== data.tools.length)) throw new Error('Instruction tools must be distinct binding IDs')
   return data
@@ -103,11 +108,13 @@ export function readRoutine(value: Json): RoutineDefinition {
   }
   const { definition, model, tools, instructions, questions, compaction, port, conversation } = raw
   validateDefinition(definition as ToolDefinition)
+  validateName((definition as ToolDefinition).name)
   validateSelection(model as ModelSelection)
   if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
     throw new Error('Routine tools must be distinct configured binding IDs')
   }
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
+  parseTemplate(instructions, 'env', bundleLimits.bytes)
   const parsed = questions === undefined ? undefined : readQuestions(questions)
   const window = compaction === undefined ? undefined : readCompactionOptions(compaction)
   if (window && parsed) throw new Error('Generation compaction options cannot be used for classification')
@@ -123,4 +130,8 @@ export function readRoutine(value: Json): RoutineDefinition {
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
     ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { compaction: window }),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
+}
+
+function validateName(name: string): void {
+  if (name.startsWith('env.')) throw new Error('Native source names cannot use the reserved env. namespace')
 }

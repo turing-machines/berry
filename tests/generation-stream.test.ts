@@ -268,10 +268,15 @@ test('stream completion distinguishes schema validation, truncation and refusal 
     { text: '', finish: 'content_filter', status: 'failed' },
   ]) await t.test(scenario.finish + scenario.text, async t => {
     const c = await fixture(t, [], source, { type: 'integer' })
-    const { response } = await c.request()
-    c.event(response, chunk({ role: 'assistant', content: scenario.text }, scenario.finish))
-    c.end(response)
-    const outcome = await c.control.run(c.id)
+    const running = c.control.run(c.id)
+    const attempts = scenario.status === 'failed' && scenario.finish !== 'content_filter' ? 3 : 1
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const {body, response} = await c.request()
+      if (attempt) assert.match(JSON.stringify(body.messages), /guidance/)
+      c.event(response, chunk({ role: 'assistant', content: scenario.text }, scenario.finish))
+      c.end(response)
+    }
+    const outcome = await running
     assert.equal(outcome.status, scenario.status)
     if ('content' in scenario) assert.equal(outcome.content, scenario.content)
     if (scenario.finish !== 'stop') {
@@ -283,7 +288,7 @@ test('stream completion distinguishes schema validation, truncation and refusal 
   })
 })
 
-test('output exhaustion explains the configured limit and never executes a truncated write', {timeout: 5000}, async t => {
+test('output exhaustion gives bounded feedback without executing a truncated write or increasing the configured allowance', {timeout: 5000}, async t => {
   let writes = 0
   const write: Binding = {id: 'write_file', version: '1', tool: {
     definition: {name: 'write_file', description: 'Write a file.', input: {type: 'object'}},
@@ -294,10 +299,18 @@ test('output exhaustion explains the configured limit and never executes a trunc
   c.event(response, chunk({role: 'assistant', content: 'Writing the stylesheet.', tool_calls: [{index: 0, id: 'partial-write', type: 'function',
     function: {name: 'write_file', arguments: '{"path":"style.css","content":"body {'}}]}, 'length'))
   c.end(response)
-  const outcome = await c.control.run(c.id)
+  const running = c.control.run(c.id)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const retry = await c.request()
+    assert.equal(retry.body.max_tokens, body.max_tokens)
+    assert.match(JSON.stringify(retry.body.messages), /No tool calls from the incomplete response were executed/)
+    c.event(retry.response, chunk({role: 'assistant', reasoning: 'private unfinished reasoning'}, 'length'))
+    c.end(retry.response)
+  }
+  const outcome = await running
   assert.deepEqual(outcome, {status: 'failed', content: `Model reached its output token limit (${body.max_tokens}). No tool calls from the incomplete response were executed.`})
   assert.equal(writes, 0)
-  assert.equal(c.requests.length, 1, 'A truncated proposal must not silently retry or raise its budget')
+  assert.equal(c.requests.length, 3, 'Two corrective attempts share the original execution allowance')
   assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
   assert.ok((await c.control.read(c.id)).records.some(record => record.content === 'Writing the stylesheet.'))
 })

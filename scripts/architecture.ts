@@ -18,7 +18,7 @@ function allowed(from: string, to: string): boolean {
     || to.startsWith('adapters/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
-  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts'].includes(to)
+  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts'].includes(to)
     || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
@@ -32,7 +32,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
-    || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts'].includes(to)
+    || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',

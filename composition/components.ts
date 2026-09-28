@@ -49,15 +49,18 @@ export async function components(options?: Readonly<{ workspace: string; environ
   const code = new JavaScript()
   let hosting: Hosting | undefined
   return { bindings: bindings as readonly Binding[],
-    bind: (machine: Machine): readonly Binding[] => {
-      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment)
+    bind: (machine: Machine, grants?: readonly string[]): readonly Binding[] => {
+      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
       return [...bindings, ...hosting.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
     },
-    code, get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : [])] }, async close(): Promise<void> {
-    try { await hosting?.schedules.close() } finally { try { await hosting?.services.close() } finally { try { await code.close() } finally {
+    code, environment: new Map<string, string>(workspace && processes ? [
+      ['host.platform', processes.platform], ['host.runtime', processes.runtime], ['composition.workspace', workspace.root],
+    ] : []),
+    get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : [])] }, async close(): Promise<void> {
+    try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
       try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
     } } }
   } }

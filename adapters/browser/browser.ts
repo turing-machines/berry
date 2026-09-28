@@ -13,7 +13,7 @@ import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
 
 const names = ['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
-  'browser_press_key', 'browser_select_option', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot',
+  'browser_press_key', 'browser_select_option', 'browser_file_upload', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot',
   'browser_console_messages', 'browser_network_requests', 'browser_network_request']
 
 type Configuration = Readonly<{ workspace: string; profile: string; headless: boolean;
@@ -37,7 +37,8 @@ export class Browser {
   readonly #client: Client
   readonly #server: Awaited<ReturnType<typeof createConnection>>
   #context: Promise<BrowserContext> | undefined
-  #busy = false
+  #pending = 0
+  #tail = Promise.resolve()
   #closed = false
   #signal: AbortSignal | undefined
 
@@ -130,7 +131,7 @@ export class Browser {
     validateInput(definition, args)
     call.signal.throwIfAborted()
     if (this.#closed) throw new Error('Browser is closed')
-    if (this.#busy) return { isError: true, content: 'Browser is busy; this call did not act.' }
+    if (!model && this.#pending) return { isError: true, content: 'Browser is busy; this call did not act.' }
     return this.#operate(call.signal, async signal => {
       this.view.prepare(definition.name, args as Json)
       const response = await this.#client.callTool({ name: definition.name, arguments: args as Record<string, unknown> },
@@ -183,8 +184,31 @@ export class Browser {
 
   async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true): Promise<T> {
     caller.throwIfAborted()
-    if (this.#closed || this.#busy) throw new Error('Browser is busy or closed; this input did not act')
-    this.#busy = true
+    if (this.#closed || !model && this.#pending) throw new Error('Browser is busy or closed; this input did not act')
+    // One mutable browser context, one operation at a time. Parallel admitted
+    // model calls queue in arrival order; cancellation while queued cannot
+    // close the browser being used by the preceding operation.
+    const previous = this.#tail
+    let release!: () => void
+    const turn = new Promise<void>(resolve => {release = resolve})
+    this.#tail = previous.then(() => turn)
+    this.#pending++
+    let abort!: () => void
+    try {
+      await Promise.race([previous, new Promise<never>((_, reject) => {
+        abort = () => reject(caller.reason)
+        caller.addEventListener('abort', abort, {once: true})
+      })])
+      caller.throwIfAborted()
+      if (this.#closed) throw new Error('Browser is closed')
+      return await this.#run(caller, action, model)
+    } finally {
+      caller.removeEventListener('abort', abort)
+      this.#pending--; release()
+    }
+  }
+
+  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model: boolean): Promise<T> {
     this.view.busy(true, model)
     const signal = AbortSignal.any([caller, AbortSignal.timeout(45000)])
     this.#signal = signal
@@ -201,7 +225,7 @@ export class Browser {
       throw error
     } finally {
       signal.removeEventListener('abort', stop)
-      try { await stopping } finally { this.#busy = false; this.#signal = undefined; this.view.busy(false) }
+      try { await stopping } finally { this.#signal = undefined; this.view.busy(false) }
     }
   }
 

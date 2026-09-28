@@ -78,7 +78,7 @@ export class Compiler {
         }
         if (marker) { fence = { character: marker[1]![0]!, length: marker[1]!.length }; append(line); continue }
         const include = /^ {0,3}\{\{\s*([^{}\r\n]+?)\s*\}\}[ \t]*\r?$/.exec(line)
-        if (include) {
+        if (include && !include[1]!.startsWith('env.')) {
           const target = resolve(include[1]!, name)
           for (const part of expand(target, [...stack, name])) append(part)
           continue

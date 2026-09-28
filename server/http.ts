@@ -238,7 +238,7 @@ export class Server {
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
-        json(await this.#machine.queries.observe(id, {signal: lifetime.signal,
+        json(await this.#machine.observe(id, {signal: lifetime.signal,
           after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}))
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }

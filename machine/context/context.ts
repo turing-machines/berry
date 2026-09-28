@@ -20,7 +20,7 @@ export class Context {
       if (typeof turn.id !== 'string' || !turn.id || ids.has(turn.id)) throw new Error('Invalid context turn identity')
       ids.add(turn.id)
       const response = readGeneration(turn.response)
-      if (!['tool_calls', 'completed'].includes(response.status) || turn.results.length !== response.calls.length
+      if (!['tool_calls', 'completed'].includes(response.status) || response.error !== undefined || turn.results.length !== response.calls.length
         || turn.results.some((result, index) => result.id !== response.calls[index]!.id)) {
         throw new Error('Context requires complete, ordered tool exchanges')
       }

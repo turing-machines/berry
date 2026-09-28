@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {chromium} from 'playwright-core'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,7 +26,8 @@ import type { Binding } from '../machine/control/step.ts'
 type Request = { model: string; stream: boolean; start: number; end?: number }
 const directory = mkdtempSync(join(tmpdir(), 'berry-development-eval-'))
 const selected = process.argv[2]
-if (process.argv.length > 3 || selected && !['feedback', 'reuse', 'resources', 'selection'].includes(selected)) throw new Error('Optional case: feedback | reuse | resources | selection')
+const replay = process.argv[3]
+if (process.argv.length > 4 || replay && selected !== 'web' || selected && !['feedback', 'reuse', 'resources', 'selection', 'web'].includes(selected)) throw new Error('Optional case: feedback | reuse | resources | selection | web [retained case directory]')
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required; load the root .env')
 console.log(directory)
 
@@ -44,7 +46,7 @@ class Evaluation {
   readonly name: string
   constructor(name: string) {
     this.name = name
-    this.path = join(directory, name)
+    this.path = replay ?? join(directory, name)
     mkdirSync(join(this.path, 'workspace'), { recursive: true })
   }
   async open() {
@@ -71,12 +73,12 @@ class Evaluation {
           },
           async cancel(reason) { request.end = Date.now(); await reader.cancel(reason) },
         }), { status: response.status, headers: response.headers })
-      }, this.host.code)
+      }, this.host.code, this.host.environment)
     this.machine = machine
     const executionId = await startAssembly(machine, assembly, Date.now())
     const token = 'development-evaluation-local-token-32-characters'
     this.server = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
-      ...(executionId ? { executionId } : {}) }, new SystemClock())
+      ...(executionId ? { executionId } : {}) }, new SystemClock(), this.host.resources)
     const url = await this.server.listen()
     this.api = new Api({url, token}, fetch)
     this.client = new Conversation(this.api, {
@@ -176,6 +178,60 @@ class Evaluation {
 }
 
 const scenarios: Record<string, (e: Evaluation) => Promise<Json>> = {
+  async web(e) {
+    if (!replay) await e.ask('developer', 'Create a calorie tracker agent with a web UI. Allow manual food and calorie entry, show a total and persist records across reloads. Use accessible form labels Food and Calories and a submit button Add. No photo analysis is needed. Build, install, host and test the working site.')
+    const services = async () => (await e.host.resources.find(resource => resource.name === 'services')!.read(AbortSignal.timeout(5000)) as
+      {items: {id: string; status: string; observation: {url?: string}}[]}).items
+    const site = (await services()).findLast(item => item.status === 'running' && item.observation.url)
+    assert.ok(site?.observation.url, 'The developer must leave a running site')
+    const work = e.machine.executions.findLast(execution => execution.target.definition.name === 'developer_work')!
+    assert.equal((work.outcome?.content as {done?: boolean})?.done, true, 'Recorded development must have passed its independent review')
+    const builder = work.calls.findLast(call => call.target?.definition.name === 'developer_build')!
+    const calls = e.machine.inspect(builder.childId!).calls
+    for (const name of ['serve', 'browser_navigate', 'browser_click'])
+      assert.ok(calls.some(call => call.target?.definition.name === name && call.outcome?.status === 'completed'), `Developer must use ${name}`)
+    assert.ok(calls.some(call => call.outcome?.status === 'completed' && (call.target?.definition.name === 'browser_console_messages'
+      || JSON.stringify(call.outcome.content).includes('Page console errors (observed data)'))),
+      'Browser diagnostics must be observed; the adapter may supply them with the action')
+    const check = work.calls.findLast(call => call.target?.definition.name === 'developer_check')!
+    assert.equal(check.outcome?.status, 'completed')
+    const evidence = (await e.machine.value(check.args!) as {evidence: {id: string; text: string}[]}).evidence
+    assert.ok(evidence.some(item => item.id === 'work' && item.text.includes('browser_click') && item.text.includes('serve')),
+      'The classifier must receive actual browser observations')
+    assert.ok(evidence.some(item => item.id.startsWith('artifact:') && item.text.includes('text/html') && item.text.includes('<')),
+      'The classifier must receive retained UI source')
+    const browser = await chromium.launch({headless: true, channel: 'chromium'})
+    const food = 'Independent witness oats ' + directory.split('/').at(-1)
+    const page = await browser.newPage(), errors: string[] = [], badResponses: {url: string; status: number}[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('console', message => {if (message.type() === 'error') errors.push(message.text())})
+    page.on('response', response => {if (response.status() >= 400) badResponses.push({url: response.url(), status: response.status()})})
+    try {
+      const requests = e.requests.length
+      await page.goto(site.observation.url)
+      await page.getByLabel('Food', {exact: true}).fill(food)
+      await page.getByLabel('Calories', {exact: true}).fill('237')
+      await page.getByRole('button', {name: 'Add', exact: true}).click()
+      await page.getByText(food, {exact: true}).waitFor({timeout: 30000})
+      assert.match(await page.locator('body').innerText(), /237/)
+      await page.reload()
+      await page.getByText(food, {exact: true}).waitFor({timeout: 30000})
+      const before = await page.locator('body').innerText()
+      await page.screenshot({path: join(e.path, 'web.png'), fullPage: true})
+      assert.equal(e.requests.length, requests, 'Manual entry and reload must not invoke models')
+      // A new browser context and restarted host cannot reuse browser-local state.
+      await e.close(); await e.open()
+      const restored = (await services()).find(item => item.id === site.id)
+      assert.equal(restored?.status, 'running')
+      const fresh = await browser.newPage()
+      await fresh.goto(restored!.observation.url!)
+      await fresh.getByText(food, {exact: true}).waitFor({timeout: 30000})
+      assert.match(await fresh.locator('body').innerText(), /237/)
+      assert.equal(e.requests.length, requests, 'Restarting and viewing must not invoke models')
+      assert.deepEqual(errors, []); assert.deepEqual(badResponses, [])
+      return {serviceId: site.id, retainedCase: replay ?? null, beforeRestart: before, afterRestart: await fresh.locator('body').innerText(), errors, badResponses}
+    } finally { await browser.close() }
+  },
   async selection(e) {
     await e.ask('developer', `Create a deterministic JavaScript routine named notebook with the display title Personal Notebook. It accepts a string and returns "V1: " followed by the uppercase input. Make notebook the composition entry. No conversation, models, external tools, files or shared state in this deliverable. Build, install and test it with "hello", then select the final installation for use. No extra features.`)
     await e.client.refreshAgents()

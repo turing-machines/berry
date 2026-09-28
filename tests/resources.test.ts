@@ -165,7 +165,20 @@ test('development builds, installs and runs packaged data through the public too
   }
   const built = await execute('build_agent', { sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
     resources: [{ uri: 'file:///table.json', mimeType: 'application/json', blob: Buffer.from('[{"amount":19}]').toString('base64') }] })
+  const textBuilt = await execute('build_agent', { sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
+    resources: [{ uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]' }] })
+  assert.equal(textBuilt.root, built.root, 'Text and identical base64 bytes have one canonical content identity')
+  const buildTool = tools.find(binding => binding.id === 'build_agent')!
+  assert.ok('tool' in buildTool)
+  for (const fields of [{}, {text: '', blob: ''}]) {
+    const refused = await buildTool.tool.execute({sources: [], resources: [{uri: 'file:///empty.txt', mimeType: 'text/plain', ...fields}]},
+      {id: 'invalid-resource', signal: new AbortController().signal})
+    assert.equal(refused.isError, true)
+    assert.match(JSON.stringify(refused.content), /exactly one of text or blob/)
+  }
   const installed = await execute('install_agent', { root: built.root! })
+  const inspected = await execute('inspect_agent', {target: installed.root!})
+  assert.deepEqual(inspected.resources, [{uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]'}])
   const started = await execute('start_agent', { root: installed.root!, entry: 'resource_report' })
   assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: { items: 1, total: 19 } })
 })

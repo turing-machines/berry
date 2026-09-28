@@ -10,7 +10,7 @@ import { userContent as anthropic } from '../adapters/anthropic/content.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { setup, limits } from './helpers.ts'
-import { compactUntil, summaryInput } from '../routines/compaction.ts'
+import { compactUntil, summaryInput } from '../machine/context/compaction.ts'
 import { Context } from '../machine/context/context.ts'
 
 const source = readFileSync('assemblies/models.yaml', 'utf8')
@@ -30,15 +30,18 @@ test('content accepts open MIME types and rejects malformed, ambiguous or creden
   ]) assert.throws(() => readContent(input))
 })
 
-test('text compaction retains media exchanges and never gives the summary model base64 as prose', () => {
+test('compaction passes original media to its summarizer without converting it to base64 prose', () => {
   const context = new Context({ selection: { start: 0 }, turns: [0, 1, 2].map(index => ({ id: `turn-${index}`,
     response: { status: 'completed' as const, text: 'Observed', calls: [], continuation: null, metadata: null, usage: { total_tokens: 500 } },
     results: [], ...(index === 1 ? { messages: [{ id: 'media', content: image }] } : {}) })) })
-  assert.equal(compactUntil(context, { max_tokens: 100, keep_turns: 0 }), 1)
-  const summary = summaryInput(context, 1, 'Review input', image)
+  assert.equal(compactUntil(context, { max_tokens: 100, keep_turns: 0 }), 3)
+  const summary = summaryInput(context, 1, 'Review input', image) as string
   assert.equal(summary.includes('AAAA'), false)
   assert.ok(summary.includes('image/png'))
   assert.deepEqual(context.turns[1]!.messages![0]!.content, image)
+  const parts = readContent(summaryInput(context, 3, 'Review input', image))!.parts
+  assert.deepEqual(parts[1], image.parts[1])
+  assert.ok('text' in parts[0]! && !parts[0].text.includes('AAAA'))
 })
 
 test('provider compilers encode media without describing, fetching or dropping it', () => {
@@ -91,7 +94,7 @@ test('tool screenshots retain their call identity and compile as images through 
       assert.equal(result.content[0].tool_use_id, 'screen')
       assert.deepEqual(result.content[0].content, anthropic(image, ['text', 'image']))
     }
-    assert.equal(compactUntil(new Context({ turns: [turn], selection: { start: 0 } }), { max_tokens: 100, keep_turns: 0 }), 0)
+    assert.equal(compactUntil(new Context({ turns: [turn], selection: { start: 0 } }), { max_tokens: 100, keep_turns: 0 }), 1)
   }
 })
 

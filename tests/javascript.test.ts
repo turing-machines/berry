@@ -4,6 +4,7 @@ import { evaluator as javascript } from '../adapters/code/evaluate.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { parseSource } from '../routines/parse.ts'
 import { components } from '../composition/components.ts'
+import { limits } from '../adapters/code/limits.ts'
 
 const worker = new JavaScript()
 after(() => worker.close())
@@ -37,6 +38,16 @@ test('infinite computation and excessive allocation are bounded; the next step s
   await assert.rejects(Promise.resolve(worker.compile('export function step() { while (true) {} }')(input)))
   await assert.rejects(Promise.resolve(worker.compile('export function step() { const a = []; for (;;) a.push("x".repeat(100000)) }')(input)))
   assert.equal((await worker.compile(completed('input.input.toUpperCase()'))(input)).result?.content, 'HELLO')
+})
+
+test('larger step envelopes retain independent source, input and output bounds', async () => {
+  const source = completed('input.input')
+  for (const runtime of [javascript, worker]) {
+    assert.throws(() => runtime.compile(' '.repeat(limits.source + 1)), /source limit exceeded/)
+    assert.throws(() => runtime.compile(source)({...input,input:'x'.repeat(limits.bytes)}), /input limit exceeded/)
+  }
+  await assert.rejects(Promise.resolve(worker.compile(completed(`'x'.repeat(${limits.bytes})`))(input)), /output limit exceeded/)
+  assert.equal((await worker.compile(source)(input)).result?.content, 'hello')
 })
 
 test('guest proposals reject lossy JSON, cycles, accessors and hidden properties before admission', () => {

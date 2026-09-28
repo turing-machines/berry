@@ -173,7 +173,7 @@ test('idle conversations remain bounded by deadline, cancellation and shared cal
 
 test('answer schemas and output bounds fail before publishing a complete answer', async () => {
   for (const extra of ['output: {type: integer}\n', '']) {
-    const f = fixture([reply('invalid integer')], extra)
+    const f = fixture(Array.from({length: extra ? 3 : 1}, () => reply('invalid integer')), extra)
     const bindings = extra ? f.bindings : f.bindings.map(binding => binding.id === 'main'
       ? { ...binding, port: { ...binding.port!, limits: { ...binding.port!.limits, bytes: 1 } } } : binding)
     const { control } = await setup(bindings)

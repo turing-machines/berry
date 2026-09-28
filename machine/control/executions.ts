@@ -119,12 +119,20 @@ export class Executions {
     return execution.view
   }
 
-  async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number }>) {
+  async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number;
+    details?: boolean | Readonly<{exclude: readonly string[]}> }>) {
     const wait = options.wait ?? 0
     if (!Number.isSafeInteger(wait) || wait < 0 || wait > 30000) throw new Error('Invalid observation wait')
     let execution = this.view(id)
-    if (execution.parentCallId !== null) throw new Error('Observation requires a root execution')
-    const calls = this.#calls.get(id) ?? []
+    const calls = () => {
+      const all = this.#calls.get(execution.rootId) ?? []
+      if (execution.parentCallId === null) return all
+      return all.filter(callId => {
+        let owner = this.view(this.owner(callId)!)
+        while (owner.id !== id && owner.parentCallId) owner = this.view(this.owner(owner.parentCallId)!)
+        return owner.id === id
+      })
+    }
     const readCall = (callId: string) => {
       const executionId = this.owner(callId)!
       return { executionId, call: this.view(executionId).calls.find(call => call.id === callId)! }
@@ -134,7 +142,7 @@ export class Executions {
     for (let elapsed = 0; elapsed < wait && !execution.outcome && !execution.waitingInput; elapsed += 50) {
       options.signal.throwIfAborted()
       let running = false, queued = false
-      for (const callId of calls) {
+      for (const callId of calls()) {
         const { call } = readCall(callId)
         if (call.dispatched && call.outcome === null) running = true
         if (!call.childId && !call.dispatched && call.outcome === null) { queued = true; break }
@@ -144,20 +152,24 @@ export class Executions {
       execution = this.view(id)
     }
     options.signal.throwIfAborted()
-    const size = calls.length, after = options.after ?? 0, limit = options.limit ?? 128
+    const observed = calls(), size = observed.length, after = options.after ?? 0, limit = options.limit ?? 128
     this.#page(after, limit, size)
-    const selected = calls.slice(after, after + limit).map(readCall), cursor = after + selected.length
+    const selected = observed.slice(after, after + limit).map(readCall), cursor = after + selected.length
+    const detailed = (name: string) => options.details === true || typeof options.details === 'object' && !options.details.exclude.includes(name)
     const output = execution.ports[id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.input === null ? {} : { input: await this.#history.value(execution.input) }),
       outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
-      calls: await Promise.all(selected.map(async ({ executionId, call }) => ({
+      calls: await Promise.all(selected.map(async ({ executionId, call }) => {
+        const progress = this.view(executionId).ports[call.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'progress')
+        return ({
         executionId, parentCallId: this.view(executionId).parentCallId, id: call.id, name: call.target?.definition.name ?? null,
         kind: call.target?.kind ?? null, childId: call.childId,
         status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' : 'pending'),
-        ...(call.target?.kind === 'step' && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
-        ...(call.outcome && (call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
-      }))),
+        ...((detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step') && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
+        ...(call.outcome && (detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),
+        ...(progress ? {progress: {sequence: progress.sequence, content: await this.#history.value(progress.content)}} : {}),
+      })})),
       ...(output ? { output: await this.#history.value(output.content) } : {}) })
   }
 

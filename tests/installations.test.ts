@@ -256,7 +256,7 @@ test('denied requirements and invalid exports fail before content or installed b
   t.after(async () => await machine.close())
   const bytes = buildComposition([source()], 'agent'), root = importBundle(bytes).root
   const revision = machine.revision, targets = machine.targets
-  await assert.rejects(async () => await machine.install(bytes, []), /No configured model/)
+  await assert.rejects(async () => await machine.install(bytes, []), /outside the supplied permissions/)
   await assert.rejects(async () => await machine.install(bytes, ['model', 'secret-tool']), /exceed/)
   await assert.rejects(async () => (await machine.value(root)), /Unknown value/)
   assert.equal(machine.revision, revision)
@@ -532,7 +532,7 @@ export function step({state, results}) {
 test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async t => {
   for (const acceptAt of [1, 2, Infinity, 0]) {
     const wrongIdentity = acceptAt === 0
-    const problems = wrongIdentity ? ['Report must identify available installations and real test executions.'] : ['required_behavior: implement_missing_requirements']
+    const problems = wrongIdentity ? [] : ['required_behavior: implement_missing_requirements']
     let builds = 0, reviews = 0
     let report: Json = null
     const m = model(input => {
@@ -555,7 +555,8 @@ test('development composition independently inspects artifacts, routes review cr
         async execute(input) {
           reviews++
           const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; text: string}[]}}).input
-          assert.equal(evidence.length, 4)
+          assert.equal(evidence.length, 5)
+          assert.ok(evidence.some(item => item.id === 'work'))
           assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && item.text.includes('artifact')))
           assert.ok(evidence.some(item => item.id === 'test:1' && item.text.includes('Actual artifact result')))
           const answers = Object.fromEntries(Object.entries((input as ClassificationInput).questions).map(([name, question]) => {
@@ -585,11 +586,17 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       const receipt = await start.tool.execute({root, entry:'artifact'}, {id:'review-trial', signal:new AbortController().signal})
       const trial = (receipt.content as {executionId:string}).executionId
       await machine.run(trial)
+      if (wrongIdentity) problems.push(
+        `Installation ${trial} has no matching retained composition and sources.`,
+        `report.tests[0] (${JSON.stringify(trial)}) belongs to uninspected installation ${JSON.stringify(root)}; report and test the actual deliverable revision.`,
+      )
       // A test ID masquerading as an installation must fail identity checks
       // before invoking the semantic checker.
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
+          .replace('interaction: stream', 'interaction: request')
+          .replace(/^tools: \[build_agent,.*$/m, 'tools: [build_agent, install_agent, start_agent, inspect_agent]')
         return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text
           : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
@@ -600,7 +607,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
       assert.equal(builds, attempts)
       assert.equal(reviews, wrongIdentity ? 0 : attempts)
-      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length, (wrongIdentity ? 1 : 2) * attempts)
+      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length, (wrongIdentity ? 2 : 3) * attempts)
     } finally { await machine.close() }
   }
 })
@@ -665,8 +672,8 @@ test('task code uses typed verdicts, carries feedback and never promotes a faile
     const id = await machine.startInstalled(root, 'task_work', 'Deliver READY.', { ...liveLimits(), calls: 32, steps: 32 })
     const outcome = await machine.run(id)
     assert.equal(outcome.status, mode === 'invalid' ? 'failed' : 'completed')
-    assert.equal(checks, mode === 'invalid' ? 1 : mode === 'accept' ? 2 : 3)
-    assert.equal(drafts, checks)
+    assert.equal(checks, mode === 'accept' ? 2 : 3)
+    assert.equal(drafts, mode === 'invalid' ? 1 : checks, 'Output repair must not replay the draft')
     if (mode !== 'invalid') assert.deepEqual(outcome.content, { done: mode === 'accept',
       candidate: 'READY', problems: mode === 'accept' ? [] : ['Missing READY'], attempts: checks })
   }

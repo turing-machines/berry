@@ -10,6 +10,7 @@ import { userContent } from './content.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
@@ -87,6 +88,10 @@ export class AnthropicGeneration implements Generation {
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
+    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
+      value && typeof value === 'object' && ['image', 'document'].includes(value.type) ? {type: value.type} : value)) as Json
+    const overflow = inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
     try {
@@ -95,6 +100,8 @@ export class AnthropicGeneration implements Generation {
     } catch (error) {
       call.signal.throwIfAborted()
       if (error instanceof Anthropic.APIError && error.status !== undefined) {
+        if (error.status === 400 && /prompt is too long/i.test(JSON.stringify(error.error)))
+          return {isError: true, content: contextError(this.#descriptor.context_length)}
         return { isError: true, content: apiError('Anthropic', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof Anthropic.APIConnectionError) return { isError: true, content: apiError('Anthropic', undefined) }
@@ -117,11 +124,13 @@ export class AnthropicGeneration implements Generation {
     // Truncated tool arguments never authorize an action.
     if (status === 'completed' && calls.length) throw new Error('Inconsistent generation completion')
     if (status !== 'tool_calls') calls.length = 0
+    let outputError: string | undefined
     if (status === 'completed' && request.output) {
       try { text = outputText(text, request.output) }
-      catch (error) { return { isError: true, content: (error as Error).message } }
+      catch (error) { outputError = (error as Error).message }
     }
     return { isError: false, content: { status, text, calls, continuation: body.content,
+      ...(outputError ? {error: outputError} : {}),
       usage: normalizeUsage(body.usage ?? null, ['input_tokens', 'output_tokens'], ['cache_creation_input_tokens', 'cache_read_input_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: 'anthropic', stop_reason: body.stop_reason },
       ...(status === 'incomplete' && body.stop_reason === 'max_tokens' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }

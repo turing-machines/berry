@@ -34,8 +34,9 @@ export function validatePort(definition: PortDefinition): void {
 
 export function validateMessage(message: Message | (Message & Update), output: boolean): void {
   encode(message)
-  if (!message || !hasKeys(message, output ? ['content', 'id', 'kind'] : ['content', 'id'])
-    || typeof message.id !== 'string' || !message.id || message.id.length > 256
+  const fields = output ? ['content', 'id', 'kind'] : ['content', 'id']
+  if (!hasKeys(message, fields)) throw new Error(`Invalid port message: expected exactly ${fields.join(', ')}`)
+  if (typeof message.id !== 'string' || !message.id || message.id.length > 256
     || output && (!('kind' in message) || !['message', 'progress'].includes(message.kind))) throw new Error('Invalid port message')
 }
 

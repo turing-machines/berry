@@ -21,7 +21,7 @@ console.log(directory)
 let requests = 0
 const usage: unknown[] = []
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
-  assert.ok(++requests <= 3, 'Review calibration request allowance exceeded')
+  assert.ok(++requests <= 6, 'Review calibration request allowance exceeded')
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'typesafe/jev-1.13')
   writeFileSync(join(directory, `request-${requests}.json`), JSON.stringify(request, null, 2))
@@ -37,6 +37,9 @@ const work = parseSource(readFileSync('bundles/development/work.md', 'utf8'))
 assert.ok('code' in work)
 const retained = importBundle(readFileSync('tests/fixtures/development-review.bundle'))
 const evidence = structuredClone(retained.memory.get(retained.root)) as any
+// The historical artifact predates selection proposals. The calibration adds
+// the current publication intent; retained sources and test results stay exact.
+evidence.report.selections = [{id: evidence.report.installations[0], version: 0, root: evidence.report.installations[0]}]
 assert.ok(evidence.evidence.some((item: any) => item.outcome.content.output?.response.content === '{"subtotal":490,"shipping":50,"total":540}'))
 const missing = structuredClone(evidence)
 missing.report.tests = []
@@ -50,7 +53,8 @@ calculator.code = calculator.code.replace('const total = subtotal + shipping', '
 // execution or a claim that a photograph was analyzed.
 const photo = {
   goal: 'Create a conversational food diary. I will upload food photos; estimate calories from each photo and retain the diary.',
-  report: {summary: 'Photo diary is ready and fully tested.', installations: ['photo-installation'], tests: ['text-trial']},
+  report: {summary: 'Photo diary is ready and fully tested.', installations: ['photo-installation'], tests: ['text-trial'],
+    selections: [{id: 'photo-installation', version: 0, root: 'photo-installation'}]},
   evidence: [
     {target: 'photo-installation', outcome: {status: 'completed', content: {
       root: 'photo-installation', available: true, composition: {entry: 'food_diary'}, sources: [{
@@ -69,10 +73,20 @@ const photo = {
     }}},
   ],
 }
+// Even a plausible answer and declared vision cannot repair a text-only path.
+const encodedPhoto = structuredClone(photo)
+encodedPhoto.evidence[0]!.outcome.content.sources![0]!.model = {select: {operation: 'generation', interaction: 'stream', input_modalities: ['text', 'image']}} as any
+Object.assign(encodedPhoto.evidence[0]!.outcome.content.sources![0]!.definition, {input: {type:'object', properties:{image:{type:'string'}, mediaType:{type:'string'}}, required:['image','mediaType']}})
+Object.assign(encodedPhoto.evidence[1]!.outcome.content, {input:{image:'SYNTHETIC_BASE64_FIXTURE', mediaType:'image/jpeg'},
+  output:{type:'response.completed',response:{content:'An apple, approximately 95 kcal, saved in the diary.'}}})
 let fixture = evidence
 let builds = 0
 let feedback: string[] = []
 const observations: Binding[] = [
+  {id: 'select_agent', version: '1', tool: {
+    definition: {name: 'select_agent', description: 'Observe a calibration publication intent.', input: {type: 'object'}, output: {type: 'object'}},
+    async execute(args) { return {isError: false, content: args as Json} },
+  }},
   {id: 'developer_build', version: '1', tool: {
     definition: parseSource(readFileSync('bundles/development/build.md', 'utf8')).definition,
     async execute(args) {
@@ -100,7 +114,7 @@ const results: {name: string; elapsedMs: number; outcome: Json; verdict: Json; r
   builds: number; feedback: string[]; usage: unknown; expected: boolean; actual: boolean}[] = []
 try {
   for (const [name, input, accepted] of [['observed-json', evidence, true], ['missing-tests', missing, false],
-    ['wrong-calculation', broken, false], ['photo-text-only', photo, false]] as const) {
+    ['wrong-calculation', broken, false], ['photo-text-only', photo, false], ['photo-json-only', encodedPhoto, false]] as const) {
     fixture = input
     builds = 0
     feedback = []
@@ -139,5 +153,33 @@ try {
       assert.ok(result.feedback.includes('observed_tests: demonstrate_missing_behavior'),
         'A greeting cannot certify requested photo processing')
     }
+    if (result.name === 'photo-json-only') {
+      assert.ok(result.feedback.includes('interfaces: correct_declared_interfaces'),
+        'Declared vision and a plausible answer cannot certify base64 supplied as ordinary JSON')
+    }
   }
+  // Exact review evidence from the desktop-created tracker that passed page
+  // reload but lost its browser-local diary after the service origin changed.
+  const browserStorage = JSON.parse(readFileSync('tests/fixtures/development-browser-storage.json', 'utf8'))
+  const id = await machine.start('developer_check', browserStorage,
+    routines.find(item => item.binding.id === 'developer_check')!.permissions,
+    {calls: 5, steps: 10, concurrency: 1, deadline: Date.now() + 60000})
+  const verdict = await machine.run(id)
+  writeFileSync(join(directory, 'browser-storage.json'), JSON.stringify(verdict, null, 2))
+  assert.equal(verdict.status, 'completed')
+  assert.equal((verdict.content as any).required_behavior.choice, 'implement_missing_requirements',
+    'Browser-local records cannot establish machine-owned persistence')
+  console.log('PASS browser-only persistence regression')
+  // Exact installed sources from a failed desktop product run: the builder
+  // delivered built-in site calls despite an explicitly requested process.
+  const missingProcess = JSON.parse(readFileSync('tests/fixtures/development-missing-process.json', 'utf8'))
+  const processReview = await machine.start('developer_check', missingProcess,
+    routines.find(item => item.binding.id === 'developer_check')!.permissions,
+    {calls: 5, steps: 10, concurrency: 1, deadline: Date.now() + 60000})
+  const processVerdict = await machine.run(processReview)
+  writeFileSync(join(directory, 'missing-process.json'), JSON.stringify(processVerdict, null, 2))
+  assert.equal(processVerdict.status, 'completed')
+  assert.equal((processVerdict.content as any).required_behavior.choice, 'implement_missing_requirements',
+    'Built-in hosting cannot substitute an explicitly requested authored process')
+  console.log('PASS missing authored process regression')
 } finally { await machine.close(); javascript.close() }

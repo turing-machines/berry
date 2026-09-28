@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Browser } from '../adapters/browser/browser.ts'
@@ -24,6 +24,8 @@ test('browser uses real pages, returns images, preserves a profile and stops can
     response.setHeader('Content-Type', 'text/html')
     response.end(`<!doctype html><title>Berry browser witness</title><h1>Browser notebook</h1>
       <form action="/submit"><label>Note<input name="note"></label><button>Save note</button></form>
+      <label>Upload file<input type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"></label><p id="uploaded"></p>
+      <button id="confirm" onclick="document.querySelector('#decision').textContent=confirm('Apply the change?')?'Change applied':'Change declined'">Confirm change</button><p id="decision"></p>
       <p id="cookie"></p><button style="position:absolute;left:8px;top:200px;height:40px" onclick="document.querySelector('#clicks').textContent='Clicks: '+(++window.clicks)">Count clicks</button><p id="clicks">Clicks: 0</p>
       <script>window.clicks=0;document.querySelector('#cookie').textContent = document.cookie.includes('berry=retained') ? 'Profile retained' : 'Fresh profile'; document.cookie='berry=retained; max-age=3600; path=/'</script>`)
   })
@@ -58,12 +60,27 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   assert.match(text(await call('browser_snapshot', {})), /Browser notebook/)
   await call('browser_tabs', { action: 'new', url })
   assert.match(text(await call('browser_tabs', { action: 'list' })), /Berry browser witness/)
+  const current = text(await call('browser_snapshot', {}))
+  const target = /textbox "Note" \[ref=([^\]]+)\]/.exec(current)?.[1]
+  assert.ok(target)
+  const parallel = await Promise.all([
+    call('browser_type', {target, text: 'First queued value'}),
+    call('browser_type', {target, text: 'Second queued value'}),
+    call('browser_snapshot', {}),
+  ])
+  assert.match(text(parallel[2]!), /Second queued value/, 'Parallel calls observe resource admission order without busy refusals')
+  await writeFile(join(workspace, 'sample.txt'), 'Actual uploaded bytes')
+  await call('browser_click', {target: 'input[type=file]'})
+  assert.match(text(await call('browser_file_upload', {paths: [join(workspace, 'sample.txt')]})), /sample.txt/)
+  assert.match(text(await call('browser_click', {target:'#confirm'})), /browser_handle_dialog/)
+  assert.match(text(await call('browser_handle_dialog', {accept:false})), /Change declined/)
+  await call('browser_click', {target:'#confirm'})
+  assert.match(text(await call('browser_handle_dialog', {accept:true})), /Change applied/)
   const controller = new AbortController()
   const navigation = call('browser_navigate', { url: `${url}/hang` }, controller.signal)
   const rejected = assert.rejects(navigation)
   await arrived
-  const busy = await browser.tools.find(tool => tool.definition.name === 'browser_snapshot')!.execute({}, { id: 'busy', signal: AbortSignal.timeout(5000) })
-  assert.equal(busy.isError, true)
+  await assert.rejects(browser.tools.find(tool => tool.definition.name === 'browser_snapshot')!.execute({}, { id: 'queued', signal: AbortSignal.timeout(30) }))
   controller.abort()
   await rejected
   await call('browser_navigate', { url })

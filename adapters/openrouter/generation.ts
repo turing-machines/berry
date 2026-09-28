@@ -13,6 +13,7 @@ import { userContent } from './content.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
+import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
@@ -112,6 +113,13 @@ export class OpenRouterGeneration implements Generation {
     if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))) {
       return { isError: true, content: 'Prepared tool schemas do not match the configured model dialect' }
     }
+    // Binary media size is not its model token cost. Capability admission has
+    // already checked it; only textual context participates in this estimate.
+    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
+      value && typeof value === 'object' && ['image_url', 'video_url', 'input_audio', 'file'].includes(value.type)
+        ? {type: value.type} : value)) as Json
+    const overflow = inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
     let response
     try {
@@ -124,6 +132,8 @@ export class OpenRouterGeneration implements Generation {
     } catch (error) {
       call.signal.throwIfAborted()
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
+        if (error.status === 400 && /context_length_exceeded|maximum context length|prompt is too long/i.test(JSON.stringify(error.error)))
+          return {isError: true, content: contextError(this.#descriptor.context_length)}
         return { isError: true, content: apiError('OpenRouter', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof OpenAI.APIConnectionError) return { isError: true, content: apiError('OpenRouter', undefined) }
@@ -149,7 +159,7 @@ export class OpenRouterGeneration implements Generation {
     if (typeof rawText !== 'string') throw new Error('Unsupported model content')
     if (!request.body.stream) { decoder.write(rawText); decoder.finish() }
     let text = decoder.value
-    const status: GenerationResult['status'] = decoder.error ? 'incomplete' : message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
+    const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused' : decoder.error ? 'incomplete'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
     const calls: GenerationResult['calls'][number][] = []
     if (status === 'tool_calls') {
@@ -168,11 +178,16 @@ export class OpenRouterGeneration implements Generation {
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
       throw new Error('Inconsistent generation completion')
     }
+    // Only a received, normally terminated response permits representation
+    // feedback. An unknown finish reason remains incomplete without retry.
+    let outputError = status === 'incomplete' && ['stop', 'tool_calls'].includes(choice.finish_reason)
+      ? decoder.error : undefined
     if (status === 'completed' && request.output) {
       try { text = outputText(text, request.output) }
-      catch (error) { return { isError: true, content: (error as Error).message } }
+      catch (error) { outputError = (error as Error).message }
     }
     return { isError: false, content: { status, text, calls, continuation: message,
+      ...(outputError ? {error: outputError} : {}),
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason,
         ...(decoder.error ? { error: decoder.error } : {}) },

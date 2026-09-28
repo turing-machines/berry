@@ -6,6 +6,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
 import { readQuestions, readClassification, type Classification, type ClassificationInput } from '../../machine/models/classification.ts'
+import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification implements Classification {
   readonly definition: ToolDefinition = { name: 'classify', description: 'Answer typed questions about the supplied state.',
@@ -48,13 +49,22 @@ export class OpenRouterClassification implements Classification {
       request = this.prepare(value, {})
     } catch { return { isError: true, content: 'Invalid prepared classification request' } }
     const { retry, ...payload } = request as Record<string, Json>
+    const overflow = inputLimit(payload, this.#descriptor.context_length)
+    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(retry, this.#clock, call.signal)
     let wire: Record<string, Json>
     try {
       wire = await this.#client.systemOne(payload as unknown as SystemOneRequestPayload, { signal: call.signal }) as unknown as Record<string, Json>
     } catch (error) {
       call.signal.throwIfAborted()
-      if (error instanceof APIError) return { isError: true, content: apiError('OpenRouter classification', error.status, error.headers, this.#clock.now()) }
+      if (error instanceof APIError) {
+        // Preserve the actionable limit, not arbitrary provider bodies that can
+        // echo credentials or user content. This is a changed-input retry only.
+        if (error.status === 400 && /max_tokens_exceeded|context_length_exceeded/.test(JSON.stringify(error.body))) {
+          return {isError: true, content: contextError(this.#descriptor.context_length)}
+        }
+        return { isError: true, content: apiError('OpenRouter classification', error.status, error.headers, this.#clock.now()) }
+      }
       if (error instanceof APIConnectionError) return { isError: true, content: apiError('OpenRouter classification', undefined) }
       throw error
     }

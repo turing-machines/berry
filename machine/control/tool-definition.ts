@@ -21,6 +21,10 @@ export type ToolDefinition = Readonly<{
   output?: Schema
 }>
 
+// Invalid invocation parameters are rejected before work is admitted. Keep
+// them distinguishable from storage failures with an uncertain acceptance.
+export class InvalidParams extends Error {}
+
 export function validateDefinition(definition: ToolDefinition): void {
   encode(definition)
   if (typeof definition.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(definition.name)) {
@@ -101,8 +105,12 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
 }
 
 export function validateInput(definition: ToolDefinition, args: unknown): void {
-  if (args !== undefined) encode(args)
-  if (definition.input || args !== undefined) validateValue(args, definition.input ?? { type: 'string' })
+  try {
+    if (args !== undefined) encode(args)
+    if (definition.input || args !== undefined) validateValue(args, definition.input ?? { type: 'string' })
+  } catch (error) {
+    throw new InvalidParams(error instanceof Error ? error.message : 'Invalid invocation parameters', {cause: error})
+  }
 }
 
 export function validateOutput(definition: ToolDefinition, value: unknown): void {

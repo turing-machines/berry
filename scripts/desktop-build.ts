@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { writeDesktopManifest } from './desktop-deploy.ts'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]
@@ -13,3 +14,4 @@ function run(args: string[]) {
 run([npm, 'run', 'client:build'])
 run([npm, 'run', 'desktop:runtime', '--', platform, arch])
 run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
+if (platform === 'win32') writeDesktopManifest(`clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`)

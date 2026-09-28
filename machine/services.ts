@@ -2,10 +2,20 @@ import { hasKeys, isObject } from '../utils/object.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import type { State } from './history/state.ts'
 
+// Admission refusals precede host effects. IO/storage failures remain uncertain.
+export class ServiceRefusal extends Error {}
+
+export type ServiceIO = Readonly<{
+  bytes: number
+  read(signal: AbortSignal, after?: number): Promise<Readonly<{ cursor: number; content: Json; closed: boolean }>>
+  acknowledge(cursor: number): void
+  write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
+}>
 export type ServiceHandle = Readonly<{
   read(): Json | Promise<Json>
   close(): Promise<void>
   done?: Promise<void>
+  io?: ServiceIO
 }>
 export type ServiceDriver = Readonly<{
   name: string
@@ -133,6 +143,16 @@ export class Services {
       try { return { ...record, ...(live ? { observation: await live.handle.read() } : {}) } }
       catch (error) { return { ...record, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
     }))
+  }
+
+  // The caller retains this exact live handle, never a lookup that can redirect
+  // a delayed write to a replacement process after restart.
+  async io(id: string): Promise<Readonly<{ io: ServiceIO; signal: AbortSignal }>> {
+    await this.open()
+    const record = this.#records.find(item => item.id === id), live = this.#live.get(id)
+    if (this.#closed || this.#fault || record?.desired !== 'running' || record.status !== 'running'
+      || !live?.handle.io || live.lifetime.signal.aborted) throw new ServiceRefusal('Service IO is unavailable')
+    return { io: live.handle.io, signal: live.lifetime.signal }
   }
 
   async close(): Promise<void> {

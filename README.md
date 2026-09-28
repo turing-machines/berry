@@ -29,7 +29,21 @@ with recorded occurrence identities, explicit missed-event policy and no overlap
 See [Web runtime](docs/WEB_RUNTIME.md) for lifecycle, access and recovery limits.
 Public hosting, native mobile web views and automatic recovery of an uncertain
 external process are not delivered. `npm run test:web:ui` checks real presentation;
-`npm run eval:web` separately evaluates authored applications with DeepSeek.
+`npm run eval:web` separately evaluates authored applications with MiniMax M3;
+`npm run eval:applications` evaluates a webhook with native fanout, a process
+listener with resident state, and scheduled background work with two web views.
+It retains authored sources, failed attempts, execution traces and browser
+evidence. Pass a case name and an authored JSON path to replay it without another
+authoring request. These are artifact/platform evaluations, separate from the
+development agent's conversational journey.
+`npm run eval:calories` checks a generated photo diary through real browser upload,
+vision inference, State, duplicate requests and host reopening.
+`npm run eval:calories:process` tests the full browser → authored Node process →
+stdio → native composition → real vision model → process → browser path.
+Live process IO connects to existing machine ports or fresh installed invocations
+through `connect_service`. Source identity, retained context and service lifetime
+remain separate; [Process IO](docs/PROCESS_IO_REVIEW.md) describes the protocol
+and bounded connection/recovery guarantees.
 
 SQLite runs in one persistent worker behind asynchronous durable admission.
 Accepted memory reads stay local; model and Tool execution does not hold the
@@ -428,9 +442,10 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   probability distributions, and the same finite-call and recovery guarantees.
 - Historical execution inspection at a committed revision. Explicit context
   selection keeps a completed suffix, with an optional supplied summary, while
-  preserving original history and pending work. Code composition supplies the
-  versioned policy; Markdown can declare a usage threshold, recent exchanges to
-  retain and a summary routine. With neither policy it keeps all context.
+  preserving original history and pending work. Native generation automatically
+  manages capacity using the selected model, including nested agents and media.
+  Large evidence is summarized in recorded fragments under existing budgets.
+  Code composition or Markdown can supply an explicit policy override.
   Native context accepts text and supported media. Hot instruction changes remain
   future work.
 

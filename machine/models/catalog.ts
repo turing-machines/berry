@@ -85,9 +85,9 @@ export class ModelCatalog {
     validateSelection(selection)
     const { provider, id, select, ...overrides } = selection
     const candidates: (ModelConnection & { settings: Readonly<Record<string, Json>> })[] = []
+    let denied = false
     for (const connection of this.#connections) {
       const d = connection.descriptor
-      if (connections && !connections.has(d.connection)) continue
       if (d.operation !== needs.operation || provider !== undefined && (d.provider !== provider || d.id !== id)) continue
       if (needs.operation === 'generation' && d.operation === 'generation'
         && (needs.tools && !d.tools || needs.structured_output && !d.structured_output)) continue
@@ -105,9 +105,12 @@ export class ModelCatalog {
           if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > d.max_output_tokens) continue
         }
       } catch { continue }
+      if (connections && !connections.has(d.connection)) { denied = true; continue }
       candidates.push({ ...connection, settings })
     }
-    if (candidates.length === 0) throw new UnavailableBinding('No configured model satisfies the selection, settings, and required capabilities')
+    if (candidates.length === 0) throw new UnavailableBinding(denied
+      ? 'Matching model connections are outside the supplied permissions'
+      : 'No configured model satisfies the selection, settings, and required capabilities')
     const preferred = this.#preference.map(name => candidates.find(c => c.descriptor.connection === name)).find(c => c !== undefined)
     if (candidates.length > 1 && !preferred) throw new UnavailableBinding('Model selection is ambiguous; declare a connection preference')
     return preferred ?? candidates[0]!

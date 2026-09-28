@@ -10,6 +10,10 @@ export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
   incomplete_details?: Readonly<{ reason: 'max_output_tokens' }>
   text: string
+  // A fully received inference can fail output-schema or representation
+  // validation. This diagnostic permits bounded corrective feedback. Transport
+  // uncertainty and refusal must never acquire a recoverable error here.
+  error?: string
   calls: readonly Readonly<{ id: string; name: string; args?: Json; error?: string }>[]
   continuation: Json
   usage: Json
@@ -47,6 +51,8 @@ export function readGeneration(value: Json): GenerationResult {
     || typeof result.text !== 'string' || !Array.isArray(result.calls)
     || result.continuation === undefined || result.usage === undefined || result.metadata === undefined) throw new Error('Invalid generation result')
   const details = result.incomplete_details
+  if (result.error !== undefined && (!['completed', 'incomplete'].includes(result.status) || typeof result.error !== 'string' || !result.error.trim()))
+    throw new Error('Invalid generation error')
   if (details !== undefined && (result.status !== 'incomplete' || !details || Array.isArray(details)
     || details.reason !== 'max_output_tokens' || Object.keys(details).length !== 1)) throw new Error('Invalid incomplete generation details')
   const ids = new Set<string>()

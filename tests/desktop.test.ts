@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } from 'node:fs'
+import fs, { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { deployDesktop } from '../scripts/desktop-deploy.ts'
+import { deployDesktop, writeDesktopManifest } from '../scripts/desktop-deploy.ts'
 import { EventEmitter } from 'node:events'
 
 test('desktop deployment retires only manifest-owned files and rejects escaping paths before copying', t => {
@@ -14,21 +15,72 @@ test('desktop deployment retires only manifest-owned files and rejects escaping 
   mkdirSync(target)
   writeFileSync(join(source, 'Berry.exe'), 'new executable')
   writeFileSync(join(source, 'resources/app.asar'), 'new application')
+  writeDesktopManifest(source)
   writeFileSync(join(target, 'retired.dll'), 'old distribution')
   writeFileSync(join(target, 'machine.sqlite'), 'user history')
   writeFileSync(join(target, 'Berry-Android-preview.apk'), 'independent delivery')
   const manifest = join(target, '.berry-desktop-files.json')
-  writeFileSync(manifest, JSON.stringify(['../outside']))
+  writeFileSync(manifest, JSON.stringify({'../outside': 'a'.repeat(64)}))
   assert.throws(() => deployDesktop(source, target), /Invalid/)
   assert.equal(existsSync(join(target, 'Berry.exe')), false)
-  writeFileSync(manifest, JSON.stringify(['retired.dll']))
+  writeFileSync(manifest, JSON.stringify({'retired.dll': 'a'.repeat(64)}))
   assert.equal(deployDesktop(source, target), 2)
   assert.equal(existsSync(join(target, 'retired.dll')), false)
   assert.equal(readFileSync(join(target, 'machine.sqlite'), 'utf8'), 'user history')
   assert.equal(readFileSync(join(target, 'Berry-Android-preview.apk'), 'utf8'), 'independent delivery')
   assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'new application')
   symlinkSync(join(directory, 'elsewhere'), join(source, 'link'))
-  assert.throws(() => deployDesktop(source, target), /symbolic/)
+  assert.throws(() => writeDesktopManifest(source), /symbolic/)
+})
+
+test('desktop deployment reads only manifests for unchanged artifacts and copies only changed build contents', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-incremental-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const source = join(directory, 'source'), target = join(directory, 'target')
+  mkdirSync(join(source, 'resources'), { recursive: true })
+  writeFileSync(join(source, 'Berry.exe'), Buffer.alloc(2 * 1024 * 1024, 1))
+  writeFileSync(join(source, 'resources/app.asar'), 'application')
+  writeDesktopManifest(source)
+  assert.equal(deployDesktop(source, target), 2)
+  const before = new Date('2000-01-01T00:00:00Z')
+  for (const file of ['Berry.exe', 'resources/app.asar', '.berry-desktop-files.json']) {
+    utimesSync(join(target, file), before, before)
+  }
+  writeDesktopManifest(source)
+  for (const method of ['existsSync', 'lstatSync', 'openSync', 'readFileSync', 'readdirSync'] as const) {
+    const original = fs[method]
+    t.mock.method(fs, method, (path: string, ...args: any[]) => {
+      assert.ok(path !== join(source, 'Berry.exe') && path !== join(target, 'Berry.exe')
+        && path !== join(source, 'resources') && path !== join(target, 'resources')
+        && path !== join(source, 'resources/app.asar') && path !== join(target, 'resources/app.asar'),
+      `Unchanged payload must not be inspected: ${method} ${path}`)
+      return Reflect.apply(original, fs, [path, ...args])
+    })
+  }
+  syncBuiltinESMExports()
+  try { assert.equal(deployDesktop(source, target), 0) }
+  finally { t.mock.restoreAll(); syncBuiltinESMExports() }
+  for (const file of ['Berry.exe', 'resources/app.asar', '.berry-desktop-files.json']) {
+    assert.equal(statSync(join(target, file)).mtimeMs, before.getTime(), file)
+  }
+  const changed = readFileSync(join(source, 'Berry.exe'))
+  changed[changed.length - 1] = 2
+  writeFileSync(join(source, 'Berry.exe'), changed)
+  const stamp = statSync(join(source, 'Berry.exe')).mtime
+  utimesSync(join(target, 'Berry.exe'), stamp, stamp)
+  writeDesktopManifest(source)
+  assert.equal(deployDesktop(source, target), 1, 'A build hash detects changed content even with matching sizes and timestamps')
+  assert.deepEqual(readFileSync(join(target, 'Berry.exe')), readFileSync(join(source, 'Berry.exe')))
+  assert.equal(statSync(join(target, 'resources/app.asar')).mtimeMs, before.getTime())
+  const accepted = readFileSync(join(target, '.berry-desktop-files.json'), 'utf8')
+  writeFileSync(join(source, 'resources/app.asar'), 'next application')
+  writeDesktopManifest(source)
+  writeFileSync(join(source, 'resources/app.asar'), 'not the built application')
+  assert.throws(() => deployDesktop(source, target), /hash/)
+  assert.equal(readFileSync(join(target, '.berry-desktop-files.json'), 'utf8'), accepted)
+  assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'application')
+  writeFileSync(join(source, 'resources/app.asar'), 'next application')
+  assert.equal(deployDesktop(source, target), 1, 'Retry applies the build after a preflight failure')
 })
 
 test('resident window close hides the UI; explicit quit waits for machine shutdown', async () => {
