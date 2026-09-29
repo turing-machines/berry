@@ -90,9 +90,7 @@ description: Format a note deterministically.
 language: javascript
 input: {type: string}
 ---
-export function step({input}) {
-  return {state: null, consume: [], calls: [], result: {status: 'completed', content: '${revision}: ' + input.toUpperCase()}}
-}` },
+export default function(input) { return '${revision}: ' + input.toUpperCase() }` },
       ] })
       }
       if (previous === 'build_agent') return call('prepare_agent', { root: result.root })

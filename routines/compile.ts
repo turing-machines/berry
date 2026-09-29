@@ -4,7 +4,8 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import type { PendingValue } from '../machine/memory/link.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import { parseSource, readInstructions, readRoutine, readCode, isCallable, type SourceDefinition } from './parse.ts'
+import { parseSource, readInstructions, readRoutine, readCode, isCallable, moduleImports, type SourceDefinition } from './parse.ts'
+import { moduleName } from './code.ts'
 
 export type Source = Readonly<{ path: string; content: string }>
 export type CompiledSource = Readonly<{ source: SourceDefinition; references: readonly Reference[] }>
@@ -16,6 +17,7 @@ export function readCompiledSource(value: Json): CompiledSource {
     || !isObject(data.source)
     || !Array.isArray(data.references) || data.references.some(ref => !isReference(ref))
     || new Set(data.references.map(ref => ref.$ref)).size !== data.references.length) throw new Error('Invalid compiled source')
+  if ('code' in data.source && moduleImports(data.source.code).length && data.source.module === undefined) throw new Error('Compiled code requires its captured module closure')
   return immutable({ source: 'model' in data.source ? readRoutine(data.source)
     : 'code' in data.source ? readCode(data.source) : readInstructions(data.source), references: data.references })
 }
@@ -27,6 +29,13 @@ export class Compiler {
     let bytes = 0
     if (sources.length > bundleLimits.values) throw new Error('Source limit exceeded')
     const errors: string[] = []
+    const modules = new Map<string, string>()
+    for (const source of sources) if (/\.(?:m?js)$/.test(source.path)) {
+      const name = moduleName(source.path)
+      if (modules.has(name)) throw new Error('Duplicate module source: ' + name)
+      moduleImports(source.content)
+      modules.set(name, source.content)
+    }
     let omitted = 0
     const report = (message: string) => {
       if (errors.length < 16) errors.push(message.length > 1024 ? message.slice(0, 1024) + ' [diagnostic truncated]' : message)
@@ -35,8 +44,27 @@ export class Compiler {
     for (const source of sources) {
       bytes += new TextEncoder().encode(source.content).length
       if (bytes > bundleLimits.bytes || this.#sources.size >= bundleLimits.values) throw new Error('Source limit exceeded')
+      if (/\.(?:m?js)$/.test(source.path)) continue
       let definition: SourceDefinition
-      try { definition = parseSource(source.content) }
+      try {
+        definition = parseSource(source.content)
+        if ('code' in definition && moduleImports(definition.code).length) {
+          const main = moduleName(source.path), retained: Record<string, string> = Object.create(null)
+          const pending = [[main, definition.code]]
+          while (pending.length) {
+            const [name, body] = pending.pop()!
+            for (const specifier of moduleImports(body!)) {
+              const target = moduleName(specifier, name)
+              if (target === main || Object.hasOwn(retained, target)) continue
+              const text = modules.get(target)
+              if (text === undefined) throw new Error('Module is not supplied in sources: ' + target)
+              retained[target] = text
+              pending.push([target, text])
+            }
+          }
+          definition = readCode({...definition, module: main, modules: retained})
+        }
+      }
       catch (error) { report(`${source.path}: ${error instanceof Error ? error.message : 'Invalid source'}`); continue }
       const name = definition.definition.name
       if (this.#sources.has(name)) { report(`Duplicate routine or instruction name: ${name} (${this.#sources.get(name)!.path}, ${source.path})`); continue }

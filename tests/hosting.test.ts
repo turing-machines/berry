@@ -140,10 +140,7 @@ input: {type: string}
 output: {type: object}
 tools: [set_state]
 ---
-export function step({state, input, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: 'set_state', args: {key: 'tracker', version: 0, value: input}}]}
-  return {state, consume: results.map(x => x.id), calls: [], result: results[0].outcome}
-}`}
+export default async function(input, tools) { return tools['set_state']({key:'tracker',version:0,value:input}) }`}
   const root = await f.machine.install(buildComposition([source], 'save', [], ['set_state'], [], files), ['set_state'])
   const first = await f.serve(root), second = await f.serve(root)
   const post = (input: string, requestId = 'one') => fetch(first.url + 'api/calls/save', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId, input})})
@@ -229,7 +226,7 @@ description: Await explicit input.
 language: javascript
 port: {input: true, output: false, limits: {messages: 16, bytes: 1024, pending: 8}}
 ---
-export function step() {return {state: null, consume: [], calls: [], wait: true}}
+export default async function(input, tools, context) { return (await context.receive()).content }
 `}], 'hold', [], [], [], files), [])
   const site = await f.serve(root)
   const post = (requestId: string) => fetch(site.url + 'api/calls/hold', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId})})
@@ -249,12 +246,7 @@ language: javascript
 output: {type: object}
 tools: [get_state, set_state]
 ---
-export function step({state, results}) {
-  if (state === null) return {state: 'reading', consume: [], calls: [{target: 'get_state', args: {key: 'ticks'}}]}
-  const outcome = results[0].outcome, consume = results.map(item => item.id)
-  if (outcome.status !== 'completed' || state === 'writing') return {state, consume, calls: [], result: outcome}
-  return {state: 'writing', consume, calls: [{target: 'set_state', args: {key: 'ticks', version: outcome.content.version, value: (outcome.content.value ?? 0) + 1}}]}
-}
+export default async function(input, tools) { const value=await tools.get_state({key:'ticks'}); return tools.set_state({key:'ticks',version:value.version,value:(value.value ?? 0)+1}) }
 `}], 'monitor', [], ['get_state', 'set_state']), ['get_state', 'set_state'])
   const result = await f.call('create_schedule', {name: 'Counter', root, entry: 'monitor', start: Date.now() + 100,
     interval: 1000, until: Date.now() + 15000, maxRuns: 2, missed: 'latest', limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}})

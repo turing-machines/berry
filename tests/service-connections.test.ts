@@ -88,7 +88,7 @@ language: javascript
 input: {type: string}
 output: {type: string}
 ---
-export function step({input}) {return {state:null,consume:[],calls:[],result:{status:'completed',content:input.toUpperCase()}}}
+export default function(input) { return input.toUpperCase() }
 `}], 'echo', [], []), [])
   const source = `
     const http = require('node:http'), fs = require('node:fs'), readline = require('node:readline')
@@ -155,7 +155,7 @@ language: javascript
 input: {type: string}
 output: {type: string}
 ---
-export function step({input}) {return {state:null,consume:[],calls:[],result:{status:'completed',content:input}}}
+export default function(input) { return input }
 `}], 'echo', [], []), grants)
   const id = await f.machine.start('launcher', {name:'Pure application',command:process.execPath,args:['-e','setInterval(()=>{},1000)'],
     recipient:{root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}}}, ['start_service'], limits())
@@ -214,10 +214,7 @@ language: javascript
 output: {type: object}
 tools: [write_service]
 ---
-export function step({state, results}) {
- if (state === null) return {state: true, consume: [], calls: [{target: 'write_service', args: {connection: ${JSON.stringify(connection.connection)}, chars: 'unauthorized'}}]}
- return {state, consume: results.map(x => x.id), calls: [], result: results[0].outcome}
-}`}
+export default async function(input, tools) { return tools['write_service']({connection: ${JSON.stringify(connection.connection)}, chars: 'unauthorized'}) }`}
   const otherRoot = await f.machine.install(buildComposition([source], 'other', [], ['write_service']), ['write_service'])
   const denied = await f.machine.startInstalled(otherRoot, 'other', undefined, limits())
   assert.equal((await f.machine.run(denied)).status, 'failed')
@@ -322,7 +319,7 @@ language: javascript
 input: {type: string}
 output: {type: string}
 ---
-export function step({input}) {return {state:null,consume:[],calls:[],result:{status:input === 'bad' ? 'failed' : 'completed',content:input === 'bad' ? 'Observed computation failure' : 'READY'}}}
+export default function(input) { if(input === 'bad') throw new Error('Observed computation failure'); return 'READY' }
 `}], 'worker'), [])
   const service = await f.start(`
     const fs = require('node:fs'), readline = require('node:readline')
@@ -359,7 +356,7 @@ language: javascript
 input: {type: object, properties: {text: {type: string}}, required: [text], additionalProperties: false}
 output: {type: object}
 ---
-export function step({input}) {return {state:null,consume:[],calls:[],result:{status:'completed',content:input}}}
+export default function(input) { return input }
 `}], 'echo'), [])
   const service = await f.start(requestProcess([
     {id:'one',content:JSON.stringify({text:'READY'})},
@@ -480,11 +477,7 @@ description: Retain received content and publish accumulated state.
 language: javascript
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 16}}
 ---
-export function step({state, messages}) {
- const values = [...(state || []), ...messages.map(item => item.content)]
- return {state: values, consume: [], calls: [], consumeMessages: messages.map(item => item.id), wait: true,
-   updates: messages.length ? [{kind: 'message', content: values}] : []}
-}`}
+export default async function(input, tools, context) { const values=[]; for(;;) {values.push((await context.receive()).content); context.emit(values)} }`}
   const root = await f.machine.install(buildComposition([source], 'resident'), [])
   const execution = await f.machine.startInstalled(root, 'resident', undefined, limits())
   await until(() => f.machine.inspect(execution), view => view.waitingInput)
@@ -618,10 +611,7 @@ language: javascript
 input: {type: object}
 tools: [vision]
 ---
-export function step({state,input,results}) {
- if (state === null) return {state:{input},consume:[],calls:[{target:'vision',args:input}]}
- return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`},
+export default async function(input, tools) { return tools['vision'](input) }`},
     {path:'vision.md',content:`---
 name: vision
 description: Interpret the original photo.

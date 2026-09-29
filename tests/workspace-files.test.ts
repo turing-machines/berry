@@ -92,7 +92,7 @@ test('create, exact edit, external change and stale writes obey optimistic versi
 
 test('small corrections reuse write and edit receipts without resending a file or bypassing conflicts', async t => {
   const f = await fixture(t)
-  const content = '---\nname: example\n---\n```js\nexport function step() {}\n```\n'
+  const content = '---\nname: example\n---\n```js\nexport default function() {}\n```\n'
   const created = await f.call('write_file', {path: 'routine.md', content})
   const version = (created.content as {version: string}).version
   const opened = await f.call('edit_file', {path: 'routine.md', version, oldText: '```js\n', newText: ''})

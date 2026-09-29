@@ -11,18 +11,8 @@ output:
   required: [items, total]
   additionalProperties: false
 ---
-export function step({state, results}) {
-  if (state === null) return {
-    state: true, consume: [],
-    calls: [{target: 'read_resource', args: {uri: 'file:///table.json', encoding: 'utf8'}}],
-  }
-  const outcome = results[0].outcome
-  if (outcome.status !== 'completed') return {
-    state, consume: results.map(result => result.id), calls: [], result: outcome,
-  }
-  const rows = JSON.parse(outcome.content.parts[0].text)
-  return {
-    state, consume: results.map(result => result.id), calls: [],
-    result: {status: 'completed', content: {items: rows.length, total: rows.reduce((sum, row) => sum + row.amount, 0)}},
-  }
+export default async function (_, tools) {
+  const resource = await tools.read_resource({uri: 'file:///table.json', encoding: 'utf8'})
+  const rows = JSON.parse(resource.parts[0].text)
+  return {items: rows.length, total: rows.reduce((sum, row) => sum + row.amount, 0)}
 }

@@ -23,16 +23,9 @@ output:
   required: [request, draft, instruction]
   additionalProperties: false
 ---
-export function step({ input }) {
+export default function (input) {
   const instruction = input.quality.choice === 'revise'
     ? 'Fix omissions and inconsistencies; fulfill the original request.'
     : 'Polish wording while preserving the facts and meaning.'
-
-  return {
-    state: null, consume: [], calls: [],
-    result: {
-      status: 'completed',
-      content: { request: input.request, draft: input.draft, instruction }
-    }
-  }
+  return { request: input.request, draft: input.draft, instruction }
 }

@@ -1,7 +1,7 @@
 import { hasKeys, isObject } from '../utils/object.ts'
 import { parseYaml } from '../utils/yaml.ts'
-import { codeBytes } from './code.ts'
-import { parse } from 'acorn'
+import { codeBytes, moduleName } from './code.ts'
+import { parse, type AnyNode } from 'acorn'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
@@ -29,6 +29,8 @@ export type CodeDefinition = Readonly<{
   code: string
   tools: readonly string[]
   port?: PortDefinition
+  module?: string
+  modules?: Readonly<Record<string, string>>
 }>
 export type CallableDefinition = RoutineDefinition | CodeDefinition
 export type SourceDefinition = CallableDefinition | Instructions
@@ -40,7 +42,7 @@ export function isCallable(source: SourceDefinition): source is CallableDefiniti
 export function readCode(value: Json): CodeDefinition {
   const raw = immutable(value) as CodeDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port'].includes(key))
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'module', 'modules'].includes(key))
     || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()
     || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
     || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
@@ -49,16 +51,60 @@ export function readCode(value: Json): CodeDefinition {
   if (raw.port !== undefined) validatePort(raw.port)
   if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
   if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
-    throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and JavaScript body unchanged. The body must directly export function step({state, input, results}).')
+    throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
   }
   const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
-  if (program.body.some(node => node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
-    || node.type === 'ExportNamedDeclaration' && node.source)) throw new Error('JavaScript modules use routine imports, not host imports')
-  if (!program.body.some(node => node.type === 'ExportNamedDeclaration' && node.declaration?.type === 'FunctionDeclaration'
-    && node.declaration.id?.name === 'step' && !node.declaration.async && !node.declaration.generator)) {
-    throw new Error('JavaScript module must export a synchronous function step(input)')
+  if (!program.body.some(defaultExport)) throw new Error('JavaScript module must export a default function')
+  moduleImports(raw.code)
+  if (raw.module !== undefined || raw.modules !== undefined) {
+    if (typeof raw.module !== 'string' || moduleName(raw.module) !== raw.module || !isObject(raw.modules)) throw new Error('Invalid packaged code modules')
+    let bytes = new TextEncoder().encode(raw.code).length
+    for (const [name, body] of Object.entries(raw.modules)) {
+      if (moduleName(name) !== name || name === raw.module || typeof body !== 'string') throw new Error('Invalid packaged module')
+      bytes += new TextEncoder().encode(body).length
+      if (bytes > codeBytes) throw new Error('JavaScript source limit exceeded')
+    }
+    const visited = new Set<string>(), pending = [[raw.module, raw.code]]
+    while (pending.length) {
+      const [name, body] = pending.pop()!
+      for (const specifier of moduleImports(body!)) {
+        const target = moduleName(specifier, name)
+        if (target === raw.module || visited.has(target)) continue
+        if (!Object.hasOwn(raw.modules, target)) throw new Error('Module is not packaged: ' + target)
+        visited.add(target)
+        pending.push([target, raw.modules[target]!])
+      }
+    }
+    if (visited.size !== Object.keys(raw.modules).length) throw new Error('Packaged code contains unreachable modules')
   }
   return raw
+}
+
+function defaultExport(node: AnyNode): boolean {
+  return node.type === 'ExportDefaultDeclaration' || node.type === 'ExportNamedDeclaration'
+    && node.specifiers.some(item => ('name' in item.exported ? item.exported.name : item.exported.value) === 'default')
+}
+
+// Static finite module graphs keep runtime independent of host resolution.
+export function moduleImports(source: string): readonly string[] {
+  const program = parse(source, {ecmaVersion: 2023, sourceType: 'module'})
+  const imports: string[] = []
+  for (const node of program.body) if ((node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
+    || node.type === 'ExportNamedDeclaration') && node.source) {
+    const name = String(node.source.value)
+    if (!name.startsWith('.')) moduleName(name)
+    imports.push(name)
+  }
+  const walk = (value: unknown, insideFunction = false): void => {
+    if (!value || typeof value !== 'object') return
+    const node = value as {type?: string; [key: string]: unknown}
+    if (node.type === 'ImportExpression') throw new Error('Dynamic import is unavailable; declare a static packaged import')
+    if (node.type === 'AwaitExpression' && !insideFunction) throw new Error('Top-level await is unavailable; await inside the default function')
+    const nested = insideFunction || ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type ?? '')
+    for (const child of Object.values(node)) if (Array.isArray(child)) child.forEach(item => walk(item, nested)); else if (child && typeof child === 'object') walk(child, nested)
+  }
+  walk(program)
+  return imports
 }
 
 export function parseRoutine(source: string): RoutineDefinition {

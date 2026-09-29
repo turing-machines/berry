@@ -16,7 +16,7 @@ import { TestClock } from './helpers.ts'
 import { buildAssembly, openAssembly } from '../composition/assembly.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 
-const source = '---\nname: answer\ndescription: Exact authored code\nlanguage: javascript\n---\nexport function step(){return {state:null,calls:[],consume:[],result:{status:"completed",content:"from file"}}}'
+const source = '---\nname: answer\ndescription: Exact authored code\nlanguage: javascript\n---\nexport default function(input) { return "from file" }'
 
 test('build captures exact scoped file bytes through the ordinary compiler, without copying them into model arguments', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-build-files-'))
@@ -55,9 +55,20 @@ test('build captures exact scoped file bytes through the ordinary compiler, with
   const resources = readResources(read, definition.definition.resources!)
   assert.equal(Buffer.from(resources.find(item => item.uri.endsWith('index.html'))!.blob, 'base64').toString(), text)
   assert.deepEqual(Buffer.from(resources.find(item => item.uri.endsWith('data.bin'))!.blob, 'base64'), bytes)
+  const entry = '---\nname: modular\ndescription: Captured module\nlanguage: javascript\n---\nexport {default} from "./helper.mjs"'
+  const helper = 'export default () => "captured dependency"'
+  await workspace.write('modular.md', entry, undefined, signal)
+  await workspace.write('helper.mjs', helper, undefined, signal)
+  const modular = await execute({sources:[{path:'modular.md'},{path:'helper.mjs'}],entry:'modular'})
+  assert.equal(modular.isError,false,JSON.stringify(modular.content))
+  assert.deepEqual(modular,await execute({sources:[{path:'modular.md',content:entry},{path:'helper.mjs',content:helper}],entry:'modular'}))
+  const moduleBundle=importBundle(await machine.export((modular.content as {root:string}).root))
+  const captured=readComposition(ref=>moduleBundle.memory.get(ref),moduleBundle.root).routines[0]!
+  assert.ok('code' in captured)
+  assert.equal(captured.modules?.['helper.mjs'],helper)
   const before = machine.revision
   const fenced = ['one', 'two', 'three', 'four'].map(name => ({path: name + '.md',
-    content: source.replace('name: answer', 'name: ' + name).replace('export function', '```js\nexport function') + '\n```'}))
+    content: source.replace('name: answer', 'name: ' + name).replace('export default function', '```js\nexport default function') + '\n```'}))
   const rejected = await execute({sources: fenced, entry: 'one'})
   assert.equal(rejected.isError, true)
   for (const file of fenced) assert.ok(JSON.stringify(rejected.content).includes(file.path + ': JavaScript routine body is wrapped in a Markdown code fence'))
@@ -98,10 +109,7 @@ language: javascript
 output: {type: object}
 tools: [build_agent]
 ---
-export function step({state,results}) {
-  if (state === null) return {state:true,consume:[],calls:[{target:'build_agent',args:{sources:[{path:'answer.md'}],entry:'answer'}}]}
-  return {state,consume:results.map(value=>value.id),calls:[],result:results[0].outcome}
-}`)
+export default async function(input, tools) { return tools['build_agent']({sources:[{path:'answer.md'}],entry:'answer'}) }`)
   const path = join(directory, 'machine.yaml')
   writeFileSync(path, 'components: [build_agent]\nroutines: [builder.md]\nentry: builder\npermissions: [build_agent]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
   const {machine, assembly} = await openAssembly(join(directory, 'state.sqlite'), buildAssembly(path), [], {},

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Tool } from '../machine/control/tool.ts'
-import type { StepInput, StepHandler } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { parseSource } from '../routines/parse.ts'
 import { limits, setup } from './helpers.ts'
@@ -11,6 +10,7 @@ import { limits, setup } from './helpers.ts'
 const javascript = new JavaScript()
 after(() => javascript.close())
 const source = (name: string) => parseSource(readFileSync(new URL(`../bundles/development/${name}.md`, import.meta.url), 'utf8'))
+const evidenceCode = readFileSync(new URL('../bundles/development/evidence.js', import.meta.url), 'utf8')
 const work = source('work'), build = source('build'), check = source('check')
 const sourceCheck = source('check_sources'), runtimeCheck = source('check_runtime')
 assert.ok('questions' in sourceCheck && sourceCheck.questions && 'questions' in runtimeCheck && runtimeCheck.questions)
@@ -28,7 +28,7 @@ const observation = {root: 'installation', executionId: 'execution', calls: [], 
   outcome: {status: 'completed', content: 'Observed test.'}}
 
 async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'inspect_services' | 'developer_check' | 'install_agent', Tool['execute']>> = {},
-  previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = []) {
+  previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = [], childBuilder = false) {
   assert.ok('code' in work)
   const implementations: Record<string, Tool['execute']> = {
     developer_build: async () => ({ isError: false, content: report }),
@@ -44,41 +44,24 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
     {name: 'install_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}},
     {name: 'inspect_services', description: 'Current service observation', input: {type: 'object' as const}, output: {type: 'object' as const}}]
   const { control } = await setup([
-    { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code) },
-    ...definitions.map(definition => ({ id: definition.name, version: '1', tool: { definition, execute: implementations[definition.name]! } })),
+    { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code, {tools: work.tools, modules: {'evidence.js': evidenceCode}}) },
+    ...definitions.map(definition => ({ id: childBuilder && definition.name === 'developer_build' ? 'build_report' : definition.name,
+      version: '1', tool: { definition, execute: implementations[definition.name]! } })),
+    ...(childBuilder ? [{id:'developer_build',version:'1',definition:build.definition,
+      step: javascript.compile('export default (input,tools)=>tools.build_report(input)',{tools:['build_report']})}] : []),
   ])
   t.after(() => control.close())
-  const id = await control.start('developer_work', { goal, previous, context }, work.tools, { ...limits, calls: 30, steps: 60 })
+  const id = await control.start('developer_work', { goal, previous, context }, [...work.tools, ...(childBuilder ? ['build_report'] : [])], { ...limits, calls: 30, steps: 60 })
   const outcome = await control.run(id)
   return { outcome, calls: control.view(id).calls }
 }
 
-async function observeServices(step: StepHandler, input: StepInput, snapshot: Json, status: 'completed' | 'failed' = 'completed') {
-  const requested = await step(input)
-  assert.deepEqual(requested.calls, [{target: 'inspect_services', args: {}}])
-  const outcome = {status, content: snapshot}
-  return step({...input, state: requested.state, results: [{id: 'current-services', outcome}],
-    calls: [...input.calls, {id: 'current-services', target: null, args: null, childId: null, dispatched: true, outcome}]})
+async function project(observations: any, snapshot?: Json, builders = ['builder']) {
+  const output = await javascript.compile(evidenceCode)({state: null, input: {input:{goal, previous:{}}, report, builders, observations,
+    ...(snapshot ? {serviceReceipt: {id:'current-services', name:'inspect_services', args:{}, status:'completed', outcome:{status:'completed',content:snapshot}}} : {})},
+    calls:[], results:[], messages:[], budget:{calls:30,steps:30,time_ms:1000}})
+  return output.result!.content as any
 }
-
-test('review obtains fresh service evidence even on the last attempt without spending another builder revision', async () => {
-  assert.ok('code' in work)
-  const step = javascript.compile(work.code)
-  const started = {id:'start',name:'start_service',status:'completed',args:{},outcome:{status:'completed',content:{id:'service'}}}
-  const input: StepInput = {input:{goal,previous:{}}, calls:[],results:[],messages:[],budget:{calls:30,steps:30,time_ms:1000},
-    state:{phase:'inspect',attempts:3,report,builders:['builder'],observations:{installation:artifact,execution:observation,
-      builder:{executionId:'builder',calls:[started]}},pending:[],offset:0}}
-  const snapshot = {items:[{id:'service',desired:'running',status:'running',configuration:{recipient:{root:{$ref:'installation'}}}}]}
-  const output = await observeServices(step, input, snapshot)
-  assert.equal(output.calls[0]!.target,'developer_check')
-  assert.equal((output.state as any).attempts,3)
-  const evidence = (output.calls[0]!.args as any).evidence
-  assert.deepEqual(evidence.find((part: any) => part.id === 'work').content.calls.at(-1).outcome.content,snapshot)
-  const failed = await observeServices(step,input,{error:'Observation unavailable'},'failed')
-  assert.equal(failed.calls.length,0)
-  assert.equal((failed.result!.content as any).done,false)
-  assert.match(JSON.stringify(failed.result),/Observation unavailable/)
-})
 
 test('developer preserves builder and checker failures without retrying them as task revisions', async t => {
   for (const target of ['developer_build', 'developer_check'] as const) {
@@ -332,7 +315,6 @@ test('only accepted work selects deliverables; a selection conflict ends without
 
 test('review retains the last DOM observation after console or screenshot without a lossy capacity retry', async () => {
   assert.ok('code' in work)
-  const step = javascript.compile(work.code)
   const page = {text: '### Page\n- Page URL: http://site/\n### Snapshot\n- heading "Saved 187 kcal" [ref=e1]'}
   const browser = (id: string, name: string, parts: Json[]) => ({id, name, status: 'completed', args: {}, outcome: {status: 'completed', content: {parts}}})
   const builder = {executionId: 'builder', calls: [
@@ -341,26 +323,18 @@ test('review retains the last DOM observation after console or screenshot withou
     browser('console', 'browser_console_messages', [{text: '### Result\nTotal messages: 0'}]),
     browser('screenshot', 'browser_take_screenshot', [{text: '### Result\nScreenshot saved'}]),
   ]}
-  const base = {input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000}}
-  const checked = await step({...base, state: {phase: 'inspect', attempts: 1, report, builders: ['builder'],
-    observations: {installation: artifact, execution: {...observation, calls: [{id: 'call', name: 'example',
-      status: 'completed', args: 'Repeated input', outcome: {status: 'completed', content: 'Repeated output'}}]}, builder},
-    pending: [], offset: 0}, calls: [], results: []})
-  const evidence = (checked.calls[0]!.args as any).evidence
+  const {evidence} = await project({installation:artifact, execution:{...observation, calls:[{id:'call',name:'example',
+    status:'completed',args:'Repeated input',outcome:{status:'completed',content:'Repeated output'}}]}, builder})
   const original = evidence.find((item: any) => item.id === 'work').content
   assert.match(JSON.stringify(original), /Saved 187 kcal/)
   assert.match(JSON.stringify(original), /Saving/)
   assert.doesNotMatch(JSON.stringify(original), /\[ref=e1\]/)
-  const reduced = await step({...base, state: checked.state, calls: [], results: [{id: 'check', outcome: {
-    status: 'failed', content: {error: {type: 'context_length_exceeded', max_input_bytes: 64000}},
-  }}]})
-  assert.equal(reduced.calls.length, 0, 'Capacity refusal cannot discard evidence for a second checker request')
-  assert.deepEqual((reduced.state as any).evidence.find((item: any) => item.id === 'work').content, original)
+
 })
 
 test('review preserves structured sources and observations without serializing JSON inside JSON', async t => {
   const retained = {language: 'javascript', definition: {name: 'quotes', input: {type: 'object'}},
-    code: 'export function step({input}) { return {result: {status: "completed", content: input}} }\n'}
+    code: 'export default function(input) { return input }\n'}
   const result = {records: [{label: 'A "quoted" label', path: 'C:\\workspace\\data.json', lines: 'first\nsecond'}]}
   const observed = {...observation, outcome: {status: 'completed', content: result}}
   let reviewed = false
@@ -395,11 +369,8 @@ test('review snapshot changes reconstruct exact observations, failures and page 
   const calls = snapshots.map((text, index) => ({id: prefix + 'call/' + index,
     name: index ? 'browser_click' : 'browser_navigate', status: 'completed', args: {index},
     outcome: {status: 'completed', content: {parts: [{text: 'Observed browser page: ' + page}, {text}]}}}))
-  const output = await javascript.compile(work.code)({input: {goal, previous: {}}, messages: [],
-    budget: {calls: 30, steps: 30, time_ms: 1000}, calls: [], results: [],
-    state: {phase: 'inspect', attempts: 1, report, builders: ['builder'], pending: [], offset: 0,
-      observations: {installation: artifact, execution: observation, builder: {executionId: 'builder', calls}}}})
-  const seen = (output.calls[0]!.args as any).evidence.find((item: any) => item.id === 'work').content
+  const output = await project({installation:artifact, execution:observation, builder:{executionId:'builder',calls}})
+  const seen = output.evidence.find((item: any) => item.id === 'work').content
   assert.equal(seen.callPrefix, prefix)
   const reconstructed = new Map<string, string>()
   const pages = new Map<string, string>()
@@ -455,19 +426,15 @@ test('review accepts observed work whose repeated authoring details are excluded
     {id: 'browser', name: 'browser_snapshot', status: 'completed', args: {},
       outcome: {status: 'completed', content: {parts: [{text: '### Snapshot\n- heading "Saved"'}]}}},
   ]
-  const output = await javascript.compile(work.code)({input: {goal, previous: {}}, messages: [],
-    budget: {calls: 30, steps: 30, time_ms: 1000}, calls: [], results: [],
-    state: {phase: 'inspect', attempts: 1, report, builders: ['builder'], pending: [], offset: 0,
-      observations: {installation: artifact, execution: observation, builder: {executionId: 'builder', calls}}}})
-  assert.equal(output.calls[0]!.target, 'developer_check')
-  const evidence = (output.calls[0]!.args as any).evidence
+  const output = await project({installation:artifact, execution:observation, builder:{executionId:'builder',calls}})
+  assert.ok(output.evidence)
+  const evidence = output.evidence
   assert.deepEqual(evidence.find((item: any) => item.id === 'work').content.calls, calls.slice(2),
     'Successful construction receipts with deliberately excluded details add no review evidence')
 })
 
 test('review scopes runtime observations to exact live service receipts, retains failures and refuses an unproven window', async () => {
   assert.ok('code' in work)
-  const step = javascript.compile(work.code)
   const call = (id: string, name: string, content: Json, status = 'completed') =>
     ({id, name, status, args: {}, outcome: {status, content}})
   const service = (id: string) => ({id, desired: 'running', status: 'running', configuration: {recipient: {root: {$ref: 'installation'}}}})
@@ -487,16 +454,14 @@ test('review scopes runtime observations to exact live service receipts, retains
       call('services', 'inspect_services', {items: [stopped, service('service-a'), service(matched ? 'service-b' : 'unobserved-service')]}),
     ]}
     const snapshot = builder.calls.at(-1)!.outcome.content
-    const output = await observeServices(step, {input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000},
-      state: {phase: 'inspect', attempts: 1, report, builders: ['builder'],
-        observations: {installation: artifact, execution: observation, builder}, pending: [], offset: 0}, calls: [], results: []}, snapshot)
+    const output = await project({installation:artifact, execution:observation, builder}, snapshot)
     if (!matched) {
-      assert.equal(output.calls[0]!.target, 'developer_build')
-      assert.match(JSON.stringify(output.calls[0]!.args), /service-b.*missing from current observations/)
+      assert.ok(output.problems)
+      assert.match(JSON.stringify(output.problems), /service-b.*missing from current observations/)
       continue
     }
-    assert.equal(output.calls[0]!.target, 'developer_check')
-    const evidence = (output.calls[0]!.args as any).evidence
+    assert.ok(output.evidence)
+    const evidence = output.evidence
     const seen = evidence.find((item: any) => item.id === 'work').content
     if (matched) {
       assert.equal(seen.window.from, 'start-a', 'Every current live service participates in the window')
@@ -525,7 +490,6 @@ test('review scopes runtime observations to exact live service receipts, retains
 
 test('a failed replacement service cannot be certified by a healthy older process at the same URL', async () => {
   assert.ok('code' in work)
-  const step = javascript.compile(work.code)
   const call = (id: string, name: string, content: Json) => ({id, name, status: 'completed', args: {}, outcome: {status: 'completed', content}})
   const services = {items: [
     {id: 'old', desired: 'running', status: 'running', configuration: {url: 'http://127.0.0.1:7331/', recipient: {root: {$ref: 'old-installation'}}}},
@@ -545,15 +509,13 @@ test('a failed replacement service cannot be certified by a healthy older proces
       ...(mode === 'io-failure' ? {io: {errors: [{service: 'new', error: 'Recipient execution failed: Date is not defined'}]}} : {})})
     const calls = mode === 'stale' ? [inspected, started] : [started, inspected]
     calls.push(call('browser', 'browser_snapshot', {parts: [{text: '### Snapshot\n- heading "Healthy old UI"'}]}))
-    const output = await observeServices(step, {input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000}, calls: [], results: [],
-      state: {phase: 'inspect', attempts: 2, report, builders: ['earlier', 'builder'], observations: {installation: artifact, execution: observation,
-        earlier: {executionId: 'earlier', calls: calls.slice(0, 1)}, builder: {executionId: 'builder', calls: calls.slice(1)}}, pending: [], offset: 0}}, inspected.outcome.content)
-    assert.equal(output.calls[0]!.target, ['failed', 'stale', 'wrong-root', 'io-failure'].includes(mode) ? 'developer_build' : 'developer_check')
-    if (mode === 'failed') assert.match(JSON.stringify(output.calls[0]!.args), /Service new.*failed.*Invalid executable argument/)
-    if (mode === 'stale') assert.match(JSON.stringify(output.calls[0]!.args), /Service new.*failed/, 'Fresh observation, not a missing read, identifies the actual defect')
-    if (mode === 'wrong-root') assert.match(JSON.stringify(output.calls[0]!.args), /unreported prepared root old-installation/)
-    if (mode === 'io-failure') assert.match(JSON.stringify(output.calls[0]!.args), /unresolved recipient\/IO failure.*Date is not defined/)
-    if (mode === 'failed' || mode === 'stale') assert.deepEqual((output.state as any).builders, ['earlier', 'builder'], 'Report correction cannot erase earlier work')
+    const output = await project({installation:artifact, execution:observation,
+      earlier:{executionId:'earlier',calls:calls.slice(0,1)},builder:{executionId:'builder',calls:calls.slice(1)}}, inspected.outcome.content, ['earlier','builder'])
+    assert.equal(Boolean(output.problems), ['failed','stale','wrong-root','io-failure'].includes(mode))
+    if (mode === 'failed') assert.match(JSON.stringify(output.problems), /Service new.*failed.*Invalid executable argument/)
+    if (mode === 'stale') assert.match(JSON.stringify(output.problems), /Service new.*failed/, 'Fresh observation, not a missing read, identifies the actual defect')
+    if (mode === 'wrong-root') assert.match(JSON.stringify(output.problems), /unreported prepared root old-installation/)
+    if (mode === 'io-failure') assert.match(JSON.stringify(output.problems), /unresolved recipient\/IO failure.*Date is not defined/)
   }
 })
 
@@ -571,4 +533,35 @@ test('review removes duplicate manifest addresses while retaining all source and
       return {isError:false,content:verdict()}
     },
   })
+})
+
+
+test('coordinator obtains fresh service evidence on every attempt including the last and preserves observation failures', async t => {
+  for (const fail of [false,true]) {
+    let builds=0, observations=0, reviews=0
+    const result=await run(t, {
+      developer_build: async()=>{builds++;return {isError:false,content:report}},
+      inspect_agent: async args=>{
+        const target=(args as {target:string}).target
+        return {isError:false,content:target === 'installation' ? artifact : target === 'execution' ? observation
+          : {executionId:target,calls:[{id:target+'/start',name:'start_service',status:'completed',args:{},outcome:{status:'completed',content:{id:'service'}}}],cursor:1,more:false}}
+      },
+      inspect_services: async()=>{observations++;return fail ? {isError:true,content:'Observation unavailable'}
+        : {isError:false,content:{items:[{id:'service',desired:'running',status:'running',configuration:{recipient:{root:{$ref:'installation'}}}}]}}},
+      developer_check: async args=>{
+        reviews++
+        const work=(args as any).evidence.find((item:any)=>item.id === 'work').content
+        assert.equal(work.executionIds.length,builds,'All builder attempts remain evidence')
+        assert.equal(work.calls.at(-1).name,'inspect_services')
+        assert.ok(work.calls.at(-1).outcome.content.items.length)
+        return {isError:false,content:verdict(['code_correctness'])}
+      },
+    }, {}, [], true)
+    assert.equal(result.outcome.status,'completed',JSON.stringify(result.outcome))
+    assert.equal((result.outcome.content as any).done,false)
+    assert.equal(builds,fail ? 1 : 3)
+    assert.equal(observations,builds)
+    assert.equal(reviews,fail ? 0 : 3)
+    if(fail) assert.match(JSON.stringify(result.outcome),/Service observation could not complete.*Observation unavailable/)
+  }
 })

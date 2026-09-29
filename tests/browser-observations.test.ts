@@ -49,10 +49,7 @@ input: {type: object}
 output: {type: object}
 tools: [${grants.join(', ')}]
 ---
-export function step({state, input, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: input.target, args: input.args}]}
-  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-}`}], name, [], grants), grants)
+export default async function(input, tools) { return tools[input.target](input.args) }`}], name, [], grants), grants)
   const publisher = await install('publisher'), auditor = await install('auditor')
   const call = async (root: string, entry: string, target: string, args: Json) => {
     const id = await machine.startInstalled(root, entry, {target, args}, {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 30000})

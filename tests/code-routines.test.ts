@@ -20,12 +20,12 @@ after(() => javascript.close())
 
 test('code admission identifies wrappers without repairing authored code or confusing literal fences with wrappers', () => {
   const header = '---\nname: code\ndescription: Code\nlanguage: javascript\n---\n'
-  const body = 'export function step(){return {state:null,calls:[],consume:[],result:{status:"completed",content:"```js"}}}'
+  const body = 'export default function(input) { return "```js" }'
   assert.equal((parseSource(header + body) as {code: string}).code.trim(), body)
   for (const marker of ['```js', '```javascript', '~~~javascript']) {
     assert.throws(() => parseSource(header + marker + '\n' + body + '\n' + marker.slice(0,3)), /Remove the opening and closing fence lines/)
   }
-  assert.throws(() => parseSource(header + body.replace('export function', 'export async function')), /synchronous/)
+  assert.doesNotThrow(() => parseSource(header + body.replace('export default function', 'export default async function')))
 })
 
 const sources = ['main', 'generator', 'classify', 'prepare_revision'].map(name => ({ path: `${name}.md`,
@@ -101,8 +101,8 @@ test('body code composes generation, classification, a reusable JS routine and g
 
 test('code input is checked before computation and an invalid output cannot become a successful result', async t => {
   let computations = 0
-  const runtime: CodeRuntime = { version: javascript.version, compile(source) {
-    const step = javascript.compile(source)
+  const runtime: CodeRuntime = { version: javascript.version, compile(source, options) {
+    const step = javascript.compile(source, options)
     return input => { computations++; return step(input) }
   } }
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 1,
@@ -117,7 +117,7 @@ test('code input is checked before computation and an invalid output cannot beco
     }
     assert.equal(computations, 0)
     const invalid = { ...source, content: source.content.replace(
-      'content: { request: input.request, draft: input.draft, instruction }', 'content: instruction') }
+      'return { request: input.request, draft: input.draft, instruction }', 'return instruction') }
     const broken = await machine.install(buildComposition([invalid], 'prepare_revision'), [])
     const id = await machine.startInstalled(broken, 'prepare_revision', { request: 'Request', draft: 'Draft', quality: { choice: 'ready' } }, budget())
     assert.equal((await machine.run(id)).status, 'failed')
@@ -127,27 +127,27 @@ test('code input is checked before computation and an invalid output cannot beco
 
 test('body language is explicit; code is retained literally and cannot silently become model instructions', () => {
   const original = sources.find(source => source.path === 'prepare_revision.md')!.content
-  const literal = original.replace('export function step', 'const text = "[[guide]] {{guide}}"\nexport function step')
+  const literal = original.replace('export default function', 'const text = "[[guide]] {{guide}}"\nexport default function')
   const parsed = parseSource(literal)
   assert.ok('code' in parsed)
   assert.match(parsed.code, /\[\[guide\]\] \{\{guide\}\}/)
   assert.doesNotThrow(() => buildComposition([{ path: 'code.md', content: literal }], 'prepare_revision'))
   for (const invalid of [original.replace('language: javascript', 'language: python'),
     original.replace('language: javascript', 'language: javascript\nmodel: {select: {operation: generation}}'),
-    original.replace('export function step', 'export async function step')]) {
+    original.replace('export default function', 'export function missing')]) {
     assert.throws(() => parseSource(invalid))
   }
 })
 
 test('developer fan-in example joins incremental results in request order, including a failed branch', async t => {
   const guide = readFileSync(new URL('../bundles/development/build.md', import.meta.url), 'utf8')
-  const body = [...guide.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('state.offset'))!
+  const body = [...guide.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('Promise.all'))!
   assert.ok(body)
   for (const first of ['impact', 'action']) for (const failed of [false, true]) {
     const release = Promise.withResolvers<void>(), observed = Promise.withResolvers<void>()
     const partial: number[] = []
-    const runtime: CodeRuntime = { version: javascript.version, compile(source) {
-      const step = javascript.compile(source)
+    const runtime: CodeRuntime = { version: javascript.version, compile(source, options) {
+      const step = javascript.compile(source, options)
       return async input => {
         const result = await step(input)
         if (input.results.length && input.calls.some(call => !call.outcome)) {
@@ -190,15 +190,12 @@ test('guest exceptions and output schema diagnostics survive worker transport an
     { load: compositionLoader(new ModelCatalog([]), [], javascript) })
   try {
     for (const [body, diagnostic] of [
-      ['export function step(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined.*routine\.js:1/],
-      ['export function step(){ return Math.random() }', /Source:.*Math\.random/],
-      ['export function step(){ return {state:{pendingEntry:undefined},consume:[],calls:[]} }', /Expected a JSON value at \$\["state"\]\["pendingEntry"\]; received undefined/],
-      ['export function step(){ return {state:null,consume:[],calls:[{target:{name:"get_state"}}]} }', /calls\[0\]\.target must be a non-empty tool name string/],
-      ['export function step(){ return {state:null,consume:[],calls:[null]} }', /calls\[0\]\.target must be a non-empty tool name string/],
-      ['export function step(){ return {state:null,consume:[],calls:[{target:""}]} }', /calls\[0\]\.target must be a non-empty tool name string/],
-      ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"completed",content:42}} }', /string/],
-      ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"error",content:"Problem"}} }', /Outcome status must be one of: completed, failed, cancelled, deadline, unknown/],
-      ['export function step(){ throw new Error("x".repeat(10000)) }', /xxx/],
+      ['export default function(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined.*routine\.js:1/],
+      ['export default function(){ return Math.random() }', /Source:.*Math\.random/],
+      ['export default function(){ return {pendingEntry:undefined} }', /Expected a JSON value at \$\["pendingEntry"\]; received undefined/],
+      ['export default function(input,tools){ return tools.missing(input) }', /not a function/],
+      ['export default function(){ return 42 }', /string/],
+      ['export default function(){ throw new Error("x".repeat(10000)) }', /xxx/],
     ] as const) {
       const root = await machine.install(buildComposition([{ path: 'broken.md', content: `---
 name: broken

@@ -32,14 +32,9 @@ function directory(t: TestContext): string {
 function code(name: string, body: string, tools: readonly string[] = []): Source {
   return { path: `${name}.md`, content: `---\n${stringify({ name, description: 'Portable code witness', language: 'javascript', tools })}---\n${body}` }
 }
-const echo = (suffix = '') => `export function step({input}) {
-  return {state: null, consume: [], calls: [], result: {status: 'completed', content: input + ${JSON.stringify(suffix)}}}
-}`
+const echo = (suffix = '') => `export default function(input) { return input + ${JSON.stringify(suffix)} }`
 function delegate(name: string, target: string): Source {
-  return code(name, `export function step({state, input, results}) {
-    if (state === null) return {state: true, consume: [], calls: [{target: ${JSON.stringify(target)}, args: input}]}
-    return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-  }`, [target])
+  return code(name, `export default async function(input, tools) { return tools[${JSON.stringify(target)}](input) }`, [target])
 }
 const library = (suffix = '') => buildComposition([delegate('check', 'private'), code('private', echo(suffix))], null, ['check'])
 const agent = (name: string, bundle: Uint8Array, exported = 'check') => buildComposition([delegate(name, 'validate')], name, [], [],
@@ -83,11 +78,7 @@ test('two agents reuse one installed library identity; revisions, reopening and 
 
 test('nested imports and a diamond preserve one library binding and parallel child calls', async t => {
   const leaf = library(' shared'), left = agent('left', leaf), right = agent('right', leaf)
-  const root = buildComposition([code('both', `export function step({state, input, calls, results}) {
-    if (state === null) return {state: true, consume: [], calls: [{target: 'left', args: input}, {target: 'right', args: input}]}
-    return {state, consume: results.map(r => r.id), calls: [],
-      ...(calls.every(c => c.outcome) ? {result: {status: 'completed', content: calls.map(c => c.outcome.content).join(' | ')}} : {})}
-  }`, ['left', 'right'])], 'both', [], [], [{ name: 'left', bundle: left, export: 'left' }, { name: 'right', bundle: right, export: 'right' }])
+  const root = buildComposition([code('both', `export default async function(input, tools) { return (await Promise.all([tools.left(input), tools.right(input)])).join(' | ') }`, ['left', 'right'])], 'both', [], [], [{ name: 'left', bundle: left, export: 'left' }, { name: 'right', bundle: right, export: 'right' }])
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 4, { load: compositionLoader(catalog, [], javascript) })
   try {
     const installation = await machine.install(root, [])

@@ -117,10 +117,7 @@ input: {type: object}
 output: {type: object}
 tools: [${write ? 'set_state' : 'get_state'}]
 ---
-export function step({state,input,results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: '${write ? 'set_state' : 'get_state'}', args: input}]}
-  return {state, consume: results.map(result => result.id), calls: [], result: results[0].outcome}
-}` }], name, [], grants)
+export default async function(input, tools) { return tools['${write ? 'set_state' : 'get_state'}'](input) }` }], name, [], grants)
   const writer = await machine.install(source('writer', 'first', true), grants)
   const reader = await machine.install(source('reader', 'first', false), ['get_state'])
   const limits = () => ({calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})

@@ -81,7 +81,14 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     if ('code' in source) {
       if (!code) throw new UnavailableBinding('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
-      return { source, compiled: code.compile(source.code) }
+      const tools = new Set(source.tools)
+      for (const id of source.tools) {
+        const short = id.split('.').at(-1)!
+        try { if (resolveName(short, new Set(source.tools), source.definition.name) === id) tools.add(short) } catch { /* Ambiguous names stay qualified. */ }
+      }
+      return { source,
+        compiled: code.compile(source.code, {tools: [...tools], ...(source.port ? {port: source.port} : {}),
+        ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}) }
     }
     if (source.questions !== undefined && policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
     if (source.compaction && policies.has(source.definition.name)) throw new Error('A routine has one context policy')
@@ -163,10 +170,10 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       ...(source.port ? { port: source.port } : {}),
       step: async (input: Parameters<typeof compiled>[0]) => {
         const step = await compiled(input)
-        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript step proposal: calls must be an array; use [] when no calls are requested')
+        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript adapter proposal: calls must be an array')
         return { ...step, calls: step.calls.map((call, index) => {
           if (!call || typeof call.target !== 'string' || !call.target.trim()) {
-            throw new Error(`Invalid JavaScript step proposal: calls[${index}].target must be a non-empty tool name string declared in tools; return {target: name, args: input}, not a target descriptor`)
+            throw new Error(`Invalid JavaScript adapter proposal: calls[${index}].target must name a declared tool`)
           }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
           const name = resolveName(call.target, new Set(source.tools), source.definition.name)

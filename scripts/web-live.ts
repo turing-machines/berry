@@ -148,10 +148,7 @@ input: {type: object}
 output: {type: object}
 tools: ${JSON.stringify(grants)}
 ---
-export function step({state,input,results}) {
-  return state === null ? {state:true,consume:[],calls:[{target:'connect_service',args:input}]}
-    : {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`}], 'connect', [], grants), grants)
+export default async function(input, tools) { return tools['connect_service'](input) }`}], 'connect', [], grants), grants)
           const id = await machine.startInstalled(wiring, 'connect', {id: serviceId, recipient: {root: installation, entry: authored.entry,
             limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}},
             {calls: 128, steps: 384, concurrency: 2, deadline: Date.now() + 600000})

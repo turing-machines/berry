@@ -52,15 +52,18 @@ test('independent source and runtime review retains exact evidence and fits when
 test('review joins both assessments by recorded call identity and never promotes a failed assessment to acceptance', async t=>{
   const runtime=new JavaScript();t.after(()=>runtime.close())
   assert.ok('code' in sources[0]!)
-  const step=runtime.compile(sources[0].code)
-  const base:any={state:true,input:{evidence:[]},messages:[],results:[],budget:{calls:5,steps:5,time_ms:1000}}
+  const step=runtime.compile(sources[0].code,{tools:sources[0].tools})
+  const base:any={state:null,input:{evidence:[]},calls:[],messages:[],results:[],budget:{calls:5,steps:5,time_ms:1000}}
+  const first=await step(base)
   const success={status:'completed',content:{code_correctness:{choice:'complete'}}}
   const pending:any={id:'source',target:null,args:null,childId:null,dispatched:false,outcome:null}
-  assert.equal((await step({...base,calls:[pending,{...pending,id:'runtime',outcome:success}]})).result,undefined)
+  const advance=(calls:any[])=>step({...base,state:first.state,calls,
+    results:calls.filter(call=>call.outcome).map(call=>({id:call.id,outcome:call.outcome}))})
+  assert.equal((await advance([pending,{...pending,id:'runtime',outcome:success}])).result,undefined)
   for(const status of ['failed','unknown','cancelled']) {
     const outcome={status,content:'Retained diagnostic'}
-    const result=await step({...base,calls:[{...pending,outcome:success},{...pending,id:'runtime',outcome}]})
+    const result=await advance([{...pending,outcome:success},{...pending,id:'runtime',outcome}])
     assert.deepEqual(result.result,outcome)
   }
-  assert.equal((await step({...base,calls:[{...pending,outcome:success},{...pending,id:'runtime',outcome:success}]})).result?.status,'failed','Duplicate criterion cannot overwrite another verdict')
+  await assert.rejects(advance([{...pending,outcome:success},{...pending,id:'runtime',outcome:success}]),/Duplicate review criterion/)
 })

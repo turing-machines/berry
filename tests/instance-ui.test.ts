@@ -113,10 +113,7 @@ language: javascript
 input: {type: object, properties: {surface: {type: string}, revision: {type: integer}}, required: [surface, revision], additionalProperties: false}
 tools: [retire_ui]
 ---
-export function step({state,input,results}) {
-  if (state === null) return {state:true,consume:[],calls:[{target:'retire_ui',args:input}]};
-  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome};
-}`}
+export default async function(input, tools) { return tools['retire_ui'](input) }`}
   const root = await f.machine.install(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'retire_attached'],
     ['get_instance_context', 'get_state', 'set_state', 'retire_ui'], [], f.resources,
     [{...f.offer, actions: [{name: 'retire', entry: 'retire_attached', uses: 1, limits: {calls: 4, steps: 12, concurrency: 1, timeout: 30000}}]}]), f.grants)

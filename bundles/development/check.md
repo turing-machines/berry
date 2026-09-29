@@ -26,40 +26,34 @@ tools:
   - developer_check_sources
   - developer_check_runtime
 ---
-export function step({state,input,calls,results}) {
-  const consume = results.map(result => result.id);
-  if (state === null) {
-    const sources = [], runtime = [];
-    for (const record of input.evidence) {
-      if (record.id === 'goal' || record.id.startsWith('conversation:')) {
-        sources.push(record); runtime.push(record);
-      } else if (record.id.startsWith('artifact:')) {
-        sources.push(record);
-        const {code, instructions, resources, ...content} = record.content;
-        runtime.push({...record, content: {...content, ...(resources === undefined ? {} : {
-          resources: resources.map(({text,blob,...metadata}) => metadata),
-        })}});
-      } else if (record.id.startsWith('test:')) runtime.push(record);
-      else if (record.id === 'work') {
-        runtime.push(record);
-        sources.push({...record,content:{...record.content,calls:record.content.calls.filter(call =>
-          ['start_service','serve','stop_service','connect_service','inspect_services'].includes(call.name))}});
-      } else return {state:null,consume,calls:[],result:{status:'failed',content:'Unrecognized review evidence: '+record.id}};
-    }
-    return {state:true,consume,calls:[
-      {target:'developer_check_sources',args:{evidence:sources}},
-      {target:'developer_check_runtime',args:{evidence:runtime}},
-    ]};
+export default async function (input, tools) {
+  const sources = [], runtime = [];
+  for (const record of input.evidence) {
+    if (record.id === 'goal' || record.id.startsWith('conversation:')) {
+      sources.push(record); runtime.push(record);
+    } else if (record.id.startsWith('artifact:')) {
+      sources.push(record);
+      const {code, modules, instructions, resources, ...content} = record.content;
+      runtime.push({...record, content: {...content, ...(resources === undefined ? {} : {
+        resources: resources.map(({text,blob,...metadata}) => metadata),
+      })}});
+    } else if (record.id.startsWith('test:')) runtime.push(record);
+    else if (record.id === 'work') {
+      runtime.push(record);
+      sources.push({...record,content:{...record.content,calls:record.content.calls.filter(call =>
+        ['start_service','serve','stop_service','connect_service','inspect_services'].includes(call.name))}});
+    } else throw new Error('Unrecognized review evidence: '+record.id);
   }
-  if (calls.length !== 2) return {state,consume,calls:[],result:{status:'failed',content:'Review requires both independent assessments'}};
-  if (calls.some(call => call.outcome === null)) return {state,consume,calls:[]};
+  const assessments = await Promise.all([
+    tools.developer_check_sources({evidence:sources}),
+    tools.developer_check_runtime({evidence:runtime}),
+  ]);
   const answers = {};
-  for (const call of calls) {
-    if (call.outcome.status !== 'completed') return {state,consume,calls:[],result:call.outcome};
-    for (const [name,answer] of Object.entries(call.outcome.content)) {
-      if (Object.hasOwn(answers,name)) return {state,consume,calls:[],result:{status:'failed',content:'Duplicate review criterion: '+name}};
+  for (const assessment of assessments) {
+    for (const [name,answer] of Object.entries(assessment)) {
+      if (Object.hasOwn(answers,name)) throw new Error('Duplicate review criterion: '+name);
       answers[name] = answer;
     }
   }
-  return {state,consume,calls:[],result:{status:'completed',content:answers}};
+  return answers;
 }

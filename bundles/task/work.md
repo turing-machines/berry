@@ -14,21 +14,13 @@ output:
   additionalProperties: false
 tools: [task_draft, task_check]
 ---
-export function step({state, input, results}) {
-  const consume = results.map(result => result.id)
-  const next = (state, target, args) => ({state, consume, calls: [{target, args}]})
-  const finish = result => ({state, consume, calls: [], result})
-  if (state === null) return next({phase: 'draft', attempts: 1}, 'task_draft',
-    {goal: input, candidate: '', problems: []})
-  const outcome = results[0].outcome
-  if (outcome.status !== 'completed') return finish(outcome)
-  if (state.phase === 'draft') return next({...state, phase: 'check', candidate: outcome.content},
-    'task_check', {goal: input, candidate: outcome.content})
-  const {done, problems} = outcome.content
-  const accepted = done && problems.length === 0
-  if (accepted || state.attempts >= 3) return finish({status: 'completed', content: {
-    done: accepted, problems, candidate: state.candidate, attempts: state.attempts,
-  }})
-  return next({phase: 'draft', attempts: state.attempts + 1}, 'task_draft',
-    {goal: input, candidate: state.candidate, problems})
+export default async function (input, tools) {
+  let candidate = '', problems = []
+  for (let attempts = 1; attempts <= 3; attempts++) {
+    candidate = await tools.task_draft({goal: input, candidate, problems})
+    const check = await tools.task_check({goal: input, candidate})
+    problems = check.problems
+    const done = check.done && problems.length === 0
+    if (done || attempts === 3) return {done, problems, candidate, attempts}
+  }
 }

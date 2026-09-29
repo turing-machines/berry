@@ -1,0 +1,87 @@
+# Ordinary JavaScript routines
+
+A native routine keeps its common YAML contract. Its body may export an ordinary
+function; the first argument is the invocation value, the second contains declared
+tools. Input/output schemas remain optional, with the existing optional-text input
+and text output defaults.
+
+```markdown
+---
+name: revise
+description: Draft an answer and apply independent review.
+language: javascript
+input: {type: string}
+output: {type: string}
+tools: [draft, review, improve]
+---
+export default async function (input, tools) {
+  const draft = await tools.draft(input);
+  const review = await tools.review(draft);
+  return review.accepted ? draft : tools.improve({draft, review});
+}
+```
+
+Helpers, classes, async/await, Promise.all and normal try/catch work within the
+bounded guest. Successful tool calls resolve to their content. Failed calls reject
+with an Error whose `outcome` describes the recorded status/content. An uncaught
+dependency error preserves its original outcome, including `unknown`. Throw an
+Error for a new application failure; return the actual successful value.
+
+## Captured modules
+
+Supply `.js`/`.mjs` files alongside routine Markdown in build `sources`. Relative
+imports resolve against source labels; bare imports select exact supplied labels.
+For example, `import Decimal from "decimal.js"` selects a supplied `decimal.js`
+containing the package's compatible ESM distribution. Transitive static imports and
+re-exports are captured in the immutable bundle; unrelated modules are omitted.
+An entry can live entirely in a file: the routine body can contain
+`export {default} from "./main.mjs"`.
+
+The common compiler serves inline sources and Workspace file capture. Modules are
+validated at build and receiving-side load without running their initialization.
+Runtime does not open host files, consult node_modules or install npm packages.
+Dependency acquisition/bundling precedes capture. CommonJS, native addons and Node
+APIs require a different execution environment; they are not promised by this
+profile. Dynamic imports and top-level await are refused.
+
+## Execution and recovery
+
+`replay.ts` reconstructs the function in a fresh QuickJS heap from recorded facts.
+Module initialization and pure computations repeat. Calls are matched by ordinal
+and exact request fingerprints, and completed results are delivered in retained
+settlement order. Only new calls become Step proposals. Control alone admits,
+authorizes, dispatches and records them. Promise.all failure waits for accepted
+siblings; ordinary Tool effects are never automatically retried. This is not an
+exactly-once guarantee for external systems or a saved native JavaScript stack.
+
+The guest exposes no host filesystem/network/clock/randomness. Pass timestamps
+and IDs through input or obtain them through granted tools. Pending Promises with
+no outstanding machine calls or declared input-port waits are refused. Captured code is limited to 1 MiB;
+input/output envelopes to 4 MiB; guest memory to 64 MiB, stack to 512 KiB and drained
+microtasks to 8192. The adapter reserves a fixed 128 MiB WASM arena around the
+64 MiB guest heap: quickjs-emscripten 0.32.0 retains a typed-array context pointer
+across job execution, which becomes stale if WASM memory grows during that job.
+The fixed arena prevents that growth and keeps oversized-result failures and
+subsequent executions usable. Worker/compute deadlines remain enforced by the adapter.
+
+There is one authoring contract: a default function. The old named `step` entry
+is rejected, with no compatibility executor. Internal Step proposals remain an
+adapter detail; historical content is not rewritten.
+
+The optional third argument is `context`. With declared ports,
+`await context.receive()` yields the next `{id, content}` message and
+`context.emit(value, kind = 'message')` publishes output. Retained deliveries and
+publications replay in order without publishing twice. `context.receipt(promise)`
+returns the exact `{id, childId}` after awaiting a tool Promise, for inspecting
+that execution's own accepted work. No ambient execution or grant is exposed.
+The replay transcript, including consumed messages, shares the 4 MiB envelope
+bound; this is bounded resident execution, not an unlimited process heap.
+
+## Verification
+
+`tests/code-functions.test.ts` covers typed invocation, captured ESM (including
+real Acorn), scoped calls, permissions, completion ordering, replay divergence,
+restart without duplicate effects, unknown outcomes and computation limits.
+`tests/code-routines.test.ts` and `tests/installations.test.ts` execute the shipped
+ordinary-function compositions and authoring examples. Workspace capture uses
+`tests/build-files.test.ts`.

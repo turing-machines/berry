@@ -1,0 +1,260 @@
+import {after, test} from 'node:test'
+import assert from 'node:assert/strict'
+import {compose} from '../composition/compose.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {evaluator} from '../adapters/code/evaluate.ts'
+import {buildComposition, readComposition} from '../routines/build.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
+import {compositionLoader} from '../routines/load.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {parseSource} from '../routines/parse.ts'
+import {address, type Json} from '../machine/memory/value.ts'
+import type {Call} from '../machine/control/call.ts'
+import type {StepInput, Binding} from '../machine/control/step.ts'
+import {tool} from './helpers.ts'
+
+const runtime = new JavaScript()
+after(() => runtime.close())
+const base: StepInput = {state:null,input:'hello',calls:[],results:[],messages:[],budget:{calls:30,steps:30,time_ms:30000}}
+const budget = () => ({calls:30,steps:30,concurrency:4,deadline:Date.now()+30000})
+const source = (body: string, tools: string[] = [], schema = 'input: {}\noutput: {}') => ({path:'main.md',content:
+  `---\nname: main\ndescription: Ordinary function.\nlanguage: javascript\n${schema}\ntools: ${JSON.stringify(tools)}\n---\n${body}`})
+const binding = (name: string, execute: (args: unknown) => Promise<{isError:boolean;content:Json}>): Binding => ({
+  id:name,version:'1',tool:{definition:{name,description:name,input:{},output:{}},execute},
+})
+async function machine(bindings: Binding[] = [], store = new MemoryStore()) {
+  return compose(store,bindings,4,{load:compositionLoader(new ModelCatalog([]),bindings.map(b=>b.id),runtime)})
+}
+const call = (id: string, content: Json, args: Json = 'hello'): Call => ({id,args:address(args),target:null,childId:null,dispatched:true,
+  outcome:{status:'completed',content}})
+
+test('ordinary functions receive the argument directly and return checked JSON, synchronously or asynchronously', async () => {
+  for (const body of ['export default value => value', 'export default async value => await Promise.resolve(value)']) {
+    assert.doesNotThrow(()=>parseSource(source(body).content))
+    const value = JSON.parse('{"__proto__":{"ordinary":"data"},"nested":[1,true,null]}')
+    const step = await runtime.compile(body)({...base,input:value})
+    assert.deepEqual(step.result,{status:'completed',content:value})
+    assert.deepEqual(step.calls,[])
+  }
+  for (const value of ['undefined','NaN','1n','({get x(){return 1}})','new Map()'])
+    await assert.rejects(Promise.resolve(runtime.compile('export default () => '+value)(base)),/JSON/)
+  await assert.rejects(Promise.resolve(runtime.compile('export default async () => new Promise(()=>{})')(base)),/no machine call/)
+  await assert.rejects(Promise.resolve(runtime.compile('export default async () => {for(;;) await Promise.resolve()}')(base)),/microtask|interrupted/)
+})
+
+test('tool awaits replay retained results in completion order and do not repeat accepted effects', () => {
+  const code = `export default async (input, tools) => {
+    const winner = await Promise.race([tools.left(input), tools.right(input)]);
+    return tools.save(winner);
+  }`
+  const execute = evaluator.compile(code,{tools:['left','right','save']})
+  const first = execute(base)
+  assert.deepEqual(first.calls,[{target:'left',args:'hello'},{target:'right',args:'hello'}])
+  const right = call('right','R'), left = {...call('left','L'),outcome:null}
+  const second = execute({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]})
+  assert.deepEqual(second.calls,[{target:'save',args:'R'}])
+  const saved = call('saved','saved R','R'), doneLeft = call('left','L')
+  const third = execute({...base,state:second.state,calls:[doneLeft,right,saved],results:[
+    {id:saved.id,outcome:saved.outcome!},{id:doneLeft.id,outcome:doneLeft.outcome!},
+  ]})
+  assert.deepEqual(third.result,{status:'completed',content:'saved R'})
+  assert.deepEqual(third.calls,[])
+  const modified = evaluator.compile(code.replace('tools.left(input)','tools.left("changed")'),{tools:['left','right','save']})
+  assert.throws(()=>modified({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]}),/replay/)
+})
+
+test('caught failures are ordinary errors; uncaught dependency outcomes survive without auto-retry or lost siblings', async () => {
+  const bindings = [binding('bad',async()=>({isError:true,content:'Rejected purchase'})),binding('good',async()=>({isError:false,content:'ok'}))]
+  const m=await machine(bindings)
+  try {
+    for(const [body,expected] of [
+      ['export default async (_,t)=>{await Promise.all([t.bad(null),t.good(null)]);return "bad"}',{status:'failed',content:'Rejected purchase'}],
+      ['export default async (_,t)=>{try {await t.bad(null)} catch(error) {return error.outcome.content}}',{status:'completed',content:'Rejected purchase'}],
+      ['export default async (_,t)=>{try {await t.bad(null)} catch(error) {error.outcome.status="completed";throw error}}',{status:'failed',content:'Rejected purchase'}],
+    ] as const) {
+      const root=await m.install(buildComposition([source(body,['bad','good'])],'main',[],['bad','good']),['bad','good'])
+      const id=await m.startInstalled(root,'main',null,budget())
+      assert.deepEqual(await m.run(id),expected)
+      assert.equal(m.inspect(id).calls.filter(c=>c.target?.definition.name==='bad').length,1)
+    }
+  }finally{await m.close()}
+})
+
+test('recorded awaited work survives machine reopen without repeating a completed effect', async () => {
+  let effects=0
+  const bindings=[tool(async args=>{effects++;return {isError:false,content:args as Json}},'echo')]
+  const store=new MemoryStore(), first=await machine(bindings,store)
+  const bundle=buildComposition([source('export default async (x,t)=>{const a=await t.echo(x);return t.echo(a+"!")}', ['echo'])],'main',[],['echo'])
+  const root=await first.install(bundle,['echo']), id=await first.startInstalled(root,'main','hello',budget())
+  let records:string[]=[]
+  try {
+    const ready=Promise.withResolvers<void>()
+    const unwatch=first.watch(()=>{if(first.inspect(id).calls[0]?.outcome) ready.resolve()})
+    const running=first.run(id).catch(()=>null)
+    await ready.promise
+    unwatch()
+    for await(const record of store.read()) records.push(record)
+    await first.close()
+    await running
+    assert.equal(first.inspect(id).calls.length,1)
+    assert.equal(effects,1)
+  }finally{await first.close()}
+  const second=await machine(bindings,new MemoryStore(records))
+  try {
+    assert.deepEqual(await second.run(id),{status:'completed',content:'hello!'})
+    assert.equal(effects,2,'first call was read from History, only the next effect was dispatched')
+  }finally{await second.close()}
+})
+
+test('captured ESM dependencies travel in the bundle and scoped routine calls retain their grants', async () => {
+  const sources=[source(`import {total} from './lib/prices.js'; import {suffix} from 'format.js';
+export default async (input, tools) => tools.echo(total(input)+suffix);`,['echo']),
+    {path:'lib/prices.js',content:`import {multiply} from './multiply.mjs'; export const total = xs => xs.reduce((n,x)=>n+multiply(x.price,x.quantity),0);`},
+    {path:'lib/multiply.mjs',content:'export const multiply = (a,b) => a*b;'},
+    {path:'format.js',content:'export const suffix = " USD";'},
+    {path:'unused.js',content:'throw new Error("Not part of the closure")'},
+  ]
+  const bundle=buildComposition(sources,'main',[],['echo'])
+  const imported=importBundle(bundle), composition=readComposition(ref=>imported.memory.get(ref),imported.root)
+  const code=composition.routines[0]!
+  assert.ok('code' in code)
+  assert.deepEqual(Object.keys(code.modules!).sort(),['format.js','lib/multiply.mjs','lib/prices.js'])
+  const m=await machine([binding('echo',async args=>({isError:false,content:args as Json}))])
+  try {
+    const root=await m.install(bundle,['echo'])
+    const id=await m.startInstalled(root,'main',[{price:2,quantity:3},{price:5,quantity:1}],budget())
+    assert.deepEqual(await m.run(id),{status:'completed',content:'11 USD'})
+    await assert.rejects(m.install(bundle,[]),/grant/)
+  }finally{await m.close()}
+  assert.throws(()=>buildComposition(sources.filter(s=>s.path!=='lib/multiply.mjs'),'main',[],['echo']),/not supplied/)
+  for(const module of ['node:fs','https://example.com/lib.js','../../outside.js']) {
+    assert.throws(()=>buildComposition([source(`import x from ${JSON.stringify(module)};export default ()=>x`)],'main'),/Invalid|escapes|not supplied/)
+  }
+  assert.throws(()=>buildComposition([source('export default async ()=>import("node:fs")')],'main'),/Dynamic import/)
+})
+
+test('ordinary functions cannot bypass schemas or invoke undeclared machine tools', async () => {
+  let effects=0
+  const m=await machine([binding('secret',async()=>{effects++;return {isError:false,content:'secret'}})])
+  try {
+    const root=await m.install(buildComposition([source('export default async (x,t)=>t.secret(x)')],'main'),[])
+    const id=await m.startInstalled(root,'main','hello',budget())
+    assert.equal((await m.run(id)).status,'failed');assert.equal(effects,0)
+    const invalid=await m.install(buildComposition([source('export default x=>x',[],'input: {type: string}\noutput: {type: number}')],'main'),[])
+    await assert.rejects(m.startInstalled(invalid,'main',42,budget()))
+    const bad=await m.startInstalled(invalid,'main','wrong type',budget())
+    assert.equal((await m.run(bad)).status,'failed')
+  }finally{await m.close()}
+})
+
+test('a real installed ESM library can be captured without host module access at execution', async () => {
+  const {readFileSync} = await import('node:fs')
+  const library = readFileSync(new URL('../node_modules/acorn/dist/acorn.mjs', import.meta.url), 'utf8')
+  const bundle = buildComposition([
+    source('import {parse} from "acorn.mjs"; export default text => parse(text,{ecmaVersion:2023}).body.length'),
+    {path:'acorn.mjs',content:library},
+  ],'main')
+  const m=await machine()
+  try {
+    const root=await m.install(bundle,[])
+    const id=await m.startInstalled(root,'main','const x=1; const y=2;',budget())
+    assert.deepEqual(await m.run(id),{status:'completed',content:2})
+  }finally{await m.close()}
+})
+
+test('unknown effects after reopen are retained as unknown, never automatically retried', async () => {
+  let effects=0
+  const release=Promise.withResolvers<void>(), dispatched=Promise.withResolvers<void>()
+  const bindings=[binding('effect',async()=>{effects++;dispatched.resolve();await release.promise;return {isError:false,content:'late'}})]
+  const store=new MemoryStore(), first=await machine(bindings,store)
+  const root=await first.install(buildComposition([source('export default async (input,tools)=>tools.effect(input)',['effect'])],'main',[],['effect']),['effect'])
+  const id=await first.startInstalled(root,'main','original',budget())
+  const running=first.run(id).catch(()=>null)
+  await dispatched.promise
+  const records=await Array.fromAsync(store.read())
+  await first.close();release.resolve();await running
+  const second=await machine(bindings,new MemoryStore(records))
+  try {
+    assert.equal((await second.run(id)).status,'unknown')
+    assert.equal(effects,1)
+  }finally{await second.close()}
+})
+
+test('ordinary modules can call scoped native functions without exposing undeclared siblings', async () => {
+  const parent=source('export default async (input,tools)=>tools.child(input)',['child'])
+  parent.content=parent.content.replace('name: main','name: suite.main')
+  const child=source('export default input=>input+"!"')
+  child.path='child.md';child.content=child.content.replace('name: main','name: suite.child')
+  const m=await machine()
+  try {
+    const root=await m.install(buildComposition([parent,child],'suite.main'),[])
+    const id=await m.startInstalled(root,'suite.main','scoped',budget())
+    assert.deepEqual(await m.run(id),{status:'completed',content:'scoped!'})
+    assert.ok(m.inspect(id).calls[0]?.childId)
+  }finally{await m.close()}
+})
+
+test('omitted input/output keep their optional-text defaults and entry may live in a captured module', async () => {
+  const header=source('export {default} from "./entry.mjs"',[],'')
+  const bundle=buildComposition([header,{path:'entry.mjs',content:'export default value => value ?? "no input"'}],'main')
+  const m=await machine()
+  try {
+    const root=await m.install(bundle,[])
+    const empty=await m.startInstalled(root,'main',undefined,budget())
+    assert.deepEqual(await m.run(empty),{status:'completed',content:'no input'})
+    await assert.rejects(m.startInstalled(root,'main',{},budget()),/string/)
+  }finally{await m.close()}
+  assert.doesNotThrow(()=>parseSource(source('export default x=>x',[],'port: {input: true, output: true, limits: {messages: 8, bytes: 1000, pending: 1}}').content))
+  assert.throws(()=>parseSource(source('export function step(){}').content),/export a default function/)
+})
+
+test('replay state fingerprints large arguments instead of copying payloads into another state owner', () => {
+  const input='x'.repeat(1024*1024)
+  const first=evaluator.compile('export default (x,t)=>t.save(x)',{tools:['save']})({...base,input})
+  assert.deepEqual(first.calls,[{target:'save',args:input}])
+  assert.ok(JSON.stringify(first.state).length<200)
+})
+
+test('ports replay received messages and publications once, interleaved with tool completion', () => {
+  const execute = evaluator.compile(`export default async (_, tools, context) => {
+    const first = await context.receive();
+    context.emit(first.content, 'progress');
+    const pending = tools.save(first.content);
+    const saved = await pending;
+    const receipt = context.receipt(pending);
+    const second = await context.receive();
+    context.emit({saved, next: second.content, receipt});
+    return second.content;
+  }`, {tools:['save'], port:{input:true,output:true}})
+  const waiting = execute(base)
+  assert.equal(waiting.wait, true)
+  const first = execute({...base,state:waiting.state,messages:[{id:'one',content:'A'},{id:'two',content:'B'}]})
+  assert.deepEqual(first.consumeMessages,['one'])
+  assert.deepEqual(first.updates,[{kind:'progress',content:'A'}])
+  assert.deepEqual(first.calls,[{target:'save',args:'A'}])
+  const completed={...call('saved','stored','A'),childId:'child'}
+  const second=execute({...base,state:first.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome!}],messages:[{id:'two',content:'B'}]})
+  assert.deepEqual(second.consumeMessages,['two'])
+  assert.deepEqual(second.updates,[{kind:'message',content:{saved:'stored',next:'B',receipt:{id:'saved',childId:'child'}}}])
+  assert.deepEqual(second.result,{status:'completed',content:'B'})
+  assert.deepEqual(second.calls,[])
+  const reopened=execute({...base,state:second.state,calls:[completed]})
+  assert.deepEqual(reopened.updates,[])
+  assert.deepEqual(reopened.result,second.result)
+  assert.deepEqual(reopened.consumeMessages,[])
+  const changed=evaluator.compile('export default async (_,t,c)=>{const m=await c.receive();c.emit("changed","progress");return t.save(m.content)}',
+    {tools:['save'],port:{input:true,output:true}})
+  assert.throws(()=>changed({...base,state:first.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome!}]}),/replay/)
+  for(const code of ['export default (_,t,c)=>c.receive()', 'export default (_,t,c)=>{c.emit("secret");return null}'])
+    assert.throws(()=>evaluator.compile(code)(base),/no .* port/)
+})
+
+test('a call receipt is available only after its own recorded settlement is replayed', () => {
+  const code='export default (_,t,c)=>{const p=t.save(null);try{return c.receipt(p)}catch{return p.then(()=>c.receipt(p))}}'
+  const execute=evaluator.compile(code,{tools:['save']})
+  const first=execute(base), saved={...call('saved','OK',null),childId:'child'}
+  const second=execute({...base,state:first.state,calls:[saved],results:[{id:saved.id,outcome:saved.outcome!}]})
+  assert.deepEqual(second.result,{status:'completed',content:{id:'saved',childId:'child'}})
+  assert.deepEqual(second.calls,[])
+})

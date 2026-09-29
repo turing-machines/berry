@@ -50,17 +50,9 @@ input: ${write ? '{type: object, properties: {note: {type: string}}, required: [
 output: {type: object}
 tools: [get_instance_context, get_state${write ? ', set_state' : ''}]
 ---
-export function step({state,input,results}) {
-  if (state === null) return {state:{phase:'context'},consume:[],calls:[{target:'get_instance_context',args:{}}]};
-  const result = results[0].outcome, consume = results.map(r=>r.id);
-  if (result.status !== 'completed') return {state,consume,calls:[],result};
-  if (state.phase === 'context') {
-    const key = 'notes:' + result.content.instanceId;
-    return {state:{phase:'read',key},consume,calls:[{target:'get_state',args:{key}}]};
-  }
-  ${write ? `if (state.phase === 'read') return {state:{phase:'write'},consume,calls:[{target:'set_state',args:{key:state.key,version:result.content.version,value:[...(result.content.value || []),input.note]}}]};` : ''}
-  return {state,consume,calls:[],result};
-}` } ))]
+export default async function(input, tools) { const instance=await tools.get_instance_context({}); const key='notes:'+instance.instanceId;
+  const result=await tools.get_state({key});
+  ${write ? `return tools.set_state({key,version:result.version,value:[...(result.value || []),input.note]});` : 'return result;'} }` } ))]
   const document = html.replace("deliver('save', document.querySelector('#note').value)", "deliver('save', {note: document.querySelector('#note').value})").replace("deliver('load', null)", "deliver('load', {})")
   const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(document).toString('base64')}]
   const offer = {name: 'notes', title: 'Instance notes', fallback: 'Notes shared with this agent instance.', format: 'html' as const, scope: 'instance' as const,

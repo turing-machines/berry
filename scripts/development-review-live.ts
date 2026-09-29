@@ -112,7 +112,7 @@ const observations: Binding[] = [
 ]
 const javascript = new JavaScript()
 const grants = [...catalog.bindings.map(binding => binding.id), ...observations.map(binding => binding.id), ...definitions.map(source => source.definition.name)]
-const {routines} = composeRoutines([work, ...definitions], catalog, observations, grants, new Map(), false, new Map(), javascript)
+const {routines} = composeRoutines([{...work, module:'work.md', modules:{'evidence.js':readFileSync('bundles/development/evidence.js','utf8')}}, ...definitions], catalog, observations, grants, new Map(), false, new Map(), javascript)
 const machine = await compose(join(directory, 'machine.sqlite'), [...catalog.bindings, ...observations, ...routines.map(item => item.binding)], 1)
 await machine.admit(readFileSync('tests/fixtures/development-review.bundle'))
 const results: {name: string; elapsedMs: number; outcome: Json; verdict: Json; requests: number;

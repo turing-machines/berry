@@ -183,7 +183,7 @@ name: literal
 description: Literal text in code.
 language: javascript
 ---
-export function step() { return {state:null, consume:[], calls:[], result:{status:'completed',content:'{{env.missing}} [[missing]] {{missing}}'}} }`}], 'literal'), [])
+export default function(input) { return '{{env.missing}} [[missing]] {{missing}}' }`}], 'literal'), [])
     const id = await machine.startInstalled(root, 'literal', undefined, allowance())
     assert.deepEqual(await machine.run(id), {status:'completed', content:'{{env.missing}} [[missing]] {{missing}}'})
   } finally { await machine.close(); await runtime.close(); rmSync(path, {recursive:true, force:true}) }

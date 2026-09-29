@@ -14,14 +14,11 @@ input: {type: object}
 output: {type: object}
 tools: [${tool}]
 ---
-export function step({state,input,results}) {
- if (state === null) return {state:true,consume:[],calls:[{target:'${tool}',args:input}]};
- return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome};
-}`})
+export default async function(input, tools) { return tools['${tool}'](input) }`})
 
 test('private state is shared with the bound conversation, isolated from other instances, and not selected by input', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const sources = f.sources.map(source => ({...source, content:source.content.replaceAll('get_state','get_instance_state').replaceAll('set_state','set_instance_state').replace("'notes:' + result.content.instanceId", "'notes'")}))
+  const sources = f.sources.map(source => ({...source, content:source.content.replaceAll('get_state','get_instance_state').replaceAll('set_state','set_instance_state').replace("'notes:'+instance.instanceId", "'notes'")}))
   const offer = {...f.offer, actions:f.offer.actions.map(action => ({...action, access:{state:'instance' as const}}))}
   const root = await f.machine.install(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[offer]),f.grants)
   const a = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-a')

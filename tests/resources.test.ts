@@ -36,10 +36,7 @@ function directory(t: TestContext): string {
 function code(name: string, body: string, tools = ['read_resource']): Source {
   return { path: `${name}.md`, content: `---\n${stringify({ name, description: 'Packaged resource witness', language: 'javascript', input: { type: 'object' }, output: { type: 'object' }, tools })}---\n${body}` }
 }
-const reader = code('reader', `export function step({state, input, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: 'read_resource', args: input}]}
-  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-}`)
+const reader = code('reader', `export default async function(input, tools) { return tools['read_resource'](input) }`)
 const resource = (uri = 'file:///data.bin', blob = Buffer.from([0, 255, 128, 10]).toString('base64')): ResourceContent => ({ uri, mimeType: 'application/octet-stream', blob })
 const build = (contents = [resource()]) => buildComposition([reader], 'reader', [], [], [], contents)
 
@@ -116,10 +113,7 @@ test('invalid descriptors, collisions and corrupt resource content fail before p
 
 test('an imported resource library is self-contained and shared by two callers after reopening', async t => {
   const library = buildComposition([reader], null, ['reader'], [], [], [resource()])
-  const delegate = (name: string) => buildComposition([code(name, `export function step({state, input, results}) {
-    if (state === null) return {state: true, consume: [], calls: [{target: 'library', args: input}]}
-    return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-  }`, ['library'])], name, [], [], [{ name: 'library', bundle: library, export: 'reader' }])
+  const delegate = (name: string) => buildComposition([code(name, `export default async function(input, tools) { return tools['library'](input) }`, ['library'])], name, [], [], [{ name: 'library', bundle: library, export: 'reader' }])
   const path = join(directory(t), 'state.sqlite'), machine = await compose(path, [], 4, options)
   const first = await machine.install(delegate('first'), []), second = await machine.install(delegate('second'), [])
   await machine.close()

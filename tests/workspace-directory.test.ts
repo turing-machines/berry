@@ -140,10 +140,7 @@ input: {type: object}
 output: {type: object}
 tools: [import_directory, export_directory]
 ---
-export function step({input, state, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: input.tool, args: input.args}]}
-  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-}
+export default async function(input, tools) { return tools[input.tool](input.args) }
 `)
   const declaration = join(f.directory, 'assembly.yaml'), state = join(f.directory, 'machine.sqlite')
   await writeFile(declaration, 'components: [import_directory, export_directory]\nroutines: [main.md]\nentry: snapshot\npermissions: [import_directory, export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
@@ -209,7 +206,7 @@ test('machine-bound assembly validation rejects missing and denied directory too
     await assert.rejects(async () => openAssembly(state, buildAssembly(declaration), installed.bind, {}, fetch, installed.code), /not installed|entry/)
     assert.equal(existsSync(state), false)
   }
-  await writeFile(join(f.directory, 'main.md'), '---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [import_directory]\n---\nexport function step() { return {state: null, consume: [], calls: [], result: {status: "completed", content: null}} }\n')
+  await writeFile(join(f.directory, 'main.md'), '---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [import_directory]\n---\nexport default function(input) { return null }\n')
   await writeFile(declaration, 'components: [import_directory]\nroutines: [main.md]\nentry: snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
   await assert.rejects(openAssembly(state, buildAssembly(declaration), installed.bind, {}, fetch, installed.code), /grant|permission/)
   assert.equal(existsSync(state), false)

@@ -72,13 +72,7 @@ input: {type: string}
 output: {type: object}
 tools: [get_state, set_state]
 ---
-export function step({state, input, results}) {
-  if (state === null) return {state:'read',consume:[],calls:[{target:'get_state',args:{key:'ui-notes'}}]};
-  const result = results[0].outcome;
-  if (result.status !== 'completed') return {state,consume:results.map(r=>r.id),calls:[],result};
-  if (state === 'read') return {state:'write',consume:results.map(r=>r.id),calls:[{target:'set_state',args:{key:'ui-notes',version:result.content.version,value:[...(result.content.value || []),input]}}]};
-  return {state,consume:results.map(r=>r.id),calls:[],result};
-}`}, {path: 'read_notes.md', content: `---
+export default async function(input, tools) { const result=await tools.get_state({key:'ui-notes'}); return tools.set_state({key:'ui-notes',version:result.version,value:[...(result.value || []),input]}) }`}, {path: 'read_notes.md', content: `---
 name: read_notes
 description: Read retained notes.
 language: javascript
@@ -86,10 +80,7 @@ input: {type: 'null'}
 output: {type: object}
 tools: [get_state]
 ---
-export function step({state,results}) {
-  if (state === null) return {state:true,consume:[],calls:[{target:'get_state',args:{key:'ui-notes'}}]};
-  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome};
-}`}]
+export default async function(input, tools) { return tools['get_state']({key:'ui-notes'}) }`}]
   const root = await machine.install(buildComposition(sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
     [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), ['get_state', 'set_state'])
   const configuration = {title: 'Shared form', fallback: 'Save a note in the machine.', root, index: 'file:///index.html',

@@ -32,12 +32,7 @@ try {
       questions: { done: { type: 'noul', instructions: 'Does the supplied evidence establish that the requested task is completed?',
         criteria: { true: 'The requested result exists and the requested work is complete.', false: 'Work is missing, pending, failed, or not started.' } } } },
     'Judge completion from the supplied evidence only.'),
-    source('check', { language: 'javascript', tools: ['classify'] }, `export function step({state, input, results}) {
-    if (state === null) return {state: true, consume: [], calls: [{target: 'classify', args: input}]}
-    const received = results[0].outcome
-    return {state, consume: results.map(r => r.id), calls: [], result: received.status !== 'completed' ? received
-      : {status: 'completed', content: received.content.done.noul >= 0.8 ? 'DONE' : 'PENDING'}}
-  }`),
+    source('check', { language: 'javascript', tools: ['classify'] }, `export default async function(input, tools) { const value=await tools.classify(input); return value.done.noul >= 0.8 ? 'DONE' : 'PENDING' }`),
   ], null, ['check'])
   const imports = [{ name: 'judge', bundle: library, export: 'check' }]
   const native = buildComposition([source('assistant', { model: { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5', max_output_tokens: 256 }, tools: ['judge'] },
@@ -45,10 +40,7 @@ try {
 1. ${complete}
 2. ${incomplete}
 After receiving both results, reply with their exact strings separated by a comma, without spaces or additional text.`)], 'assistant', [], [], imports)
-  const deterministic = buildComposition([source('worker', { language: 'javascript', tools: ['judge'] }, `export function step({state, input, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: 'judge', args: input}]}
-  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-}`)], 'worker', [], [], imports)
+  const deterministic = buildComposition([source('worker', { language: 'javascript', tools: ['judge'] }, `export default async function(input, tools) { return tools['judge'](input) }`)], 'worker', [], [], imports)
   const revision = buildComposition(['main', 'generator', 'classify', 'prepare_revision'].map(name => ({ path: `${name}.md`,
     content: readFileSync(`bundles/revision/${name}.md`, 'utf8') })), 'revise', ['prepare_revision'])
   const machine = await compose(path, catalog.bindings, 2, options)

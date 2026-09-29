@@ -503,15 +503,24 @@ execution before acceptance. Keep parsing, guest execution and Control separate.
 [Tools](docs/TOOLS.md#portable-javascript-routines) and
 [Development](docs/DEVELOPMENT.md) own the current contract and limits.
 
-Routine body clarification (2026-09-26): frontmatter declares the common callable
-contract; the body contains model instructions or JavaScript selected by
-`language: javascript`. The `input` schema describes the invocation argument;
-the caller supplies a matching value, available as `step`'s `input`. The output
-schema describes the successful result. State and call results belong to the
-execution context, not the author's input schema. The same definition can be
-an entry or a dependency exposed as a tool; neither role requires a separate
-agent/tool implementation. Code routines may compose other routines through
-Control. Keep bounded code computation separate from future host processes.
+Routine body clarification (updated 2026-09-29): frontmatter retains `name`,
+`description`, and optional `input`/`output` schemas. `language: javascript`
+selects an ordinary module in the body, with `export default` as its function
+entry. The first argument is the invocation value, the second is the declared
+`tools`; return the actual result, including through async/await. Authors do not
+need to construct Step envelopes. Static JS module dependencies are captured at
+build from supplied `.js`/`.mjs` sources; relative imports use source labels and
+bare imports select exact supplied module labels. No runtime host module or npm
+lookup is implied. The bounded guest replays pure computation and recorded call
+results in their accepted settlement order; it never redispatches recorded calls.
+Uncaught dependency outcomes remain exact, including unknown, and accepted sibling
+calls settle before completion. Schemas keep their existing omitted defaults.
+The user explicitly rejected compatibility: only the default-function authoring
+contract is supported. Remove superseded `step` readers/executors and migrate
+shipped compositions; never rewrite retained user content. Internal Step remains
+the machine execution boundary. Optional third-argument `context` supplies
+`receive()`/`emit()` for declared ports and `receipt(promise)` for settled own
+calls. Model/code roles remain composable through Control. [Tools](docs/TOOLS.md#portable-javascript-routines) owns the profile.
 
 Recovery implementation (2026-09-26): installation availability is observed from
 accepted content and current resources, never a second persistent registry.

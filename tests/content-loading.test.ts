@@ -38,9 +38,7 @@ const main = (fields: Record<string, unknown> = {}, body = 'Read the relevant de
   source('main', body, { model: { select: { operation: 'generation' } }, tools: ['load'], ...fields })
 const guide = (suffix = 'original') => source('guide', `GUIDANCE_${suffix}: use the described checking interface.`,
   { model: { select: { operation: 'generation' } }, tools: ['check'] })
-const check = (suffix = 'original') => source('check', `export function step({input}) {
-  return {state: null, consume: [], calls: [], result: {status: 'completed', content: input + ' ${suffix}'}}
-}`, { language: 'javascript' })
+const check = (suffix = 'original') => source('check', `export default function(input) { return input + ' ${suffix}' }`, { language: 'javascript' })
 const refIn = (input: GenerationInput) => /reference: (sha256:[0-9a-f]{64})/.exec(input.instructions)![1]!
 const loaded = (input: GenerationInput) => input.messages?.filter(message => message.id.startsWith('content:')).map(message => message.content as any) ?? []
 const offered = (input: GenerationInput) => input.tools.find(tool => tool.description === 'Description of check')!.name

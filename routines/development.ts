@@ -79,7 +79,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       + (files ? ` Existing workspace files can be captured directly: omit source content or supply a resource path. Each file is limited to ${files.maxBytes} bytes. No model copying is needed; the bundle retains exact bytes.` : ''), {
       sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', description: files
         ? 'Source label; when content is omitted, read this file inside the configured workspace.' : 'Source label only; supply content.' },
-        content: { type: 'string', description: 'Complete Markdown source, including YAML frontmatter and body.' },
+        content: { type: 'string', description: 'Complete routine Markdown with YAML frontmatter and body, or plain JavaScript for a .js/.mjs module dependency.' },
         ...(files ? {version: {type: 'string' as const, description: 'Optional expected file version when reading path. A mismatch refuses the build.'}} : {}) },
         required: files ? ['path'] : ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },

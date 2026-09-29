@@ -5,4 +5,6 @@ import { codeBytes } from '../../routines/code.ts'
 // A 1 MiB port frame must fit through a code composition with its child call.
 export const limits = Object.freeze({ source: codeBytes, bytes: 4 * 1024 * 1024,
   memory: 64 * 1024 * 1024, stack: 512 * 1024, interrupts: 256 })
-export const version = address({ implementation: 'javascript-v1', engine: 'quickjs-emscripten@0.32.0', limits })
+export const microtasks = 8192
+export const arena = 2 * limits.memory
+export const version = address({implementation: 'javascript-function-replay', engine: 'quickjs-emscripten@0.32.0', limits, microtasks, arena})

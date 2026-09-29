@@ -119,7 +119,7 @@ test('competing and failed selection commits never silently replace a chosen rev
 })
 
 test('a display title is shared callable metadata, independent of the entry name and implementation', () => {
-  for (const body of ['language: javascript\n---\nexport function step() {}',
+  for (const body of ['language: javascript\n---\nexport default function() {}',
     'model: {select: {operation: generation}}\n---\nAnswer the user.', '---\nReusable instructions.']) {
     const parsed = parseSource(`---\nname: entry\ntitle: Calorie Diary\ndescription: Track meals.\n${body}`)
     assert.equal(parsed.definition.name, 'entry')

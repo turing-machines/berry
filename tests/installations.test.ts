@@ -80,10 +80,7 @@ description: Public entry with a private child
 language: javascript
 tools: [private_child]
 ---
-export function step({state,input,results}) {
-  if (state === null) return {state:true,consume:[],calls:[{target:'private_child',args:input}]}
-  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`}], 'agent'))
+export default async function(input, tools) { return tools['private_child'](input) }`}], 'agent'))
   const allowance = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
   const tools = developmentTools(developmentAccess(machine), ['model'], allowance, clock)
   const execute = (name: string, args: Json) => {
@@ -153,7 +150,7 @@ language: javascript
 input: {type: object}
 output: {type: object}
 ---
-export function step({input}) { return {state:null,consume:[],calls:[],result:{status:'completed',content:input}} }
+export default function(input) { return input }
 `}
   const wrapper = {path: 'entry.md', content: `---
 name: entry
@@ -163,10 +160,7 @@ input: {type: object}
 output: {type: object}
 tools: [echo]
 ---
-export function step({state,input,results}) {
-  if(state===null) return {state:true,consume:[],calls:[{target:'echo',args:input}]}
-  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`}
+export default async function(input, tools) { return tools['echo'](input) }`}
   const root = await machine.install(buildComposition([source, wrapper], 'entry'), [])
   const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
   const tools = developmentTools(developmentAccess(machine), [], allowance, clock)
@@ -207,7 +201,7 @@ name: healthy
 description: Independent deterministic routine
 language: javascript
 ---
-export function step() { return {state: null, consume: [], calls: [], result: {status: 'completed', content: 'Healthy'}} }
+export default function(input) { return 'Healthy' }
 ` }], 'healthy'), [])
     const unfinished = await machine.startInstalled(old, 'agent', 'Retained input', liveLimits())
     const snapshot = (await machine.export()), accepted = machine.inspect(unfinished)
@@ -268,10 +262,7 @@ description: Uses a host tool
 language: javascript
 tools: [echo]
 ---
-export function step({state, results}) {
-  if (state === null) return {state: true, consume: [], calls: [{target: 'echo', args: 'Hello'}]}
-  return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-}
+export default async function(input, tools) { return tools['echo']('Hello') }
 ` }], 'code', [], ['echo'])
   const root = await machine.install(bytes, ['echo']), snapshot = (await machine.export())
   await machine.close()
@@ -306,7 +297,7 @@ description: Deferred effect
 language: javascript
 tools: [echo]
 ---
-export function step() { return {state: true, consume: [], calls: [{target: 'echo', args: 'work'}]} }
+export default async function(input, tools) { return tools['echo']('work') }
 ` }], 'agent', [], ['echo']), ['echo'])
   const id = await machine.startInstalled(root, 'agent', undefined, limits)
   for (let pass = 0; pass < 200 && !machine.inspect(id).calls.length; pass++) {
@@ -605,10 +596,7 @@ input: {type: object, properties: {count: {type: integer}}, required: [count], a
 output: {type: integer}
 tools: [twice]
 ---
-export function step({state,input,results}) {
-  if (state === null) return {state:true,consume:[],calls:[{target:'twice',args:input.count}]}
-  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`},
+export default async function(input, tools) { return tools['twice'](input.count) }`},
     {path:'twice.md', content:`---
 name: twice
 description: Double a number.
@@ -616,7 +604,7 @@ language: javascript
 input: {type: integer}
 output: {type: integer}
 ---
-export function step({input}) {return {state:null,consume:[],calls:[],result:{status:'completed',content:input*2}}}
+export default function(input) { return input*2 }
 `},
   ]
   const tools = developmentTools(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock)
@@ -661,12 +649,7 @@ description: Two independent model calls.
 language: javascript
 tools: [first, second]
 ---
-export function step({state, results}) {
-  if (state === null) return {state: 0, consume: [], calls: [{target: 'first'}, {target: 'second'}]}
-  const count = state + results.length
-  return {state: count, consume: results.map(result => result.id), calls: [],
-    ...(count === 2 ? {result: {status: 'completed', content: 'Both finished'}} : {})}
-}` }]
+export default async function(input, tools) { await Promise.all([tools.first(),tools.second()]); return 'Both finished' }` }]
   const root = await machine.install(buildComposition(sources, 'parallel'), ['model'])
   const clock = new TestClock()
   clock.time = Date.now()
@@ -743,7 +726,7 @@ name: artifact
 description: Actual installed evidence.
 language: javascript
 ---
-export function step() { return {state:null,consume:[],calls:[],result:{status:'completed',content:'Actual artifact result'}} }` }], 'artifact'), ['model'])
+export default function(input) { return 'Actual artifact result' }` }], 'artifact'), ['model'])
       const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)
       const start = tools.find(tool => tool.id === 'start_agent')!
       assert.ok('tool' in start)
@@ -764,6 +747,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
         return {path:`${name}.md`, content:name === 'work' || name.startsWith('check') ? text
           : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
+      sources.push({path:'evidence.js',content:readFileSync('bundles/development/evidence.js','utf8')})
       const composition = await machine.install(buildComposition(sources, 'developer_work', [], requirements), grants)
       const id = await machine.startInstalled(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
       const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
@@ -779,8 +763,8 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
 
 test('the shipped development example executes checker feedback and terminates on acceptance or exhaustion', async t => {
   const instructions = readFileSync('bundles/development/build.md', 'utf8')
-  const body = instructions.match(/```javascript\n(export function step\(\{state, input, results\}\)[\s\S]*?)\n```/)![1]!
-  const problems = ['The candidate does not fulfill the supplied goal; address missing or incorrect required evidence.']
+  const body = [...instructions.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('attempts <= 3'))!
+  const problems = ['Address missing or incorrect required evidence.']
   for (const accept of [true, false]) {
     const seen: string[] = []
     const m = model(input => {
@@ -873,19 +857,14 @@ test('model calls import aliases in one batch, and portable code calls the same 
   const code = (name: string, body: string, extra = '') => ({ path: `${name}.md`,
     content: `---\nname: ${name}\ndescription: Portable code\nlanguage: javascript\n${extra}---\n${body}` })
   const library = buildComposition([source('review', 'Reviewer', 'tools: [normalize]\n'),
-    code('normalize', `export function step({input}) {
-      return {state: null, consume: [], calls: [], result: {status: 'completed', content: input.toUpperCase()}}
-    }`)], null, ['review'])
+    code('normalize', `export default function(input) { return input.toUpperCase() }`)], null, ['review'])
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 4,
     { load: compositionLoader(m.catalog, ['model'], javascript) })
   try {
     const installed = await machine.install(library, ['model'])
     const imports = [{ name: 'validate', bundle: library, export: 'review' }]
     const modelAgent = await machine.install(buildComposition([source('agent', 'Caller', 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
-    const codeAgent = await machine.install(buildComposition([code('agent', `export function step({state, input, results}) {
-      if (state === null) return {state: true, consume: [], calls: [{target: 'validate', args: input}]}
-      return {state, consume: results.map(r => r.id), calls: [], result: results[0].outcome}
-    }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
+    const codeAgent = await machine.install(buildComposition([code('agent', `export default async function(input, tools) { return tools['validate'](input) }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
     const first = await machine.startInstalled(modelAgent, 'agent', 'Run both', liveLimits())
     assert.deepEqual(await machine.run(first), { status: 'completed', content: 'FIRST | SECOND' })
     const second = await machine.startInstalled(codeAgent, 'agent', 'third', liveLimits())

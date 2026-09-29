@@ -124,10 +124,7 @@ input: {type: object}
 output: {type: object}
 tools: ${JSON.stringify(grants)}
 ---
-export function step({state,input,results}) {
-  return state === null ? {state:true,consume:[],calls:[{target:input.target,args:input.args}]}
-    : {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
-}`}], 'invoke', [], grants), grants)
+export default async function(input, tools) { return tools[input.target](input.args) }`}], 'invoke', [], grants), grants)
         const built = await call('build_agent', {sources: authored.sources, entry: authored.entry, requirements: authored.requirements,
           resources: authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, blob: Buffer.from(file.text).toString('base64')}))})
         installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root

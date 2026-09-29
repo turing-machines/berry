@@ -34,23 +34,15 @@ test('an installed code agent creates a project, interacts with its command and 
     process.stdin.on('end', () => { require('node:fs').writeFileSync('result.bin', Buffer.from([0,255,10])); process.stdout.write(value) })`
   const definition = { name: 'computer_work', description: 'Create and verify a generated artifact with common tools.', language: 'javascript',
     output: { type: 'object' }, tools: ['create_directory', 'write_file', 'exec', 'write_stdin', 'read_media_file'] }
-  const source = `---\n${stringify(definition)}---\nexport function step({state, results}) {
-    const consume = results.map(result => result.id)
-    const next = (phase, target, args, extra = {}) => ({state: {phase, ...extra}, consume, calls: [{target, args}]})
-    if (state === null) return next('directory', 'create_directory', {path: 'project'})
-    const outcome = results[0].outcome
-    if (outcome.status !== 'completed') return {state, consume, calls: [], result: outcome}
-    if (state.phase === 'directory') return next('file', 'write_file', {path: 'project/main.cjs', content: ${JSON.stringify(command)}})
-    if (state.phase === 'file') return next('start', 'exec', {command: ${JSON.stringify(process.execPath)}, args: ['main.cjs'], cwd: 'project', yield_time_ms: 0, timeout: 5000})
-    if (state.phase === 'start') return next('observe', 'write_stdin', {session_id: outcome.content.session_id, chars: 'Exact 🌍 input', end: true, after: outcome.content.cursor}, {output: outcome.content.stdout})
-    if (state.phase === 'observe') {
-      const result = outcome.content, output = state.output + result.stdout
-      if (result.state !== 'exited' || result.more) return next('observe', 'write_stdin', {session_id: result.session_id, after: result.cursor}, {output})
-      if (result.exitCode !== 0 || result.truncated || result.timedOut || output !== 'Exact 🌍 input') return {state, consume, calls: [], result: {status: 'failed', content: 'Command evidence did not match'}}
-      return next('media', 'read_media_file', {path: 'project/result.bin', mediaType: 'application/octet-stream'})
-    }
-    return {state, consume, calls: [], result: outcome}
-  }`
+  const source = `---\n${stringify(definition)}---\nexport default async function(input, tools) { await tools.create_directory({path:'project'});
+    await tools.write_file({path:'project/main.cjs',content:${JSON.stringify(command)}});
+    let value = await tools.exec({command:${JSON.stringify(process.execPath)},args:['main.cjs'],cwd:'project',yield_time_ms:0,timeout:5000});
+    let output = value.stdout;
+    value = await tools.write_stdin({session_id:value.session_id,chars:'Exact 🌍 input',end:true,after:value.cursor});
+    output += value.stdout;
+    while(value.state !== 'exited' || value.more) {value = await tools.write_stdin({session_id:value.session_id,after:value.cursor}); output += value.stdout;}
+    if(value.exitCode !== 0 || value.truncated || value.timedOut || output !== 'Exact 🌍 input') throw new Error('Command evidence did not match');
+    return tools.read_media_file({path:'project/result.bin',mediaType:'application/octet-stream'}); }`
   const installed = await machine.install(buildComposition([{ path: 'main.md', content: source }], 'computer_work', [], permissions), permissions)
   const id = await machine.startInstalled(installed, 'computer_work', undefined,
     { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 15000 })

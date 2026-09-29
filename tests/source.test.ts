@@ -20,7 +20,7 @@ function build(sources: readonly Source[], entry: string, exports: readonly stri
 
 test('missing callable dependencies explain explicit requirements without inferring external authority', () => {
   for (const fields of ['language: javascript\n', 'model: {select: {operation: generation}}\n']) {
-    const sources = [source('diary_ops', fields.startsWith('language') ? 'export function step() {}' : 'Read state.', fields + 'tools: [get_state]\n')]
+    const sources = [source('diary_ops', fields.startsWith('language') ? 'export default function() {}' : 'Read state.', fields + 'tools: [get_state]\n')]
     assert.throws(() => build(sources, 'diary_ops'), /Unresolved source reference: get_state in diary_ops.md.*tools\[0\].*requirements.*do not grant permissions/)
     const result = build(sources, 'diary_ops', [], ['get_state'])
     assert.deepEqual(result.built.requirements, ['get_state'])

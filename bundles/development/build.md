@@ -133,8 +133,14 @@ response. These are transient transport correlations,
 not a second owner of execution state or permission to invent a successful result.
 The routine's `input` schema applies to its initial invocation, independently
 of later port message contents. For a resident started with `{}`, do not require
-sample fields in that schema. Code emits port output through `updates`, consumes
-input through `consumeMessages`, and keeps returned `state` while `wait: true`.
+sample fields in that schema. For ongoing port input use the optional third function argument, `context`:
+`const message = await context.receive()` receives `{id, content}`;
+`context.emit(value)` publishes a message (`context.emit(value, 'progress')`
+publishes progress). Declare the required input/output ports. A resident can
+loop over received messages using ordinary local variables and awaited tools.
+Only a default function is supported; do not export a named `step` or return
+machine execution envelopes. `context.receipt(promise)` after awaiting a tool
+returns its accepted call `id` and nullable `childId` for exact inspection.
 For a model routine, the body contains instructions:
 
 ```markdown
@@ -262,8 +268,11 @@ a literal argument expression. After loading, call the exact interface name
 offered by the machine (which can differ from the source name). Do not keep
 reloading an already retained definition or repeat an unchanged failed call.
 
-For exact logic, use `language: javascript` instead of `model`; the body is
-JavaScript rather than instructions or a fenced code block:
+For exact logic, use `language: javascript` instead of `model`. The body is an
+ordinary ECMAScript module, not instructions or a Markdown code fence. Export a
+default function; its first argument is the invocation input and its return value
+is the result. `name`, `description` and optional `input`/`output` keep the same
+callable contract as model routines.
 
 ```markdown
 ---
@@ -273,85 +282,67 @@ language: javascript
 input: {type: string}
 output: {type: integer}
 ---
-export function step({ input }) {
-  return { state: null, consume: [], calls: [], result: { status: 'completed', content: input.length } }
-}
+export default text => text.length;
 ```
 
-Every returned transition must include `state`, `consume`, and `calls`.
-`state` may be null; `consume` and `calls` must always be arrays, using [] when
-empty. A successful terminal transition also
-includes `result: {status: 'completed', content: value}`. Returning just a value
-or omitting `result.status` is invalid. For calls followed by another step:
+For calls, declare `tools: [validate]`. The second argument contains only declared
+callables. An awaited success returns its content; failure rejects with an Error
+whose `outcome` contains the recorded status/content. An uncaught dependency error
+preserves that outcome. Throw an Error for a new application failure. Do not
+return Step envelopes, `{status,content}`, `state`, `consume` or `calls` as a
+substitute for your actual output.
 
 ```javascript
-export function step({ state, input, results }) {
-  if (state === null) return {
-    state: true, consume: [], calls: [{ target: 'validate', args: input }],
-  }
-  return { state, consume: results.map(result => result.id), calls: [], result: results[0].outcome }
+export default async function (input, tools) {
+  return tools.validate(input);
 }
 ```
 
-Declare `tools: [validate]` for that example. Code receives `state`, `input`,
-recorded `calls`, unconsumed `results`, pending `messages`, and `budget` with
-remaining shared `calls`, `steps`, and wall-clock `time_ms` observed before this
-proposal. A budget observation does not reserve work or extend limits. Each step runs in
-a fresh isolated guest; retain data in returned state. Return calls for IO and
-model work. Initial `input` remains available on every step; do not duplicate
-large input or media in returned state. Step input/output have a 4 MiB aggregate
-bound including recorded calls and results. Store uploaded files once in the
-backend workspace and keep paths and analysis in diary records; repeatedly
-embedding full photos in every state update or diary listing grows without bound.
-Do not use Node imports, fetch, Date, Math.random, async functions,
-or unbounded computation. Do not supply call permissions; composition computes
-the permitted child closure. Pure code can complete directly with a result and
-needs no model. Code and model routines can call each other through these tools.
-When the application needs a timestamp or random request ID, create it in the
-authored host process or UI and declare it in the routine's input schema. The
-routine then consumes that recorded value; it must not invent a fallback date.
-Before wiring a server to a code export, execute a representative invocation of
-that export and inspect its outcome. Reported routine.js locations identify the
-retained JavaScript body, not the host process source.
-When `state === null` selects initialization, the transition issuing the first
-call must set a non-null state. Keeping null repeats initialization after the
-result arrives, including in a one-call test wrapper. Consume the result and
-return it; do not start the same test again while it is still running.
-
-Parallel results arrive incrementally: `results` contains only the newly
-available, unconsumed outcomes, not necessarily the entire batch. Never assume
-`results[1]` exists or that completion order matches request order. `calls`
-retains all accepted calls in request order, each with `id`, `target` (an object,
-including `target.definition.name`), and `outcome` (null until settled).
-Join by call identity or by a saved range of that ordered history. Consume the
-arrived results while waiting; do not issue the same calls again. For example,
-a two-branch entry with `tools: [impact, action]` and an object output can use:
+Ordinary helpers, classes, loops, try/catch and Promise.all are supported. Parallel
+results are joined by the runtime, independent of completion order:
 
 ```javascript
-export function step({state, input, calls, results}) {
-  const consume = results.map(result => result.id)
-  if (state === null) return {
-    state: {offset: calls.length}, consume,
-    calls: [{target: 'impact', args: input}, {target: 'action', args: input}],
-  }
-  const batch = calls.slice(state.offset, state.offset + 2)
-  if (batch.some(call => call.outcome === null)) return {state, consume, calls: []}
-  const failed = batch.find(call => call.outcome.status !== 'completed')
-  return {state, consume, calls: [], result: failed ? failed.outcome : {
-    status: 'completed', content: {impact: batch[0].outcome.content, action: batch[1].outcome.content},
-  }}
+export default async function (input, tools) {
+  const [impact, action] = await Promise.all([
+    tools.impact(input),
+    tools.action(input),
+  ]);
+  return {impact, action};
 }
 ```
 
-Do not return a terminal result while calls remain open, including on a branch
-failure. Settle the batch before returning its failure. For multiple phases,
-save `calls.length` when submitting each batch so earlier calls stay out of it.
-Inspection reports execution errors; use their specific diagnostic to fix the
-source before rebuilding, rather than repeatedly installing unchanged logic.
-For semantic review of executions use `inspect_agent` with `evidence: true`:
-it describes retained encoded binary outputs instead of recopying their bytes.
-Inputs, arguments and artifact sources remain exact. Omit this option when the
-task requires the exact result bytes; descriptions do not establish image content.
+Code restarts from its beginning in a fresh isolated heap and replays recorded
+call results in their accepted order. It does not dispatch those calls again.
+Pure computation and module initialization may repeat; they must have no external
+effects. All IO/model work goes through declared tools. Promise.all failure does
+not cancel accepted siblings; the execution waits for their outcomes. Recovery
+never automatically retries an uncertain external effect. Catch errors only when
+the application deliberately handles their recorded outcome.
+
+Include imported `.js`/`.mjs` files in `build_agent.sources`, inline or captured by
+path. Relative imports resolve against the routine/module source label; bare
+imports select an exact supplied source label. For example `import Decimal from
+"decimal.js"` requires a supplied `sources` entry with path `decimal.js` containing
+the package's compatible ESM implementation. Capture exact dependency files once;
+source bodies, including their transitive static imports, are retained in the
+bundle. No runtime npm installation or host node_modules lookup exists. To use a
+package with Node APIs or native dependencies, use an authored host process under
+the existing hosting contract. Dynamic imports and top-level await are refused;
+await belongs inside the default function. Unused module files are not retained.
+
+The guest has no Node imports, fetch, clock, randomness, timers or implicit host
+credentials. Pass authored timestamps and request IDs through the recorded input.
+The complete captured code is bounded to 1 MiB and the execution envelope to
+4 MiB. Keep large durable records/files in their existing State/workspace owners;
+do not repeatedly return full image bytes. Unresolved promises without machine
+calls and unbounded computation fail explicitly. Code and model routines call
+each other using the same declared tools, permissions and execution limits.
+
+Before wiring an application to a code export, execute a representative invocation
+and inspect its actual outcome. For semantic review use `inspect_agent` with
+`evidence: true`; exact original observations remain in History. Module source
+and artifact code stay exact. Descriptions of encoded media do not establish
+image recognition.
 
 The common `input` and `output` fields declare schemas on both model and code
 routines. Every model receiving an object must declare that object input schema;
@@ -359,7 +350,7 @@ describing its fields in instructions does not change the default text input.
 If another routine consumes a structured result, declare its producer's `output`
 schema too. On model routines this also supplies the model's final response
 format; use that contract instead of hand-written JSON extraction from prose.
-All returned state, calls and outcomes must be JSON values. An absent optional
+Returned values and tool arguments must be lossless JSON values. An absent optional
 input field is `undefined`: omit it from state/arguments or explicitly use null
 when that matches the receiving schema. Do not retain undefined values.
 Every array schema requires `items`, for example `{type: array, items: {}}` for
@@ -367,10 +358,10 @@ arbitrary JSON values. Use object `properties`, `required` and
 `additionalProperties` when fields need validation; `{}` accepts any JSON value.
 A structured argument
 arrives directly as the code's `input`; do not JSON-encode it unless the target
-expects text. Return the successful value in `result.content`. The declared
-output schema applies only to status:completed. Failed child outcomes keep their
+expects text. Return the successful value directly. The declared
+output schema applies only to successful completion. Failed child outcomes keep their
 original status and content even when that content does not match the successful
-output schema; return result:outcome unchanged instead of fabricating schema fields.
+output schema; let the dependency error propagate instead of fabricating schema fields.
 A code routine
 can be the entry or an exported dependency without changing its body. The
 start tool accepts that same JSON value directly. Test an object-input routine
@@ -442,27 +433,19 @@ Do not convert a failed child into status:completed, even with done:false and
 all the expected output fields: a rejected candidate and a failed call are
 different observations. An attempt counter counts actual completed checks;
 a failed dependency is not another completed check.
-To report a new application failure, return `result: {status: 'failed', content:
-'Reason'}`. There is no `error` status. A model caller should report a failed
+To report a new application failure, throw `new Error("Reason")`. A model caller should report a failed
 operation rather than repeat it with identical arguments indefinitely.
 
 ```javascript
-export function step({state, input, results}) {
-  const consume = results.map(result => result.id)
-  const next = (state, target, args) => ({state, consume, calls: [{target, args}]})
-  const finish = outcome => ({state, consume, calls: [], result: outcome})
-  if (state === null) return next({phase: 'draft', attempts: 1}, 'draft',
-    {goal: input, candidate: '', problems: []})
-  const outcome = results[0].outcome
-  if (outcome.status !== 'completed') return finish(outcome)
-  if (state.phase === 'draft') return next({...state, phase: 'check', candidate: outcome.content},
-    'check', {goal: input, candidate: outcome.content})
-  const done = outcome.content.completion.choice === 'complete'
-  const problems = done ? [] : ['The candidate does not fulfill the supplied goal; address missing or incorrect required evidence.']
-  if (done || state.attempts >= 3) return finish({status: 'completed',
-    content: {done, problems, candidate: state.candidate, attempts: state.attempts}})
-  return next({phase: 'draft', attempts: state.attempts + 1}, 'draft',
-    {goal: input, candidate: state.candidate, problems})
+export default async function (input, tools) {
+  let candidate = '', problems = [];
+  for (let attempts = 1; attempts <= 3; attempts++) {
+    candidate = await tools.draft({goal: input, candidate, problems});
+    const check = await tools.check({goal: input, candidate});
+    const done = check.completion.choice === 'complete';
+    problems = done ? [] : ['Address missing or incorrect required evidence.'];
+    if (done || attempts === 3) return {done, problems, candidate, attempts};
+  }
 }
 ```
 
