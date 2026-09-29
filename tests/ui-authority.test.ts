@@ -1,0 +1,100 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {instanceUIFixture} from './fixtures/instance-ui.ts'
+import {buildComposition} from '../routines/build.ts'
+import {address} from '../machine/memory/value.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+
+const limits = {calls:16, steps:48, concurrency:1, timeout:30000}
+const handler = (name: string, tool: string) => ({path:`${name}.md`, content:`---
+name: ${name}
+description: Invoke the granted operation.
+language: javascript
+input: {type: object}
+output: {type: object}
+tools: [${tool}]
+---
+export function step({state,input,results}) {
+ if (state === null) return {state:true,consume:[],calls:[{target:'${tool}',args:input}]};
+ return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome};
+}`})
+
+test('private state is shared with the bound conversation, isolated from other instances, and not selected by input', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const sources = f.sources.map(source => ({...source, content:source.content.replaceAll('get_state','get_instance_state').replaceAll('set_state','set_instance_state').replace("'notes:' + result.content.instanceId", "'notes'")}))
+  const offer = {...f.offer, actions:f.offer.actions.map(action => ({...action, access:{state:'instance' as const}}))}
+  const root = await f.machine.install(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[offer]),f.grants)
+  const a = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-a')
+  const b = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-b')
+  const first = await f.ui.launch(root,'notes','a',undefined,a), second = await f.ui.launch(root,'notes','b',undefined,b)
+  const saved = await f.ui.surfaces.accept(first,'save',{note:'private A'},'save')
+  assert.equal((await f.machine.run(saved.executionId!)).status,'completed')
+  const read = await f.ui.surfaces.accept(second,'load',{},'read')
+  assert.deepEqual((await f.machine.run(read.executionId!)).content,{version:0,value:null})
+  assert.deepEqual((await f.machine.state!.get('user','notes')).value,null)
+  assert.deepEqual((await f.machine.state!.get(`instance:${address(a).slice(7)}`,'notes')).value,['private A'])
+  await f.machine.send(a,{id:'chat-read',content:'load'})
+  const running = f.machine.run(a)
+  try {
+    for await (const page of f.machine.subscribe(a,{signal:AbortSignal.timeout(10000)})) {
+      if (page.records.some(record => JSON.stringify(record.content).includes('private A'))) break
+    }
+  } finally {await f.machine.cancel(a);await running}
+  const denied = await f.machine.install(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[f.offer]),f.grants)
+  const c = await f.machine.startInstalled(denied,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-c')
+  const third = await f.ui.launch(denied,'notes','c',undefined,c)
+  const attempt = await f.ui.surfaces.accept(third,'load',{},'denied')
+  assert.match(JSON.stringify(await f.machine.run(attempt.executionId!)), /no instance state authority/)
+})
+
+test('document delegation preserves attachment, recipients and spent allowances; stale update and ungranted update fail', async t => {
+  const f = await instanceUIFixture();t.after(f.close)
+  const edit = handler('edit_document','revise_ui')
+  const offer = {...f.offer,actions:[{name:'edit',entry:'edit_document',uses:2,limits,access:{publication:'document' as const}},
+    {name:'denied',entry:'edit_document',uses:1,limits}]}
+  const root = await f.machine.install(buildComposition([...f.sources,edit],'notebook',['save','read_notes','edit_document'],
+    ['get_instance_context','get_state','set_state','revise_ui'],[],f.resources,[offer]),f.grants)
+  const instance = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'edit')
+  const source = await f.ui.launch(root,'notes','edit',undefined,instance)
+  const input = {source,root,index:'file:///index.html',title:'Updated',fallback:'Updated document'}
+  const denied = await f.ui.surfaces.accept(source,'denied',input,'denied')
+  assert.match(JSON.stringify(await f.machine.run(denied.executionId!)), /no document authority/)
+  const accepted = await f.ui.surfaces.accept(source,'edit',input,'first')
+  const stale = await f.ui.surfaces.accept(source,'edit',input,'stale')
+  const result = await f.machine.run(accepted.executionId!)
+  assert.equal(result.status,'completed',JSON.stringify(result))
+  const next = result.content as typeof source, publication = await f.ui.surfaces.resolve(next)
+  assert.equal(publication.instanceId,instance)
+  assert.equal(publication.allowanceRevision,source.revision)
+  assert.deepEqual(publication.actions,(await f.ui.surfaces.resolve(source)).actions)
+  assert.match(JSON.stringify(await f.machine.run(stale.executionId!)), /revision conflict/)
+  await assert.rejects(f.ui.surfaces.accept(next,'edit',{...input,source:next},'renew'),/allowance exhausted/)
+  assert.equal((await f.ui.surfaces.accept(source,'edit',input,'first')).executionId,accepted.executionId)
+  const forged = {...publication,actions:publication.actions.map(action => ({...action,uses:128}))}
+  await assert.rejects(f.ui.surfaces.publish(publication.owner,'inflate',forged,next),/preserve.*allowance/)
+})
+
+test('explicit UI input goes to its retained instance and reports delivery separately from an agent answer', async t => {
+  const f = await instanceUIFixture();t.after(f.close)
+  const forward = handler('forward','send_instance_input')
+  const offer = {...f.offer,actions:[{name:'send',entry:'forward',uses:4,limits,access:{input:'instance' as const}}, {name:'denied',entry:'forward',uses:1,limits}]}
+  const root = await f.machine.install(buildComposition([...f.sources,forward],'notebook',['save','read_notes','forward'],
+    ['get_instance_context','get_state','set_state','send_instance_input'],[],f.resources,[offer]),f.grants)
+  const a = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-a')
+  const b = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-b')
+  const source = await f.ui.launch(root,'notes','input',undefined,a)
+  await f.machine.cancel(a)
+  const action = await f.ui.surfaces.accept(source,'send',{content:'save: directed A'},'send')
+  const result = await f.machine.run(action.executionId!)
+  assert.equal(result.status,'completed',JSON.stringify(result))
+  const delivery = result.content as {executionId:string;sequence:number}
+  assert.equal(delivery.executionId,f.machine.queries.latest(a));assert.notEqual(delivery.executionId,a)
+  assert.equal((await f.machine.read(delivery.executionId)).records.filter(record => record.direction==='input').length,1)
+  assert.equal((await f.machine.read(b)).records.length,0)
+  assert.equal((await f.ui.surfaces.accept(source,'send',{content:'save: directed A'},'send')).executionId,action.executionId)
+  const denied = await f.ui.surfaces.accept(source,'denied',{content:'forbidden'},'denied')
+  assert.match(JSON.stringify(await f.machine.run(denied.executionId!)), /no instance input authority/)
+  await f.close()
+  const reopened = await instanceUIFixture(new MemoryStore(await Array.fromAsync(f.store.read())));t.after(reopened.close)
+  assert.equal((await reopened.ui.surfaces.accept(source,'send',{content:'save: directed A'},'send')).executionId,action.executionId)
+})

@@ -8,30 +8,32 @@ import { validateLimits, type Limits } from '../control/limits.ts'
 import { readSurface, type SurfaceReference } from './content.ts'
 
 export class UIRefusal extends Error {}
+export type UIAccess = Readonly<{state?: 'instance'; input?: 'instance'; publication?: 'document'}>
 export type UIAction = Readonly<{
   name: string; root: Reference; target: string; permissions: readonly string[]; definition: ToolDefinition
-  limits: Omit<Limits, 'deadline'> & {timeout: number}; uses: number
+  limits: Omit<Limits, 'deadline'> & {timeout: number}; uses: number; access?: UIAccess
 }>
 export type UIDocument = Readonly<{format: string; content: Json}>
 export type Publication = SurfaceReference & Readonly<{
   owner: string; request: string; title: string; fallback: string; document: UIDocument
-  actions: readonly UIAction[]; active: boolean; instanceId?: string
+  actions: readonly UIAction[]; active: boolean; instanceId?: string; allowanceRevision?: number
 }>
 export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
 type Ledger = Readonly<{publications: readonly Publication[]; interactions: readonly Interaction[]}>
-type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId'>
+type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'allowanceRevision'>
 const empty: Ledger = {publications: [], interactions: []}
 const key = 'entries', namespace = 'machine.ui'
-const maximum = {publications: 256, interactions: 512, queued: 32, inputBytes: 65536}
+const maximum = {pending: 1024, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
-  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId'])])) throw new Error('Invalid UI publication')
+  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.allowanceRevision === undefined ? [] : ['allowanceRevision'])])) throw new Error('Invalid UI publication')
   readSurface({surface: value.surface, revision: value.revision})
   if (typeof value.owner !== 'string' || !value.owner || typeof value.request !== 'string' || !value.request
     || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 256)
+    || value.allowanceRevision !== undefined && (!Number.isSafeInteger(value.allowanceRevision) || Number(value.allowanceRevision) < 1 || Number(value.allowanceRevision) > Number(value.revision))
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
     || typeof value.fallback !== 'string' || value.fallback.length > 4000 || typeof value.active !== 'boolean'
     || !isObject(value.document) || !hasKeys(value.document, ['format', 'content']) || typeof value.document.format !== 'string'
@@ -40,38 +42,44 @@ function validatePublication(value: unknown): asserts value is Publication {
   const names = new Set<string>()
   for (const item of value.actions) {
     const action = item as UIAction
-    if (!action || !hasKeys(action, ['name', 'root', 'target', 'permissions', 'definition', 'limits', 'uses'])
+    if (!action || !hasKeys(action, ['name', 'root', 'target', 'permissions', 'definition', 'limits', 'uses', ...(action.access === undefined ? [] : ['access'])])
       || typeof action.name !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(action.name) || names.has(action.name)
       || !isReference(action.root) || typeof action.target !== 'string' || !action.target
       || !Array.isArray(action.permissions) || action.permissions.some(id => typeof id !== 'string' || !id)
       || new Set(action.permissions).size !== action.permissions.length
       || !Number.isSafeInteger(action.uses) || action.uses < 1 || action.uses > 128
       || !isObject(action.limits) || !hasKeys(action.limits, ['calls', 'steps', 'concurrency', 'timeout'])) throw new Error('Invalid UI action binding')
+    if (action.access !== undefined && (!isObject(action.access) || !Object.keys(action.access).length
+      || !hasKeys(action.access, [...(action.access.state === undefined ? [] : ['state']), ...(action.access.publication === undefined ? [] : ['publication']), ...(action.access.input === undefined ? [] : ['input'])])
+      || action.access.state !== undefined && action.access.state !== 'instance'
+      || action.access.input !== undefined && action.access.input !== 'instance'
+      || action.access.publication !== undefined && action.access.publication !== 'document'
+      || (action.access.state || action.access.input) && !value.instanceId)) throw new Error('Invalid UI action access')
     validateDefinition(action.definition)
     validateLimits({...action.limits, deadline: action.limits.timeout}, 0)
     names.add(action.name)
   }
 }
 
-// One bounded UI-domain ledger over History-backed State. It owns publication
-// and interaction admission, never execution scheduling or renderer state.
+// Publication and admission records use existing State names and transactions.
+// No global growing value, second journal or execution registry is involved.
 export class Surfaces {
-  readonly #state: Pick<State, 'get' | 'set'>
+  readonly #state: Pick<State, 'get' | 'set' | 'setBatch' | 'keys'>
   readonly #clock: Clock
   readonly #dispatch: (interaction: Interaction) => Promise<string>
   #tail: Promise<unknown> = Promise.resolve()
   #queued = 0
 
-  constructor(state: Pick<State, 'get' | 'set'>, clock: Clock, dispatch: (interaction: Interaction) => Promise<string>) {
+  constructor(state: Pick<State, 'get' | 'set' | 'setBatch' | 'keys'>, clock: Clock, dispatch: (interaction: Interaction) => Promise<string>) {
     this.#state = state; this.#clock = clock; this.#dispatch = dispatch
   }
 
-  async #read(): Promise<{version: number; ledger: Ledger}> {
+  async #legacy(): Promise<{version: number; ledger: Ledger}> {
     const saved = await this.#state.get(namespace, key)
     if (saved.value === null) return {version: saved.version, ledger: empty}
     const value = saved.value
     if (!isObject(value) || !hasKeys(value, ['publications', 'interactions']) || !Array.isArray(value.publications)
-      || !Array.isArray(value.interactions) || value.publications.length > maximum.publications || value.interactions.length > maximum.interactions) throw new Error('Invalid retained UI ledger')
+      || !Array.isArray(value.interactions) || value.publications.length > 256 || value.interactions.length > 512) throw new Error('Invalid retained UI ledger')
     const heads = new Map<string, Publication>(), requests = new Set<string>(), ids = new Set<string>()
     for (const publication of value.publications) {
       validatePublication(publication)
@@ -96,35 +104,103 @@ export class Surfaces {
     return {version: saved.version, ledger: value as Ledger}
   }
 
+  async #records(prefix: string): Promise<Json[]> {
+    const records: Json[] = []
+    let after = ''
+    for (;;) {
+      const keys = this.#state.keys(namespace, prefix, after, 128)
+      for (const key of keys) records.push((await this.#state.get(namespace, key)).value)
+      if (keys.length < 128) return records
+      after = keys.at(-1)!
+    }
+  }
+
   async list(): Promise<readonly Publication[]> {
-    const {ledger} = await this.#read(), latest = new Map<string, Publication>()
+    const {ledger} = await this.#legacy(), latest = new Map<string, Publication>()
     for (const publication of ledger.publications) latest.set(publication.surface, publication)
-    return [...latest.values()]
+    for (const value of await this.#records('head:')) {
+      validatePublication(value)
+      latest.set(value.surface, value)
+    }
+    const ordered = await Promise.all([...latest.values()].map(async publication => ({publication,
+      version: (await this.#state.get(namespace, `publication:${publication.surface}:1`)).version,
+      position: ledger.publications.findIndex(item => item.surface === publication.surface)})))
+    return ordered.sort((a, b) => a.version - b.version || a.position - b.position).map(item => item.publication)
+  }
+
+  async #pendingIndex() {
+    const saved = await this.#state.get(namespace, 'pending')
+    if (!saved.version) return {version: 0, ids: (await this.#legacy()).ledger.interactions.filter(item => !item.executionId).map(item => item.id)}
+    if (!Array.isArray(saved.value) || saved.value.length > maximum.pending || saved.value.some(id => typeof id !== 'string' || !/^ui:[a-f0-9]{64}$/.test(id))
+      || new Set(saved.value).size !== saved.value.length) throw new Error('Invalid UI pending index')
+    return {version: saved.version, ids: saved.value as readonly string[]}
   }
 
   async pending(): Promise<readonly Interaction[]> {
-    const {ledger} = await this.#read()
-    return ledger.interactions.filter(item => !item.executionId)
+    const items: Interaction[] = []
+    for (const id of (await this.#pendingIndex()).ids) {
+      const item = await this.#interaction(id)
+      if (!item || item.executionId) throw new Error('Invalid UI pending receipt')
+      items.push(item)
+    }
+    return items
   }
 
   async published(owner: string, requestId: string): Promise<Publication | undefined> {
-    const {ledger} = await this.#read(), request = address([owner, requestId])
-    return ledger.publications.find(item => item.request === request)
+    const request = address([owner, requestId]), saved = await this.#state.get(namespace, `request:${request}`)
+    if (saved.version) return this.resolve(readSurface(saved.value))
+    return (await this.#legacy()).ledger.publications.find(item => item.request === request)
   }
 
-  // An admitted action may be running before its execution acknowledgement was
-  // written. Its request identity, not the optional executionId, is the join.
+  async #interaction(id: string): Promise<Interaction | undefined> {
+    const saved = await this.#state.get(namespace, `interaction:${id}`)
+    if (saved.version) return this.#validateInteraction(saved.value)
+    return (await this.#legacy()).ledger.interactions.find(item => item.id === id)
+  }
+
+  async #validateInteraction(value: unknown): Promise<Interaction> {
+    const item = value as Interaction
+    if (!isObject(value) || !hasKeys(value, ['id', 'source', 'action', 'input', 'target', 'permissions', 'limits', ...(item.executionId === undefined ? [] : ['executionId'])])
+      || typeof item.id !== 'string' || !/^ui:[a-f0-9]{64}$/.test(item.id)
+      || item.executionId !== undefined && typeof item.executionId !== 'string') throw new Error('Invalid retained UI interaction')
+    const publication = await this.resolve(readSurface(item.source)), action = publication.actions.find(action => action.name === item.action)
+    if (!action || action.target !== item.target || address(action.permissions) !== address(item.permissions)) throw new Error('Invalid retained UI recipient')
+    validateLimits(item.limits, 0)
+    if (item.limits.calls !== action.limits.calls || item.limits.steps !== action.limits.steps || item.limits.concurrency !== action.limits.concurrency) throw new Error('Invalid retained UI allowance')
+    validateInput(action.definition, item.input)
+    return item
+  }
+
+  // The accepted request, not its later execution acknowledgement, is the join.
   async context(requestId: string): Promise<{interaction: Interaction; publication: Publication} | undefined> {
-    const {ledger} = await this.#read(), interaction = ledger.interactions.find(item => item.id === requestId)
-    if (!interaction) return undefined
-    const publication = ledger.publications.find(item => item.surface === interaction.source.surface && item.revision === interaction.source.revision)!
-    return {interaction, publication}
+    const interaction = await this.#interaction(requestId)
+    return interaction ? {interaction, publication: await this.resolve(interaction.source)} : undefined
+  }
+
+  async #head(surface: string) {
+    const saved = await this.#state.get(namespace, `head:${surface}`)
+    if (saved.version) {
+      validatePublication(saved.value)
+      return {version: saved.version, publication: saved.value}
+    }
+    return {version: 0, publication: (await this.#legacy()).ledger.publications.findLast(p => p.surface === surface)}
+  }
+
+  async head(source: SurfaceReference): Promise<Publication> {
+    const {surface} = readSurface(source), head = (await this.#head(surface)).publication
+    if (!head) throw new UIRefusal('Unknown published surface')
+    return head
   }
 
   async resolve(source: SurfaceReference): Promise<Publication> {
     source = immutable(readSurface(source))
-    const {ledger} = await this.#read()
-    const found = ledger.publications.find(p => p.surface === source.surface && p.revision === source.revision)
+    const saved = await this.#state.get(namespace, `publication:${source.surface}:${source.revision}`)
+    if (saved.version) {
+      validatePublication(saved.value)
+      if (saved.value.surface !== source.surface || saved.value.revision !== source.revision) throw new Error('Invalid retained UI publication location')
+      return saved.value
+    }
+    const found = (await this.#legacy()).ledger.publications.find(p => p.surface === source.surface && p.revision === source.revision)
     if (!found) throw new UIRefusal('Unknown published surface revision')
     return found
   }
@@ -138,18 +214,24 @@ export class Surfaces {
     try { validatePublication(publication) } catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid publication') }
     return this.#serialize(async () => {
       signal?.throwIfAborted()
-      const {version, ledger} = await this.#read()
-      const prior = ledger.publications.find(p => p.request === publication.request)
+      const prior = await this.published(owner, requestId)
       if (prior) {
         if (address(prior) !== address(publication)) throw new UIRefusal('Publication request was reused with different content')
         return prior
       }
-      const head = ledger.publications.findLast(p => p.surface === publication.surface)
+      const {version, publication: head} = await this.#head(publication.surface)
       if (head && head.instanceId !== publication.instanceId) throw new UIRefusal('A surface cannot change its attached instance')
       if (previous && (!head || head.owner !== owner || head.revision !== previous.revision)
         || !previous && head) throw new UIRefusal('Surface owner or revision conflict')
-      if (ledger.publications.length >= maximum.publications) throw new UIRefusal('UI publication capacity reached')
-      await this.#state.set(namespace, key, version, {...ledger, publications: [...ledger.publications, publication]}, signal)
+      if (publication.allowanceRevision !== undefined) {
+        const origin = await this.resolve({surface: publication.surface, revision: publication.allowanceRevision})
+        if (origin.allowanceRevision !== undefined || address(origin.actions) !== address(publication.actions)) throw new UIRefusal('A delegated revision must preserve its original action allowance')
+      }
+      await this.#state.setBatch([
+        {namespace, key: `publication:${publication.surface}:${publication.revision}`, version: 0, value: publication},
+        {namespace, key: `head:${publication.surface}`, version, value: publication},
+        {namespace, key: `request:${publication.request}`, version: 0, value: {surface: publication.surface, revision: publication.revision}},
+      ], signal)
       return publication
     })
   }
@@ -161,43 +243,92 @@ export class Surfaces {
     const id = `ui:${address([source.surface, requestId]).slice(7)}`
     return this.#serialize(async () => {
       signal?.throwIfAborted()
-      const {version, ledger} = await this.#read()
-      const prior = ledger.interactions.find(i => i.id === id)
+      const prior = await this.#interaction(id)
       if (prior) {
         if (address([prior.source, prior.action, prior.input]) !== address([source, actionName, held])) throw new UIRefusal('Interaction request was reused with different input or revision')
         return this.#deliver(prior)
       }
-      const publication = ledger.publications.findLast(p => p.surface === source.surface)
+      const head = await this.#head(source.surface), publication = head.publication
       if (!publication?.active || publication.revision !== source.revision) throw new UIRefusal('Surface is retired or its revision has changed')
       const action = publication.actions.find(a => a.name === actionName)
       if (!action) throw new UIRefusal('UI action is not granted')
       try { validateInput(action.definition, held) } catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid action input') }
-      if (ledger.interactions.length >= maximum.interactions || ledger.interactions.filter(i => i.source.surface === source.surface && i.source.revision === source.revision && i.action === actionName).length >= action.uses) throw new UIRefusal('UI action allowance exhausted')
+      const allowanceRevision = publication.allowanceRevision ?? source.revision
+      const key = `uses:${source.surface}:${allowanceRevision}:${actionName}`, count = await this.#state.get(namespace, key)
+      const used = count.version ? count.value : (await this.#legacy()).ledger.interactions.filter(i => i.source.surface === source.surface && i.source.revision === allowanceRevision && i.action === actionName).length
+      if (!Number.isSafeInteger(used) || Number(used) < 0) throw new Error('Invalid retained UI use count')
+      if (Number(used) >= action.uses) throw new UIRefusal('UI action allowance exhausted')
+      const pending = await this.#pendingIndex()
+      if (pending.ids.length >= maximum.pending) throw new UIRefusal('Unacknowledged UI admission capacity reached; reconcile pending work')
       const {timeout, ...limits} = action.limits
       const accepted: Interaction = immutable({id, source, action: actionName, input: held, target: action.target,
         permissions: action.permissions, limits: {...limits, deadline: this.#clock.now() + timeout}})
       validateLimits(accepted.limits, this.#clock.now())
-      await this.#state.set(namespace, key, version, {...ledger, interactions: [...ledger.interactions, accepted]}, signal)
-      // Cancellation of the HTTP observation after this point does not undo admission.
+      await this.#state.setBatch([
+        // CAS the observed head together with allowance and receipt, so another
+        // publisher/host cannot admit across retirement or exceed the allowance.
+        {namespace, key: `head:${source.surface}`, version: head.version, value: publication},
+        {namespace, key, version: count.version, value: Number(used) + 1},
+        {namespace, key: `interaction:${id}`, version: 0, value: accepted},
+        {namespace, key: 'pending', version: pending.version, value: [...pending.ids, id]},
+        {namespace, key: `accepted:${source.surface}:${source.revision}:${id}`, version: 0, value: id},
+      ], signal)
       return this.#deliver(accepted)
     })
+  }
+
+  // Drafts are explicit presentation data, never accepted work or domain data.
+  // Every revision owns its keys; clients compare versions instead of merging.
+  async draft(source: SurfaceReference, name: string, write?: {version: number; value: Json}, signal?: AbortSignal) {
+    source = immutable(readSurface(source))
+    if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(name)) throw new UIRefusal('Invalid UI draft name')
+    await this.resolve(source)
+    const prefix = `draft:${source.surface}:${source.revision}:`, key = prefix + name
+    if (!write) return this.#state.get(namespace, key)
+    const held = immutable(write)
+    if (new TextEncoder().encode(encode(held.value)).length > maximum.inputBytes) throw new UIRefusal('UI draft exceeds 64 KiB')
+    return this.#serialize(async () => {
+      const head = await this.#head(source.surface)
+      if (!head.publication?.active || head.publication.revision !== source.revision) throw new UIRefusal('Historical UI drafts are read-only')
+      if (!(await this.#state.get(namespace, key)).version && this.#state.keys(namespace, prefix, '', 32).length >= 32) throw new UIRefusal('UI draft key allowance exhausted')
+      const results = await this.#state.setBatch([
+        {namespace, key: `head:${source.surface}`, version: head.version, value: head.publication},
+        {namespace, key, version: held.version, value: held.value},
+      ], signal)
+      return results[1]!
+    })
+  }
+
+  async interactions(source: SurfaceReference, after = '', limit = 32): Promise<{items: readonly Interaction[]; cursor: string; more: boolean}> {
+    source = immutable(readSurface(source))
+    await this.resolve(source)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64 || after && !/^ui:[a-f0-9]{64}$/.test(after)) throw new UIRefusal('Invalid UI interaction page')
+    const prefix = `accepted:${source.surface}:${source.revision}:`
+    const keys = this.#state.keys(namespace, prefix, after ? prefix + after : '', limit + 1)
+    const legacy = (await this.#legacy()).ledger.interactions.filter(item => item.source.surface === source.surface && item.source.revision === source.revision && item.id > after)
+    const ids = [...new Set([...keys.map(key => key.slice(prefix.length)), ...legacy.map(item => item.id)])].sort().slice(0, limit + 1)
+    const items: Interaction[] = []
+    for (const id of ids.slice(0,limit)) {
+      const found = await this.#interaction(id)
+      if (!found || address(found.source) !== address(source)) throw new Error('Invalid UI interaction index')
+      items.push(found)
+    }
+    return {items, cursor: items.at(-1)?.id ?? after, more: ids.length > limit}
   }
 
   async interaction(source: SurfaceReference, id: string): Promise<Interaction> {
     source = immutable(readSurface(source))
     return this.#serialize(async () => {
-      const {ledger} = await this.#read()
-      const found = ledger.interactions.find(i => i.id === id && i.source.surface === source.surface && i.source.revision === source.revision)
-      if (!found) throw new UIRefusal('Interaction is outside this surface revision')
+      const found = await this.#interaction(id)
+      if (!found || found.source.surface !== source.surface || found.source.revision !== source.revision) throw new UIRefusal('Interaction is outside this surface revision')
       return this.#deliver(found)
     })
   }
 
   async recover(): Promise<readonly {id: string; error: string}[]> {
     return this.#serialize(async () => {
-      const {ledger} = await this.#read()
       const pending: {id: string; error: string}[] = []
-      for (const interaction of ledger.interactions) if (!interaction.executionId) {
+      for (const interaction of await this.pending()) {
         try { await this.#deliver(interaction) }
         catch (error) { pending.push({id: interaction.id, error: error instanceof Error ? error.message : 'Delivery is unresolved'}) }
       }
@@ -208,9 +339,13 @@ export class Surfaces {
   async #deliver(interaction: Interaction): Promise<Interaction> {
     if (interaction.executionId) return interaction
     const executionId = await this.#dispatch(interaction)
+    const key = `interaction:${interaction.id}`, current = await this.#state.get(namespace, key)
     const accepted = immutable({...interaction, executionId})
-    const {version, ledger} = await this.#read()
-    await this.#state.set(namespace, key, version, {...ledger, interactions: ledger.interactions.map(i => i.id === interaction.id ? accepted : i)})
+    if (current.version && address(current.value) === address(accepted)) return accepted
+    if (isObject(current.value) && current.value.executionId !== undefined) throw new Error('Conflicting UI execution acknowledgement')
+    const pending = await this.#pendingIndex()
+    await this.#state.setBatch([{namespace, key, version: current.version, value: accepted},
+      {namespace, key: 'pending', version: pending.version, value: pending.ids.filter(id => id !== interaction.id)}])
     return accepted
   }
 

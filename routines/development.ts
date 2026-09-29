@@ -10,7 +10,7 @@ import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
 import type { ResourceContent } from './resources.ts'
 import { readResources } from './resources.ts'
-import { interfacesSchema, type HTMLInterface } from './interfaces.ts'
+import { interfacesSchema, type InterfaceOffer } from './interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { Endpoint } from '../machine/endpoint.ts'
 import { MediaType } from '../utils/media-type.ts'
@@ -93,7 +93,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           throw new Error(`resources[${index}].mimeType: text is encoded as UTF-8; use charset=utf-8 or supply blob with bytes matching the declared charset`)
         }
         return {uri: resource.uri, mimeType: resource.mimeType, blob: resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')}
-      }), args.interfaces as readonly HTMLInterface[] | undefined ?? [])) })),
+      }), args.interfaces as readonly InterfaceOffer[] | undefined ?? [])) })),
     binding('prepare_agent', 'Bind a retained composition to permitted machine resources. Returns an exact prepared root for invocation, imports or hosting. Does not install it in Agents or start work.', {
       root: { type: 'string' }, permissions: permissionSchema,
     }, ['root'], async args => {

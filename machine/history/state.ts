@@ -6,6 +6,7 @@ import { History, type Transaction } from './history.ts'
 type Change = Readonly<{type: 'state.updated'; namespace: string; key: string; previous: number; value: Reference}>
 type Head = Readonly<{version: number; value: Reference}>
 export type StateValue = Readonly<{version: number; value: Json}>
+export type StateWrite = Readonly<{namespace: string; key: string; version: number; value: Json}>
 
 function location(namespace: string, key: string): string {
   if (typeof namespace !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(namespace) || typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('Invalid state namespace or key')
@@ -55,21 +56,56 @@ export class State {
     return this.#history.transaction(transaction => this.commit(transaction, namespace, key, version, held, [], signal))
   }
 
+  // Bounded key discovery projects the existing State heads. A cursor is a key,
+  // not a snapshot: callers that need consistency must compare observed versions.
+  keys(namespace: string, prefix = '', after = '', limit = 64): readonly string[] {
+    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    location(namespace, prefix || '_')
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state page limit')
+    const keys: string[] = []
+    for (const encoded of this.#heads.keys()) {
+      const [scope, key] = JSON.parse(encoded) as [string, string]
+      if (scope !== namespace || !key.startsWith(prefix) || key <= after) continue
+      const found = keys.findIndex(current => current > key), index = found < 0 ? keys.length : found
+      if (index < limit) keys.splice(index, 0, key)
+      if (keys.length > limit) keys.pop()
+    }
+    return Object.freeze(keys)
+  }
+
+  // Several names can be admitted atomically by their existing domain owner.
+  // This does not expose namespaces or transaction authority to guest tools.
+  setBatch(writes: readonly StateWrite[], signal?: AbortSignal): Promise<readonly StateValue[]> {
+    const held = immutable(writes)
+    return this.#history.transaction(transaction => this.#commit(transaction, held, [], signal))
+  }
+
   // A domain owner may include newly prepared content in the same accepted
   // transition. The caller holds this History's transaction; no nested queue.
   async commit(transaction: Transaction, namespace: string, key: string, version: number, value: Json,
     values: readonly Json[] = [], signal?: AbortSignal): Promise<StateValue> {
+    return (await this.#commit(transaction, [{namespace, key, version, value}], values, signal))[0]!
+  }
+
+  async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal): Promise<readonly StateValue[]> {
     this.#history.assertTransaction(transaction)
-    const name = location(namespace, key), held = immutable(value)
-    if (!Number.isSafeInteger(version) || version < 0) throw new Error('Invalid state version')
-    if (new TextEncoder().encode(encode(held)).byteLength > this.maxBytes) throw new Error('State value exceeds byte limit')
+    if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
+    const names = new Set<string>(), held = immutable(writes)
+    const events = held.map(write => {
+      const name = location(write.namespace, write.key)
+      if (names.has(name)) throw new Error('Duplicate state location in transaction')
+      names.add(name)
+      if (!Number.isSafeInteger(write.version) || write.version < 0) throw new Error('Invalid state version')
+      const bytes = new TextEncoder().encode(encode(write.value)).byteLength
+      if (bytes > this.maxBytes) throw new Error('State value exceeds byte limit')
+      const current = this.#heads.get(name)?.version ?? 0
+      if (current !== write.version) throw new Error('State version conflict; read current state before writing')
+      return {type: 'state.updated' as const, namespace: write.namespace, key: write.key, previous: write.version, value: reference(address(write.value))}
+    })
     signal?.throwIfAborted()
     if (this.#history.generation !== this.#generation) throw new Error('Machine generation changed; reopen state')
-    if ((this.#heads.get(name)?.version ?? 0) !== version) throw new Error('State version conflict; read current state before writing')
-    const ref = reference(address(held))
-    const commit = await transaction.commit(this.#history.revision,
-      [{type: 'state.updated', namespace, key, previous: version, value: ref}], [...values, held])
-    this.#heads.set(name, {version: commit.sequence, value: ref})
-    return immutable({version: commit.sequence, value: held})
+    const commit = await transaction.commit(this.#history.revision, events, [...values, ...held.map(write => write.value)])
+    events.forEach(event => this.#heads.set(location(event.namespace, event.key), {version: commit.sequence, value: event.value}))
+    return held.map(write => immutable({version: commit.sequence, value: write.value}))
   }
 }

@@ -12,6 +12,10 @@ export const uiClient = `(() => {
     parent.postMessage({protocol: 'berry.ui/1', command}, '*', [channel.port2]);
   });
   window.berryUI = Object.freeze({
+    readDraft: name => send({operation: 'read_draft', name}),
+    writeDraft: (name, version, value) => send({operation: 'write_draft', name, version, value}),
+    interactions: (after = '') => send({operation: 'interactions', after}),
+    inspectInteraction: interactionId => send({operation: 'inspect_interaction', interactionId}),
     pending: () => send({operation: 'pending'}),
     submit: (action, input, requestId = crypto.randomUUID()) => send({operation: 'submit', action, input, requestId}),
     retry: requestId => send({operation: 'retry', requestId}),

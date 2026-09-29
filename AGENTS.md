@@ -37,37 +37,41 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
-UI foundation clarification (2026-09-29): the user authorized implementation of
-the shared presentation/interaction foundation. Generated UI is a producer,
-independent of conversation or graphical placement. `machine/ui/` owns retained
-publication revisions and interaction admission over State; composition binds
-exact prepared handlers under publisher grants and supplies isolated HTML
-mounts. Never route page input to an ambient conversation or treat page-authored
-flags as privileged approval. Historical UI stays inert until explicit opening;
-closing a view does not cancel accepted work. Retry one interaction using the
-same source, request ID, input, target and recorded deadline. The first HTML
-profile and its limits are in [UI publication](docs/UI_PRESENTATION.md); A2UI,
-AG-UI, MCP Apps and the installed-desktop product gate remain separate work.
-The HTML SDK now routes through a client-owned outbox scoped to machine identity,
-generation and exact publication. Persist before sending; recover explicitly with
-the same request. Transport failures remain uncertain. Only observed terminal
-results or known refusals may be acknowledged. The web/desktop client profile
-survives remounts and browser restart; cross-client drafts/data sync is separate.
-Mounts have renewable leases; expiry closes only the listener, never accepted work.
-Native bundle interface offers are now optional composition content, validated
-at build and receiving-side load and projected from selected installations.
-Opening an offer publishes its exact prepared HTML and handler bindings without
-fabricating an agent execution. An export association alone is not attachment.
-An offer with `scope: instance` requires an explicitly selected initial root of
-its exact prepared export. Attached publications cannot switch instances; their
-offers remain discoverable after installation selection changes. Ordinary finite
-handlers and the conversation can use `get_instance_context` to read the stable
-instance identity from admitted calls/interaction receipts, including before the
-execution acknowledgement is written. This is provenance and explicit data-key
-coordination, not state/filesystem isolation or delegated publication authority.
-No graphical input routes to a conversation implicitly; accepted work keeps its
-old roots, grants and deadlines. Direct input-to-conversation actions remain a
-separate contract.
+UI foundation clarification (2026-09-29): generated UI is a producer independent
+of conversation or graphical placement. `machine/ui/` owns retained publications,
+action admission, exact-source drafts and receipts over State. State compares
+multiple names in one History commit; UI records no longer share one growing
+value. Old ledgers stay readable without rewriting them or forgetting dedup IDs.
+Composition binds exact prepared handlers under publisher grants. HTML uses
+isolated, leased mounts and a client-owned outbox. Closing/expiry never cancels
+accepted work; historical UI stays inert until explicit opening. Retry the same
+source, ID, input, target and recorded deadline. Never interpret page flags as
+trusted approval or route to the selected conversation.
+Native offers are optional composition content. An export association alone is
+not attachment; `scope: instance` binds an explicitly chosen initial root of that
+exact prepared export. Attachment cannot change, and old offers survive selection
+changes. `get_instance_context` returns provenance, not authority. Ordinary native
+work can use `get_instance_state`/`set_instance_state`; attached UI handlers also
+need publisher `access.state: instance`. These Tools select the namespace from
+the accepted call, never an argument. Existing shared State and host file grants
+keep their broader boundaries; this is not a process sandbox.
+`access.input: instance` plus `send_instance_input` explicitly delivers to the
+bound initial root's existing continuation chain. Control deduplicates recorded
+port inputs across successors; its receipt is delivery, not an agent answer.
+`access.publication: document` plus `revise_ui` may replace the source document
+and labels, preserving recipients, attachment and remaining action allowances.
+Only a new owner publication or explicit owner `renew_actions` renews allowances.
+The HTML bridge cannot invoke renewal. Drafts use version comparison and remain
+separate from work and domain data. Another authorized client may read retained
+drafts and discover accepted actions; offline unsent outboxes remain client-owned.
+Host-installed `UIRenderer` contracts prepare packaged content without execution
+or authority access; non-default renderer versions are pinned in publications.
+Build/load validate offer structure/resources; format-specific validation occurs
+at publication through the selected renderer. Missing/changed renderers fail
+explicitly. A second renderer is a mechanism witness, not A2UI compatibility.
+A2UI, AG-UI, MCP Apps, native-mobile and the five-success installed-desktop product
+gate remain separate integrations/acceptance. [UI publication](docs/UI_PRESENTATION.md)
+owns the implemented contract and limits.
 
 Model admission clarification (2026-09-29): requirements apply to every model
 operation and interaction, including future live/realtime sessions. Keep common

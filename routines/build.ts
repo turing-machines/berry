@@ -7,7 +7,7 @@ import { link } from '../machine/memory/link.ts'
 import { Compiler, readCompiledSource, type Source, type CompiledSource } from './compile.ts'
 import { isCallable, type CallableDefinition, type SourceDefinition } from './parse.ts'
 import { buildResources, readResources, type Resource, type ResourceContent } from './resources.ts'
-import { readInterfaces, type HTMLInterface } from './interfaces.ts'
+import { readInterfaces, type InterfaceOffer } from './interfaces.ts'
 import { htmlFiles } from './html.ts'
 
 export type CompositionImport = Readonly<{ name: string; composition: Reference; export: string }>
@@ -21,11 +21,11 @@ export type CompositionDefinition = Readonly<{
   requirements: readonly string[]
   imports?: readonly CompositionImport[]
   resources?: readonly Resource[]
-  interfaces?: readonly HTMLInterface[]
+  interfaces?: readonly InterfaceOffer[]
 }>
 
 export function buildComposition(sources: readonly Source[], entry: string | null, exports: readonly string[] = [],
-  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = [], interfaces: readonly HTMLInterface[] = []): Uint8Array {
+  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = [], interfaces: readonly InterfaceOffer[] = []): Uint8Array {
   if (!Array.isArray(interfaces)) throw new Error('Interfaces must be an array')
   const memory = new Memory()
   if (requirements.includes('load') || imports.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
@@ -134,9 +134,11 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     const publicSources = [...exports, ...routines.filter(source => source.definition.name === definition.entry)]
     const resources = definition.resources ? readResources(read, definition.resources) : []
     for (const offer of readInterfaces(definition.interfaces)) {
-      htmlFiles(resources, offer.index)
+      if (offer.format === 'html') htmlFiles(resources, offer.index)
+      else if (!resources.some(resource => resource.uri === offer.index)) throw new Error('Interface index requires a packaged resource')
       if (offer.entry !== undefined && !publicSources.some(source => isCallable(source) && source.definition.name === offer.entry)) throw new Error('Interface association requires a public callable export')
       for (const action of offer.actions) {
+        if (action.access?.input && !publicSources.some(source => source.definition.name === offer.entry && isCallable(source) && source.port?.input)) throw new Error('Interface input access requires an associated input port')
         const handler = publicSources.find(source => source.definition.name === action.entry)
         if (!handler || !isCallable(handler) || 'conversation' in handler && handler.conversation) throw new Error('Interface action requires a finite public callable export')
       }

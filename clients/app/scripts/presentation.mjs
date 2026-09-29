@@ -51,6 +51,7 @@ try {
       data: {protocol: 'berry.ui/1', command: {operation: 'pending'}}, ports: [channel.port2]}))
   }))
   assert.equal(spoofed, 'ignored')
+  const draft = await frame.evaluate(() => berryUI.writeDraft('note', 0, {text: 'unfinished across clients'}))
   const originalURL = frame.url()
   const retained = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('berry:ui-outbox:')).map(([, value]) => JSON.parse(value)).flat())
   assert.equal(retained.length, 1)
@@ -88,6 +89,26 @@ try {
   await form.getByRole('button', {name: 'Save', exact: true}).click()
   await expect(form.locator('#result')).toContainText('from page')
   await page.screenshot({path: join(config.artifacts, 'standalone.png')})
+  const isolatedBrowser = await chromium.launch({headless: true, channel: 'chromium'})
+  try {
+    const other = await isolatedBrowser.newPage()
+    await other.goto(config.client)
+    await other.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
+    await other.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
+    await other.getByRole('button', {name: 'Connect', exact: true}).click()
+    await expect(other.locator('iframe')).toHaveCount(0)
+    await other.getByRole('button', {name: 'Open interface: Shared form', exact: true}).click()
+    await expect(other.frameLocator('iframe').getByLabel('Note')).toBeVisible()
+    const secondFrame = other.frames().find(frame => frame !== other.mainFrame())
+    assert.deepEqual(await secondFrame.evaluate(() => berryUI.readDraft('note')), draft)
+    assert.deepEqual(await secondFrame.evaluate(() => berryUI.pending()), [])
+    const interactions = await secondFrame.evaluate(() => berryUI.interactions())
+    assert.equal(interactions.items.length, 3)
+    const observed = await secondFrame.evaluate(id => berryUI.inspectInteraction(id), interactions.items[0].interactionId)
+    assert.equal(observed.outcome.status, 'completed')
+    await other.screenshot({path: join(config.artifacts, 'second-client.png')})
+  } finally {await isolatedBrowser.close()}
+
   await page.getByRole('button', {name: 'Close interface', exact: true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.getByRole('button', {name: 'Agents', exact: true}).click()
@@ -103,7 +124,7 @@ try {
   await expect(page.locator('iframe')).toHaveCount(0)
   assert.deepEqual(errors, [])
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({status: 'passed', errors,
-    scenarios: ['inert conversation replay', 'ordinary HTML in chat and page', 'origin isolation and bounded frame bridge', 'lost acknowledgement, browser restart and new mount origin', 'retained application data', 'close without cancelling work', 'declared interface from Agents']}, null, 2))
+    scenarios: ['inert conversation replay', 'ordinary HTML in chat and page', 'origin isolation and bounded frame bridge', 'lost acknowledgement, browser restart and new mount origin', 'retained application data', 'close without cancelling work', 'declared interface from Agents', 'server-retained drafts and accepted actions in a different browser profile']}, null, 2))
 } catch(error) {
   await page.screenshot({path: join(config.artifacts, 'failure.png')}).catch(() => {})
   throw error

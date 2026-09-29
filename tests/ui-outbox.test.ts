@@ -49,8 +49,8 @@ test('lost delivery and client/host restart recover the exact old action even af
   await first.machine.run(first.machine.executions[1]!.id)
   const publication = await first.ui.surfaces.resolve(source)
   await first.ui.surfaces.publish(publication.owner, 'retire', {...publication, active: false}, source)
-  const deadline = (await first.machine.state!.get('machine.ui', 'entries')).value as any
-  const oldDeadline = deadline.interactions[0].limits.deadline
+  const admitted = (await first.ui.surfaces.interactions(source)).items[0]!
+  const oldDeadline = admitted.limits.deadline
   await first.close()
   const reopened = await presentationFixture(new MemoryStore(await Array.fromAsync(first.store.read()))); t.after(reopened.close)
   let resent: Json | undefined
@@ -65,7 +65,7 @@ test('lost delivery and client/host restart recover the exact old action even af
   assert.equal(observed.outcome.status, 'completed')
   assert.deepEqual((await reopened.machine.state!.get('user', 'ui-notes')).value, ['retained once'])
   assert.equal(reopened.machine.executions.length, 2)
-  assert.equal(((await reopened.machine.state!.get('machine.ui', 'entries')).value as any).interactions[0].limits.deadline, oldDeadline)
+  assert.equal((await reopened.ui.surfaces.interactions(source)).items[0]!.limits.deadline, oldDeadline)
   await again.acknowledge('one')
   assert.deepEqual(await again.list(), [])
 })

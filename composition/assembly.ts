@@ -23,7 +23,7 @@ import { compose } from './compose.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import type { HTMLInterface } from '../routines/interfaces.ts'
+import type { InterfaceOffer } from '../routines/interfaces.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -32,7 +32,7 @@ type Declaration = Readonly<{
   exports?: readonly string[]
   imports?: readonly Readonly<{ name: string; bundle: string; export: string }>[]
   resources?: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]
-  interfaces?: readonly HTMLInterface[]
+  interfaces?: readonly InterfaceOffer[]
   entry: string
   startup?: true
   permissions: readonly string[]

@@ -113,6 +113,39 @@ export class Control {
     })
   }
 
+  // Deliver to an explicit initial root through its existing continuation chain.
+  // Search retained port receipts before selecting/resuming work: a lost reply
+  // must never turn one input into another message on a later continuation.
+  async sendInstance(instanceId: string, message: Message, limits: Limits, signal?: AbortSignal): Promise<Readonly<{executionId: string; sequence: number}>> {
+    const held = immutable(message), allowance = immutable(limits)
+    validateMessage(held, false)
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      signal?.throwIfAborted()
+      const initial = this.view(instanceId)
+      if (initial.parentCallId !== null || initial.previousExecutionId !== undefined || !initial.target.port?.input) throw new Error('Instance input requires an initial root with an input port')
+      let id = instanceId
+      for (;;) {
+        const execution = this.view(id), prior = execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id)
+        if (prior) {
+          if (prior.content !== address(held.content)) throw new Error('Conflicting instance message identity')
+          return {executionId: id, sequence: prior.sequence}
+        }
+        const next = this.#executions.next(id)
+        if (!next) break
+        id = next
+      }
+      const latest = this.view(id)
+      if (address(latest.target) !== address(initial.target) || latest.permissions.some(permission => !initial.permissions.includes(permission))) throw new Error('Instance input binding or authority changed')
+      validateLimits(allowance, this.#clock.now())
+      if (latest.outcome) id = await this.#resume(transaction, id, allowance)
+      signal?.throwIfAborted()
+      const sequence = (await this.#messages(transaction, id, [held], 'input'))[0]!
+      await this.#deliverInput(transaction, id)
+      return {executionId: id, sequence}
+    })
+  }
+
   #page(id: string, after: number, limit: number) {
     const { execution, call, port } = this.#endpoint(id)
     if (!Number.isSafeInteger(after) || after < 0 || after > port.records.length

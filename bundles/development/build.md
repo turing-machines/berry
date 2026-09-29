@@ -4,7 +4,7 @@ description: Implement one requested development attempt and report prepared art
 model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 65536
-tools: [get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, get_instance_context, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
+tools: [get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, get_instance_context, get_instance_state, set_instance_state, revise_ui, send_instance_input, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
 input:
   type: object
   properties:
@@ -583,8 +583,8 @@ authority. Berry also displays pending actions outside the HTML, including for a
 historical revision that cannot be mounted. Direct `api/calls/name` and
 `api/executions/interactionId` HTTP remain available, but bypass the client outbox:
 the caller then owns retention and recovery of IDs. This SDK applies to published
-surfaces; ordinary `serve` sites keep their own contract. Drafts, different client
-profiles/origins, cross-device synchronization and durable domain data are separate.
+surfaces; ordinary `serve` sites keep their own contract. Offline unsent requests and local DOM state stay client-owned. Explicit machine
+drafts and accepted action discovery are available separately, as described below.
 Use machine state or managed backend files for application records.
 
 For a graphical interface offered by an installed composition, declare it during
@@ -606,21 +606,51 @@ then opens it from that specific instance, with its exact prepared root; opening
 does not create another agent or deliver a chat message. Two instances receive
 different surfaces, and each keeps its old root after installation changes.
 
-For shared conversation/graphical data, declare `get_instance_context` in the
-finite handlers' tools and composition requirements. It takes `{}` and returns
-`{instanceId}` plus the exact `source` when invoked under an attached UI action.
-Use this identifier to choose an explicit domain key, e.g. `notes:<instanceId>`.
-The same handler called from the conversation receives that same stable identity,
-including after continuation. Do not trust an instance ID supplied by a page or
-use the currently selected conversation. Standalone UI actions have no attached
-instance and this Tool refuses them. Existing get_state/set_state grants still
-share their host-selected namespace: key naming does not enforce privacy or
-filesystem isolation. Context does not permit a handler to revise/retire the
-parent surface; publication authority remains with its recorded owner.
+For data shared by one conversation and its attached graphical handlers, use
+`get_instance_state({key})` and `set_instance_state({key,version,value})`. Declare
+these Tools in handlers and requirements and set `access:{state:"instance"}` on
+the relevant UI actions. The machine selects the namespace from accepted call
+provenance. No instance ID or namespace is accepted in arguments. The same key
+in another instance is different state. Shared get_state/set_state remain useful
+when sharing is intended; prefix naming is not privacy. Host file/process grants
+remain separate. `get_instance_context({})` is still available for stable
+`{instanceId}` and, under attached actions, `source` provenance.
 
-Action state is owned explicitly by the handler. Closing UI does not cancel work,
-and accepted requests retain their target and deadline. Current finite allowances
-are per published surface; do not describe them as unlimited application usage.
+To send a graphical action to this instance's input, declare
+`access:{input:"instance"}` and a finite handler using
+`send_instance_input({content: ...})`. The associated agent must have an input
+port. The Tool continues that retained instance when supported, deduplicates
+its message across successors and returns `{executionId,sequence}`. This is an
+input-delivery receipt, not the agent's reply or completion. No page-provided
+recipient and no ambient selected chat are used.
+
+To replace the document from an action, declare
+`access:{publication:"document"}` and grant `revise_ui`. Call it with
+`{root,index,title,fallback}`; its source is selected from the admitted action.
+An optional `source` must match that exact revision, including on retries.
+Optional `format` selects a host-installed renderer; default is HTML. The
+replacement must be packaged in a prepared root. Stale source revisions fail.
+Recipients, permissions, attachment and already-spent action uses survive the
+replacement; this is not publication ownership or permission to renew authority.
+Combine these access fields only when the handler actually needs each capability.
+The owner resource has explicit `renew_actions` for a new finite allowance;
+the HTML bridge cannot call it. Closing UI does not cancel work.
+
+The SDK also provides `readDraft(name)` and `writeDraft(name,version,value)` for
+small durable form drafts of this exact surface revision (32 keys, 64 KiB each).
+Read the version, then save; a conflict requires rereading and a decision, not
+blind overwrite. Retired/replaced drafts remain readable and become read-only.
+Use `interactions(after?)` to discover accepted actions from another authorized
+client and `inspectInteraction(interactionId)` to observe their results. These
+are distinct from `pending()`, which contains this client's local delivery
+outbox. Loading a draft or listing interactions does not submit work. Drafts
+are ordinary retained JSON, never credentials, privileged approvals or a domain
+database. Only data that reached the machine is available on another device.
+
+HTML remains the shipped renderer. Other declared formats require an installed
+host renderer; unsupported offers show an explicit unavailable reason. The
+renderer receives packaged resources, not authority to choose actions or agents.
+A2UI, AG-UI and MCP Apps interoperability is not implied by the Berry HTML SDK.
 
 For an application with an authored backend process, write its server and UI
 files in a dedicated workspace directory using write_file; new files create

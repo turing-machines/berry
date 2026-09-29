@@ -45,6 +45,7 @@ export class Machine {
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
+  sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal) { return this.#control.sendInstance(id, message, limits, signal) }
   sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }
   read(id: string, after = 0, limit = 64) { return this.#control.read(id, after, limit) }
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {

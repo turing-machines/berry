@@ -28,7 +28,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
       }}]}
     return Response.json({choices: [{finish_reason: last.role === 'tool' ? 'stop' : 'tool_calls', message}], usage: {prompt_tokens: 20, completion_tokens: 10}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'publish_ui', 'retire_ui']
+  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'publish_ui', 'retire_ui', 'get_instance_state', 'set_instance_state', 'revise_ui', 'send_instance_input']
   let ui!: Presentation
   const machine = await compose(store, machine => {
     ui = new Presentation(machine, clock)

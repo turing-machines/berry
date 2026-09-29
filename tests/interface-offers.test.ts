@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {buildComposition, readComposition} from '../routines/build.ts'
-import {readInterfaces, type HTMLInterface} from '../routines/interfaces.ts'
+import {readInterfaces, type InterfaceOffer} from '../routines/interfaces.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {presentationFixture, html} from './fixtures/presentation.ts'
@@ -10,7 +10,7 @@ import {developmentTools} from '../routines/development.ts'
 import {developmentAccess} from '../composition/development.ts'
 
 const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]
-const offer: HTMLInterface = {name: 'notes', title: 'Packaged notes', fallback: 'A durable notes interface.', format: 'html', index: 'file:///index.html', actions: []}
+const offer: InterfaceOffer = {name: 'notes', title: 'Packaged notes', fallback: 'A durable notes interface.', format: 'html', index: 'file:///index.html', actions: []}
 const decode = (bytes: Uint8Array) => {const graph = importBundle(bytes); return readComposition(ref => graph.memory.get(ref), graph.root)}
 
 test('interface declarations are exact bundle content and graphics need no synthetic routine', async t => {
@@ -67,7 +67,7 @@ test('missing assets, duplicate identities and non-public or conversational hand
   const attempts = [[{...offer, index: 'file:///missing.html'}], [offer, offer], [{...offer, entry: 'absent'}],
     [{...offer, actions: [{...action, entry: 'absent'}]}], [{...offer, actions: [action, action]}], [{...offer, actions: [{...action, uses: 0}]}]]
   for (const declarations of attempts) assert.throws(() => buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, declarations))
-  assert.throws(() => readInterfaces([{...offer, format: 'a2ui'}]), /enum|expected|html/i)
+  assert.throws(() => readInterfaces([{...offer, format: '../html'}]), /Invalid interface/i)
   const chat = {path: 'chat.md', content: `---
 name: chat
 description: Conversation with an optional graphical offer.
