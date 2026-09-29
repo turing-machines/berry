@@ -1,0 +1,161 @@
+import type { Machine } from '../machine/machine.ts'
+import type { Binding } from '../machine/control/step.ts'
+import type { Clock } from '../machine/control/clock.ts'
+import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
+import { address } from '../machine/memory/value.ts'
+import { reference, isReference } from '../machine/memory/memory.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
+import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
+import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
+import { hasKeys, isObject } from '../utils/object.ts'
+import { siteFiles } from '../routines/site.ts'
+import { Site } from '../server/site.ts'
+import type { Resource } from '../server/resource.ts'
+
+const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
+const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish packaged HTML as a retained UI surface, usable in conversation or independently. Bind named actions to finite exports of this exact prepared root, within caller grants. Opening a view is separate from publication. Return references only through an explicit presentation output.',
+  input: {type: 'object', properties: {title: {type: 'string'}, fallback: {type: 'string'}, root: {type: 'string'}, index: {type: 'string'}, previous: sourceSchema,
+    actions: {type: 'array', items: {type: 'object', properties: {name: {type: 'string'}, entry: {type: 'string'}, uses: {type: 'integer'},
+      limits: {type: 'object', properties: {calls: {type: 'integer'}, steps: {type: 'integer'}, concurrency: {type: 'integer'}, timeout: {type: 'integer'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false}},
+      required: ['name', 'entry', 'uses', 'limits'], additionalProperties: false}}}, required: ['title', 'fallback', 'root', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
+const retire: ToolDefinition = {name: 'retire_ui', description: 'Retire an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
+  input: sourceSchema, output: {type: 'object'}}
+type PublicationInput = {title: string; fallback: string; root: string; index: string; previous?: SurfaceReference;
+  actions: {name: string; entry: string; uses: number; limits: UIAction['limits']}[]}
+
+// Binds machine publication to packaged HTML and disposable HTTP views. Neither
+// the page nor its URL receives the owner token or arbitrary invocation access.
+export class Presentation {
+  readonly surfaces: Surfaces
+  readonly bindings: readonly Binding[]
+  readonly resource: Resource
+  readonly #machine: Machine
+  readonly #views = new Map<string, Promise<{site: Site; url: string}>>()
+  #closed = false
+
+  constructor(machine: Machine, clock: Clock) {
+    if (!machine.state) throw new Error('Presentation requires persistent state')
+    this.#machine = machine
+    this.surfaces = new Surfaces(machine.state, clock, async interaction => {
+      // Recover admitted work even when its old binding is currently unavailable.
+      const existing = machine.queries.request(interaction.id)
+      if (existing) return existing
+      return machine.start(interaction.target, interaction.input, interaction.permissions, interaction.limits, interaction.id)
+    })
+    this.bindings = [publish, retire].map(definition => ({id: definition.name,
+      version: address({implementation: 'ui-publication-v1', definition}), tool: {definition, execute: async (input, call) => {
+        validateInput(definition, input)
+        call.signal.throwIfAborted()
+        try {
+          const accepted = await machine.queries.atCall(call.id), caller = machine.inspect(accepted.id)
+          const receipt = caller.calls.find(item => item.id === call.id)
+          if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name) throw new UIRefusal('UI publication requires an active admitted call')
+          const owner = machine.queries.first(caller.rootId)
+          let result: Publication
+          if (definition.name === retire.name) {
+            const source = readSurface(input), previous = await this.surfaces.resolve(source)
+            if (previous.owner !== owner) throw new UIRefusal('Surface is outside this agent instance')
+            result = await this.surfaces.publish(owner, call.id, {...previous, active: false}, source, call.signal)
+          } else {
+            const args = input as PublicationInput, installation = this.#installed(args.root)
+            const actions: UIAction[] = args.actions.map(item => {
+              const entry = installation.exports.find(entry => entry.name === item.entry)
+              if (!entry || entry.conversation) throw new UIRefusal('UI action requires a finite prepared export')
+              if (entry.permissions.some(id => installation.permissions.includes(id) && !caller.permissions.includes(id))) throw new UIRefusal('UI action exceeds publisher grants')
+              const target = installation.bindings.find(binding => binding.id === entry.target)!
+              return {name: item.name, root: reference(args.root), target: entry.target, permissions: entry.permissions, definition: target.definition, limits: item.limits, uses: item.uses}
+            })
+            const document = {format: 'html', content: {root: reference(args.root), index: args.index}}
+            await this.#files(document)
+            result = await this.surfaces.publish(owner, call.id, {title: args.title, fallback: args.fallback, document, actions, active: true}, args.previous, call.signal)
+          }
+          return {isError: false, content: {surface: result.surface, revision: result.revision}}
+        } catch (error) {
+          if (error instanceof UIRefusal) return {isError: true, content: {error: error.message}}
+          throw error
+        }
+      }}}))
+    const summary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format})
+    let pending: readonly {id: string; error: string}[] = []
+    this.resource = {name: 'ui', open: async () => { pending = await this.surfaces.recover() }, close: () => this.close(),
+      read: async () => ({items: (await this.surfaces.list()).map(summary),
+        pending: (await this.surfaces.pending()).map(item => ({id: item.id, source: item.source,
+          error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
+      send: async (value, signal) => {
+        signal.throwIfAborted()
+        if (!isObject(value) || !['resolve', 'mount', 'unmount'].includes(String(value.operation))
+          || !hasKeys(value, value.operation === 'resolve' ? ['operation', 'source'] : ['operation', 'source', 'mount'])) throw new UIRefusal('Unknown UI operation')
+        const source = readSurface(value.source), publication = await this.surfaces.resolve(source)
+        if (value.operation !== 'resolve' && (typeof value.mount !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.mount))) throw new UIRefusal('Invalid mount identity')
+        if (value.operation === 'unmount') { await this.unmount(source, value.mount as string); return {closed: true} }
+        const head = (await this.surfaces.list()).find(item => item.surface === source.surface)!
+        return {...summary(publication), current: head.revision === source.revision && head.active,
+          ...(value.operation === 'mount' ? {url: await this.mount(source, value.mount as string)} : {})}
+      },
+      subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
+    }
+  }
+
+  #installed(root: string) {
+    const found = this.#machine.installations.find(item => item.root === root)
+    if (!found?.available) throw new UIRefusal(found?.reason ?? 'Unknown prepared UI root')
+    return found.installation
+  }
+
+  async #files(document: Publication['document']) {
+    const value = document.content
+    if (document.format !== 'html' || !isObject(value) || !hasKeys(value, ['root', 'index']) || !isReference(value.root!) || typeof value.index !== 'string') throw new UIRefusal('Unsupported UI document')
+    const source = this.#installed(value.root.$ref), graph = importBundle(await this.#machine.export(source.composition.$ref))
+    try { return siteFiles(ref => graph.memory.get(ref), graph.root, value.index) }
+    catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid HTML resources') }
+  }
+
+  async mount(source: SurfaceReference, mount: string): Promise<string> {
+    const publication = await this.surfaces.resolve(source)
+    const head = (await this.surfaces.list()).find(item => item.surface === source.surface)
+    if (!head?.active || head.revision !== source.revision) throw new UIRefusal('Historical UI is inert; open the current revision in Resources')
+    if (this.#closed) throw new UIRefusal('UI host is closed')
+    const key = address([source, mount])
+    let view = this.#views.get(key)
+    if (!view) {
+      if (this.#views.size >= 16) throw new UIRefusal('UI view capacity reached')
+      view = (async () => {
+        const files = await this.#files(publication.document)
+        const site = new Site({...files,
+          call: async (name, input, requestId) => {
+            try {
+              const interaction = await this.surfaces.accept(source, name, input ?? null, requestId)
+              return {interactionId: interaction.id, executionId: interaction.executionId!}
+            } catch (error) {
+              if (error instanceof UIRefusal) return {refused: error.message}
+              throw error
+            }
+          },
+          inspect: async id => {
+            const interaction = await this.surfaces.interaction(source, id)
+            return {interactionId: id, executionId: interaction.executionId!, outcome: this.#machine.inspect(interaction.executionId!).outcome}
+          },
+        })
+        try { return {site, url: await site.listen()} } catch (error) { await site.close(); throw error }
+      })()
+      this.#views.set(key, view)
+      void view.catch(() => { if (this.#views.get(key) === view) this.#views.delete(key) })
+    }
+    return (await view).url
+  }
+
+  async unmount(source: SurfaceReference, mount: string): Promise<void> {
+    const key = address([source, mount]), view = this.#views.get(key)
+    if (!view) return
+    // Delete only after closing; a concurrent retry must not overlap listeners.
+    const opened = await view.catch(() => undefined)
+    await opened?.site.close()
+    if (this.#views.get(key) === view) this.#views.delete(key)
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true
+    await Promise.all([...this.#views.values()].map(async view => { const opened = await view.catch(() => undefined); await opened?.site.close() }))
+    this.#views.clear()
+  }
+}

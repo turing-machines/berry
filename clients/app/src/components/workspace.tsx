@@ -16,6 +16,8 @@ import { ServicePane, type ServiceView } from './service.tsx'
 import { Activity } from './activity.tsx'
 import { Views } from '../views.ts'
 import { useAutoScroll } from '../scroll.ts'
+import { Surface, type SurfaceView } from './surface.tsx'
+import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 
 type Panel = { type: 'activity' } | { type: 'browser' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
 
@@ -23,7 +25,9 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const { color, mode, setMode, error: themeError } = useTheme()
   const { width } = useWindowDimensions()
-  const [place, setPlace] = useState<'chat' | 'agents' | 'settings' | 'service' | 'resources'>('chat')
+  const [place, setPlace] = useState<'chat' | 'agents' | 'settings' | 'service' | 'resources' | 'surface'>('chat')
+  const [surface, setSurface] = useState<SurfaceReference>()
+  const surfaces = useResource<{items: SurfaceView[]; pending: {id: string; error: string}[]}>(api, 'ui', state.resources?.includes('ui') ?? false)
   const [instanceSearch, setInstanceSearch] = useState('')
   const views = useMemo(() => new Views(environment.storage, `${api.url}/${state.machineId}/${state.generation}/closed-views`), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
@@ -137,6 +141,13 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     {place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
       <Text style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Resources</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>Inspect work and reopen its views. Closing a view keeps its work running.</Text>
+      {!!surfaces.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Interfaces</Text>}
+      {(surfaces.value?.items ?? []).map(item => <View key={item.surface} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border}}>
+        <Text style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
+        <Text style={{color: color.secondary}}>{item.fallback}</Text>
+        <Button label={`View interface: ${item.title}`} disabled={!item.active} onPress={() => {setSurface({surface: item.surface, revision: item.revision}); setPlace('surface')}} />
+      </View>)}
+      {(surfaces.value?.pending ?? []).map(item => <Text key={item.id} selectable style={{color: color.danger}}>UI action unresolved: {item.error}</Text>)}
       {!!state.instances?.length && <Text style={{color: color.ink, fontSize: 18}}>Agent instances</Text>}
       {!!state.instances?.length && <TextInput accessibilityLabel="Find saved work" placeholder="Find saved work" placeholderTextColor={color.muted}
         value={instanceSearch} onChangeText={setInstanceSearch} style={{color: color.ink, padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10}} />}
@@ -188,6 +199,9 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
           onPress={() => { void conversation.removeAgent(item.id) }} />}
       </View>})}
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
+    </ScrollView> : place === 'surface' && surface ? <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
+      <Button label="Back to Resources" onPress={() => setPlace('resources')} />
+      <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity} />
     </ScrollView> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
       close={() => { if (serviceId) void views.close(serviceId); setPlace('resources') }} /> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
@@ -213,7 +227,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     </ScrollView> : <KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView {...scroll} accessibilityLabel="Conversation history" style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}>
         {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>{agent?.conversation ? 'Send a message or bring a file to work on.' : 'No conversation interface. View the result in Activity.'}</Text>}
-        {state.messages.map(message => <Message key={message.id} value={message.content} mine={message.role === 'user'} onOpen={onOpen} />)}
+        {state.messages.map(message => <Message key={message.id} value={message.content} mine={message.role === 'user'} onOpen={onOpen}
+          renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`} api={api} source={source} identity={environment.identity} />} />)}
         {state.pending && !state.messages.some(message => message.id === state.pending!.id) && <View style={{ gap: 5, alignItems: 'flex-end' }}>
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{ color: color.muted, fontSize: 11 }}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
         </View>}

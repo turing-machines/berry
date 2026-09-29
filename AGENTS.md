@@ -37,6 +37,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+UI foundation clarification (2026-09-29): the user authorized implementation of
+the shared presentation/interaction foundation. Generated UI is a producer,
+independent of conversation or graphical placement. `machine/ui/` owns retained
+publication revisions and interaction admission over State; composition binds
+exact prepared handlers under publisher grants and supplies isolated HTML
+mounts. Never route page input to an ambient conversation or treat page-authored
+flags as privileged approval. Historical UI stays inert until explicit opening;
+closing a view does not cancel accepted work. Retry one interaction using the
+same source, request ID, input, target and recorded deadline. The first HTML
+profile and its limits are in [UI publication](docs/UI_PRESENTATION.md); A2UI,
+AG-UI, MCP Apps, bundle interface offers, durable browser outboxes across mounts
+and the installed-desktop product gate remain separate work.
+
 Model admission clarification (2026-09-29): requirements apply to every model
 operation and interaction, including future live/realtime sessions. Keep common
 constraint measurements, scopes, units and structured preparation refusal in

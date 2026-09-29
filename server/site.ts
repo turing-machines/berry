@@ -7,7 +7,7 @@ export type SiteContent = Readonly<{
   files: readonly Readonly<{ path: string; mimeType: string; bytes: Uint8Array }>[]
   index: string
   call(name: string, input: Json | undefined, requestId: string): Promise<Json>
-  inspect(id: string): Json
+  inspect(id: string): Json | Promise<Json>
 }>
 
 // An ordinary HTTP origin. The unguessable path grants this site's operations,
@@ -92,7 +92,7 @@ export class Site {
             const input = object(await body(request), ['requestId', 'input'])
             if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(input.requestId)) throw new HTTPError(400, 'Invalid requestId')
             json(await this.#content.call(id, input.input, input.requestId), 202)
-          } else if (operation === 'executions' && request.method === 'GET') json(this.#content.inspect(id))
+          } else if (operation === 'executions' && request.method === 'GET') json(await this.#content.inspect(id))
           else throw new HTTPError(404, 'Unknown API endpoint')
         } finally { this.#pending-- }
       } else if (request.method === 'GET' || request.method === 'HEAD') {

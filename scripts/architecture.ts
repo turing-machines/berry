@@ -22,7 +22,7 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts'].includes(to)) return true
     if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
@@ -31,6 +31,8 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/history/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/')
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
+  if (from.startsWith('machine/ui/')) return to.startsWith('machine/ui/') || to.startsWith('machine/memory/')
+    || ['machine/history/state.ts', 'machine/control/clock.ts', 'machine/control/tool-definition.ts', 'machine/control/limits.ts'].includes(to)
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
     || ['machine/models/generation.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [

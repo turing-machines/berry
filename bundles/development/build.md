@@ -4,7 +4,7 @@ description: Implement one requested development attempt and report prepared art
 model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 65536
-tools: [build_agent, prepare_agent, start_agent, inspect_agent, serve, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
+tools: [get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
 input:
   type: object
   properties:
@@ -545,6 +545,37 @@ builder can host and test a site through serve and the browser tools:
    The coordinator independently reads your recorded Tool calls and their results
    for review. A claim in summary is not test evidence. Native callable exports
    also need representative inspect_agent tests in the report; use actual endpoint execution IDs from process IO or start_agent receipts.
+
+For a retained interactive form shared between conversation and a graphical
+view, use `publish_ui` after preparation. Supply `{title, fallback, root, index,
+actions:[{name,entry,uses,limits:{calls,steps,concurrency,timeout}}]}`. `root` is
+the exact prepared installation root. Each action selects a finite public export
+of that root. The publisher must itself hold the external resource grants that
+the handler requires; publication cannot borrow the prepared agent's authority.
+No action is routed to the currently selected conversation. Use `previous:
+{surface,revision}` for an explicit revision replacement. `retire_ui` with that
+reference refuses new actions without cancelling accepted work or deleting data.
+
+`publish_ui` returns `{surface,revision}`; keep this exact reference. The shared
+client lists publications in Resources. A code coordinator can present one in a
+completed response using `content:{presentation:[{text:"Description"}, reference]}`
+inside the ordinary `response.completed` message. A string containing that JSON,
+a Markdown fence, and a user message do not publish interactive content. Viewing
+history remains inert until the user explicitly opens the interface. Presentation
+is separate from the model's input/media format. This first profile supports text
+and surface references, not A2UI components or a new expression language.
+
+Surface HTML uses the same relative HTTP paths as a site, but `api/calls/name`
+selects a declared action name, not any public export. The response contains
+`{interactionId,executionId}` or `{refused}`. Poll `api/executions/` with the
+**interactionId** to observe its outcome. Allocate an ID before submission and
+retain the exact action, input and ID until acknowledgement; retry the same
+request after a lost response. A deliberate second action needs a new ID even
+when its input is equal. Do not automatically resubmit on reload. Draft and
+outbox browser storage are temporary: durable application records belong in
+machine state. Closing a mount loses its temporary origin, but not accepted
+work. Cross-host draft/outbox recovery and automatic interface offers on agent
+bundles remain later work. Ordinary standalone sites still use `serve` above.
 
 For an application with an authored backend process, write its server and UI
 files in a dedicated workspace directory using write_file; new files create

@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { presentationFixture } from '../tests/fixtures/presentation.ts'
+import { Host } from '../composition/host.ts'
+
+const directory = mkdtempSync(join(tmpdir(), 'berry-presentation-ui-'))
+console.log(`UI foundation acceptance: ${directory}`)
+const fixture = await presentationFixture()
+const published = await fixture.publish()
+const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
+const assets = await serveAssets(resolve('clients/app/dist'), 0)
+const token = randomBytes(32).toString('hex')
+const host = new Host(fixture.machine, {token, entry: fixture.entry, executionId: published.executionId, clientOrigin: assets.url,
+  limits: {calls: 16, steps: 48, concurrency: 1, timeout: 30000}}, fixture.clock, [fixture.ui.resource])
+try {
+  const machine = await host.listen(), configuration = join(directory, 'configuration.json')
+  writeFileSync(configuration, JSON.stringify({client: assets.url, machine, token, artifacts: directory}), {mode: 0o600})
+  const child = spawn(process.execPath, ['clients/app/scripts/presentation.mjs', configuration], {stdio: 'inherit', timeout: 120000})
+  const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
+  assert.equal(status, 0)
+  assert.deepEqual((await fixture.machine.state!.get('user', 'ui-notes')).value, ['from conversation', 'from page'])
+  assert.equal(fixture.machine.executions.length, 4, 'One publisher, two saves and one read; no rendering inference')
+  console.log('PASS: shared UI in conversation and Resources, isolated HTML, lost acknowledgement/reload, durable notes, no inference')
+} finally {await host.close(); await fixture.close(); await assets.close()}

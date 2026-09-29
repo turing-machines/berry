@@ -754,7 +754,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
           .replace('interaction: stream', 'interaction: request')
-          .replace(/^tools: \[build_agent,.*$/m, 'tools: [build_agent, prepare_agent, start_agent, inspect_agent]')
+          .replace(/^tools: \[[^\n]*build_agent,.*$/m, 'tools: [build_agent, prepare_agent, start_agent, inspect_agent]')
         return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text
           : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
