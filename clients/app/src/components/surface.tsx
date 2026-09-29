@@ -7,6 +7,7 @@ import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string}
+export type InterfaceOffer = {root: string; name: string; title: string; fallback: string; target?: string; available: boolean; reason?: string; selection: {id: string; root: string; version: number}}
 type Resolved = SurfaceView & {current: boolean; url?: string}
 
 // A retained reference is inert on replay. Only an explicit open mounts code.

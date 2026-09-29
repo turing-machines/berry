@@ -49,12 +49,20 @@ try {
   await page.screenshot({path: join(config.artifacts, 'standalone.png')})
   await page.getByRole('button', {name: 'Close interface', exact: true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
+  await page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await page.getByRole('button', {name: 'Open graphical interface: Packaged notes', exact: true}).click()
+  await expect(page.locator('iframe')).toHaveCount(0)
+  await page.getByRole('button', {name: 'Open interface: Packaged notes', exact: true}).click()
+  const packaged = page.frameLocator('iframe[title="Packaged notes"]')
+  await packaged.getByRole('button', {name: 'Load saved', exact: true}).click()
+  await expect(packaged.locator('#result')).toContainText('from page')
+  await page.screenshot({path: join(config.artifacts, 'declared-interface.png')})
   await page.reload()
   await expect(page.getByText('Before the form', {exact: true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
   assert.deepEqual(errors, [])
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({status: 'passed', errors,
-    scenarios: ['inert conversation replay', 'ordinary HTML in chat and page', 'origin isolation', 'lost acknowledgement and frame reload', 'retained application data', 'close without cancelling work']}, null, 2))
+    scenarios: ['inert conversation replay', 'ordinary HTML in chat and page', 'origin isolation', 'lost acknowledgement and frame reload', 'retained application data', 'close without cancelling work', 'declared interface from Agents']}, null, 2))
 } catch(error) {
   await page.screenshot({path: join(config.artifacts, 'failure.png')}).catch(() => {})
   throw error

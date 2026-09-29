@@ -574,8 +574,26 @@ request after a lost response. A deliberate second action needs a new ID even
 when its input is equal. Do not automatically resubmit on reload. Draft and
 outbox browser storage are temporary: durable application records belong in
 machine state. Closing a mount loses its temporary origin, but not accepted
-work. Cross-host draft/outbox recovery and automatic interface offers on agent
-bundles remain later work. Ordinary standalone sites still use `serve` above.
+work. Cross-host draft/outbox recovery remains later work. Ordinary standalone
+sites still use `serve` above.
+
+For a graphical interface offered by an installed composition, declare it during
+`build_agent` with `interfaces:[{name:"diary",title:"My diary",fallback:"Read and
+save entries",format:"html",index:"file:///index.html",entry:"assistant",
+actions:[{name:"save",entry:"save_entry",uses:128,
+limits:{calls:16,steps:48,concurrency:1,timeout:30000}}]}]`.
+The optional `entry` associates this offer with a public agent export; omit it
+for an independent graphical interface. Its agent export can also declare
+`conversation:true`. Every action recipient must be a finite public export in
+the same composition. Pack the HTML and its dependencies as resources. A static
+interface can have `sources:[]`, no entry and `actions:[]`; do not create a dummy
+routine to make its graphical view appear. Preparation validates these contracts
+under receiving-machine grants. Selected installations' offers appear in Agents;
+preparation, listing and opening graphics do not run the associated agent. This
+association does not select a live instance or its conversation. Action state is
+owned explicitly by the handler. Existing opened interfaces retain their exact
+root when installation selection changes. The current finite action allowances
+are per published surface; do not describe them as unlimited application usage.
 
 For an application with an authored backend process, write its server and UI
 files in a dedicated workspace directory using write_file; new files create

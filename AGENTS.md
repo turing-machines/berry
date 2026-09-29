@@ -47,8 +47,14 @@ flags as privileged approval. Historical UI stays inert until explicit opening;
 closing a view does not cancel accepted work. Retry one interaction using the
 same source, request ID, input, target and recorded deadline. The first HTML
 profile and its limits are in [UI publication](docs/UI_PRESENTATION.md); A2UI,
-AG-UI, MCP Apps, bundle interface offers, durable browser outboxes across mounts
+AG-UI, MCP Apps, durable browser outboxes across mounts
 and the installed-desktop product gate remain separate work.
+Native bundle interface offers are now optional composition content, validated
+at build and receiving-side load and projected from selected installations.
+Opening an offer publishes its exact prepared HTML and handler bindings without
+fabricating an agent execution. An export association is not attachment to a
+specific live instance and does not route input to its conversation. Existing
+publications retain their old roots after installation selection changes.
 
 Model admission clarification (2026-09-29): requirements apply to every model
 operation and interaction, including future live/realtime sessions. Keep common

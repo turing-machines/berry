@@ -6,11 +6,17 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { presentationFixture } from '../tests/fixtures/presentation.ts'
 import { Host } from '../composition/host.ts'
+import {buildComposition} from '../routines/build.ts'
+import {html} from '../tests/fixtures/presentation.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-presentation-ui-'))
 console.log(`UI foundation acceptance: ${directory}`)
 const fixture = await presentationFixture()
 const published = await fixture.publish()
+const interfaceRoot = await fixture.machine.install(buildComposition(fixture.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
+  [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}],
+  [{name: 'notes', title: 'Packaged notes', fallback: 'Notes from an installed interface.', format: 'html', index: 'file:///index.html', entry: 'save', actions: fixture.configuration.actions}]), ['get_state', 'set_state'])
+await fixture.machine.selectInstallation('notes', 0, interfaceRoot)
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = await serveAssets(resolve('clients/app/dist'), 0)
 const token = randomBytes(32).toString('hex')
@@ -23,6 +29,6 @@ try {
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
   assert.equal(status, 0)
   assert.deepEqual((await fixture.machine.state!.get('user', 'ui-notes')).value, ['from conversation', 'from page'])
-  assert.equal(fixture.machine.executions.length, 4, 'One publisher, two saves and one read; no rendering inference')
+  assert.equal(fixture.machine.executions.length, 5, 'One publisher, two saves and two reads; no rendering inference')
   console.log('PASS: shared UI in conversation and Resources, isolated HTML, lost acknowledgement/reload, durable notes, no inference')
 } finally {await host.close(); await fixture.close(); await assets.close()}

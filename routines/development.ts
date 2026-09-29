@@ -10,6 +10,7 @@ import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
 import type { ResourceContent } from './resources.ts'
 import { readResources } from './resources.ts'
+import { interfacesSchema, type HTMLInterface } from './interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { Endpoint } from '../machine/endpoint.ts'
 import { MediaType } from '../utils/media-type.ts'
@@ -70,6 +71,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } },
         required: ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
+      interfaces: interfacesSchema,
       exports: strings, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
       resources: { type: 'array', items: { type: 'object', properties: {
         uri: { type: 'string' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
@@ -91,7 +93,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           throw new Error(`resources[${index}].mimeType: text is encoded as UTF-8; use charset=utf-8 or supply blob with bytes matching the declared charset`)
         }
         return {uri: resource.uri, mimeType: resource.mimeType, blob: resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')}
-      }))) })),
+      }), args.interfaces as readonly HTMLInterface[] | undefined ?? [])) })),
     binding('prepare_agent', 'Bind a retained composition to permitted machine resources. Returns an exact prepared root for invocation, imports or hosting. Does not install it in Agents or start work.', {
       root: { type: 'string' }, permissions: permissionSchema,
     }, ['root'], async args => {
@@ -104,7 +106,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         .map(value => ({ address: exportedReference(source, value.definition.name)!, ...value.definition }))
       return { root, compositionRoot: authorized(root).composition.$ref, permissions: authorized(root).permissions,
         exports: machine.installations.find(item => item.root === root)!.installation.exports,
-        content: values }
+        content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
     }),
     binding('install_agent', 'Install a prepared composition in the user environment, replace an explicitly identified installation, or remove it with root:null. Agents lists its callable exports. New installations use version:0. Does not start, stop or modify instances or data.', {
       id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},

@@ -7,6 +7,8 @@ import { link } from '../machine/memory/link.ts'
 import { Compiler, readCompiledSource, type Source, type CompiledSource } from './compile.ts'
 import { isCallable, type CallableDefinition, type SourceDefinition } from './parse.ts'
 import { buildResources, readResources, type Resource, type ResourceContent } from './resources.ts'
+import { readInterfaces, type HTMLInterface } from './interfaces.ts'
+import { htmlFiles } from './html.ts'
 
 export type CompositionImport = Readonly<{ name: string; composition: Reference; export: string }>
 export type BuildImport = Readonly<{ name: string; bundle: Uint8Array; export: string }>
@@ -19,10 +21,12 @@ export type CompositionDefinition = Readonly<{
   requirements: readonly string[]
   imports?: readonly CompositionImport[]
   resources?: readonly Resource[]
+  interfaces?: readonly HTMLInterface[]
 }>
 
 export function buildComposition(sources: readonly Source[], entry: string | null, exports: readonly string[] = [],
-  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = []): Uint8Array {
+  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = [], interfaces: readonly HTMLInterface[] = []): Uint8Array {
+  if (!Array.isArray(interfaces)) throw new Error('Interfaces must be an array')
   const memory = new Memory()
   if (requirements.includes('load') || imports.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
   const importedSources = new Map<string, { ref: string; source: SourceDefinition }>()
@@ -48,7 +52,9 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
     entry: compiled.entry !== null && compiled.routines.includes(compiled.entry) ? compiled.entry : null,
     routines: compiled.routines.map(name => reference(addresses.get(name)!)),
     exports: compiled.exports.map(name => reference(addresses.get(name)!)), requirements: compiled.requirements.filter(id => !names.has(id)),
-    ...(dependencies.length ? { imports: dependencies } : {}), ...(retained.length ? { resources: retained } : {}) })
+    ...(dependencies.length ? { imports: dependencies } : {}), ...(retained.length ? { resources: retained } : {}),
+    ...(interfaces.length ? {interfaces: readInterfaces(interfaces)} : {}) })
+  if (interfaces.length) readComposition(ref => memory.get(ref), root)
   return exportBundle(memory, root)
 }
 
@@ -65,7 +71,7 @@ export function exportedReference(composition: Composition, name: string): strin
 export function readComposition(read: (ref: string) => Json, root: string): Composition {
   const definition = immutable(read(root)) as CompositionDefinition
   if (!definition || !hasKeys(definition, ['entry', 'exports', 'implementation', 'requirements', 'routines',
-    ...(definition.imports === undefined ? [] : ['imports']), ...(definition.resources === undefined ? [] : ['resources'])])
+    ...(definition.imports === undefined ? [] : ['imports']), ...(definition.resources === undefined ? [] : ['resources']), ...(definition.interfaces === undefined ? [] : ['interfaces'])])
     || definition.implementation !== 'composition-v1'
     || definition.entry !== null && (typeof definition.entry !== 'string' || !definition.entry)
     || !Array.isArray(definition.routines) || !Array.isArray(definition.exports)
@@ -124,5 +130,17 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
   const guidance = new Set([...sources.values()].filter(value => !isCallable(value.source)).map(value => value.source.definition.name))
   if ([...guidance].some(name => imported.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting instruction identity')
   if (required.size !== definition.requirements.length || definition.requirements.some(id => !required.has(id))) throw new Error('Composition requirements do not match dependencies')
+  if (definition.interfaces !== undefined) {
+    const publicSources = [...exports, ...routines.filter(source => source.definition.name === definition.entry)]
+    const resources = definition.resources ? readResources(read, definition.resources) : []
+    for (const offer of readInterfaces(definition.interfaces)) {
+      htmlFiles(resources, offer.index)
+      if (offer.entry !== undefined && !publicSources.some(source => isCallable(source) && source.definition.name === offer.entry)) throw new Error('Interface association requires a public callable export')
+      for (const action of offer.actions) {
+        const handler = publicSources.find(source => source.definition.name === action.entry)
+        if (!handler || !isCallable(handler) || 'conversation' in handler && handler.conversation) throw new Error('Interface action requires a finite public callable export')
+      }
+    }
+  }
   return Object.freeze({ definition, routines, exports, sources })
 }

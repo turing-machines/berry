@@ -106,6 +106,11 @@ export class Surfaces {
     return ledger.interactions.filter(item => !item.executionId)
   }
 
+  async published(owner: string, requestId: string): Promise<Publication | undefined> {
+    const {ledger} = await this.#read(), request = address([owner, requestId])
+    return ledger.publications.find(item => item.request === request)
+  }
+
   async resolve(source: SurfaceReference): Promise<Publication> {
     source = immutable(readSurface(source))
     const {ledger} = await this.#read()

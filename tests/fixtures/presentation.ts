@@ -105,6 +105,6 @@ export function step({state,results}) {
     if (outcome.status !== 'completed') throw new Error(JSON.stringify(outcome))
     return {executionId, sources: outcome.content as readonly SurfaceReference[]}
   }
-  return {machine, ui, root, clock, code, store, configuration, publish, entry: {target: 'publisher', permissions: ['publish_ui', 'retire_ui', 'get_state', 'set_state'], conversation: true as const},
+  return {machine, ui, root, clock, code, store, sources, configuration, publish, entry: {target: 'publisher', permissions: ['publish_ui', 'retire_ui', 'get_state', 'set_state'], conversation: true as const},
     close: async () => {await ui.close(); await machine.close(); await code.close()}}
 }

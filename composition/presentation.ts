@@ -11,13 +11,12 @@ import { hasKeys, isObject } from '../utils/object.ts'
 import { siteFiles } from '../routines/site.ts'
 import { Site } from '../server/site.ts'
 import type { Resource } from '../server/resource.ts'
+import { actionSchema, bindInterfaceActions, readInterfaces } from '../routines/interfaces.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
 const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish packaged HTML as a retained UI surface, usable in conversation or independently. Bind named actions to finite exports of this exact prepared root, within caller grants. Opening a view is separate from publication. Return references only through an explicit presentation output.',
   input: {type: 'object', properties: {title: {type: 'string'}, fallback: {type: 'string'}, root: {type: 'string'}, index: {type: 'string'}, previous: sourceSchema,
-    actions: {type: 'array', items: {type: 'object', properties: {name: {type: 'string'}, entry: {type: 'string'}, uses: {type: 'integer'},
-      limits: {type: 'object', properties: {calls: {type: 'integer'}, steps: {type: 'integer'}, concurrency: {type: 'integer'}, timeout: {type: 'integer'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false}},
-      required: ['name', 'entry', 'uses', 'limits'], additionalProperties: false}}}, required: ['title', 'fallback', 'root', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
+    actions: {type: 'array', items: actionSchema}}, required: ['title', 'fallback', 'root', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
 const retire: ToolDefinition = {name: 'retire_ui', description: 'Retire an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
 type PublicationInput = {title: string; fallback: string; root: string; index: string; previous?: SurfaceReference;
@@ -58,13 +57,9 @@ export class Presentation {
             result = await this.surfaces.publish(owner, call.id, {...previous, active: false}, source, call.signal)
           } else {
             const args = input as PublicationInput, installation = this.#installed(args.root)
-            const actions: UIAction[] = args.actions.map(item => {
-              const entry = installation.exports.find(entry => entry.name === item.entry)
-              if (!entry || entry.conversation) throw new UIRefusal('UI action requires a finite prepared export')
-              if (entry.permissions.some(id => installation.permissions.includes(id) && !caller.permissions.includes(id))) throw new UIRefusal('UI action exceeds publisher grants')
-              const target = installation.bindings.find(binding => binding.id === entry.target)!
-              return {name: item.name, root: reference(args.root), target: entry.target, permissions: entry.permissions, definition: target.definition, limits: item.limits, uses: item.uses}
-            })
+            let actions: readonly UIAction[]
+            try { actions = bindInterfaceActions(args.root, installation, args.actions, caller.permissions) }
+            catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI actions') }
             const document = {format: 'html', content: {root: reference(args.root), index: args.index}}
             await this.#files(document)
             result = await this.surfaces.publish(owner, call.id, {title: args.title, fallback: args.fallback, document, actions, active: true}, args.previous, call.signal)
@@ -78,11 +73,16 @@ export class Presentation {
     const summary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format})
     let pending: readonly {id: string; error: string}[] = []
     this.resource = {name: 'ui', open: async () => { pending = await this.surfaces.recover() }, close: () => this.close(),
-      read: async () => ({items: (await this.surfaces.list()).map(summary),
+      read: async () => ({items: (await this.surfaces.list()).map(summary), offers: await this.offers(),
         pending: (await this.surfaces.pending()).map(item => ({id: item.id, source: item.source,
           error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
       send: async (value, signal) => {
         signal.throwIfAborted()
+        if (isObject(value) && value.operation === 'launch') {
+          if (!hasKeys(value, ['operation', 'root', 'name', 'requestId']) || typeof value.root !== 'string' || typeof value.name !== 'string'
+            || typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new UIRefusal('Invalid interface launch')
+          return this.launch(value.root, value.name, value.requestId, signal)
+        }
         if (!isObject(value) || !['resolve', 'mount', 'unmount'].includes(String(value.operation))
           || !hasKeys(value, value.operation === 'resolve' ? ['operation', 'source'] : ['operation', 'source', 'mount'])) throw new UIRefusal('Unknown UI operation')
         const source = readSurface(value.source), publication = await this.surfaces.resolve(source)
@@ -94,6 +94,41 @@ export class Presentation {
       },
       subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
     }
+  }
+
+  async #declared(root: string) {
+    const found = this.#machine.installations.find(item => item.root === root)
+    if (!found) throw new UIRefusal('Unknown prepared UI root')
+    const definition = await this.#machine.value(found.installation.composition.$ref)
+    if (!isObject(definition) || definition.implementation !== 'composition-v1') throw new UIRefusal('Unsupported interface composition')
+    return {found, interfaces: definition.interfaces === undefined ? [] : readInterfaces(definition.interfaces)}
+  }
+
+  async offers() {
+    const groups = await Promise.all(this.#machine.selections.filter(selection => selection.root !== null).map(async selection => {
+      const {found, interfaces} = await this.#declared(selection.root!)
+      return interfaces.map(offer => ({root: found.root, name: offer.name, title: offer.title, fallback: offer.fallback, selection,
+        ...(offer.entry ? {target: found.installation.exports.find(entry => entry.name === offer.entry)!.target} : {}),
+        available: found.available, ...(found.reason ? {reason: found.reason} : {})}))
+    }))
+    return groups.flat()
+  }
+
+  // Owner API: selecting an already prepared interface grants only its recorded
+  // handlers. No routine or agent instance is fabricated just to open graphics.
+  async launch(root: string, name: string, requestId: string, signal?: AbortSignal): Promise<SurfaceReference> {
+    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new UIRefusal('Invalid interface launch identity')
+    const owner = `interface:${address([root, name, requestId]).slice(7)}`
+    const prior = await this.surfaces.published(owner, 'launch')
+    if (prior) return {surface: prior.surface, revision: prior.revision}
+    const installation = this.#installed(root), {interfaces} = await this.#declared(root)
+    const offer = interfaces.find(item => item.name === name)
+    if (!offer) throw new UIRefusal('Unknown declared interface')
+    const document = {format: offer.format, content: {root: reference(root), index: offer.index}}
+    const actions = bindInterfaceActions(root, installation, offer.actions, installation.permissions)
+    await this.#files(document)
+    const publication = await this.surfaces.publish(owner, 'launch', {title: offer.title, fallback: offer.fallback, document, actions, active: true}, undefined, signal)
+    return {surface: publication.surface, revision: publication.revision}
   }
 
   #installed(root: string) {

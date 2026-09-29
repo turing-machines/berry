@@ -23,6 +23,7 @@ import { compose } from './compose.ts'
 import { developmentTools, developmentNames } from '../routines/development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
+import type { HTMLInterface } from '../routines/interfaces.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -31,6 +32,7 @@ type Declaration = Readonly<{
   exports?: readonly string[]
   imports?: readonly Readonly<{ name: string; bundle: string; export: string }>[]
   resources?: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]
+  interfaces?: readonly HTMLInterface[]
   entry: string
   startup?: true
   permissions: readonly string[]
@@ -75,7 +77,7 @@ function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'pe
 export function buildAssembly(path: string): Uint8Array {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'imports', 'resources', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'imports', 'resources', 'interfaces', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.components !== undefined && !strings(data.components)
     || data.routines !== undefined && !strings(data.routines)
     || data.exports !== undefined && !strings(data.exports)) throw new Error('Invalid assembly declaration')
@@ -98,7 +100,7 @@ export function buildAssembly(path: string): Uint8Array {
   const composition = importBundle(buildComposition((data.routines ?? []).flatMap(file => loadSources(relative(file))),
     data.entry, data.exports ?? [], [...(data.components ?? []), ...(catalog?.models.map(model => model.connection) ?? [])],
     (data.imports ?? []).map(item => ({ ...item, bundle: readFileSync(relative(item.bundle)) })),
-    loadResources((data.resources ?? []).map(item => ({ ...item, path: relative(item.path) })))))
+    loadResources((data.resources ?? []).map(item => ({ ...item, path: relative(item.path) }))), data.interfaces ?? []))
   memory.prepare(Array.from(composition.memory.closure(composition.root), ref => composition.memory.get(ref))).publish()
   const entry = readComposition(ref => memory.get(ref), composition.root).definition.entry ?? data.entry
   const root = memory.put({ implementation: 'assembly-v1',

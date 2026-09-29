@@ -16,7 +16,7 @@ import { ServicePane, type ServiceView } from './service.tsx'
 import { Activity } from './activity.tsx'
 import { Views } from '../views.ts'
 import { useAutoScroll } from '../scroll.ts'
-import { Surface, type SurfaceView } from './surface.tsx'
+import { Surface, type SurfaceView, type InterfaceOffer } from './surface.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 
 type Panel = { type: 'activity' } | { type: 'browser' } | { type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean }
@@ -27,7 +27,21 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const { width } = useWindowDimensions()
   const [place, setPlace] = useState<'chat' | 'agents' | 'settings' | 'service' | 'resources' | 'surface'>('chat')
   const [surface, setSurface] = useState<SurfaceReference>()
-  const surfaces = useResource<{items: SurfaceView[]; pending: {id: string; error: string}[]}>(api, 'ui', state.resources?.includes('ui') ?? false)
+  const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', state.resources?.includes('ui') ?? false)
+  const [interfaceError, setInterfaceError] = useState('')
+  const [openingInterface, setOpeningInterface] = useState(false)
+  const openInterface = async (offer: InterfaceOffer) => {
+    setInterfaceError(''); setOpeningInterface(true)
+    try {
+      // A reusable installed interface is a presentation scope, not a singleton
+      // agent. Retrying/reopening this launcher action recovers the same surface.
+      const source = await api.resource('ui', new AbortController().signal, {operation: 'launch', root: offer.root, name: offer.name, requestId: 'launcher'}) as SurfaceReference
+      setSurface(source); setPlace('surface')
+    } catch (error) { setInterfaceError(error instanceof Error ? error.message : 'Could not open interface') }
+    finally {setOpeningInterface(false)}
+  }
+  const offerButton = (offer: InterfaceOffer) => <Button key={`${offer.selection.id}/${offer.name}`} label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
+    disabled={!offer.available || openingInterface || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
   const [instanceSearch, setInstanceSearch] = useState('')
   const views = useMemo(() => new Views(environment.storage, `${api.url}/${state.machineId}/${state.generation}/closed-views`), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
@@ -195,9 +209,18 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
             onPress={() => { void showInstance(conversation.launch(item.id)) }} />}
           </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
+        {(surfaces.value?.offers ?? []).filter(offer => offer.target === item.target && (!item.selection || offer.selection.id === item.selection.id)).map(offerButton)}
         {item.selection && <Button label={`Remove ${label}`} icon="remove-circle-outline" disabled={state.status !== 'connected' || !!state.resetting}
           onPress={() => { void conversation.removeAgent(item.id) }} />}
       </View>})}
+      {(surfaces.value?.offers ?? []).filter(offer => !state.agents?.some(agent => agent.target === offer.target && (!agent.selection || agent.selection.id === offer.selection.id))).map(offer =>
+        <View key={`${offer.selection.id}/${offer.name}`} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+          <Text style={{color: color.ink, fontWeight: '600'}}>{offer.title}</Text>
+          <Text style={{color: color.secondary}}>{offer.fallback}</Text>
+          {!!offer.reason && <Text style={{color: color.danger}}>{offer.reason}</Text>}
+          {offerButton(offer)}
+        </View>)}
+      {!!interfaceError && <Text accessibilityRole="alert" style={{color: color.danger}}>{interfaceError}</Text>}
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
     </ScrollView> : place === 'surface' && surface ? <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
       <Button label="Back to Resources" onPress={() => setPlace('resources')} />
