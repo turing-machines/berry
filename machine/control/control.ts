@@ -22,7 +22,7 @@ import type { BundleLimits } from '../memory/bundle.ts'
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
-  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'activity'>>
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'activity' | 'events'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
@@ -47,7 +47,7 @@ export class Control {
     const queries = this.#executions = new Executions(history, clock)
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
       first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries),
-      atCall: queries.atCall.bind(queries), activity: queries.activity.bind(queries) })
+      atCall: queries.atCall.bind(queries), activity: queries.activity.bind(queries), events: queries.events.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
   }

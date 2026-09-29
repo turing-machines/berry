@@ -33,7 +33,9 @@ write to retained machine State.
 
 ## Output and lifetime
 
-The adapter projects native root calls and retained visible assistant chunks
+The adapter reads bounded execution-event pages from the existing journal,
+preserving accepted order on live observation and completed-run replay. It
+projects native root calls and retained visible assistant chunks
 to standard tool/message event families. A completed response closes its existing
 message without repeating its visible prefix; partial text survives failure and
 cancellation. Generation/classification call payloads

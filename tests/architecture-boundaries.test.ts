@@ -156,6 +156,20 @@ test('queries reconstruct only the selected execution, page results, and survive
   Object.defineProperty(machine, 'executions', { get() { throw new Error('Full execution enumeration is forbidden') } })
   assert.deepEqual(await machine.inspect(id, revision), initial)
   assert.equal(reads, 1, 'Unrelated commits are not reconstructed')
+  reads = 0
+  const signal = new AbortController().signal, before = machine.revision
+  const firstEvents = await machine.queries.events(id, {signal, limit: 1})
+  assert.deepEqual(firstEvents.events.map(event => event.type), ['execution.started'])
+  assert.equal(firstEvents.more, true)
+  const lastEvents = await machine.queries.events(id, {signal, after: firstEvents.cursor, limit: 1})
+  assert.deepEqual(lastEvents.events.map(event => event.type), ['execution.stepped', 'execution.completed'])
+  assert.equal(lastEvents.more, false)
+  assert.equal(reads, 2, 'Event pages read only this execution and keep atomic commits together')
+  assert.equal(machine.revision, before)
+  assert.deepEqual((await machine.queries.events(id, {signal, after: lastEvents.cursor})).events, [])
+  await assert.rejects(machine.queries.events(id, {signal, after: lastEvents.cursor + 1}), /page/)
+  await assert.rejects(machine.queries.events(id, {signal: AbortSignal.abort()}), /abort/i)
+
   assert.equal(machine.queries.request('original'), id)
   assert.equal(notifications, 1)
   const page = machine.queries.list({ limit: 128 })

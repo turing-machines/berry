@@ -32,61 +32,57 @@ export function agUI(machine:Machine,agents:Agents):Resource {
       signal.throwIfAborted()
       const id=await agents.start(target,input.input,identity(target,threadId,runId))
       yield event({type:'RUN_STARTED',threadId,runId,protocolVersion:'1.0'})
-      const messages=new Set<string>(),calls=new Set<string>(),results=new Set<string>()
-      const text=new TextProjection()
-      let revision=-1,resolve:(()=>void)|undefined
-      const changed=()=>{resolve?.();resolve=undefined}
+      const calls=new Set<string>(),text=new TextProjection()
+      let cursor=0,resolve:(()=>void)|undefined,fault:Error|undefined
+      const changed=(error?:Error)=>{fault??=error;resolve?.();resolve=undefined}
       const unwatch=machine.watch(changed)
-      signal.addEventListener('abort',changed)
+      const aborted=()=>changed()
+      signal.addEventListener('abort',aborted)
       try{
         for(;;){
           signal.throwIfAborted()
-          // Register the wake-up before reading so a commit during projection
-          // cannot be missed. A revision change avoids sleeping on old facts.
-          const wake=new Promise<void>(done=>{resolve=done})
-          revision=machine.revision
-          const view=machine.inspect(id)
-          for(const call of view.calls){
-            if(!call.target || call.target.definition.name==='generate' || call.target.definition.name==='classify')continue
-            if(!calls.has(call.id)){
+          if(fault)throw fault
+          const wake=new Promise<void>(done=>{resolve=done}),revision=machine.revision
+          const page=await machine.queries.events(id,{after:cursor,signal})
+          for(const record of page.events){
+            if(record.type==='execution.stepped')for(const call of record.calls){
+              if(!call.target || ['generate','classify'].includes(call.target.definition.name))continue
               calls.add(call.id)
               yield event({type:'TOOL_CALL_START',toolCallId:call.id,toolCallName:call.target.definition.name})
               yield event({type:'TOOL_CALL_ARGS',toolCallId:call.id,delta:encode(call.args===null?null:await machine.value(call.args))})
               yield event({type:'TOOL_CALL_END',toolCallId:call.id})
             }
-            if(call.outcome && !results.has(call.id)){
-              results.add(call.id)
-              yield event({type:'TOOL_CALL_RESULT',toolCallId:call.id,messageId:`result:${call.id}`,role:'tool',content:encode(call.outcome)})
+            if(record.type==='call.completed' && calls.has(record.callId)){
+              yield event({type:'TOOL_CALL_RESULT',toolCallId:record.callId,messageId:`result:${record.callId}`,role:'tool',content:encode(record.outcome)})
+            }
+            if(record.type==='port.message' && record.portId===id && record.message.direction==='output' && record.message.kind==='message'){
+              const content=await machine.value(record.message.content),messageId=`message:${id}:${record.message.id}`
+              if(typeof content==='string')yield* text.write(messageId,content)
+              else if(isObject(content) && content.type==='response.completed' && isObject(content.response) && Object.hasOwn(content.response,'content')){
+                yield* text.complete(messageId,content.response.content!)
+              }else if(isObject(content) && content.type==='ag-ui' && isObject(content.event)){
+                if(!['STATE_SNAPSHOT','STATE_DELTA','ACTIVITY_SNAPSHOT','ACTIVITY_DELTA','CUSTOM'].includes(String(content.event.type)))throw Error('Authored AG-UI events cannot forge lifecycle, messages or machine calls')
+                yield event(content.event)
+              }
+            }
+            if(record.type==='execution.completed'){
+              yield* text.close()
+              if(record.outcome.status==='completed'){
+                if(!text.count)yield* textEvents(`result:${id}`,record.outcome.content)
+                yield event({type:'RUN_FINISHED',threadId,runId,result:record.outcome.content})
+              }else if(record.outcome.status==='cancelled')yield event({type:'RUN_FINISHED',threadId,runId,outcome:{type:'cancelled'}})
+              else yield event({type:'RUN_ERROR',message:typeof record.outcome.content==='string'?record.outcome.content:encode(record.outcome.content),code:record.outcome.status})
+              return
             }
           }
-          for(const record of view.ports[id]?.records??[]){
-            if(record.direction!=='output' || record.kind!=='message' || messages.has(record.id))continue
-            messages.add(record.id)
-            const content=await machine.value(record.content)
-            if(typeof content==='string')yield* text.write(`message:${id}:${record.id}`,content)
-            else if(isObject(content) && content.type==='response.completed' && isObject(content.response) && Object.hasOwn(content.response,'content')){
-              yield* text.complete(`message:${id}:${record.id}`,content.response.content!)
-            }else if(isObject(content) && content.type==='ag-ui' && isObject(content.event)){
-              if(!['STATE_SNAPSHOT','STATE_DELTA','ACTIVITY_SNAPSHOT','ACTIVITY_DELTA','CUSTOM'].includes(String(content.event.type)))throw Error('Authored AG-UI events cannot forge lifecycle, messages or machine calls')
-              yield event(content.event)
-            }
-          }
-          if(view.outcome){
-            yield* text.close()
-            if(view.outcome.status==='completed'){
-              if(!text.count)yield* textEvents(`result:${id}`,view.outcome.content)
-              yield event({type:'RUN_FINISHED',threadId,runId,result:view.outcome.content})
-            }else if(view.outcome.status==='cancelled')yield event({type:'RUN_FINISHED',threadId,runId,outcome:{type:'cancelled'}})
-            else yield event({type:'RUN_ERROR',message:typeof view.outcome.content==='string'?view.outcome.content:encode(view.outcome.content),code:view.outcome.status})
-            return
-          }
-          if(machine.revision===revision)await wake
+          cursor=page.cursor
+          if(!page.more && machine.revision===revision && !fault)await wake
         }
       }catch(error){
         if(signal.aborted)throw error
         yield* text.close()
         yield event({type:'RUN_ERROR',message:error instanceof Error?error.message:'Run observation failed',code:'observation_failed'})
-      }finally{unwatch();signal.removeEventListener('abort',changed)}
+      }finally{unwatch();signal.removeEventListener('abort',aborted)}
     },
   }
 }

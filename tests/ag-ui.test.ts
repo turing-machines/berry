@@ -14,12 +14,14 @@ const token='agui-test-token-at-least-thirty-two-characters'
 async function fixture(store=new MemoryStore(),held?:Promise<void>){
   let effects=0
   const effect:Binding={id:'effect',version:'1',tool:{definition:{name:'effect',description:'Controlled effect',input:{},output:{}},execute:async()=>{effects++;await held;return {isError:false,content:{count:effects}}}}}
+  const prepare:Binding={id:'prepare',version:'1',tool:{definition:{name:'prepare',description:'Controlled preparation',input:{},output:{}},execute:async()=>({isError:false,content:null})}}
   const worker:Binding={id:'finite',version:'1',definition:{name:'finite',description:'AG-UI routine',input:{type:'object'},output:{}},
     port:{input:false,output:true,limits:{messages:16,bytes:65536,pending:1}},
-    step:({state,input,results})=>state===null?{state:true,consume:[],calls:[{target:'effect',args:input!}]}:
+    step:({state,input,results})=>state===null?{state:1,consume:[],calls:[{target:'prepare'}],updates:[{kind:'message',content:{type:'response.completed',response:{content:'Before effect'}}}]}:
+      state===1?{state:2,consume:results.map(r=>r.id),calls:[{target:'effect',args:input!}]}:
       {state,consume:results.map(r=>r.id),calls:[],updates:[{kind:'message',content:'Retained '},{kind:'message',content:'answer'},{kind:'message',content:{type:'response.completed',response:{id:'answer',content:'Retained answer'}}}],result:{status:'completed',content:results[0]!.outcome.content}}}
-  const machine=await compose(store,()=>[worker,effect],2)
-  const host=new Host(machine,{entry:{target:'finite',permissions:['effect']},token,limits:{calls:8,steps:16,concurrency:1,timeout:30000}},new SystemClock())
+  const machine=await compose(store,()=>[worker,effect,prepare],2)
+  const host=new Host(machine,{entry:{target:'finite',permissions:['effect','prepare']},token,limits:{calls:8,steps:16,concurrency:1,timeout:30000}},new SystemClock())
   const url=await host.listen()
   return {machine,host,url,store,effects:()=>effects,close:()=>host.close()}
 }
@@ -46,6 +48,7 @@ test('exact full-input retry and backend restart replay one admitted run without
   const first=await events(await post(f.url,input))
   first.forEach(item=>assert.ok(EventSchema.safeParse(item).success,JSON.stringify(item)))
   assert.equal(first[0].type,'RUN_STARTED');assert.equal(first.at(-1).type,'RUN_FINISHED')
+  assert.ok(first.findIndex(e=>e.delta==='Before effect')<first.findIndex(e=>e.type==='TOOL_CALL_START' && e.toolCallName==='effect'))
   assert.deepEqual(await events(await post(f.url,input)),first)
   assert.equal(f.effects(),1)
   const changed=await post(f.url,{...input,state:{note:'changed'}})
@@ -68,11 +71,12 @@ test('protocol data cannot install client tools, acquire target grants or bypass
 })
 
 
-test('disconnect only closes observation; explicit cancellation preserves the admitted identity',async t=>{
+test('disconnect only closes observation; explicit cancellation preserves the admitted identity',{timeout:10000},async t=>{
   const held=Promise.withResolvers<void>(),f=await fixture(undefined,held.promise);t.after(f.close);t.after(()=>held.resolve())
   const response=await post(f.url,input),reader=response.body!.getReader()
   assert.match(new TextDecoder().decode((await reader.read()).value),/RUN_STARTED/)
   await reader.cancel()
+  while(!f.effects())await new Promise(resolve=>setTimeout(resolve,1))
   const id=f.machine.executions[0]!.id
   assert.equal(f.machine.inspect(id).outcome,null)
   const cancelled=await fetch(f.url+'/resources/ag-ui',{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},

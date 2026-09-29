@@ -132,6 +132,32 @@ export class Executions {
     return execution.view
   }
 
+  // Ordered accepted facts for one execution. The cursor counts that
+  // execution's commits, independently of unrelated machine activity.
+  async events(id: string, options: Readonly<{signal: AbortSignal; after?: number; limit?: number}>) {
+    this.view(id)
+    const sequences = this.#sequences.get(id)!, size = sequences.length
+    const after = options.after ?? 0, limit = options.limit ?? 64
+    this.#page(after, limit, size)
+    const selected = sequences.slice(after, after + limit), events: Event[] = []
+    options.signal.throwIfAborted()
+    for (const sequence of selected) {
+      options.signal.throwIfAborted()
+      const read = (ref: string) => {
+        if (!this.#history.has(ref, sequence + 1)) throw new Error('Historical event references a later value')
+        return this.#history.value(ref)
+      }
+      for (const value of this.#history.at(sequence).events) {
+        if (value && typeof value === 'object' && 'executionId' in value && value.executionId === id) {
+          events.push(await readEvent(value, read))
+        }
+      }
+    }
+    options.signal.throwIfAborted()
+    const cursor = after + selected.length
+    return immutable({events, cursor, more: cursor < size})
+  }
+
   async observe(id: string, options: Readonly<{ signal: AbortSignal; wait?: number; after?: number; limit?: number;
     details?: boolean | Readonly<{exclude: readonly string[]}> }>) {
     const wait = options.wait ?? 0
