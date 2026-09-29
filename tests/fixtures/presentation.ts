@@ -1,4 +1,5 @@
 import { compose } from '../../composition/compose.ts'
+import type {UIRenderer} from '../../composition/ui-renderers.ts'
 import { Presentation } from '../../composition/presentation.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
@@ -46,7 +47,7 @@ document.querySelector('#load').onclick = () => deliver('load', null);
 document.querySelector('#retry').onclick = () => deliver();
 </script></body></html>`
 
-export async function presentationFixture(store: Store = new MemoryStore()) {
+export async function presentationFixture(store: Store = new MemoryStore(), renderers?: readonly UIRenderer[]) {
   const clock = new SystemClock(), code = new JavaScript()
   let ui!: Presentation
   const publisher: Binding = {id: 'publisher', version: '1', definition: {name: 'publisher', description: 'Publish a presentation', input: {type: 'array', items: {}}, output: {type: 'array', items: {}}},
@@ -60,7 +61,7 @@ export async function presentationFixture(store: Store = new MemoryStore()) {
         result: {status: 'completed' as const, content: collected}} : {})}
     }}
   const machine = await compose(store, machine => {
-    ui = new Presentation(machine, clock)
+    ui = new Presentation(machine, clock, renderers)
     return [publisher, ...ui.bindings, ...stateTools(machine.state!, 'user')]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'publish_ui', 'retire_ui', 'get_instance_context'], code)})
   const sources = [{path: 'save.md', content: `---

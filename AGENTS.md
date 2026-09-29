@@ -68,10 +68,14 @@ Host-installed `UIRenderer` contracts prepare packaged content without execution
 or authority access; non-default renderer versions are pinned in publications.
 Build/load validate offer structure/resources; format-specific validation occurs
 at publication through the selected renderer. Missing/changed renderers fail
-explicitly. A second renderer is a mechanism witness, not A2UI compatibility.
-A2UI, AG-UI, MCP Apps, native-mobile and the five-success installed-desktop product
-gate remain separate integrations/acceptance. [UI publication](docs/UI_PRESENTATION.md)
-owns the implemented contract and limits.
+explicitly. The normal host also registers the finite A2UI packaged-forms profile
+with catalog `urn:berry:a2ui:forms:1` and pinned official v0.9.1 envelope schemas.
+It produces isolated host-authored DOM and uses ordinary exact-bound actions;
+it does not imply Basic Catalog or live A2A transport support. The
+[A2UI adapter](adapters/a2ui/README.md) owns the profile and limits. AG-UI, MCP Apps,
+native-mobile and the five-success installed-desktop product gate remain separate
+integrations/acceptance. [UI publication](docs/UI_PRESENTATION.md) owns the common
+publication and authority contract.
 
 Model admission clarification (2026-09-29): requirements apply to every model
 operation and interaction, including future live/realtime sessions. Keep common

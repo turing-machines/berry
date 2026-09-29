@@ -14,6 +14,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Hosting } from './hosting.ts'
 import { Presentation } from './presentation.ts'
+import {htmlRenderer, a2uiRenderer} from './ui-renderers.ts'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
 
@@ -53,7 +54,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
   return { bindings: bindings as readonly Binding[],
     bind: (machine: Machine, grants?: readonly string[]): readonly Binding[] => {
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
-      presentation = new Presentation(machine, new SystemClock())
+      presentation = new Presentation(machine, new SystemClock(), [htmlRenderer, a2uiRenderer])
       return [...bindings, ...hosting.bindings, ...presentation.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),

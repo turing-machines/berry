@@ -647,10 +647,37 @@ outbox. Loading a draft or listing interactions does not submit work. Drafts
 are ordinary retained JSON, never credentials, privileged approvals or a domain
 database. Only data that reached the machine is available on another device.
 
-HTML remains the shipped renderer. Other declared formats require an installed
-host renderer; unsupported offers show an explicit unavailable reason. The
-renderer receives packaged resources, not authority to choose actions or agents.
-A2UI, AG-UI and MCP Apps interoperability is not implied by the Berry HTML SDK.
+HTML and a finite A2UI forms profile are shipped renderers. Other declared
+formats require an installed host renderer; unsupported offers show an explicit
+unavailable reason. Renderers receive packaged bytes, never additional authority.
+
+For declarative forms use `format:"a2ui"`, `index:"file:///form.jsonl"`, and a
+packaged `application/jsonl` resource (one message per line). The agreed catalog
+is exactly `urn:berry:a2ui:forms:1`, not the upstream Basic Catalog. Example:
+```jsonl
+{"version":"v0.9.1","createSurface":{"surfaceId":"form","catalogId":"urn:berry:a2ui:forms:1"}}
+{"version":"v0.9.1","updateComponents":{"surfaceId":"form","components":[{"id":"root","component":"Column","children":["note","save"]},{"id":"note","component":"TextField","label":"Note","value":{"path":"/note"}},{"id":"save","component":"Button","child":"label","action":{"event":{"name":"save","context":{"note":{"path":"/note"}}}}},{"id":"label","component":"Text","text":"Save"}]}}
+{"version":"v0.9.1","updateDataModel":{"surfaceId":"form","value":{"note":""}}}
+```
+Declare the ordinary `save` finite handler in `actions`. Its input is
+`{message:{version:"v0.9.1",action:{name,surfaceId,sourceComponentId,timestamp,
+context}},metadata:{}}`; validate and use `input.message.action.context.note`.
+`sendDataModel:true` on creation additionally includes the current model under
+`metadata.a2uiClientDataModel.surfaces[surfaceId]`. These wire IDs confer no
+authority. Domain persistence belongs to the handler, not the form's local data.
+
+Supported components: Text (`text`, optional `variant`: h1–h5/caption/body),
+Column/Row (`children`: static IDs), Card (`child`), Divider, TextField (`label`,
+writable `value:{path}`, optional `variant`: shortText/longText), CheckBox
+(`label`, writable boolean `value:{path}`), Button (`child`: Text ID, `action`,
+optional `variant`: default/primary/borderless). Labels/text accept literal
+strings or absolute data paths. Event context values are primitive literals or
+paths. Functions, templates, remote assets, extra component properties, rich
+markup and secret fields are rejected. Keep one complete surface, root ID
+`root`, at most 256 components/messages, 256 KiB and depth 32. Edit a retained
+form by publishing/revising its packaged document; there is no live feed.
+The renderer supplies explicit draft Save/Load and pending-action recovery.
+AG-UI, MCP Apps and arbitrary A2UI catalogs remain separate integrations.
 
 For an application with an authored backend process, write its server and UI
 files in a dedicated workspace directory using write_file; new files create
