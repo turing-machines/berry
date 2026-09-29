@@ -1,4 +1,5 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
+import { compare } from '../../utils/string.ts'
 import { UnavailableBinding } from '../control/bindings.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { validateSchema, validateValue, type Schema } from '../control/tool-definition.ts'
@@ -81,6 +82,14 @@ export class ModelCatalog {
       tool: 'generation' in connection ? connection.generation : connection.classification }))
   }
 
+  describe(connections: ReadonlySet<string>): Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }> {
+    return immutable({
+      models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => item.descriptor)
+        .sort((a, b) => compare(a.connection, b.connection)),
+      preference: this.#preference.filter(id => connections.has(id)),
+    })
+  }
+
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationConnection & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationConnection & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelConnection & { settings: Readonly<Record<string, Json>> } {
@@ -88,31 +97,42 @@ export class ModelCatalog {
     const { provider, id, select, ...overrides } = selection
     const candidates: (ModelConnection & { settings: Readonly<Record<string, Json>> })[] = []
     let denied = false
+    const unavailable: Json[] = []
     for (const connection of this.#connections) {
       const d = connection.descriptor
-      if (d.operation !== needs.operation || provider !== undefined && (d.provider !== provider || d.id !== id)) continue
-      if (needs.operation === 'generation' && d.operation === 'generation'
-        && (needs.tools && !d.tools || needs.structured_output && !d.structured_output)) continue
-      if (select && (select.operation !== d.operation
-        || select.interaction !== undefined && select.interaction !== d.interaction
-        || select.input_modalities?.some(m => !d.input_modalities.includes(m))
-        || select.output_modalities?.some(m => !d.output_modalities.includes(m))
-        || select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))
-        || (select.context_length && d.context_length < select.context_length.minimum))) continue
+      if (d.operation !== needs.operation) continue
+      const reasons: string[] = []
+      if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
+      if (needs.operation === 'generation' && d.operation === 'generation') {
+        if (needs.tools && !d.tools) reasons.push('tools are unsupported')
+        if (needs.structured_output && !d.structured_output) reasons.push('structured output is unsupported')
+      }
+      if (select) {
+        if (select.operation !== d.operation) reasons.push('operation does not match')
+        if (select.interaction !== undefined && select.interaction !== d.interaction) reasons.push('interaction does not match')
+        if (select.input_modalities?.some(m => !d.input_modalities.includes(m))) reasons.push('input modalities do not match')
+        if (select.output_modalities?.some(m => !d.output_modalities.includes(m))) reasons.push('output modalities do not match')
+        if (select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))) reasons.push('required parameters are unsupported')
+        if (select.context_length && d.context_length < select.context_length.minimum) reasons.push('context capacity is below the required minimum')
+      }
       const settings = immutable({ ...d.defaults, ...overrides }) as Readonly<Record<string, Json>>
       try {
         validateValue(settings, d.settings)
         if (d.operation === 'generation') {
           const limit = settings.max_output_tokens
-          if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > d.max_output_tokens) continue
+          if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > d.max_output_tokens) reasons.push(`max_output_tokens must be an integer from 1 to ${d.max_output_tokens}`)
         }
-      } catch { continue }
-      if (connections && !connections.has(d.connection)) { denied = true; continue }
-      candidates.push({ ...connection, settings })
+      } catch (error) { reasons.push(`settings: ${error instanceof Error ? error.message : 'invalid settings'}`) }
+      if (connections && !connections.has(d.connection)) { if (!reasons.length) denied = true; continue }
+      if (reasons.length) {
+        unavailable.push({provider:d.provider, id:d.id, interaction:d.interaction, input_modalities:d.input_modalities,
+          output_modalities:d.output_modalities, context_length:d.context_length, settings:d.settings, defaults:d.defaults, reasons})
+      } else candidates.push({ ...connection, settings })
     }
-    if (candidates.length === 0) throw new UnavailableBinding(denied
+    if (candidates.length === 0) throw new UnavailableBinding((denied
       ? 'Matching model connections are outside the supplied permissions'
       : 'No configured model satisfies the selection, settings, and required capabilities')
+      + `. Allowed model declarations and mismatches: ${JSON.stringify(unavailable)}. Use provider and id exactly as declared, or select capability requirements; a connection/grant name is not a model id.`)
     const preferred = this.#preference.map(name => candidates.find(c => c.descriptor.connection === name)).find(c => c !== undefined)
     if (candidates.length > 1 && !preferred) throw new UnavailableBinding('Model selection is ambiguous; declare a connection preference')
     return preferred ?? candidates[0]!

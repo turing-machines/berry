@@ -45,9 +45,9 @@ test('OpenRouter derives final-answer guidance and transport validation from the
   const selected = models(source, {openrouter: 'fixture-key'}, async (_url, init) => {
     const body = JSON.parse(init!.body as string)
     const rendered = body.messages[0].content.split('\n').at(-1)
-    assert.deepEqual(JSON.parse(rendered), body.response_format.json_schema.schema)
-    assert.deepEqual(body.response_format.json_schema.schema, output)
-    assert.deepEqual(body.plugins, [{id:'response-healing'}])
+    assert.deepEqual(JSON.parse(rendered), output)
+    assert.equal(body.response_format, undefined, 'Final answer schema must not constrain intermediate tool use')
+    assert.equal(body.plugins, undefined)
     assert.deepEqual(body.tools[0].function.parameters, {type:'object'})
     return Response.json({choices:[{finish_reason:'stop', message:{role:'assistant',
       content:valid ? '{"done":true}' : 'Everything is ready.'}}]})

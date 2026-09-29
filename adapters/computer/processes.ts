@@ -12,6 +12,7 @@ type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
 
 // The host owns yielded processes. A tool invocation only owns its bounded wait.
 export class Processes {
+  static readonly maxWait = 30000
   readonly version: string
   readonly platform = process.platform
   readonly runtime = process.execPath
@@ -29,11 +30,12 @@ export class Processes {
     this.#environment = Object.freeze({ ...environment })
     this.#clock = clock
     this.version = digest(encode({ implementation: 2, platform: this.platform, runtime: this.runtime, workspace: workspace.version, environment,
-      timeout: 900000, finiteTimeout: 30000, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
+      timeout: 900000, finiteTimeout: 30000, maxWait: Processes.maxWait, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
   }
 
   exec(args: Command, call: Invocation): Promise<ToolResult> {
     return this.#invoke(call, async signal => {
+      const wait = this.#wait(args.yield_time_ms)
       if (!args.command || args.command.includes('\0') || args.args?.some(value => value.includes('\0'))) throw new Refusal('Expected an executable and arguments without NUL bytes')
       const interactive = args.yield_time_ms !== undefined
       const timeout = args.timeout ?? (interactive ? 120000 : 30000)
@@ -67,7 +69,7 @@ export class Processes {
           return { isError: false, content: { stdout, stderr, exitCode: page.exitCode, signal: page.signal,
             timedOut: page.timedOut, truncated: page.truncated } }
         }
-        const page = await process.observe(0, args.yield_time_ms ?? 1000, signal)
+        const page = await process.observe(0, wait, signal)
         signal.throwIfAborted()
         // Old completed handles may be evicted; a live process is never evicted.
         while (this.#sessions.size >= 32) {
@@ -89,6 +91,7 @@ export class Processes {
 
   write(args: Input, call: Invocation): Promise<ToolResult> {
     return this.#invoke(call, async signal => {
+      const wait = this.#wait(args.yield_time_ms)
       const session = this.#sessions.get(args.session_id)
       if (!session) throw new Refusal('Unknown process session; it may have expired or the host restarted. Do not assume the command completed or retry its effects.')
       const after = args.after ?? 0, process = session.process
@@ -96,9 +99,16 @@ export class Processes {
       if (args.terminate && (args.chars || args.end)) throw new Refusal('Termination cannot include process input')
       if (args.terminate) { await process.stop(); await process.done }
       else await process.write(args.chars ?? '', args.end ?? false, signal)
-      const page = await process.observe(after, args.yield_time_ms ?? 1000, signal)
+      const page = await process.observe(after, wait, signal)
       return { isError: false, content: { session_id: args.session_id, cwd: session.cwd, deadline: session.deadline, ...page } }
     })
+  }
+
+  #wait(milliseconds = 1000): number {
+    if (!Number.isSafeInteger(milliseconds) || milliseconds < 0) throw new Refusal('Wait must be a nonnegative safe integer')
+    // This is an upper bound on one observation, never a requested process
+    // lifetime. Returning earlier preserves that contract and releases the slot.
+    return Math.min(milliseconds, Processes.maxWait)
   }
 
   #invoke(call: Invocation, operation: (signal: AbortSignal) => Promise<ToolResult>): Promise<ToolResult> {

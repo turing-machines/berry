@@ -26,7 +26,7 @@ try {
   }
   const bytes = bundlePath ? readFileSync(bundlePath)
     : buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
-  const { machine, assembly } = await openAssembly(state, bytes, installed.bind, keys, fetch, installed.code, installed.environment)
+  const { machine, assembly } = await openAssembly(state, bytes, installed.bind, keys, fetch, installed.code, installed.environment, installed.files)
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))

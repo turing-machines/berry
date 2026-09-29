@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   }
   const opened = executes ? await openAssembly(path, bundlePath ? readFileSync(bundlePath)
     : buildAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'run-installed'
-      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url))), installed!.bind, keys, fetch, installed!.code, installed!.environment) : undefined
+      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url))), installed!.bind, keys, fetch, installed!.code, installed!.environment, installed!.files) : undefined
   const assembly = opened?.assembly
   if (command === 'export' || command === 'reconcile') statSync(path)
   const machine = opened?.machine ?? await compose(path, [], 1)

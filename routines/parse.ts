@@ -48,6 +48,9 @@ export function readCode(value: Json): CodeDefinition {
   validateName(raw.definition.name)
   if (raw.port !== undefined) validatePort(raw.port)
   if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
+  if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
+    throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and JavaScript body unchanged. The body must directly export function step({state, input, results}).')
+  }
   const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
   if (program.body.some(node => node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
     || node.type === 'ExportNamedDeclaration' && node.source)) throw new Error('JavaScript modules use routine imports, not host imports')
@@ -66,7 +69,7 @@ export function parseRoutine(source: string): RoutineDefinition {
 
 export function parseSource(source: string): SourceDefinition {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
-  if (!match) throw new Error('Routine requires YAML frontmatter followed by instructions')
+  if (!match) throw new Error('Routine requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
   const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
   if (!isObject(raw)) throw new Error('Routine frontmatter must be an object')
   const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language']

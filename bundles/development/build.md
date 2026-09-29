@@ -31,7 +31,7 @@ output:
         type: object
         properties:
           id: {type: string}
-          version: {type: integer, minimum: 0}
+          version: {type: integer, minimum: 0, description: "Expected observed selection version, not the new agent revision. Use 0 for a new selection, including after rebuilding an uninstalled draft; otherwise copy the inspected selection version exactly. Never increment or guess it."}
           root: {type: string}
         required: [id, version, root]
         additionalProperties: false
@@ -50,6 +50,15 @@ satisfy it: start the authored process with its native recipient and test that
 actual path. A working alternative is not completion of the requested path.
 
 {{environment}}
+
+Configured model catalog for this composition:
+{{env.machine.models}}
+
+This snapshot describes permitted connections and their configured capabilities,
+settings, limits and selection preference; it is not a live provider health check.
+Use capability requirements in model.select or the exact provider/id pair from
+this catalog. Connection names identify grants, not model IDs. Preference orders
+only compatible permitted candidates. Do not invent model names or settings.
 
 When exec returns a session_id, continue that existing session with write_stdin
 to obtain its output or finish its input. A new exec starts another process; it
@@ -173,8 +182,13 @@ tell the model to read those fields from its supplied argument.
 Use `build_agent` with sources and the selected entry. Supply explicit exports
 for a library and for every additional public routine requested by the user:
 only entry and declared exports can be started directly. Internal dependencies
-are not automatically public. Supply explicit requirements for external Tools. A source path is
-only a diagnostic label: build never reads arbitrary host paths. The returned
+are not automatically public. Supply explicit requirements for external Tools.
+Keep authored routines in complete Markdown workspace files. When the offered
+build_agent schema permits file inputs, use `sources: [{path: 'agent/main.md'}]`
+to capture them; omit content. This retains the tested bytes without regenerating
+working code to package it. An optional version pins the last observed file version.
+Inline `{path, content}` still works; its path is a source label, not a file read.
+Only the host's scoped workspace reader may resolve a file input. The returned
 root identifies retained composition content, not an installed executable.
 
 For mutable data that must survive executions or agent revisions, the host offers
@@ -184,7 +198,10 @@ get_state({key}) returns {version, value}; version 0 means missing. Write with
 set_state({key, version, value}) using the observed version. On a conflict read
 again and decide; do not overwrite or merge implicitly. Different agents granted
 these tools share the same scope. Agent-private data must not be promised by
-choosing a different key name. Bundle resources remain immutable.
+choosing a different key name. Bundle resources remain immutable. Respect the
+value-byte capacity advertised by set_state. Keep large uploaded media in durable
+backend files and store their references with bounded records; do not append full
+base64 photos to an ever-growing single state value.
 Distinguish a successful missing-key read from a failed read. Propagate dependency
 failures; never turn them into a successful empty collection or confirm a write
 that failed. When review identifies incorrect code, inspect those branches and
@@ -193,10 +210,15 @@ Tests use that same shared state: never clear a user's records to set up or clea
 up a test. Use a separate test key explicitly supported by the composition, or
 report that destructive persistence checks require isolated state.
 
-To package read-only text files, pass `resources: [{uri, mimeType, text}]` to
+For existing authored files, prefer `resources: [{uri: 'file:///index.html',
+mimeType: 'text/html', path: 'public/index.html'}]` when the offered build schema
+supports workspace file inputs. This captures exact bytes, including binary
+files, without copying them through model output. Package the actual files that
+were tested; comments or placeholder bodies do not retain an application.
+To package inline read-only text, pass `resources: [{uri, mimeType, text}]` to
 `build_agent`: write HTML, CSS, JavaScript and JSON directly as text. For binary
 files use `blob` with canonical base64 instead. Supply exactly one of text or
-blob, including an empty string for an empty file. Do not encode text as base64. A URI such as `file:///table.json` is a composition-local identifier, not a
+blob, or the supported path alternative, including an empty string for an empty inline file. Do not encode text as base64. A URI such as `file:///table.json` is a composition-local identifier, not a
 host path. Declare `tools: [read_resource]` in a routine that needs these files;
 do not add that internal Tool to external requirements. Call it with
 `{uri: 'file:///table.json', encoding: 'utf8'}` for strict UTF-8 text, returned as
@@ -538,6 +560,10 @@ builder can host and test a site through serve and the browser tools:
    browser profiles can change on restart or on another client. Use browser
    storage only for disposable caches or interface preferences. A data tracker
    therefore needs durable native exports even when it has no conversation UI.
+   If visibility uses the HTML `hidden` attribute, ensure component display rules
+   cannot override it (for example `[hidden]:not([hidden="until-found"]) { display: none !important; }`).
+   Check initial, loading and reset states as well as the populated result. Inline
+   browser rendering observations flag hidden elements that CSS still displays.
 4. Exercise a representative user action through browser_click/type and inspect
    the resulting page with browser_snapshot. Reload and check retained data when
    persistence is required. Check browser_console_messages and
@@ -729,6 +755,10 @@ and set a sufficient HTTP timeout for model work. Handle rejected requests and
 favicon.ico without browser console errors. Idle/read/render requests must not
 invoke a model. Durable user data remains in get_state/set_state or explicitly
 managed backend files, never browser-only storage.
+Recorded failure content may be structured, for example `{error:{message:...}}`.
+Read its message for the UI; never coerce an error object to a string and display
+`[object Object]`. Keep the failure details available for diagnosis. Do not hide
+a failed response behind a success state or save an unverified result.
 
 When photo analysis is requested, transfer actual image bytes in native parts
 unchanged to the image-capable routine. The JSONL frame limit is 1 MiB; resize
@@ -746,6 +776,14 @@ JSON inputs, and include those execution IDs in the report. The real browser
 upload establishes the media path; do not repeat its image as a giant generated
 start_agent argument. A native test alone does not establish that the
 browser/process/agent chain works.
+
+For HTTP bodies, prefer a runtime-supported parser for the chosen content type.
+Do not implement multipart boundaries by splitting binary text when a standard
+parser is available. A discovered defect is not fixed by changing test field
+order, shrinking a real image into a fake payload, or avoiding the failing path.
+Correct the implementation and rerun the representative input that exposed it.
+Keep deterministic export tests small; reuse observed browser/process media work
+instead of generating a second base64 photo inside tool arguments.
 
 Implement and test a minimal complete path first. Do not design optional features
 or repeatedly rewrite a working solution before the first build.

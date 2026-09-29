@@ -25,16 +25,24 @@ export class Compiler {
 
   constructor(sources: readonly Source[]) {
     let bytes = 0
+    if (sources.length > bundleLimits.values) throw new Error('Source limit exceeded')
+    const errors: string[] = []
+    let omitted = 0
+    const report = (message: string) => {
+      if (errors.length < 16) errors.push(message.length > 1024 ? message.slice(0, 1024) + ' [diagnostic truncated]' : message)
+      else omitted++
+    }
     for (const source of sources) {
       bytes += new TextEncoder().encode(source.content).length
       if (bytes > bundleLimits.bytes || this.#sources.size >= bundleLimits.values) throw new Error('Source limit exceeded')
       let definition: SourceDefinition
       try { definition = parseSource(source.content) }
-      catch (error) { throw new Error(`${source.path}: ${error instanceof Error ? error.message : 'Invalid source'}`) }
+      catch (error) { report(`${source.path}: ${error instanceof Error ? error.message : 'Invalid source'}`); continue }
       const name = definition.definition.name
-      if (this.#sources.has(name)) throw new Error(`Duplicate routine or instruction name: ${name} (${this.#sources.get(name)!.path}, ${source.path})`)
+      if (this.#sources.has(name)) { report(`Duplicate routine or instruction name: ${name} (${this.#sources.get(name)!.path}, ${source.path})`); continue }
       this.#sources.set(name, Object.freeze({ path: source.path, definition }))
     }
+    if (errors.length) throw new Error(`Invalid sources:\n${errors.join('\n')}${omitted ? `\n${omitted} additional source errors omitted.` : ''}`)
   }
 
   compile(entry: string | null, exports: readonly string[], external: readonly string[],

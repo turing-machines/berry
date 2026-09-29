@@ -67,3 +67,20 @@ test('selection distinguishes unavailable capabilities from compatible models ex
     new Set()), /No configured model/)
   assert.equal(catalog.resolve(vision, needs, new Set(['openrouter-minimax-m3'])).descriptor.connection, 'openrouter-minimax-m3')
 })
+
+test('selection failure explains actual permitted identities and settings without disclosing denied models', () => {
+  const catalog = models(source, {openrouter:'fixture-key'}, send)
+  const grants = new Set(['openrouter-deepseek-v4.1-flash-stream'])
+  for (const selection of [{provider:'openrouter',id:'openrouter-haiku-stream'},
+    {select:{operation:'generation' as const,input_modalities:['vision']}},
+    {select:{operation:'generation' as const},effort:'invented'}]) {
+    assert.throws(()=>catalog.resolve(selection,needs,grants), error=>{
+      assert.ok(error instanceof Error)
+      assert.match(error.message,/deepseek\/deepseek-v4.1-flash/)
+      assert.match(error.message,/input_modalities/)
+      assert.match(error.message,/settings/)
+      assert.doesNotMatch(error.message,/minimax|minimax-m3|claude-haiku/)
+      return true
+    })
+  }
+})

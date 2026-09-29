@@ -1,0 +1,40 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {models} from '../composition/models.ts'
+import {composeRoutines} from '../routines/compose.ts'
+import {parseRoutine} from '../routines/parse.ts'
+import {setup,limits} from './helpers.ts'
+import {replayContinuation} from '../adapters/openrouter/continuation.ts'
+import type {GenerationTurn} from '../machine/models/generation.ts'
+
+// The first proposal never reaches the tool. Its next representation must pass
+// a provider JSON check so the ordinary native feedback loop can correct it.
+test('rejected JSON arguments cannot poison the next provider request or execute a fabricated replacement', async t => {
+  let requests=0, effects=0
+  const invalid='{"value":'
+  const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:'fixture'},async(_url,init)=>{
+    const body=JSON.parse(String(init?.body));requests++
+    for(const message of body.messages)for(const call of message.tool_calls??[]) JSON.parse(call.function.arguments)
+    if(requests===2){
+      const assistant=body.messages.find((m:any)=>m.tool_calls)
+      assert.deepEqual(JSON.parse(assistant.tool_calls[0].function.arguments),{invalid_json_arguments:invalid})
+      assert.match(body.messages.find((m:any)=>m.role==='tool').content,/valid JSON/)
+    }
+    return Response.json({choices:[{finish_reason:requests<3?'tool_calls':'stop',message:requests<3
+      ? {role:'assistant',content:null,tool_calls:[{id:'proposal-'+requests,type:'function',function:{name:'record',arguments:requests===1?invalid:'{"value":7}'}}]}
+      : {role:'assistant',content:'done'}}]})
+  },['openrouter-deepseek-v4.1-flash'])
+  const record={id:'record',version:'1',tool:{definition:{name:'record',description:'Record a value',input:{type:'object' as const,properties:{value:{type:'integer' as const}},required:['value'],additionalProperties:false}},
+    async execute(){effects++;return {isError:false,content:'saved'}}}}
+  const source=parseRoutine('---\nname: witness\ndescription: Correct malformed proposals\nmodel: {select: {operation: generation}}\ntools: [record]\n---\nRecord and finish.')
+  const routine=composeRoutines([source],catalog,[record],[...catalog.bindings.map(b=>b.id),'record']).routines[0]!
+  const {control}=await setup([...catalog.bindings,record,routine.binding]);t.after(()=>control.close())
+  const id=await control.start('witness','work',routine.permissions,limits)
+  assert.deepEqual(await control.run(id),{status:'completed',content:'done'})
+  assert.equal(effects,1);assert.equal(requests,3)
+  const original=control.view(id).calls[0]!.outcome!.content as any
+  assert.equal(original.continuation.tool_calls[0].function.arguments,invalid,'Native received representation remains exact')
+  const turn={response:original,results:[{id:'proposal-1',outcome:{status:'completed',content:'not a rejection'}}]} as GenerationTurn
+  assert.throws(()=>replayContinuation(turn),/recorded rejection/)
+})

@@ -33,6 +33,25 @@ export class BrowserView {
     return tab ? { id: tab.id, title: tab.title, url: tab.page.url() } : undefined
   }
 
+  async rendering(): Promise<Json> {
+    const tab = this.#active
+    if (!tab) throw new Error('No selected browser page')
+    // A bounded read of the selected main frame, not an accessibility audit or
+    // a second page registry. Never alter the author's styles to hide a defect.
+    return tab.page.evaluate(() => {
+      const nodes = document.querySelectorAll('[hidden]'), visible: {tag: string; id: string; display: string}[] = []
+      const checked = Math.min(nodes.length, 256)
+      let count = 0
+      for (let index = 0; index < checked; index++) {
+        const node = nodes[index]!
+        if (node.getAttribute('hidden')?.toLowerCase() === 'until-found' || !node.checkVisibility()) continue
+        count++
+        if (visible.length < 8) visible.push({tag: node.localName, id: node.id.slice(0, 128), display: getComputedStyle(node).display})
+      }
+      return {checked, unchecked: nodes.length - checked, visible_hidden_count: count, visible_hidden: visible}
+    })
+  }
+
   attach(context: BrowserContext): void {
     const add = (page: Page) => {
       const tab = { id: randomUUID(), page, title: '' }

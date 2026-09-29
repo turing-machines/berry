@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation } from '../api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
-import { activityUsage } from '../activity.ts'
+import { activityUsage, activityWait } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
 
 // The journal owns call identities and parentage. This view only observes;
@@ -74,7 +74,7 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
           {usage && <Text selectable style={{color: color.secondary, fontSize: 12, fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
           {usage?.detail && <Text style={{color: color.muted, fontSize: 11}}>{usage.detail}</Text>}
           {!usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
-            && <Text style={{color: color.muted, fontSize: 11}}>Waiting for provider data…</Text>}
+            && <Text style={{color: color.muted, fontSize: 11}}>{activityWait(call, Date.now()) ?? 'Waiting for provider data…'}</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
             && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{typeof call.outcome.content === 'string' ? call.outcome.content : JSON.stringify(call.outcome.content)}</Text>}
         </View>

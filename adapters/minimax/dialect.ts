@@ -71,8 +71,5 @@ class MiniMaxText implements TextDecoder {
 
 export const minimaxDialect: Dialect = {
   tool: jsonTool,
-  // On the evaluated M3 route response_format suppresses native tool calls.
-  // Keep the final schema in instructions and validate it after tool use.
-  output: (schema, tools) => tools ? undefined : schema,
   text: () => new MiniMaxText(),
 }

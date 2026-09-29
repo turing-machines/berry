@@ -34,7 +34,7 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       const call = (name: string, args: unknown, content: string | null = null) => completion({ role: 'assistant', content,
         tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
       const answer = (text: string) => completion({ role: 'assistant', content: text }, 'stop')
-      assert.equal(request.model, 'minimax/minimax-m3')
+      assert.equal(request.model, 'deepseek/deepseek-v4.1-flash')
       requests.push(request)
       assert.ok(requests.length <= 70, 'Controlled journey exceeded its inference allowance')
       const messages = request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
@@ -98,8 +98,8 @@ export function step({input}) {
       if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previous === 'prepare_agent') {
         const schema = request.tools!.find(tool => tool.function.name === 'start_agent').function.parameters
-        assert.equal(schema.properties.input.type, 'string', 'M3 receives an explicit JSON-value encoding')
-        return call('start_agent', { root: result.root, entry: 'notebook', input: JSON.stringify('trial') })
+        assert.equal(schema.properties.input.type, undefined, 'The plain dialect preserves the arbitrary JSON invocation contract')
+        return call('start_agent', { root: result.root, entry: 'notebook', input: 'trial' })
       }
       if (result.waitingInput && result.output?.type === 'response.completed') {
         assert.equal(result.outcome, null, 'A completed answer does not terminate a conversation')
@@ -115,7 +115,7 @@ export function step({input}) {
       }
       assert.ok(!result.outcome, JSON.stringify(result))
       return call('inspect_agent', { target: result.executionId })
-    }, host.code, host.environment)
+    }, host.code, host.environment, host.files)
     const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
     return { ...opened, executionId, requests, host, bytes }
   } catch (error) { await host.close(); throw error }

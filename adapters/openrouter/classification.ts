@@ -4,6 +4,7 @@ import { validateValue, type ToolDefinition } from '../../machine/control/tool-d
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { requestError } from './error.ts'
 import { transportError } from '../models/transport.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
 import { readQuestions, readClassification, type Classification, type ClassificationInput } from '../../machine/models/classification.ts'
@@ -73,7 +74,7 @@ export class OpenRouterClassification implements Classification {
         if (error.status === 400 && /max_tokens_exceeded|context_length_exceeded/.test(JSON.stringify(error.body))) {
           return {isError: true, content: contextError(this.#descriptor.context_length)}
         }
-        return { isError: true, content: apiError('OpenRouter classification', error.status, error.headers, this.#clock.now()) }
+        return { isError: true, content: requestError('OpenRouter classification', error.status, error.body, error.headers, this.#clock.now()) }
       }
       if (error instanceof APIConnectionError) return { isError: true, content: apiError('OpenRouter classification', undefined) }
       throw transportError(error)

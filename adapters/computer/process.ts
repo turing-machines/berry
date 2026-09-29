@@ -159,7 +159,7 @@ export class Process {
       if (!chars && !end) return
       if (Buffer.byteLength(chars) > this.#inputBytes) throw new Refusal(`Process input exceeds ${this.#inputBytes} bytes`)
       if (Buffer.from(chars).toString('utf8') !== chars) throw new Refusal('Process input must be valid UTF-8 text')
-      if (this.#ended || this.#closed || this.#stop || this.#child.stdin.destroyed) throw new Refusal('Process stdin is closed')
+      if (this.#ended || this.#closed || this.#stop || this.#child.stdin.destroyed) throw new Refusal('Process stdin is closed. To read output, omit chars and end; use after with the last observed cursor. Do not restart the command to observe it.')
       if (end) this.#ended = true
       await new Promise<void>((resolve, reject) => {
         const abort = () => finish(new Error('Process input aborted; delivery may be partial'))

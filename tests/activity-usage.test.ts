@@ -1,11 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {activityUsage} from '../clients/app/src/activity.ts'
+import {activityUsage, activityWait} from '../clients/app/src/activity.ts'
 import {tokenUsage} from '../machine/models/usage.ts'
 import {Machine} from '../machine/machine.ts'
 import {setup, limits} from './helpers.ts'
 import {streamCompletion} from '../adapters/openrouter/stream.ts'
 import {plainDialect} from '../adapters/models/dialect.ts'
+import {waitForRetry} from '../adapters/models/retry.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 test('Activity projects durable live estimates and replaces them with exact usage without leaking inference', async t => {
@@ -28,6 +29,7 @@ test('Activity projects durable live estimates and replaces them with exact usag
       : {state, consume: results.map(r => r.id), calls: [], result: {status: 'completed', content: 'done'}}},
     {id: 'generate', version: '1', port: {input: false, output: true, limits: {bytes: 8192, messages: 30, pending: 1}},
       tool: {definition: {name: 'generate', description: 'Generate', input: {type: 'object'}, output: {type: 'object'}}, execute: async (_args, call) => {
+        await waitForRetry({attempt: 1, delay_ms: 15000}, {now: () => c.clock.now(), wait: barrier}, call.signal, call.port)
         await streamCompletion(stream, {...call, port: call.port!}, c.clock, 8192, plainDialect.text())
         return {isError: false, content: {continuation: 'private transport', usage: {prompt_tokens: 1200, completion_tokens: 17, completion_tokens_details: {reasoning_tokens: 15}}}}
       }}},
@@ -41,8 +43,15 @@ test('Activity projects durable live estimates and replaces them with exact usag
     assert.fail('Progress did not arrive')
   }
   await until(async () => !!advance)
+  const waiting = (await machine.observe(id, {signal: t.signal})).calls[0]!
+  assert.equal(activityWait(waiting, c.clock.now()), 'Retry 1 · waiting 15s before sending')
+  assert.equal(activityWait(waiting, c.clock.now() + 15000), 'Retry 1 · waiting for request to resume')
+  assert.equal(activityUsage(waiting, c.clock.now()), undefined, 'waiting cannot invent received tokens')
+  const resume = advance; resume()
+  await until(async () => advance !== resume)
+  assert.equal(activityWait((await machine.observe(id, {signal: t.signal})).calls[0]!, c.clock.now()), undefined)
   advance()
-  await until(async () => !!(await machine.observe(id, {signal: t.signal})).calls[0]?.progress)
+  await until(async () => ((await machine.observe(id, {signal: t.signal})).calls[0]?.progress?.content as any)?.type === 'usage')
   let call = (await machine.observe(id, {signal: t.signal})).calls[0]!
   assert.equal((call.progress!.content as any).received_chars, 15, 'Mirrored reasoning is not counted twice')
   assert.match(activityUsage(call, c.clock.now())!.tokens, /Output ≈4 tokens/)

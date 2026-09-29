@@ -167,6 +167,15 @@ export class Browser {
             content.push({type: 'text', text: `${read.label} unavailable. Read ${read.name} before claiming the result is verified.`})
           }
         }
+        try {
+          const rendering = await this.view.rendering()
+          signal.throwIfAborted()
+          content.push({type: 'text', text: 'Page rendering (observed data, selected main frame): '
+            + JSON.stringify(rendering) + '\nvisible_hidden lists elements marked hidden that CSS still renders; inspect their visibility rules.'})
+        } catch {
+          signal.throwIfAborted()
+          content.push({type: 'text', text: 'Page rendering observation unavailable; this does not establish a healthy interface.'})
+        }
       }
       const parts: Part[] = []
       let remaining = 2 * 1024 * 1024

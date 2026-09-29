@@ -1,6 +1,14 @@
 import type { Observation } from './api.ts'
 import { isObject } from '../../../utils/object.ts'
 
+export function activityWait(call: Observation['calls'][number], now: number): string | undefined {
+  const progress = call.progress?.content
+  if (call.status !== 'running' || !isObject(progress) || progress.type !== 'retry'
+    || typeof progress.resume_at !== 'number' || typeof progress.attempt !== 'number') return undefined
+  const seconds = Math.max(0, Math.ceil((progress.resume_at - now) / 1000))
+  return seconds > 0 ? `Retry ${progress.attempt} · waiting ${seconds}s before sending` : `Retry ${progress.attempt} · waiting for request to resume`
+}
+
 // Provider accounting replaces the live estimate. Parent routine calls do not
 // duplicate a child's usage, and an absent counter never means zero tokens.
 export function activityUsage(call: Observation['calls'][number], now: number) {

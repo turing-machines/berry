@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { models } from '../composition/models.ts'
+import { models as configuredModels } from '../composition/models.ts'
 import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { readGeneration, type GenerationInput } from '../machine/models/generation.ts'
@@ -11,6 +11,8 @@ import { immutable, type Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { parseRoutine } from '../routines/parse.ts'
 import { setup, limits } from './helpers.ts'
+
+const models: typeof configuredModels = (source, keys, send) => configuredModels(source, keys, send, ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream'])
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const failed = JSON.parse(readFileSync(new URL('./fixtures/minimax-tool-text.json', import.meta.url), 'utf8'))

@@ -3,6 +3,34 @@ import assert from 'node:assert/strict'
 import {textEvidence, describeEvidenceText} from '../machine/context/evidence.ts'
 import {address} from '../machine/memory/value.ts'
 
+test('explicit binary observations are described regardless of size, nesting or repeated diary results', () => {
+  for (const size of [1, 32, 5200, 10000]) {
+    const raw = Buffer.alloc(size, 123).toString('base64'), url = 'data:image/jpeg;base64,' + raw
+    const record = {thumb: url, name: 'Apple', calories: 95}
+    const original = {calls: [{outcome: record}, {outcome: {entries: [record]}}], outcome: record}
+    const before = JSON.stringify(original), evidence = textEvidence(original)
+    assert.equal(JSON.stringify(original), before)
+    assert.equal(JSON.stringify(evidence).includes(url), false)
+    assert.equal((evidence as any).outcome.name, 'Apple')
+    assert.equal((evidence as any).outcome.calories, 95)
+    assert.ok((evidence as any).outcome.thumb.includes(address(url)))
+    assert.equal((evidence as any).outcome.thumb, (evidence as any).calls[0].outcome.thumb)
+    assert.deepEqual(textEvidence(evidence), evidence, 'repeated projection is idempotent')
+    assert.equal(describeEvidenceText('prefix ' + JSON.stringify(record) + ' suffix'),
+      'prefix ' + JSON.stringify(textEvidence(record)) + ' suffix')
+    const native = {mediaType: 'image/jpeg', raw}
+    const nested = textEvidence({image: native, note: 'Observed failure'}) as any
+    assert.equal(nested.note, 'Observed failure')
+    assert.ok(nested.image.text.includes(address(native)))
+    assert.equal(JSON.parse(nested.image.text).recorded_media.bytes, size)
+    assert.deepEqual(textEvidence(nested), nested)
+  }
+  for (const text of ['data:image/png;base64,AB==', 'data:image/png;base64,A?invalid',
+    'https://site.invalid/photo', 'ordinary AAAA words', 'data:text/plain,hello']) {
+    assert.equal(describeEvidenceText(text), text, 'do not relabel malformed data or ordinary text as validated media')
+  }
+})
+
 test('retained encoded process output becomes an explicit description, never fake image evidence', () => {
   const encoded = '/9j/Ab01+'.repeat(8192)
   const outcome = {exitCode: 0, signal: null, stderr: '', truncated: true, stdout: 'prefix "raw":"' + encoded + '" suffix'}

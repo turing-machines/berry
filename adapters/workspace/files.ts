@@ -6,7 +6,7 @@ import { readContent } from '../../machine/ports/content.ts'
 
 const text: Schema = { type: 'string' }
 const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000 }
-const version: Schema = { type: 'string', description: 'Complete version returned by read_text_file or the last successful write, including the sha256: prefix. Copy it unchanged; do not compute or strip it.' }
+const version: Schema = { type: 'string', description: 'Complete version returned by the last successful read, write or edit, including the sha256: prefix. Copy it unchanged; do not compute or strip it.' }
 
 export function fileTools(workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
@@ -27,7 +27,7 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
       { path: workspacePath }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
     tool('list_directory', 'List a bounded page of workspace directory entries.',
       { path: {...workspacePath, description: workspacePath.description + ' Omit path or pass an empty string to list the root.'}, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
-    tool('read_text_file', `Read a UTF-8 file window of at most ${workspace.maxTextBytes} bytes and its whole-file version. Use the version for writes. Lines are zero-based; next is the next unread line. An oversized single line is refused; process large data with code instead of copying it through model text.`,
+    tool('read_text_file', `Read a UTF-8 file window of at most ${workspace.maxTextBytes} bytes and its whole-file version. Use the version for writes. Lines are zero-based; next is the next unread line. Missing next means EOF: no further page is needed. total_lines and bytes describe the whole file, not the current page. An oversized single line is refused; process large data with code instead of copying it through model text.`,
       { path: workspacePath, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],
       (a, s) => workspace.window(a.path as string, a.offset as number ?? 0, a.limit as number ?? 200, s)),
     tool('read_media_file', 'Read at most 1 MiB of file bytes as native media content. Supply its MIME mediaType; the selected model must support it. Does not infer MIME type or fetch a URL.',
@@ -38,10 +38,10 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
         return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes }) },
           { mediaType, raw: file.content.toString('base64'), filename: path }] }
       }),
-    tool('write_file', 'Write UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; provide the last read version to replace an existing file.',
+    tool('write_file', 'Create or fully replace UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; replace using the version from the last successful read, write or edit. For a small correction use edit_file with that version instead of reproducing the entire file.',
       { path: workspacePath, content: text, version }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),
-    tool('edit_file', 'Replace exactly one occurrence of oldText with newText. Requires the version from read_text_file; ambiguous or stale edits fail.',
+    tool('edit_file', 'Replace exactly one occurrence of oldText with newText, without sending the whole file. Use the complete version from the last successful read, write or edit. Chain edits of the same file using each returned version; parallel edits with the same version conflict. Ambiguous or stale edits fail.',
       { path: workspacePath, version, oldText: text, newText: text }, ['path', 'version', 'oldText', 'newText'],
       (a, s) => workspace.edit(a.path as string, a.version as string, a.oldText as string, a.newText as string, s)),
   ]

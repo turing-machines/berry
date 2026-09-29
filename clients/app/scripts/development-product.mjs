@@ -116,7 +116,7 @@ for (let run = 1; run <= count; run++) {
     }, {timeout: 180000}).toBe(true)
     calls = await allCalls(developer.executionId)
     writeFileSync(join(artifacts, 'calls.json'), JSON.stringify(calls, null, 2))
-    assert.equal(work?.outcome?.status, 'completed', 'Development did not complete')
+    assert.equal(work?.outcome?.status, 'completed', 'Development did not complete: ' + JSON.stringify(work?.outcome ?? null))
     assert.equal(work.outcome.content.done, true, JSON.stringify(work.outcome.content))
     assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
       'Builder browser actions must not open a native modal over the user window')
@@ -132,7 +132,7 @@ for (let run = 1; run <= count; run++) {
       const recorded = execution.calls.find(item => item.id === call.id)
       modelCalls.push({name: call.name, metadata: recorded.outcome?.content?.metadata, usage: recorded.outcome?.content?.usage})
     }
-    assert.ok(modelCalls.some(call => call.metadata?.model === 'minimax/minimax-m3'))
+    assert.ok(modelCalls.some(call => call.metadata?.model === 'deepseek/deepseek-v4.1-flash'))
     assert.ok(modelCalls.some(call => call.name === 'classify' && call.metadata?.model?.startsWith('typesafe/jev-1.13')))
     const services = (await get('/resources/services')).items.filter(service => service.status === 'running' && service.observation?.url)
     assert.ok(services.length, 'No usable web interface was produced')
@@ -222,8 +222,8 @@ for (let run = 1; run <= count; run++) {
     writeFileSync(join(artifacts, 'chain.json'), JSON.stringify({service, uploads, trace, retainedFiles}, null, 2))
     assert.deepEqual(errors, [])
     result = {...result, status: 'passed', work: work.outcome.content, modelCalls, liveUsage: live, service: service.name,
-      checks: ['user prompt in installed desktop', 'M3 creation and independent Jev', 'live and final tokens', 'open hosted application from Resources',
-        'real photo upload', 'authored HTTP process → stdio → native agent → actual M3 image request',
+      checks: ['user prompt in installed desktop', 'DeepSeek V4.1 Flash creation and independent Jev', 'live and final tokens', 'open hosted application from Resources',
+        'real photo upload', 'authored HTTP process → stdio → native agent → actual DeepSeek V4.1 Flash image request',
         'automatic durable diary write and displayed result', 'reload persistence', 'backend restart persistence', 'new photo through restored process']}
     console.log(`PASS ${run}/${count}`)
   } catch (error) {
@@ -275,7 +275,7 @@ function audit(path, serviceId, uploads) {
           const images = imageInputs(request)
           if (!images.length) continue
           assert.equal(outcome?.status, 'completed')
-          assert.equal(outcome.content.metadata.model, 'minimax/minimax-m3')
+          assert.equal(outcome.content.metadata.model, 'deepseek/deepseek-v4.1-flash')
           const encoded = images.find(image => JSON.stringify(values.get(root.input)).includes(image.raw))?.raw
           assert.ok(encoded && Buffer.from(encoded, 'base64').length > 1000, 'Native input must contain actual photo bytes')
           analyzed = true

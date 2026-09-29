@@ -67,9 +67,9 @@ const child = available.has('openrouter-jev') ? parseRoutine(childSource) : unde
 const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
 const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }
 
-function assemble(definitions: readonly RoutineDefinition[], name: string, context?: ReadonlyMap<string, ContextPolicy>) {
+function assemble(definitions: readonly RoutineDefinition[], name: string, context?: ReadonlyMap<string, ContextPolicy>, connections = [...available]) {
   const routines = composeRoutines(definitions, catalog, [wordCount],
-    [...available, wordCount.id, ...definitions.map(source => source.definition.name)], context).routines
+    [...connections, wordCount.id, ...definitions.map(source => source.definition.name)], context).routines
   return { routines, entry: routines.find(routine => routine.binding.id === name)! }
 }
 
@@ -80,7 +80,7 @@ function routine(descriptor: GenerationDescriptor, instructions: string, extra: 
       ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) }, ...extra }
   const source = parseRoutine(`---\n${stringify(frontmatter)}---\n${instructions}\n`)
   return assemble([source, ...(child && source.tools.includes(child.definition.name) ? [child] : [])], source.definition.name,
-    context ? new Map([[source.definition.name, context]]) : undefined)
+    context ? new Map([[source.definition.name, context]]) : undefined, [descriptor.connection, ...catalog.bindings.filter(b => b.id === 'openrouter-jev').map(b => b.id)])
 }
 
 async function open(path: string, composition: ReturnType<typeof assemble>): Promise<Control> {
@@ -198,7 +198,7 @@ for (const descriptor of selected) {
       tools: ['read-token'], output: { type: 'object', properties: { alpha: { type: 'string' }, beta: { type: 'string' } },
         required: ['alpha', 'beta'], additionalProperties: false },
     })}---\nCall read-token for alpha and beta in parallel: exactly two tool calls in your first response. These reads are independent. After both results, return their exact tokens as a JSON object with keys alpha and beta. Do not call any tool again.\n`)
-    const [entry] = composeRoutines([source], catalog, [lookup], [...available, lookup.id]).routines
+    const [entry] = composeRoutines([source], catalog, [lookup], [descriptor.connection, lookup.id]).routines
     const path = join(directory, `${results.length}.sqlite`)
     const control = (await Control.open((await History.open(new FileStore(path), randomUUID)),
       new Bindings([...catalog.bindings, lookup, entry!.binding]), new SystemClock(), 2))
@@ -212,6 +212,7 @@ for (const descriptor of selected) {
         await setTimeout(10)
       }
       const generationCall = control.view(id).calls[0]!
+      assert.equal(generationCall.target?.id, descriptor.connection, 'Exercise the exact requested connection, not another preferred route')
       assert.equal(generationCall.outcome!.status, 'completed', 'Initial model call must complete')
       const response = readGeneration(generationCall.outcome!.content)
       assert.equal(response.calls.length, 2, 'The real model must emit both tool calls in one response')

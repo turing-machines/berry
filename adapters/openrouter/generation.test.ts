@@ -77,23 +77,29 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
 test('composition chooses only configured connections and preserves an explicit provider', () => {
   const send: typeof fetch = async () => { throw new Error('Selection must not perform IO') }
   const both = models(declaration, { anthropic: 'direct-key', openrouter: 'gateway-key' }, send)
-  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-minimax-m3')
+  assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-deepseek-v4.1-flash-stream')
   assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
   assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
 })
 
-test('M3 tool use keeps final schema validation without constraining intermediate replies to JSON', async () => {
-  for (const tools of [[], input.tools]) {
-    const catalog = models(declaration, {openrouter: 'fixture-key'}, async (_url, init) => {
-      const body = JSON.parse(String(init?.body))
-      assert.equal(!!body.response_format, tools.length === 0)
-      assert.equal(!!body.plugins?.some((plugin: {id: string}) => plugin.id === 'response-healing'), tools.length === 0)
-      assert.match(body.messages[0].content, /Final response format/)
-      return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'not JSON'}}]})
-    }, ['openrouter-minimax-m3'])
-    const selected = catalog.resolve({select: {operation: 'generation', interaction: 'request'}, max_output_tokens: 512},
-      {operation: 'generation', tools: tools.length > 0, structured_output: true})
-    const result = await selected.generation.execute(selected.generation.prepare({...input, tools, output: {type: 'integer'}}, selected.settings), call)
-    assert.match(readGeneration(result.content).error!, /schema/, 'Omitting wire constraints must retain the validation failure')
+test('final schemas constrain only tool-free text requests; media and tool use retain local final validation', async () => {
+  for (const connection of ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream',
+    'openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']) {
+    for (const tools of [[], input.tools]) for (const media of [false, true]) {
+      const streaming = connection.endsWith('-stream')
+      const catalog = models(declaration, {openrouter: 'fixture-key'}, async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        assert.equal(!!body.response_format, tools.length === 0 && !media)
+        assert.equal(!!body.plugins?.some((plugin: {id: string}) => plugin.id === 'response-healing'), tools.length === 0 && !media && !streaming)
+        assert.match(body.messages[0].content, /Final response format/)
+        if (streaming) return new Response('data: ' + JSON.stringify({id:'response', choices:[{index:0,finish_reason:'stop',delta:{role:'assistant',content:'not JSON'}}]}) + '\n\ndata: [DONE]\n\n', {headers:{'content-type':'text/event-stream'}})
+        return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'not JSON'}}]})
+      }, [connection])
+      const selected = catalog.resolve({select: {operation: 'generation'}, max_output_tokens: 512},
+        {operation: 'generation', tools: tools.length > 0, structured_output: true})
+      const result = await selected.generation.execute(selected.generation.prepare({...input, input: media ? {parts:[{mediaType:'image/png',raw:'AQ=='}]} : input.input!, tools, output: {type: 'integer'}}, selected.settings), {...call,
+        ...(streaming ? {port:{async emit(){return 1},async emitBatch(){return []},async receive(){throw Error('No input')}}} : {})})
+      assert.match(readGeneration(result.content).error!, /schema/, 'Omitting wire constraints must retain the validation failure')
+    }
   }
 })

@@ -2,6 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { validateDefinition, validateInput, validateOutput, validateValue, validateSchema, type Schema, type ToolDefinition } from './tool-definition.ts'
 
+test('definition errors locate the exact nested schema instead of only naming its source file', () => {
+  assert.throws(() => validateDefinition({name:'router',description:'Schema witness',input:{type:'object',properties:{
+    payload:{additionalProperties:true},
+  }}}), /\$\.input\.properties\["payload"\].*Unsupported schema keyword: additionalProperties.*Declare the type explicitly/)
+})
+
 test('schema defaults are independent and unsupported keywords fail at binding admission', () => {
   const definition: ToolDefinition = { name: 'number-output', description: 'Optional text to number', output: { type: 'integer' } }
   validateDefinition(definition)

@@ -97,9 +97,9 @@ export class State {
       names.add(name)
       if (!Number.isSafeInteger(write.version) || write.version < 0) throw new Error('Invalid state version')
       const bytes = new TextEncoder().encode(encode(write.value)).byteLength
-      if (bytes > this.maxBytes) throw new Error('State value exceeds byte limit')
+      if (bytes > this.maxBytes) throw new Error(`State value exceeds byte limit: received ${bytes} canonical UTF-8 JSON bytes; maximum ${this.maxBytes}. No write was accepted. Use bounded records or store large data separately and retain references.`)
       const current = this.#heads.get(name)?.version ?? 0
-      if (current !== write.version) throw new Error('State version conflict; read current state before writing')
+      if (current !== write.version) throw new Error(`State version conflict: received ${write.version}, current ${current}; read current state before writing. Versions are observed tokens, not revision counters to increment.`)
       return {type: 'state.updated' as const, namespace: write.namespace, key: write.key, previous: write.version, value: reference(address(write.value))}
     })
     signal?.throwIfAborted()

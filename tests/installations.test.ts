@@ -144,7 +144,7 @@ test('review inspection projects retained output bytes without changing argument
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2,
     {load: compositionLoader(m.catalog, ['model'], javascript), clock})
   t.after(() => machine.close())
-  const encoded = '/9j/Ab01+'.repeat(16000)
+  const encoded = Buffer.alloc(5200, 123).toString('base64')
   const payload = {image_data_url: 'data:image/jpeg;base64,' + encoded, amount: 90, saved: true}
   const source = {path: 'echo.md', content: `---
 name: echo
@@ -179,15 +179,18 @@ export function step({state,input,results}) {
   const full = await read(executionId), review = await read(executionId, true)
   assert.equal(review.isError, false)
   assert.deepEqual((full.content as any).outcome.content, payload)
-  assert.deepEqual((review.content as any).input, payload, 'Invocation input is protected even in review mode')
+  assert.ok(JSON.stringify((review.content as any).input).length < 600, 'Inspection must not reintroduce encoded input as model text')
   const projected = (review.content as any).outcome.content
   assert.equal(projected.amount, 90)
   assert.equal(projected.saved, true)
-  assert.ok(projected.image_data_url.includes(address(encoded)))
+  assert.ok(projected.image_data_url.includes(address(payload.image_data_url)))
   assert.ok(projected.image_data_url.length < 500)
   assert.match(projected.image_data_url, /not interpreted or verified as media/)
   assert.deepEqual((review.content as any).calls[0].outcome.content, projected)
-  assert.deepEqual((review.content as any).calls[0].args, payload, 'Call arguments remain exact')
+  assert.deepEqual((review.content as any).calls[0].args, projected, 'Inspected call arguments use the same observation projection')
+  const automatic = await inspect.tool.execute({target:executionId}, {id:'read', signal:new AbortController().signal})
+  assert.deepEqual(automatic, review, 'Projection works without an opt-in')
+  assert.deepEqual(await machine.value(machine.inspect(executionId).input!), payload, 'Accepted invocation stays exact')
   assert.deepEqual(await read(executionId), full, 'Projection does not mutate recorded work')
   assert.deepEqual(await read(root, true), await read(root), 'Source inspection remains exact')
 })
@@ -709,14 +712,15 @@ test('development composition independently inspects artifacts, routes review cr
         definition: {name: 'classify', description: 'Controlled completion classification', input: {type: 'object'}, output: {type: 'object'}},
         prepare: input => input as Json,
         async execute(input) {
-          reviews++
+          if ('required_behavior' in (input as ClassificationInput).questions) reviews++
           const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; content: Json}[]}}).input
-          assert.equal(evidence.length, 5)
+          const sourceReview = 'required_behavior' in (input as ClassificationInput).questions
+          assert.equal(evidence.length, sourceReview ? 4 : 5)
           assert.ok(evidence.some(item => item.id === 'work'))
           assert.equal((evidence.find(item => item.id === 'work')!.content as any).executionIds.length, builds,
             'Independent review must retain every builder attempt, including report-only corrections')
           assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && JSON.stringify(item.content).includes('artifact')))
-          assert.ok(evidence.some(item => item.id === 'test:1' && JSON.stringify(item.content).includes('Actual artifact result')))
+          if (!sourceReview) assert.ok(evidence.some(item => item.id === 'test:1' && JSON.stringify(item.content).includes('Actual artifact result')))
           const answers = Object.fromEntries(Object.entries((input as ClassificationInput).questions).map(([name, question]) => {
             assert.equal(question.type, 'choice')
             const choice = reviews < acceptAt && name === 'required_behavior' ? 'implement_missing_requirements' : 'complete'
@@ -726,9 +730,11 @@ test('development composition independently inspects artifacts, routes review cr
           return {isError: false, content: {answers, usage: {}, metadata: null}}
         },
       }}])
-    const grants = ['model', 'classifier', ...developmentNames], clock = new TestClock()
+    const requirements = [...developmentNames, 'inspect_services']
+    const grants = ['model', 'classifier', ...requirements], clock = new TestClock()
     clock.time = Date.now()
     const machine = await compose(join(directory(), 'state.sqlite'), machine => [...catalog.bindings,
+      tool(async () => ({isError: false, content: {items: []}}), 'inspect_services'),
       ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
       { load: compositionLoader(catalog, grants, javascript) })
     try {
@@ -751,14 +757,14 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       // A test ID masquerading as an installation must fail identity checks
       // before invoking the semantic checker.
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
-      const sources = ['work', 'build', 'check'].map(name => {
+      const sources = ['work', 'build', 'check', 'check_sources', 'check_runtime'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
           .replace('interaction: stream', 'interaction: request')
           .replace(/^tools: \[[^\n]*build_agent,.*$/m, 'tools: [build_agent, prepare_agent, start_agent, inspect_agent]')
-        return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text
+        return {path:`${name}.md`, content:name === 'work' || name.startsWith('check') ? text
           : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
-      const composition = await machine.install(buildComposition(sources, 'developer_work', [], developmentNames), grants)
+      const composition = await machine.install(buildComposition(sources, 'developer_work', [], requirements), grants)
       const id = await machine.startInstalled(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
       const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
       const accepted = !wrongIdentity && acceptAt <= 3

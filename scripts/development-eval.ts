@@ -56,7 +56,7 @@ class Evaluation {
       { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
         assert.ok(this.requests.length < 128 && Date.now() < this.deadline, 'Paid evaluation allowance exceeded')
         const body = JSON.parse(init!.body as string)
-        assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'minimax/minimax-m3')
+        assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'deepseek/deepseek-v4.1-flash')
         const request: Request = { model: body.model, stream: Boolean(body.stream), start: Date.now() }
         this.requests.push(request)
         console.log(JSON.stringify({ case: this.name, request: this.requests.length, stream: body.stream }))
@@ -73,7 +73,7 @@ class Evaluation {
           },
           async cancel(reason) { request.end = Date.now(); await reader.cancel(reason) },
         }), { status: response.status, headers: response.headers })
-      }, this.host.code, this.host.environment)
+      }, this.host.code, this.host.environment, this.host.files)
     this.machine = machine
     const executionId = await startAssembly(machine, assembly, Date.now())
     const token = 'development-evaluation-local-token-32-characters'

@@ -6,7 +6,7 @@ import { validateInput, type Schema } from '../machine/control/tool-definition.t
 import type { Clock } from '../machine/control/clock.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { buildComposition, readComposition, exportedReference } from './build.ts'
-import { importBundle } from '../machine/memory/bundle.ts'
+import { importBundle, bundleLimits } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
 import type { ResourceContent } from './resources.ts'
 import { readResources } from './resources.ts'
@@ -17,6 +17,14 @@ import { MediaType } from '../utils/media-type.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
 
+// Optional scoped file input. Compilation still receives only captured content;
+// paths never become executable imports or authority in the resulting bundle.
+export type BuildFiles = Readonly<{
+  version: string
+  maxBytes: number
+  read(path: string, signal: AbortSignal): Promise<Readonly<{content: Uint8Array; version: string}>>
+}>
+
 export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
   observe: Machine['queries']['observe']
   atCall: Machine['queries']['atCall']
@@ -26,7 +34,7 @@ export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'select
 // never holds a scheduler slot waiting for that work or claims to be a child call.
 export function developmentTools(machine: DevelopmentAccess, permissions: readonly string[],
   allowance: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>, clock: Clock,
-  defaults: readonly string[] = permissions): readonly Binding[] {
+  defaults: readonly string[] = permissions, files?: BuildFiles): readonly Binding[] {
   const grants = immutable(permissions), limits = immutable(allowance), defaultGrants = immutable(defaults)
   validateLimits({ ...limits, deadline: limits.timeout }, 0)
   if (new Set(grants).size !== grants.length || defaultGrants.some(id => !grants.includes(id))) throw new Error('Invalid development grants')
@@ -56,7 +64,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
     const definition = immutable({ name, description, input: { type: 'object' as const, properties, required, additionalProperties: false },
       output: { type: 'object' as const } })
-    return { id: name, version, tool: { definition, async execute(args, call) {
+    return { id: name, version: name === 'build_agent' && files ? address({version, files: files.version}) : version, tool: { definition, async execute(args, call) {
       call.signal.throwIfAborted()
       try {
         validateInput(definition, args)
@@ -67,33 +75,78 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     } } }
   }
   return [
-    binding('build_agent', 'Build and retain a native agent or routine library. Returns a composition root; does not install or run it.', {
-      sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } },
-        required: ['path', 'content'], additionalProperties: false } },
+    binding('build_agent', 'Build and retain a native agent or routine library. Returns a composition root; does not install or run it.'
+      + (files ? ` Existing workspace files can be captured directly: omit source content or supply a resource path. Each file is limited to ${files.maxBytes} bytes. No model copying is needed; the bundle retains exact bytes.` : ''), {
+      sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', description: files
+        ? 'Source label; when content is omitted, read this file inside the configured workspace.' : 'Source label only; supply content.' },
+        content: { type: 'string', description: 'Complete Markdown source, including YAML frontmatter and body.' },
+        ...(files ? {version: {type: 'string' as const, description: 'Optional expected file version when reading path. A mismatch refuses the build.'}} : {}) },
+        required: files ? ['path'] : ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
       interfaces: interfacesSchema,
       exports: strings, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
       resources: { type: 'array', items: { type: 'object', properties: {
         uri: { type: 'string' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
-        text: {type: 'string', description: 'UTF-8 text content for HTML, CSS, JavaScript, JSON or other text. Supply exactly one of text or blob; do not generate base64 for text files.'},
+        text: {type: 'string', description: `UTF-8 text content for HTML, CSS, JavaScript, JSON or other text. Supply exactly one of ${files ? 'text, blob or path' : 'text or blob'}; do not generate base64 for text files.`},
+        ...(files ? {path: {type: 'string' as const, description: 'Read exact binary or text bytes from this workspace file instead of supplying text/blob. URI remains the packaged identifier.'},
+          version: {type: 'string' as const, description: 'Optional expected file version when reading path.'}} : {}),
       }, required: ['uri', 'mimeType'], additionalProperties: false } },
       imports: { type: 'array', items: { type: 'object', properties: {
         name: { type: 'string' }, root: { type: 'string', description: 'Accepted library installation root.' }, export: { type: 'string' },
       }, required: ['name', 'root', 'export'], additionalProperties: false } },
-    }, ['sources'], async args => ({ root: await machine.admit(buildComposition(args.sources as readonly Source[],
-      args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
-      args.requirements as readonly string[] | undefined ?? [],
-      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
-        name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
-      }))), (args.resources as readonly (ResourceContent & {text?: string})[] | undefined ?? []).map((resource, index) => {
-        if ((resource.text === undefined) === (resource.blob === undefined)) throw new Error('Resource requires exactly one of text or blob')
+    }, ['sources'], async (args, call) => {
+      const sources = args.sources as readonly (Source & {version?: string})[]
+      const resources = args.resources as readonly (ResourceContent & {text?: string; path?: string; version?: string})[] | undefined ?? []
+      if (sources.length + resources.length > bundleLimits.values) throw new Error('Build input count exceeds bundle limit')
+      for (const [index, resource] of resources.entries()) {
+        if ([resource.text, resource.blob, resource.path].filter(value => value !== undefined).length !== 1)
+          throw new Error(`resources[${index}] (${resource.uri}): supply exactly one of ${files ? 'text, blob or path' : 'text or blob'}; a URI alone does not load file content`)
+        if (resource.version !== undefined && resource.path === undefined) throw new Error(`resources[${index}].version requires path`)
+      }
+      const captured = new Map<string, Awaited<ReturnType<BuildFiles['read']>>>()
+      let bytes = 0
+      const read = async (path: string, version?: string) => {
+        if (!files) throw new Error('Workspace file input is unavailable')
+        let value = captured.get(path)
+        if (!value) {
+          value = await files.read(path, call.signal)
+          bytes += value.content.byteLength
+          if (bytes > bundleLimits.bytes) throw new Error('Captured file content exceeds bundle byte limit')
+          captured.set(path, value)
+        }
+        if (version !== undefined && value.version !== version) throw new Error(`${path}: file version changed; read the current file before building`)
+        return value.content
+      }
+      const loaded: Source[] = []
+      for (const source of sources) {
+        if (source.content !== undefined && source.version !== undefined) throw new Error(`${source.path}: version requires file input without content`)
+        let content = source.content
+        if (content === undefined) {
+          const bytes = await read(source.path, source.version)
+          try { content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes) }
+          catch { throw new Error(`${source.path}: source must be UTF-8 text`) }
+        }
+        loaded.push({path: source.path, content})
+      }
+      const contents: ResourceContent[] = []
+      for (const [index, resource] of resources.entries()) {
         const mime = new MediaType(resource.mimeType, `resources[${index}].mimeType (${resource.uri})`)
         if (resource.text !== undefined && mime.parameters.charset !== undefined
           && !['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase())) {
           throw new Error(`resources[${index}].mimeType: text is encoded as UTF-8; use charset=utf-8 or supply blob with bytes matching the declared charset`)
         }
-        return {uri: resource.uri, mimeType: resource.mimeType, blob: resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')}
-      }), args.interfaces as readonly InterfaceOffer[] | undefined ?? [])) })),
+        const blob = resource.path !== undefined ? Buffer.from(await read(resource.path, resource.version)).toString('base64')
+          : resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')
+        contents.push({uri: resource.uri, mimeType: resource.mimeType, blob})
+      }
+      call.signal.throwIfAborted()
+      return { root: await machine.admit(buildComposition(loaded,
+      args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
+      args.requirements as readonly string[] | undefined ?? [],
+      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
+        name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
+      }))), contents, args.interfaces as readonly InterfaceOffer[] | undefined ?? [])) }
+    }),
     binding('prepare_agent', 'Bind a retained composition to permitted machine resources. Returns an exact prepared root for invocation, imports or hosting. Does not install it in Agents or start work.', {
       root: { type: 'string' }, permissions: permissionSchema,
     }, ['root'], async args => {
@@ -133,7 +186,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
       target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. IDs are opaque: never construct an execution ID from a call ID, cursor or sequence. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
       after: { type: 'integer', description: 'Continue the bounded call listing from a previous cursor when more is true.' },
-      evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Does not summarize prose, change inputs/arguments or alter artifact sources. Default false; coordinator work observations always use this representation.'},
+      evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Includes inspected invocation inputs and call arguments as observations; originals remain unchanged in History. Does not summarize prose or alter artifact sources. Default true; use false only when exact recorded bytes are needed.'},
     }, ['target'], async (args, call) => {
       if (typeof args.target === 'string' && args.target.startsWith('service:')) {
         throw new Error('Target is a service ID, not an execution ID. Use inspect_services for service state; use the executionId from start_agent to inspect a routine invocation.')
@@ -163,9 +216,10 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       catch { throw new Error(`Unknown execution: ${String(args.target)}. Copy the exact executionId from a start/endpoint receipt or calls[].childId from inspection. IDs are opaque; do not derive them from a call ID, cursor or sequence.`) }
       const rootExecution = execution.rootId === execution.id ? execution : machine.inspect(execution.rootId)
       const present = (view: Awaited<ReturnType<DevelopmentAccess['observe']>>) => ({...view,
+        ...(view.input === undefined ? {} : {input: textEvidence(view.input)}),
         ...(view.outcome ? {outcome: {...view.outcome, content: textEvidence(view.outcome.content)}} : {}),
         ...(view.output === undefined ? {} : {output: textEvidence(view.output)}),
-        calls: view.calls.map(call => ({...call, ...(call.outcome ? {
+        calls: view.calls.map(call => ({...call, ...(call.args === undefined ? {} : {args: textEvidence(call.args)}), ...(call.outcome ? {
           outcome: {...call.outcome, content: textEvidence(call.outcome.content)},
         } : {})})),
       })
@@ -186,7 +240,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       authorized(installed.root)
       const view = await machine.observe(execution.id, { signal: call.signal, wait: 30000, details: {exclude: ['generate', 'classify']},
         ...(args.after === undefined ? {} : { after: args.after as number }) })
-      return {root: installed.root, ...(args.evidence === true ? present(view) : view)}
+      return {root: installed.root, ...(args.evidence !== false ? present(view) : view)}
     }),
   ]
 }

@@ -24,8 +24,10 @@ test('ordinary callers receive page errors, HTTP evidence and retained results f
     if (request.url === '/save') { writes++; response.end('saved'); return }
     if (request.url === '/favicon.ico') { response.writeHead(204); response.end(); return }
     response.setHeader('content-type', 'text/html')
-    if (request.url === '/healthy') { response.end('<title>Healthy</title><h1>Healthy second site</h1>'); return }
+    if (request.url === '/healthy') { response.end('<title>Healthy</title><h1>Healthy second site</h1><span hidden>Properly hidden</span><p hidden="until-found">Findable</p>'); return }
     response.end(`<!doctype html><title>Broken</title><h1>Broken first site</h1>
+      <style>.preview {display:flex}</style><div hidden id="preview" class="preview">Not selected yet</div>
+      <div hidden><span hidden style="display:block" id="hidden-by-parent">Ancestor stays hidden</span></div>
       <button onclick="fetch('/save').then(() => {console.error('save acknowledged, render failed');document.querySelector('p').textContent='Saved once'})">Save</button><p>Unsaved</p>
       <script>console.error('chart failed: missing data');fetch('/missing');throw new Error('render witness');</script>`)
   })
@@ -63,6 +65,9 @@ export function step({state, input, results}) {
   assert.match(first.text, /render witness/)
   assert.match(first.text, /404/)
   assert.match(first.text, /Observed browser page: .*"url"/)
+  assert.match(first.text, /"visible_hidden_count":1/)
+  assert.match(first.text, /"id":"preview","display":"flex"/)
+  assert.doesNotMatch(first.text, /"id":"hidden-by-parent"/)
   const firstPage = browser.view.page!
   assert.equal(firstPage.url, url + '/')
   const button = /button "Save" \[ref=([^\]]+)\]/.exec((await call(publisher, 'publisher', 'browser_snapshot', {})).text)?.[1]
@@ -81,6 +86,7 @@ export function step({state, input, results}) {
   const other = await call(auditor, 'auditor', 'browser_tabs', {action: 'new', url: url + '/healthy'})
   assert.match(other.text, /"title":"Healthy"/)
   assert.doesNotMatch(other.text, /chart failed|render witness|save acknowledged/)
+  assert.match(other.text, /"visible_hidden_count":0/)
   assert.notEqual(browser.view.page!.id, firstPage.id)
   const selected = await call(publisher, 'publisher', 'browser_tabs', {action: 'select', index: 0})
   assert.equal(browser.view.page!.id, firstPage.id)

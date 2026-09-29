@@ -20,7 +20,7 @@ import type { CodeRuntime } from '../routines/code.ts'
 import { loadSources, loadResources } from './load.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 import { compose } from './compose.ts'
-import { developmentTools, developmentNames } from '../routines/development.ts'
+import { developmentTools, developmentNames, type BuildFiles } from '../routines/development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { InterfaceOffer } from '../routines/interfaces.ts'
@@ -134,7 +134,7 @@ function readAssembly(bytes: Uint8Array) {
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[]) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map()) {
+  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles) {
   const content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
   if (typeof installed !== 'function' && !data.components.some(id => developmentNames.includes(id))) {
@@ -149,7 +149,7 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.components.some(id => developmentNames.includes(id))
-      ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock()) : []
+      ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
     assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime, snapshot)
     return assembly.bindings
   }

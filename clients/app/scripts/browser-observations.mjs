@@ -14,7 +14,7 @@ console.log(directory)
 const {Browser} = await import(pathToFileURL(join(dirname(executable), 'resources/runtime/host/adapters/browser/browser.ts')))
 const environment = {...process.env}
 delete environment.OPENROUTER_API_KEY
-const app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${join(directory, 'profile')}`], env: environment, timeout: 60000})
+const app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${join(directory, 'profile')}`, '--client-port=0'], env: environment, timeout: 60000})
 // This observer also attaches to guest pages. Leave their dialogs to the
 // machine's browser driver; Playwright otherwise dismisses them automatically.
 app.context().on('dialog', () => {})
@@ -24,7 +24,7 @@ const site = createServer((request, response) => {
   if (request.url === '/missing') { response.writeHead(404, {'content-type': 'text/plain'}); response.end('missing desktop data'); return }
   if (request.url === '/save') { writes++; response.end('saved'); return }
   response.setHeader('content-type', 'text/html')
-  response.end(`<!doctype html><title>Desktop diagnostics</title><h1>Desktop diagnostics</h1><p id="status">Unsaved</p><button onclick="fetch('/save').then(()=>{document.querySelector('#status').textContent='Acknowledged';console.error('saved then failed')})">Save</button><button id="confirm" onclick="document.querySelector('#decision').textContent=confirm('Apply the change?')?'Change applied':'Change declined'">Confirm change</button><button id="prompt" onclick="document.querySelector('#decision').textContent=prompt('Name the entry','Default')??'Prompt declined'">Name entry</button><button id="alert" onclick="alert('Saved');document.querySelector('#decision').textContent='Alert closed'">Show notice</button><p id="decision"></p><script>console.error('desktop console witness');fetch('/missing');throw new Error('desktop exception witness')</script>`)
+  response.end(`<!doctype html><title>Desktop diagnostics</title><style>.preview {display:flex}</style><div id="preview" class="preview" hidden>Unselected preview</div><div hidden><span style="display:block" hidden>Hidden by parent</span></div><p hidden="until-found">Findable</p><h1>Desktop diagnostics</h1><p id="status">Unsaved</p><button onclick="fetch('/save').then(()=>{document.querySelector('#status').textContent='Acknowledged';console.error('saved then failed')})">Save</button><button id="confirm" onclick="document.querySelector('#decision').textContent=confirm('Apply the change?')?'Change applied':'Change declined'">Confirm change</button><button id="prompt" onclick="document.querySelector('#decision').textContent=prompt('Name the entry','Default')??'Prompt declined'">Name entry</button><button id="alert" onclick="alert('Saved');document.querySelector('#decision').textContent='Alert closed'">Show notice</button><p id="decision"></p><script>console.error('desktop console witness');fetch('/missing');throw new Error('desktop exception witness')</script>`)
 })
 try {
   // Exercise the exact packaged guest owner and adapter without provider calls
@@ -54,6 +54,8 @@ try {
   assert.match(opened, /desktop console witness/)
   assert.match(opened, /desktop exception witness/)
   assert.match(opened, /404/)
+  assert.match(opened, /"visible_hidden_count":1/)
+  assert.match(opened, /"id":"preview","display":"flex"/)
   const snapshot = await call('browser_snapshot', {})
   const target = /button "Save" \[ref=([^\]]+)\]/.exec(snapshot)?.[1]
   assert.ok(target)
@@ -113,7 +115,7 @@ try {
   await driver.close(); driver = undefined
   assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0)
   writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', platform: process.platform, writes,
-    checks: ['packaged guest and adapter', 'inline console, exception and 404', 'inline post-action page state', 'successful write with rendering error', 'network response body', 'explicit console read', 'confirm and alert handled by driver', 'unsupported Electron prompt reported', 'no native modal; user composer remains editable', 'disconnect declines pending dialog; reconnect accepts a new dialog'], opened}, null, 2))
+    checks: ['packaged guest and adapter', 'inline console, exception and 404', 'inline post-action page state', 'CSS overriding hidden observed without mutation', 'successful write with rendering error', 'network response body', 'explicit console read', 'confirm and alert handled by driver', 'unsupported Electron prompt reported', 'no native modal; user composer remains editable', 'disconnect declines pending dialog; reconnect accepts a new dialog'], opened}, null, 2))
   console.log('PASS packaged Windows browser observations; no inference')
 } finally {
   await driver?.close()

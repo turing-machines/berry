@@ -1,5 +1,5 @@
 import { compare } from '../utils/string.ts'
-import { address, immutable } from '../machine/memory/value.ts'
+import { address, encode, immutable } from '../machine/memory/value.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { CodeRuntime } from './code.ts'
 import type { Target } from '../machine/control/call.ts'
@@ -74,6 +74,8 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
   const importedPermissions = new Set([...imports.values()].flatMap(item => [item.binding.id, ...item.permissions]))
   if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
   if (permissions.some(id => !targets.has(id) && !names.has(id) && !importedPermissions.has(id))) throw new UnavailableBinding('Composition permission names an unavailable binding')
+  if (environment.has('machine.models')) throw new Error('env.machine.models is supplied by the model catalog, not an environment override')
+  const snapshot = new Map(environment)
   const nodes = sources.map(source => {
     for (const id of [...source.tools, ...readable(source)]) if (!names.has(id) && !targets.has(id)) throw new UnavailableBinding(`Routine tool is unavailable: ${id}`)
     if ('code' in source) {
@@ -92,10 +94,13 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       ? catalog.resolve(source.model, { operation: 'generation', tools: source.tools.length > 0, structured_output: source.definition.output !== undefined }, grants)
       : catalog.resolve(source.model, { operation: 'classification' }, grants)
     const parts = parseTemplate(source.instructions, 'env', bundleLimits.bytes)
+    if (!snapshot.has('machine.models') && parts.some(part => typeof part !== 'string' && part.key === 'machine.models')) {
+      snapshot.set('machine.models', encode(catalog.describe(grants)))
+    }
     let instructions: string
-    try { instructions = renderTemplate(parts, environment, bundleLimits.bytes) }
+    try { instructions = renderTemplate(parts, snapshot, bundleLimits.bytes) }
     catch (error) { throw new UnavailableBinding(`${source.definition.name}: ${error instanceof Error ? error.message : 'Invalid environment'}`) }
-    const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' ? [] : [[part.key, environment.get(part.key)!]]))
+    const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' ? [] : [[part.key, snapshot.get(part.key)!]]))
     return { source, model, instructions, environment: used }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))

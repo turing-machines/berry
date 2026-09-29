@@ -90,6 +90,21 @@ test('create, exact edit, external change and stale writes obey optimistic versi
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'Updated')
 })
 
+test('small corrections reuse write and edit receipts without resending a file or bypassing conflicts', async t => {
+  const f = await fixture(t)
+  const content = '---\nname: example\n---\n```js\nexport function step() {}\n```\n'
+  const created = await f.call('write_file', {path: 'routine.md', content})
+  const version = (created.content as {version: string}).version
+  const opened = await f.call('edit_file', {path: 'routine.md', version, oldText: '```js\n', newText: ''})
+  assert.equal(opened.isError, false)
+  const stale = await f.call('edit_file', {path: 'routine.md', version, oldText: '\n```\n', newText: '\n'})
+  assert.equal(stale.isError, true)
+  const closed = await f.call('edit_file', {path: 'routine.md', version: (opened.content as {version: string}).version,
+    oldText: '\n```\n', newText: '\n'})
+  assert.equal(closed.isError, false)
+  assert.equal(await readFile(join(f.root, 'routine.md'), 'utf8'), content.replace('```js\n', '').replace('\n```\n', '\n'))
+})
+
 test('write_file creates shared missing parents for a batch without weakening exclusive creation', async t => {
   const f = await fixture(t)
   const results = await Promise.all(Array.from({length: 6}, (_, index) => f.call('write_file', {
@@ -161,7 +176,7 @@ test('absolute and relative paths address the same workspace files without widen
   assert.equal((await f.workspace.read(path, signal)).version, edited.version)
   assert.equal((await f.workspace.list(join(f.root, 'project/assets'), 10, signal)).entries[0]!.name, 'answer.txt')
   await assert.rejects(f.workspace.write(path, 'stale', created.version, signal), /Version conflict/)
-  await symlink(join(f.root, 'project'), join(f.root, 'alias'))
+  await symlink(join(f.root, 'project'), join(f.root, 'alias'), 'junction')
   for (const outside of [join(f.root + '-sibling', 'child'), join(f.root, '..', 'escape'), join(f.root, 'alias/child')]) {
     await assert.rejects(f.workspace.createDirectory(outside, signal))
     await assert.rejects(f.workspace.write(outside, 'escape', undefined, signal))
@@ -186,7 +201,7 @@ test('concurrent writes have one winner; ambiguous edits and pre-cancelled write
 test('file paths refuse escape, symlinks, root replacement and invalid or oversized UTF-8', async t => {
   const f = await fixture(t)
   await mkdir(join(f.root, 'nested'))
-  await symlink('nested', join(f.root, 'linked'))
+  await symlink(join(f.root, 'nested'), join(f.root, 'linked'), 'junction')
   await writeFile(join(f.root, 'invalid'), Buffer.from([0xff]))
   await writeFile(join(f.root, 'binary'), Buffer.from([0]))
   await writeFile(join(f.root, 'large'), Buffer.alloc(f.workspace.maxBytes + 1, 97))
@@ -212,7 +227,7 @@ test('host composition requires workspace separation from storage and pins physi
   const f = await fixture(t)
   assert.equal((await components()).bindings.some(binding => binding.id === 'exec'), false)
   await assert.rejects(() => components({ workspace: f.root, state: join(f.root, 'state.sqlite'), environment: {} }), /outside/)
-  await symlink(f.root, join(f.root, 'alias'))
+  await symlink(f.root, join(f.root, 'alias'), 'junction')
   await assert.rejects(() => components({ workspace: f.root, state: join(f.root, 'alias', 'state.sqlite'), environment: {} }), /outside/)
   const first = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } })
   const second = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } })
@@ -234,7 +249,7 @@ test('directory creation and media reads share workspace boundaries and preserve
   assert.equal(parts[1]!.mediaType, 'application/octet-stream')
   assert.equal(JSON.parse(parts[0]!.text!).version, `sha256:${createHash('sha256').update(bytes).digest('hex')}`)
   assert.equal((await f.call('read_text_file', { path: 'project/assets/input.bin' })).isError, true)
-  await symlink(join(f.root, 'project'), join(f.root, 'alias'))
+  await symlink(join(f.root, 'project'), join(f.root, 'alias'), 'junction')
   for (const path of ['../escape', join(f.root + '-outside', 'child'), 'alias/child', 'project/assets/input.bin/child']) {
     assert.equal((await f.call('create_directory', { path })).isError, true)
   }

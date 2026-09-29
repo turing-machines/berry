@@ -175,7 +175,10 @@ including the existing source-inclusion syntax collision, strict rendering and
 binding/replay boundaries. `utils/template.ts` provides pure namespace-selected
 parsing and substitution; native binding supplies explicit fixed values. Host
 platform/runtime and workspace come from their existing owners. Dynamic execution
-variables and automatic catalog descriptions remain outside this first integration.
+variables remain outside this static integration. Explicit `{{env.machine.models}}`
+now renders ModelCatalog descriptors and preference filtered by composition grants
+at native binding. The catalog owns that key; it cannot be supplied as an override.
+Only referenced values affect identity; accepted historical requests stay exact.
 The user clarified that `{{name}}` instruction inclusion and `[[name]]` rendered
 references are native language constructs resolved during build, not environment
 variables. Keep compilation, environment preparation and text rendering separate;
@@ -365,6 +368,17 @@ cannot certify a different or failed process. Preserve process exit failures eve
 when their enclosing Tool call completed. These checks stay in the development
 composition; the machine continues recording exact operation outcomes.
 
+Product trace correction (2026-09-29): packaging existing authored files must not
+require a model to reproduce their bytes. `build_agent` may capture source/resource
+paths through the host-injected Workspace reader, with optional expected versions;
+inline content remains supported. Keep one compiler/linker and admit only a complete
+valid bundle. A resource URI is not a host path, and file reads do not expand
+composition grants. Before semantic review, the development coordinator obtains
+fresh service evidence through a recorded `inspect_services` call itself; a missing
+builder-side read must not spend another artifact revision. This does not waive
+failed service, exact revision, IO or browser checks. [Run 28](docs/PRODUCT28_AUDIT.md)
+records the failures and verification boundaries.
+
 Conversation output clarification (2026-09-27): once assistant text is shown, it
 must remain in the transcript. Text before a Tool call is an assistant message,
 not disposable progress. Commit each accepted model response separately; final
@@ -375,6 +389,36 @@ Execution outcomes are status, not assistant messages: normal cancellation must
 not appear as a persistent error bubble. Show failures concisely in the header and
 retain recorded diagnostics in Activity; continuing a chat does not rewrite the
 previous outcome.
+
+Final-output boundary (2026-09-29): a routine's output schema constrains its
+successful final result, not intermediate Tool calls. OpenRouter tool-bearing
+requests render that schema in final-answer instructions and validate completion
+locally; wire response_format/response-healing apply only to tool-free text requests.
+This common adapter policy replaces the M3-specific exception after DeepSeek
+Run30 reproduced empty reports on a strict-schema serving route. Dialects own
+argument/text representations, not a second final-output policy. Live model tests
+must grant/assert the exact connection under test, including request vs stream.
+
+Run31 boundary correction (2026-09-29): native media and Tool-bearing OpenRouter
+requests use final-schema instructions plus local validation; wire schema/healing
+is limited to tool-free text. Preserve exact received continuation in History.
+A rejected malformed JSON proposal may replay only as a reversible data carrier
+paired with its recorded failure; never execute or guess repaired arguments.
+`inspect_agent` defaults to derived binary observations across input, call args,
+outputs and results; explicit `evidence:false` reads exact records. Artifact
+sources and actual inference media remain exact. Model-selection diagnostics
+come from permitted catalog descriptors and their mismatch reasons, never an
+invented model inventory. [Run31 audit](docs/PRODUCT31_AUDIT.md) records evidence
+and the outstanding product gate.
+
+Generation selection update (2026-09-29): the user selected DeepSeek V4.1
+Flash for generation, superseding the MiniMax M3 default below. The configured
+ID is `deepseek/deepseek-v4.1-flash`; Jev `typesafe/jev-1.13` remains classification.
+Preserve explicit model selections and accepted historical bindings. Product
+acceptance now verifies DeepSeek generation, Jev review and the same full desktop
+photo/process/native-agent/persistence journey; changing the model does not waive
+the five-success gate. Dialect-specific controlled witnesses select their model
+explicitly rather than inheriting the product default.
 
 Model evaluation decision (2026-09-26), corrected explicitly by the user on
 2026-09-27: generation and classification are separate model tasks. The latest

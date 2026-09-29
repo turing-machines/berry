@@ -1,12 +1,12 @@
 import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
-import type { Processes, Command, Input } from './processes.ts'
+import { Processes, type Command, type Input } from './processes.ts'
 import { workspacePath } from '../workspace/workspace.ts'
 
 export const commandPort = { input: false, output: true, limits: { messages: 4096, bytes: 1048576, pending: 1 } }
 
-const waitSchema: Schema = { type: 'integer', minimum: 0, maximum: 30000,
-  description: 'Maximum wait for this response in milliseconds, not the process lifetime. Omit for the default wait. A running result is normal: continue observing the returned session_id and cursor without resending chars or restarting the command.' }
+const waitSchema: Schema = { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER,
+  description: `Maximum requested wait for this response in milliseconds, not the process lifetime. The host returns within ${Processes.maxWait} ms even when a larger wait is requested. Omit for the default wait. A running result is normal: continue observing the returned session_id and cursor without resending chars or restarting the command.` }
 
 export const commandProperties: Readonly<Record<string, Schema>> = {
   command: {type: 'string', description: 'One executable name or path. Put flags and operands in args. No implicit shell; explicitly select an installed shell for shell syntax.'},

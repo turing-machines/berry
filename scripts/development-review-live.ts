@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { models } from '../composition/models.ts'
 import { compose } from '../composition/compose.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseSource } from '../routines/parse.ts'
+import { parseSource, isCallable } from '../routines/parse.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -21,7 +21,7 @@ console.log(directory)
 let requests = 0
 const usage: unknown[] = []
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
-  assert.ok(++requests <= 7, 'Review calibration request allowance exceeded')
+  assert.ok(++requests <= 14, 'Review calibration request allowance exceeded')
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'typesafe/jev-1.13')
   writeFileSync(join(directory, `request-${requests}.json`), JSON.stringify(request, null, 2))
@@ -30,9 +30,10 @@ const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrout
   usage.push(value.usage)
   return response
 }, ['openrouter-jev'])
-const source = parseSource(readFileSync('bundles/development/check.md', 'utf8'))
-assert.ok('model' in source)
-const definition = source
+const definitions = ['check', 'check_sources', 'check_runtime'].map(name => {
+  const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
+  assert.ok(isCallable(source)); return source
+})
 const work = parseSource(readFileSync('bundles/development/work.md', 'utf8'))
 assert.ok('code' in work)
 const retained = importBundle(readFileSync('tests/fixtures/development-review.bundle'))
@@ -83,6 +84,10 @@ let fixture = evidence
 let builds = 0
 let feedback: string[] = []
 const observations: Binding[] = [
+  {id: 'inspect_services', version: '1', tool: {
+    definition: {name:'inspect_services',description:'No host services in this retained calibration.',input:{type:'object'},output:{type:'object'}},
+    async execute() {return {isError:false,content:{items:[]}}},
+  }},
   {id: 'install_agent', version: '1', tool: {
     definition: {name: 'install_agent', description: 'Observe a calibration publication intent.', input: {type: 'object'}, output: {type: 'object'}},
     async execute(args) { return {isError: false, content: args as Json} },
@@ -106,8 +111,8 @@ const observations: Binding[] = [
   }},
 ]
 const javascript = new JavaScript()
-const grants = [...catalog.bindings.map(binding => binding.id), ...observations.map(binding => binding.id), 'developer_check']
-const {routines} = composeRoutines([work, definition], catalog, observations, grants, new Map(), false, new Map(), javascript)
+const grants = [...catalog.bindings.map(binding => binding.id), ...observations.map(binding => binding.id), ...definitions.map(source => source.definition.name)]
+const {routines} = composeRoutines([work, ...definitions], catalog, observations, grants, new Map(), false, new Map(), javascript)
 const machine = await compose(join(directory, 'machine.sqlite'), [...catalog.bindings, ...observations, ...routines.map(item => item.binding)], 1)
 await machine.admit(readFileSync('tests/fixtures/development-review.bundle'))
 const results: {name: string; elapsedMs: number; outcome: Json; verdict: Json; requests: number;
@@ -125,7 +130,8 @@ try {
     const review = machine.inspect(id).calls.find(call => call.target?.definition.name === 'developer_check')
     if (review) {
       const prepared = JSON.parse(readFileSync(join(directory, `request-${before + 1}.json`), 'utf8'))
-      assert.deepEqual(prepared.state.input, await machine.value(review.args!), 'Evidence must reach the classifier unchanged')
+      const parent = await machine.value(review.args!) as {evidence: {id: string; content: Json}[]}
+      assert.deepEqual(prepared.state.input.evidence.find((item: any) => item.id === 'goal'), parent.evidence.find(item => item.id === 'goal'), 'The exact goal must reach each classifier')
     }
     const actual = outcome.status === 'completed' && (outcome.content as {done: boolean}).done
     const result = {name, elapsedMs: Date.now() - start, outcome: outcome as Json, verdict: review?.outcome as Json ?? null,
@@ -138,7 +144,7 @@ try {
     assert.equal(result.actual, result.expected, result.name)
     if (result.name === 'observed-json') {
       assert.equal(result.builds, 1, 'Accepted work must not be rewritten')
-      assert.equal(result.requests, 1, 'Acceptance needs only the classifier, no diagnostic generation')
+      assert.equal(result.requests, 2, 'Source and runtime classification are separate obligations; neither uses diagnostic generation')
     }
     if (result.name === 'missing-tests') {
       assert.equal(result.requests, 0, 'Missing tests must fail before paid inference')

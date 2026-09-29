@@ -129,6 +129,51 @@ test('classification receives rendered instructions through the same native bind
   } finally { await machine.close(); rmSync(path, { recursive: true, force: true }) }
 })
 
+test('catalog environment is rendered before inference, scoped by preparation grants and retained in binding identity', async () => {
+  const requests: any[] = []
+  const catalog = models(catalogText, {openrouter: 'fixture-secret'}, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'done'}}]})
+  })
+  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev']
+  const bytes = buildComposition([model('{{env.machine.models}}')], 'main')
+  const {memory, root} = importBundle(bytes)
+  const compiled = readComposition(ref => memory.get(ref), root).routines[0]!
+  assert.ok('instructions' in compiled)
+  assert.equal(compiled.instructions, '{{env.machine.models}}', 'Portable content retains the placeholder')
+  const bind = (permissions: string[], environment = new Map<string, string>()) =>
+    loadComposition(ref => memory.get(ref), root, catalog, [], permissions, undefined, true, environment)
+  assert.notEqual(bind(grants).exports[0]!.target, bind(grants.slice(0, 1)).exports[0]!.target)
+  assert.throws(() => bind(grants, new Map([['machine.models', 'invented model']])), /supplied by the model catalog/)
+  const plain = importBundle(buildComposition([model('No catalog description requested.')], 'main'))
+  const plainBind = (permissions: string[]) => loadComposition(ref => plain.memory.get(ref), plain.root, catalog, [], permissions)
+  assert.deepEqual(plainBind(grants).exports, plainBind(grants.slice(0, 1)).exports, 'An unused catalog snapshot does not affect identity')
+  assert.equal(requests.length, 0, 'Catalog description and rendering perform no provider requests')
+  const directory = mkdtempSync(join(tmpdir(), 'berry-template-models-'))
+  const options = {load: compositionLoader(catalog, grants)}
+  let machine = await compose(join(directory, 'state.sqlite'), catalog.bindings, 2, options)
+  try {
+    const installed = await machine.install(bytes, grants)
+    const id = await machine.startInstalled(installed, 'main', '{{env.machine.models}}', allowance())
+    assert.equal((await machine.run(id)).status, 'completed')
+    const system = requests[0].messages.find((message: any) => message.role === 'system').content
+    const description = JSON.parse(system)
+    assert.deepEqual(description, catalog.describe(new Set(grants)))
+    assert.deepEqual(description.models.map((item: any) => item.connection).sort(), [...grants].sort())
+    assert.deepEqual(description.models.map((item: any) => item.operation).sort(), ['classification', 'generation'])
+    assert.ok(description.models.every((item: any) => item.settings && item.defaults && item.context_length))
+    assert.ok(description.preference.every((id: string) => grants.includes(id)))
+    assert.doesNotMatch(system, /fixture-secret|minimax|claude/)
+    assert.equal(requests[0].messages.find((message: any) => message.role === 'user').content, '{{env.machine.models}}')
+    const before = machine.inspect(id)
+    await machine.close()
+    machine = await compose(join(directory, 'state.sqlite'), catalog.bindings, 2, options)
+    assert.deepEqual(machine.inspect(id), before)
+    assert.equal((await machine.run(id)).status, 'completed')
+    assert.equal(requests.length, 1, 'Reopening does not render or infer again')
+  } finally { await machine.close(); rmSync(directory, {recursive: true, force: true}) }
+})
+
 test('JavaScript bodies remain literal and do not request environment values', async () => {
   const runtime = new JavaScript(), path = mkdtempSync(join(tmpdir(), 'berry-template-code-'))
   const machine = await compose(join(path, 'state.sqlite'), [], 2, { load: compositionLoader(new ModelCatalog([]), [], runtime) })

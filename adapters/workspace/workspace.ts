@@ -270,7 +270,7 @@ export class Workspace {
         if (error.code === 'ENOENT') return false
         throw error
       })
-      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Read the current file and pass its complete version to replace it. Do not delete and recreate the file to bypass version checks.`)
+      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Pass the complete version from its last successful read, write or edit; read the current file if you no longer have it. Use edit_file for a small correction. Do not delete and recreate the file to bypass version checks.`)
       return 0o600
     }
     const mode = await check()

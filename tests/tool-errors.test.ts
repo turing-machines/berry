@@ -82,6 +82,11 @@ for (const provider of ['openrouter', 'anthropic']) {
           if (anthropic) assert.deepEqual(results.map((r: any) => r.is_error), [true, false, true, true, false])
           const original = anthropic ? messages.at(-2).content : messages.at(-batch.length - 1)
           const expected = response(batch) as any
+          if (!anthropic) {
+            // Only the rejected malformed proposal needs a wire-safe carrier;
+            // valid proposals and the paired rejection keep their identities.
+            expected.choices[0].message.tool_calls[3].function.arguments = JSON.stringify({invalid_json_arguments: '{'})
+          }
           assert.deepEqual(original, anthropic ? expected.content : expected.choices[0].message)
         }
       } catch (error) { failures.push(error) }
@@ -103,6 +108,7 @@ for (const provider of ['openrouter', 'anthropic']) {
       for (let pass = 0; pass < 100 && !control.view(id).calls[0]?.outcome; pass++) await flush()
       assert.equal(control.view(id).calls[0]?.outcome?.status, 'completed')
       const generation = readGeneration(control.view(id).calls[0]!.outcome!.content)
+      if (!anthropic) assert.equal((generation.continuation as any).tool_calls[3].function.arguments, '{')
       assert.equal(generation.calls[0]!.error, undefined, 'Input schema validation belongs to Control')
       assert.equal(generation.calls[2]!.args, undefined, 'Rejected transport proposals cannot carry executable arguments')
       await control.close()

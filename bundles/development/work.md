@@ -41,7 +41,7 @@ output:
     attempts: {type: integer, minimum: 1, maximum: 3}
   required: [done, problems, report, attempts]
   additionalProperties: false
-tools: [developer_build, inspect_agent, developer_check, install_agent]
+tools: [developer_build, inspect_agent, inspect_services, developer_check, install_agent]
 ---
 export function step({state, input, calls, results}) {
   const consume = results.map(result => result.id)
@@ -132,14 +132,24 @@ export function step({state, input, calls, results}) {
     if (work.length) {
       const starts = work.filter(call => ['start_service', 'serve'].includes(call.name) && call.status === 'completed')
       if (starts.length) {
-        const inspected = work.findLastIndex(call => call.name === 'inspect_services' && call.status === 'completed')
-        const changed = work.findLastIndex(call => ['start_service', 'serve', 'stop_service', 'connect_service'].includes(call.name) && call.status === 'completed')
-        if (inspected < changed) problems.push('Inspect services after the last service change; successful spawn or a responding URL does not establish which process is serving.')
-        else {
-          const services = work[inspected]?.outcome?.content?.items ?? []
+        // Observation belongs to review. Do not spend a builder revision merely
+        // to ask the model for a deterministic read after its last mutation.
+        if (state.serviceCall === undefined) return {state: {...state, observations, pending: [], offset: calls.length, serviceCall: calls.length}, consume,
+          calls: [{target: 'inspect_services', args: {}}]}
+        const inspection = calls[state.serviceCall]
+        if (!inspection?.outcome) return {state, consume, calls: []}
+        if (!['completed', 'failed'].includes(inspection.outcome.status)) return finish(inspection.outcome)
+        if (inspection.outcome.status !== 'completed') return finish({status: 'completed', content: {
+          done: false, problems: ['Service observation could not complete: ' + JSON.stringify(inspection.outcome)], report: state.report, attempts: state.attempts,
+        }})
+        const services = inspection.outcome.content?.items
+        if (!Array.isArray(services)) return missing(state.report, 'Service observation must contain an items array.')
+        work.push({id: inspection.id, name: 'inspect_services', status: inspection.outcome.status, args: {}, outcome: inspection.outcome})
+        {
           const owned = new Set(starts.map(call => call.outcome?.content?.id))
+          for (const id of owned) if (!services.some(service => service.id === id)) problems.push('Started service ' + id + ' is missing from current observations; availability is not established.')
           for (const service of services.filter(item => owned.has(item.id) && item.desired === 'running')) {
-            const ioError = work[inspected]?.outcome?.content?.io?.errors?.find(item => item.service === service.id)
+            const ioError = inspection.outcome.content?.io?.errors?.find(item => item.service === service.id)
             if (ioError) problems.push('Service ' + service.id + ' has unresolved recipient/IO failure: ' + ioError.error
               + '. Correct and exercise the request through that same service, then inspect it again.')
             const root = service.configuration?.recipient?.root?.$ref ?? service.configuration?.root?.$ref

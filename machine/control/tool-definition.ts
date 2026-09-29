@@ -35,38 +35,38 @@ export function validateDefinition(definition: ToolDefinition): void {
   if (Object.keys(definition).some(key => !['name', 'title', 'description', 'input', 'output'].includes(key))) {
     throw new Error('Unsupported tool definition field')
   }
-  if (definition.input !== undefined) validateSchema(definition.input)
-  if (definition.output !== undefined) validateSchema(definition.output)
+  if (definition.input !== undefined) validateSchema(definition.input, '$.input')
+  if (definition.output !== undefined) validateSchema(definition.output, '$.output')
 }
 
-export function validateSchema(schema: Schema): void {
+export function validateSchema(schema: Schema, path = '$'): void {
   if (!isObject(schema)
     || schema.type !== undefined && !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
-    throw new Error('Unsupported schema type')
+    throw new Error(`${path}: Unsupported schema type`)
   }
   const allowed = ['type', 'description', 'enum', ...(schema.type === 'object'
     ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
       : schema.type === 'number' || schema.type === 'integer' ? ['minimum', 'maximum'] : [])]
   const unsupported = Object.keys(schema).filter(key => !allowed.includes(key))
-  if (unsupported.length) throw new Error(`Unsupported schema keyword: ${unsupported.join(', ')}; allowed for ${schema.type ?? 'any'}: ${allowed.join(', ')}`)
-  if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error('Invalid schema description')
-  if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error('Invalid schema enum')
+  if (unsupported.length) throw new Error(`${path}: Unsupported schema keyword: ${unsupported.join(', ')}; allowed for ${schema.type ?? 'any'}: ${allowed.join(', ')}${schema.type === undefined ? '. Declare the type explicitly when using type-specific constraints.' : ''}`)
+  if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error(`${path}: Invalid schema description`)
+  if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error(`${path}: Invalid schema enum`)
   if ([schema.minimum, schema.maximum].some(bound => bound !== undefined && (typeof bound !== 'number' || !Number.isFinite(bound)))
-    || (schema.minimum !== undefined && schema.maximum !== undefined && schema.minimum > schema.maximum)) throw new Error('Invalid numeric bounds')
+    || (schema.minimum !== undefined && schema.maximum !== undefined && schema.minimum > schema.maximum)) throw new Error(`${path}: Invalid numeric bounds`)
   if (schema.type === 'array') {
-    if (!schema.items) throw new Error('Array schema requires items')
-    validateSchema(schema.items)
+    if (!schema.items) throw new Error(`${path}: Array schema requires items`)
+    validateSchema(schema.items, `${path}.items`)
   }
   if (schema.type === 'object') {
     if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
-      throw new Error('Invalid additionalProperties')
+      throw new Error(`${path}: Invalid additionalProperties`)
     }
     if (schema.properties !== undefined && (!isObject(schema.properties))) {
-      throw new Error('Invalid schema properties')
+      throw new Error(`${path}: Invalid schema properties`)
     }
-    for (const child of Object.values(schema.properties ?? {})) validateSchema(child)
+    for (const [key, child] of Object.entries(schema.properties ?? {})) validateSchema(child, `${path}.properties[${JSON.stringify(key)}]`)
     if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some(key => typeof key !== 'string')
-      || new Set(schema.required).size !== schema.required.length)) throw new Error('Invalid required fields')
+      || new Set(schema.required).size !== schema.required.length)) throw new Error(`${path}: Invalid required fields`)
   }
 }
 

@@ -18,6 +18,16 @@ import { tool } from './helpers.ts'
 const javascript = new JavaScript()
 after(() => javascript.close())
 
+test('code admission identifies wrappers without repairing authored code or confusing literal fences with wrappers', () => {
+  const header = '---\nname: code\ndescription: Code\nlanguage: javascript\n---\n'
+  const body = 'export function step(){return {state:null,calls:[],consume:[],result:{status:"completed",content:"```js"}}}'
+  assert.equal((parseSource(header + body) as {code: string}).code.trim(), body)
+  for (const marker of ['```js', '```javascript', '~~~javascript']) {
+    assert.throws(() => parseSource(header + marker + '\n' + body + '\n' + marker.slice(0,3)), /Remove the opening and closing fence lines/)
+  }
+  assert.throws(() => parseSource(header + body.replace('export function', 'export async function')), /synchronous/)
+})
+
 const sources = ['main', 'generator', 'classify', 'prepare_revision'].map(name => ({ path: `${name}.md`,
   content: readFileSync(new URL(`../bundles/revision/${name}.md`, import.meta.url), 'utf8') }))
 const budget = () => ({ calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 20000 })

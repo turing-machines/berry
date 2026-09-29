@@ -10,10 +10,10 @@ export function stateTools(state: Pick<State, 'get' | 'set' | 'maxBytes'>, names
     const name = write ? 'set_state' : 'get_state'
     return {id: name, version, tool: {
       definition: {name, description: write
-        ? 'Set shared persistent state using the version from get_state (0 creates a key). On conflict, read again and decide; never overwrite blindly.'
+        ? `Set shared persistent state using the version from get_state (0 creates a key). Each value is limited to ${state.maxBytes} canonical UTF-8 JSON bytes. Store bounded records; keep large media in durable files and retain references. On conflict, read again and decide; never overwrite blindly.`
         : 'Read a key in the granted shared persistent state. Returns version and value; version 0 means the key does not exist.',
       input: {type: 'object', properties: {key: {type: 'string'}, ...(write ? {
-        version: {type: 'integer', minimum: 0}, value: {},
+        version: {type: 'integer', minimum: 0}, value: {description: `At most ${state.maxBytes} canonical UTF-8 JSON bytes, including nested data. An ever-growing collection or inline media can exceed this bound; use bounded records and durable file references.`},
       } : {})}, required: write ? ['key', 'version', 'value'] : ['key'], additionalProperties: false},
       output: {type: 'object', properties: {version: {type: 'integer', minimum: 0}, value: {}}, required: ['version', 'value'], additionalProperties: false}},
       async execute(input: unknown, call: {signal: AbortSignal}) {

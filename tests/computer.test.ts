@@ -21,6 +21,31 @@ type Observation = { session_id: string; stdout: string; stderr: string; cursor:
 const clock = new SystemClock(), signal = new AbortController().signal
 const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
 
+test('large requested waits yield within host policy without rejecting input or changing the process deadline', async t => {
+  const root = await mkdtemp(join(tmpdir(),'berry-wait-cap-')), workspace = new Workspace(root)
+  const observed: number[] = []
+  const clock = new class extends SystemClock {
+    override wait(ms: number, signal?: AbortSignal) {
+      observed.push(ms)
+      return super.wait(ms === Processes.maxWait ? 1 : ms,signal)
+    }
+  }()
+  const processes = new Processes(workspace,environment,clock), tools = processTools(processes)
+  t.after(async()=>{await processes.close();await workspace.close();await rm(root,{recursive:true,force:true})})
+  const invoke = (name:string,args:Json)=>tools.find(tool=>tool.definition.name===name)!.execute(args,{id:name,signal})
+  const first = await invoke('exec',{command:process.execPath,args:['-e',"process.stdin.resume()"],yield_time_ms:120000,timeout:120000})
+  assert.equal(first.isError,false)
+  const started = first.content as Observation
+  const next = await invoke('write_stdin',{session_id:started.session_id,after:started.cursor,yield_time_ms:60000})
+  assert.equal(next.isError,false)
+  assert.equal((next.content as Observation).deadline,started.deadline)
+  assert.equal(observed.filter(ms=>ms===Processes.maxWait).length,2)
+  assert.equal(observed.filter(ms=>ms===120000).length,1,'Only the original process lifetime uses the long timeout')
+  assert.ok(!observed.includes(60000))
+  const end = await invoke('write_stdin',{session_id:started.session_id,end:true,yield_time_ms:60000})
+  assert.equal(end.isError,false)
+})
+
 test('an empty cwd uses the workspace root through the shared directory resolver', async t => {
   const f = await fixture(t)
   const result = await f.call('exec', {command: process.execPath, args: ['-e', 'process.stdout.write(process.cwd())'], cwd: ''})
@@ -149,18 +174,18 @@ test('repeated schema refusals reach MiniMax context and only corrected stdin ca
     assert.equal(refusals.length, Math.min(requests, 2), 'Earlier refusals remain in later provider requests')
     for (const [index, message] of refusals.entries()) {
       assert.equal(message.tool_call_id, 'provider-' + index)
-      assert.match(message.content, /yield_time_ms: expected >= 0 and <= 30000/)
+      assert.match(message.content, /yield_time_ms: expected >= 0/)
       assert.match(message.content, /not the process lifetime/)
-      assert.ok(message.content.includes('received ' + [90000, 60000][index]))
+      assert.ok(message.content.includes('received ' + [-1, -2][index]))
     }
     const index = requests++
     const message = index < 3 ? {role:'assistant', content:null, tool_calls:[{id:'provider-' + index, type:'function',
       function:{name:'write_stdin', arguments:JSON.stringify({session_id:started.session_id,
-        chars:index < 2 ? 'must not write' : 'accepted', end:true, yield_time_ms:[90000,60000,0][index]})}}]}
+        chars:index < 2 ? 'must not write' : 'accepted', end:true, yield_time_ms:[-1,-2,0][index]})}}]}
       : {role:'assistant', content:'done'}
     return Response.json({choices:[{finish_reason:index < 3 ? 'tool_calls' : 'stop', message}]})
   }
-  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter:'fixture-key'}, send)
+  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter:'fixture-key'}, send, ['openrouter-minimax-m3'])
   const binding: Binding = {id:'write_stdin', version:f.processes.version, tool:stdin}
   const [routine] = composeRoutines([parseRoutine(`---
 name: witness

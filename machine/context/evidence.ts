@@ -1,20 +1,34 @@
 import { address, type Json } from '../memory/value.ts'
-import { readContent } from '../ports/content.ts'
+import { readContent, type Part } from '../ports/content.ts'
+import { validateBase64 } from '../../utils/base64.ts'
+
+function mediaEvidence(part: Exclude<Part, {text: string}>): string {
+  return JSON.stringify({recorded_media: {identity: address(part), mediaType: part.mediaType,
+    ...(part.filename ? {filename: part.filename} : {}),
+    ...('raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
+  notice: 'Original media is retained in the execution history. This descriptor is not a recognition result.'})
+}
 
 // A text observation is not a binary decoder. Preserve the surrounding text,
 // failure/status fields and an identity for opaque encoded runs. This projection
 // is only for observations whose exact originals are already retained in History;
-// never apply it to authored sources, invocation arguments or native model media.
+// never rewrite authored sources, accepted invocation arguments or native model media.
+// An inspector may describe copies of those arguments as retained observations.
 export function textEvidence(value: Json): Json {
   let content: ReturnType<typeof readContent>
   try { content = readContent(value) }
   catch { /* Ordinary retained application data may also have a field named parts. */ }
   if (content) return {parts: content.parts.map(part => 'text' in part ? {text: describeEvidenceText(part.text)} : {
-    text: JSON.stringify({recorded_media: {mediaType: part.mediaType,
-      ...(part.filename ? {filename: part.filename} : {}),
-      ...('raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
-    notice: 'Original media is retained in the execution history. This descriptor is not a recognition result.'}),
+    text: mediaEvidence(part),
   })}
+  // A native media part may be nested in application input rather than in a
+  // model content envelope. Recognize it through the same content validator.
+  if (value && typeof value === 'object' && !Array.isArray(value) && 'mediaType' in value) {
+    try {
+      const part = readContent({parts: [value]})!.parts[0]!
+      if (!('text' in part)) return {text: mediaEvidence(part)}
+    } catch { /* Malformed media remains diagnostic evidence, not a valid part. */ }
+  }
   if (typeof value === 'string') return describeEvidenceText(value)
   if (Array.isArray(value)) return value.map(textEvidence)
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, textEvidence(item)]))
@@ -22,6 +36,12 @@ export function textEvidence(value: Json): Json {
 }
 
 export function describeEvidenceText(text: string): string {
+  // Explicit encoding carries its meaning independently of size. In particular,
+  // small repeated thumbnails must not fall through the long-run heuristic.
+  text = text.replace(/\bdata:([^,\s"'<>\\]{0,1024});base64,([A-Za-z0-9+/]*={0,2})(?=$|[\s"'<>\\)\]}.,;])/gi, (url, _type: string, raw: string) => {
+    try { validateBase64(raw) } catch { return url }
+    return `[Encoded data URL observation: ${url.length} characters; content identity ${address(url)}. Exact text remains in this call's History record; not interpreted or verified as media.]`
+  })
   return text.replace(/[A-Za-z0-9+/]{8192,}={0,2}/g, run => {
     // Do not mistake long ordinary words, identifiers, or repeated letters for
     // encoded data. Even a matching run is described as encoding-shaped text;

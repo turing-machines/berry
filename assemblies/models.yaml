@@ -1,6 +1,8 @@
 # Configured generation and classification connections; rates are dated list prices.
 # Credentials are supplied by the host. A listed model does not establish account access.
 preference:
+  - openrouter-deepseek-v4.1-flash-stream
+  - openrouter-deepseek-v4.1-flash
   - openrouter-minimax-m3
   - openrouter-minimax-m3-stream
   - openrouter-haiku
@@ -9,7 +11,6 @@ preference:
   - openrouter-deepseek-flash
   - openrouter-deepseek-flash-stream
   - openrouter-deepseek-flash-non-thinking
-  - openrouter-deepseek-v4.1-flash
   - openrouter-haiku-stream
   - openrouter-jev
   - openrouter-gemini
@@ -91,6 +92,38 @@ models:
     source: https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints
     observed_at: '2026-09-27'
   # Separate model identity: the original V4 Flash slug remains text-only.
+  - connection: openrouter-deepseek-v4.1-flash-stream
+    version: openai-chat-stream-sdk-v4-media
+    provider: openrouter
+    id: deepseek/deepseek-v4.1-flash
+    operation: generation
+    input_modalities: [text, image]
+    output_modalities: [text]
+    interaction: stream
+    port:
+      input: false
+      output: true
+      limits: {messages: 8192, bytes: 8388608, pending: 1}
+    tools: true
+    structured_output: true
+    context_length: 1048576
+    max_output_tokens: 131072
+    settings:
+      type: object
+      properties:
+        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
+        effort: {type: string, enum: [low, high, max]}
+      required: [max_output_tokens, effort]
+      additionalProperties: false
+    # DeepSeek's thinking default is 64K; reasoning and visible text share it.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    defaults: {max_output_tokens: 65536, effort: high}
+    pricing:
+      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
+      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
+      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006'}
+    source: https://openrouter.ai/api/v1/models
+    observed_at: '2026-09-29'
   - connection: openrouter-deepseek-v4.1-flash
     version: openai-chat-sdk-v4-media
     provider: openrouter

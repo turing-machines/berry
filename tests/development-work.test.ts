@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Tool } from '../machine/control/tool.ts'
+import type { StepInput, StepHandler } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { parseSource } from '../routines/parse.ts'
 import { limits, setup } from './helpers.ts'
@@ -11,8 +12,9 @@ const javascript = new JavaScript()
 after(() => javascript.close())
 const source = (name: string) => parseSource(readFileSync(new URL(`../bundles/development/${name}.md`, import.meta.url), 'utf8'))
 const work = source('work'), build = source('build'), check = source('check')
-assert.ok('questions' in check && check.questions)
-const questions = check.questions
+const sourceCheck = source('check_sources'), runtimeCheck = source('check_runtime')
+assert.ok('questions' in sourceCheck && sourceCheck.questions && 'questions' in runtimeCheck && runtimeCheck.questions)
+const questions = Object.fromEntries(Object.entries({...sourceCheck.questions, ...runtimeCheck.questions}).sort(([a], [b]) => a.localeCompare(b)))
 const verdict = (failed: readonly string[] = []) => Object.fromEntries(Object.entries(questions).map(([name, question]) => {
   assert.equal(question.type, 'choice')
   const choice = failed.includes(name) ? Object.keys(question.criteria!).find(label => label !== 'complete')! : 'complete'
@@ -25,7 +27,7 @@ const artifact = {root: 'installation', available: true, composition: {}, source
 const observation = {root: 'installation', executionId: 'execution', calls: [], cursor: 0, more: false,
   outcome: {status: 'completed', content: 'Observed test.'}}
 
-async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'developer_check' | 'install_agent', Tool['execute']>> = {},
+async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'inspect_services' | 'developer_check' | 'install_agent', Tool['execute']>> = {},
   previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = []) {
   assert.ok('code' in work)
   const implementations: Record<string, Tool['execute']> = {
@@ -34,11 +36,13 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
       ? artifact : observation }),
     developer_check: async () => ({isError: false, content: verdict()}),
     install_agent: async args => ({isError: false, content: args as Json}),
+    inspect_services: async () => ({isError: false, content: {items: []}}),
     ...overrides,
   }
   const definitions = [build.definition, { name: 'inspect_agent', description: 'Controlled artifact observation.',
     input: { type: 'object' as const }, output: { type: 'object' as const } }, check.definition,
-    {name: 'install_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}}]
+    {name: 'install_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}},
+    {name: 'inspect_services', description: 'Current service observation', input: {type: 'object' as const}, output: {type: 'object' as const}}]
   const { control } = await setup([
     { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code) },
     ...definitions.map(definition => ({ id: definition.name, version: '1', tool: { definition, execute: implementations[definition.name]! } })),
@@ -48,6 +52,33 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
   const outcome = await control.run(id)
   return { outcome, calls: control.view(id).calls }
 }
+
+async function observeServices(step: StepHandler, input: StepInput, snapshot: Json, status: 'completed' | 'failed' = 'completed') {
+  const requested = await step(input)
+  assert.deepEqual(requested.calls, [{target: 'inspect_services', args: {}}])
+  const outcome = {status, content: snapshot}
+  return step({...input, state: requested.state, results: [{id: 'current-services', outcome}],
+    calls: [...input.calls, {id: 'current-services', target: null, args: null, childId: null, dispatched: true, outcome}]})
+}
+
+test('review obtains fresh service evidence even on the last attempt without spending another builder revision', async () => {
+  assert.ok('code' in work)
+  const step = javascript.compile(work.code)
+  const started = {id:'start',name:'start_service',status:'completed',args:{},outcome:{status:'completed',content:{id:'service'}}}
+  const input: StepInput = {input:{goal,previous:{}}, calls:[],results:[],messages:[],budget:{calls:30,steps:30,time_ms:1000},
+    state:{phase:'inspect',attempts:3,report,builders:['builder'],observations:{installation:artifact,execution:observation,
+      builder:{executionId:'builder',calls:[started]}},pending:[],offset:0}}
+  const snapshot = {items:[{id:'service',desired:'running',status:'running',configuration:{recipient:{root:{$ref:'installation'}}}}]}
+  const output = await observeServices(step, input, snapshot)
+  assert.equal(output.calls[0]!.target,'developer_check')
+  assert.equal((output.state as any).attempts,3)
+  const evidence = (output.calls[0]!.args as any).evidence
+  assert.deepEqual(evidence.find((part: any) => part.id === 'work').content.calls.at(-1).outcome.content,snapshot)
+  const failed = await observeServices(step,input,{error:'Observation unavailable'},'failed')
+  assert.equal(failed.calls.length,0)
+  assert.equal((failed.result!.content as any).done,false)
+  assert.match(JSON.stringify(failed.result),/Observation unavailable/)
+})
 
 test('developer preserves builder and checker failures without retrying them as task revisions', async t => {
   for (const target of ['developer_build', 'developer_check'] as const) {
@@ -455,9 +486,15 @@ test('review scopes runtime observations to exact live service receipts, retains
       call('start-b', 'start_service', {id: 'service-b'}), recent, browser,
       call('services', 'inspect_services', {items: [stopped, service('service-a'), service(matched ? 'service-b' : 'unobserved-service')]}),
     ]}
-    const output = await step({input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000},
+    const snapshot = builder.calls.at(-1)!.outcome.content
+    const output = await observeServices(step, {input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000},
       state: {phase: 'inspect', attempts: 1, report, builders: ['builder'],
-        observations: {installation: artifact, execution: observation, builder}, pending: [], offset: 0}, calls: [], results: []})
+        observations: {installation: artifact, execution: observation, builder}, pending: [], offset: 0}, calls: [], results: []}, snapshot)
+    if (!matched) {
+      assert.equal(output.calls[0]!.target, 'developer_build')
+      assert.match(JSON.stringify(output.calls[0]!.args), /service-b.*missing from current observations/)
+      continue
+    }
     assert.equal(output.calls[0]!.target, 'developer_check')
     const evidence = (output.calls[0]!.args as any).evidence
     const seen = evidence.find((item: any) => item.id === 'work').content
@@ -476,7 +513,7 @@ test('review scopes runtime observations to exact live service receipts, retains
       assert.deepEqual(seen.calls[0], previous, 'No matching receipt means no invented runtime boundary')
     }
     assert.deepEqual(seen.calls.find((item: any) => item.id === 'recent-failure'), recent)
-    const items = seen.calls.find((item: any) => item.id === 'services').outcome.content.items
+    const items = seen.calls.find((item: any) => item.id === 'current-services').outcome.content.items
     assert.deepEqual(items[0], {id: 'prototype', name: 'Prototype', desired: 'stopped', status: 'stopped', reason: null})
     assert.deepEqual(items.slice(1), [service('service-a'), service(matched ? 'service-b' : 'unobserved-service')])
     assert.match(JSON.stringify(seen.calls), /Evidence after the first live service began/)
@@ -508,12 +545,12 @@ test('a failed replacement service cannot be certified by a healthy older proces
       ...(mode === 'io-failure' ? {io: {errors: [{service: 'new', error: 'Recipient execution failed: Date is not defined'}]}} : {})})
     const calls = mode === 'stale' ? [inspected, started] : [started, inspected]
     calls.push(call('browser', 'browser_snapshot', {parts: [{text: '### Snapshot\n- heading "Healthy old UI"'}]}))
-    const output = await step({input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000}, calls: [], results: [],
+    const output = await observeServices(step, {input: {goal, previous: {}}, messages: [], budget: {calls: 30, steps: 30, time_ms: 1000}, calls: [], results: [],
       state: {phase: 'inspect', attempts: 2, report, builders: ['earlier', 'builder'], observations: {installation: artifact, execution: observation,
-        earlier: {executionId: 'earlier', calls: calls.slice(0, 1)}, builder: {executionId: 'builder', calls: calls.slice(1)}}, pending: [], offset: 0}})
+        earlier: {executionId: 'earlier', calls: calls.slice(0, 1)}, builder: {executionId: 'builder', calls: calls.slice(1)}}, pending: [], offset: 0}}, inspected.outcome.content)
     assert.equal(output.calls[0]!.target, ['failed', 'stale', 'wrong-root', 'io-failure'].includes(mode) ? 'developer_build' : 'developer_check')
     if (mode === 'failed') assert.match(JSON.stringify(output.calls[0]!.args), /Service new.*failed.*Invalid executable argument/)
-    if (mode === 'stale') assert.match(JSON.stringify(output.calls[0]!.args), /Inspect services after the last service change/)
+    if (mode === 'stale') assert.match(JSON.stringify(output.calls[0]!.args), /Service new.*failed/, 'Fresh observation, not a missing read, identifies the actual defect')
     if (mode === 'wrong-root') assert.match(JSON.stringify(output.calls[0]!.args), /unreported prepared root old-installation/)
     if (mode === 'io-failure') assert.match(JSON.stringify(output.calls[0]!.args), /unresolved recipient\/IO failure.*Date is not defined/)
     if (mode === 'failed' || mode === 'stale') assert.deepEqual((output.state as any).builders, ['earlier', 'builder'], 'Report correction cannot erase earlier work')

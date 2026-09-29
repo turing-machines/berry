@@ -20,10 +20,10 @@ import type { Json } from '../machine/memory/value.ts'
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-routing-live-'))
 console.log(directory)
-const selected = ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream']
+const selected = ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']
 let requests = 0
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
-  assert.equal(JSON.parse(String(init?.body)).model, 'minimax/minimax-m3')
+  assert.equal(JSON.parse(String(init?.body)).model, 'deepseek/deepseek-v4.1-flash')
   assert.ok(++requests <= 6, 'Routing request allowance exceeded')
   return fetch(url, init)
 }, selected)
@@ -76,7 +76,7 @@ try {
       assert.equal(control.view(id).waitingInput, true)
     }
   }
-  const report = {status: 'passed', model: 'minimax/minimax-m3', requests, exactRequests: 2, priorReport: 'preserved after restart', worker: 'controlled'}
+  const report = {status: 'passed', model: 'deepseek/deepseek-v4.1-flash', requests, exactRequests: 2, priorReport: 'preserved after restart', worker: 'controlled'}
   writeFileSync(join(directory, 'report.json'), JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report))
 } finally {

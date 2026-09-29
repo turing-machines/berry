@@ -12,7 +12,9 @@ import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
+import { replayContinuation } from './continuation.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { requestError } from './error.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
 import { ModelConstraintError } from '../../machine/models/constraints.ts'
@@ -59,7 +61,11 @@ export class OpenRouterGeneration implements Generation {
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
-    const wireSchema = schema === undefined ? undefined : this.#dialect.output(schema, input.tools.length > 0)
+    // The output contract describes the final answer, not intermediate tool use.
+    // A wire grammar applies to this entire response and can suppress tool calls
+    // (and change serving-route eligibility). Keep final validation locally;
+    // Constrain the wire only for tool-free text requests. Independent media
+    // and schema capabilities do not establish their combined serving route.
     const instructions = schema === undefined ? input.instructions : `${input.instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
     const messages: Json[] = [{ role: 'system', content: instructions }]
     if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
@@ -77,7 +83,7 @@ export class OpenRouterGeneration implements Generation {
           || typeof detail.text !== 'string' || Object.keys(detail).some(key => !['type', 'text', 'format', 'index'].includes(key))))) {
         throw new Error('Context edit cannot replay OpenRouter reasoning under a changed prefix')
       }
-      messages.push(continuation)
+      messages.push(replayContinuation(turn))
       for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id,
         content: result.outcome.status === 'completed'
           ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
@@ -90,6 +96,11 @@ export class OpenRouterGeneration implements Generation {
       const message = value as Record<string, Json>
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type === 'file')
     })
+    const media = messages.some(value => {
+      const message = value as Record<string, Json>
+      return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type !== 'text')
+    })
+    const wireSchema = input.tools.length === 0 && !media ? schema : undefined
     const plugins: Json[] = files ? [{ id: 'file-parser', pdf: { engine: 'native' } }] : []
     if (wireSchema && !streaming) plugins.push({ id: 'response-healing' })
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
@@ -129,7 +140,7 @@ export class OpenRouterGeneration implements Generation {
     // already checked it; only textual context participates in this estimate.
     const overflow = this.#capacity(request)
     if (overflow) return {isError: true, content: overflow}
-    await waitForRetry(request.retry, this.#clock, call.signal)
+    await waitForRetry(request.retry, this.#clock, call.signal, call.port)
     let response
     try {
       // OpenRouter extensions remain in the prepared body and opaque response.
@@ -143,7 +154,7 @@ export class OpenRouterGeneration implements Generation {
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
         if (error.status === 400 && /context_length_exceeded|maximum context length|prompt is too long/i.test(JSON.stringify(error.error)))
           return {isError: true, content: contextError(this.#descriptor.context_length)}
-        return { isError: true, content: apiError('OpenRouter', error.status, error.headers, this.#clock.now()) }
+        return { isError: true, content: requestError('OpenRouter', error.status, error.error, error.headers, this.#clock.now()) }
       }
       if (error instanceof OpenAI.APIConnectionError) return { isError: true, content: apiError('OpenRouter', undefined) }
       throw transportError(error)
@@ -163,7 +174,7 @@ export class OpenRouterGeneration implements Generation {
     if (body?.error) {
       const status = (body.error as { code?: number }).code
       if (Number.isInteger(status) && typeof status === 'number' && status >= 400 && status <= 599 && !body.choices) {
-        return { isError: true, content: apiError('OpenRouter', status) }
+        return { isError: true, content: requestError('OpenRouter', status, body.error) }
       }
       return { isError: true, content: 'OpenRouter returned a generation error' }
     }

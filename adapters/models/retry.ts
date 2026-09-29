@@ -1,5 +1,6 @@
 import type { Clock } from '../../machine/control/clock.ts'
 import type { APIError, Retry } from '../../machine/models/error.ts'
+import type { Port } from '../../machine/ports/port.ts'
 
 export function apiError(provider: string, status: number | undefined, headers?: Headers, now = Date.now()): APIError {
   const header = headers?.get('retry-after')
@@ -21,9 +22,16 @@ export function readRetry(value: unknown): Retry | undefined {
   return { attempt: retry.attempt, delay_ms: retry.delay_ms }
 }
 
-export async function waitForRetry(retry: unknown, clock: Clock, signal: AbortSignal): Promise<void> {
+export async function waitForRetry(retry: unknown, clock: Clock, signal: AbortSignal, port?: Port): Promise<void> {
   const value = readRetry(retry)
   signal.throwIfAborted()
-  if (value) await clock.wait(value.delay_ms, signal)
+  if (value) {
+    const at = clock.now()
+    await port?.emit({id: 'retry/wait', kind: 'progress', content: {type: 'retry', at,
+      attempt: value.attempt, resume_at: at + value.delay_ms}})
+    await clock.wait(value.delay_ms, signal)
+    signal.throwIfAborted()
+    await port?.emit({id: 'retry/ready', kind: 'progress', content: {type: 'request', at: clock.now()}})
+  }
   signal.throwIfAborted()
 }

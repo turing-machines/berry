@@ -40,7 +40,7 @@ const opened = await openAssembly(state, buildAssembly('assemblies/assistant.yam
     const response = await fetch(url, init)
     requests.push({model: body.model, maxOutputTokens: body.max_tokens, status: response.status})
     return response
-  }, installed.code, installed.environment)
+  }, installed.code, installed.environment, installed.files)
 const {machine} = opened
 const assembly = {...opened.assembly, limits: {calls: 192, steps: 512, concurrency: 2, timeout: 600000}}
 const id = (await startAssembly(machine, assembly, Date.now()))!

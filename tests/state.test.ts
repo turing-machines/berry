@@ -15,6 +15,21 @@ import { buildComposition } from '../routines/build.ts'
 import { Memory } from '../machine/memory/memory.ts'
 import { exportBundle } from '../machine/memory/bundle.ts'
 
+test('state advertises its configured capacity and refuses oversized values with measured evidence before mutation', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-limit'), state = new State(history, 32)
+  t.after(() => history.close())
+  const binding = stateTools(state, 'shared').find(binding => binding.id === 'set_state')!
+  assert.ok('tool' in binding)
+  assert.match(binding.tool.definition.description, /32 canonical UTF-8 JSON bytes/)
+  assert.match(binding.tool.definition.input!.properties!.value!.description!, /32/)
+  const revision = history.revision
+  const result = await binding.tool.execute({key:'sample', version:0, value:'🌍'.repeat(10)}, {id:'write',signal:new AbortController().signal})
+  assert.equal(result.isError, true)
+  assert.match(String(result.content), /received 42.*maximum 32/)
+  assert.equal(history.revision, revision)
+  assert.deepEqual(await state.get('shared', 'sample'), {version:0,value:null})
+})
+
 test('state serializes competing writes, detects ABA, isolates scopes and retains null distinctly', async t => {
   const history = await History.open(new MemoryStore(), () => 'state-test'), state = new State(history)
   t.after(() => history.close())
