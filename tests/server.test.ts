@@ -228,16 +228,22 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
   assert.equal(events.filter((event: any) => event.type === 'execution.stepped').length, 0)
 })
 
-test('a stalled socket is disconnected within the write bound without cancelling computation', { timeout: 16000 }, async t => {
+for (const method of ['GET', 'POST']) test(`a stalled ${method} resource stream releases its observer without cancelling computation`, { timeout: 16000 }, async t => {
   const content = 'x'.repeat(1_048_576)
   const history = await History.open(new MemoryStore(), () => 'slow-observer')
-  const control = (await Control.open(history, new Bindings([{ ...ask,
-    port: { input: true, output: true, limits: { messages: 16, bytes: 16_777_216, pending: 1 } },
-    step: () => ({ state: 'done', consume: [], calls: [],
-      updates: Array.from({ length: 12 }, () => ({ kind: 'message', content })), result: { status: 'completed', content: [] } }),
-  }]), new SystemClock(), 2))
+  const control = await Control.open(history, new Bindings([{ ...ask,
+    step: () => ({ state: 'done', consume: [], calls: [], result: { status: 'completed', content: [] } }),
+  }]), new SystemClock(), 2)
   const machine = new Machine(control)
-  const server = new Host(machine, configuration, new SystemClock())
+  let emitted = 0, disposed = false
+  // A finite 12 MiB page can fit entirely in Windows TCP buffers. Produce on
+  // demand until the transport really stalls, without accumulating a payload.
+  async function* observe() {
+    try { for (;;) { emitted++; yield content } }
+    finally { disposed = true }
+  }
+  const server = new Host(machine, configuration, new SystemClock(), [{ name: 'slow',
+    read: async () => null, send: async () => null, subscribe: observe, stream: observe }])
   t.after(async () => await server.close())
   const url = new URL(await server.listen())
   const started = await fetch(url + 'executions', { method: 'POST', signal: AbortSignal.timeout(3000),
@@ -247,13 +253,19 @@ test('a stalled socket is disconnected within the write bound without cancelling
   t.after(() => socket.destroy())
   const closed = once(socket, 'close')
   await once(socket, 'connect')
-  socket.write(`GET /ports/${encodeURIComponent(executionId)}/events HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${token}\r\n\r\n`)
+  socket.write(`${method} /resources/slow/events HTTP/1.1\r\nHost: ${url.host}\r\nAuthorization: Bearer ${token}\r\n${method === 'POST' ? 'Content-Type: application/json\r\nContent-Length: 4\r\n' : ''}\r\n${method === 'POST' ? 'null' : ''}`)
   socket.pause()
-  let received = 0
-  socket.on('data', bytes => { received += bytes.length })
+  let received = 0, tail = ''
+  socket.on('data', bytes => { received += bytes.length; tail = (tail + bytes.subarray(-16).toString()).slice(-16) })
   await new Promise(resolve => setTimeout(resolve, 11000))
   assert.equal(machine.inspect(executionId).outcome?.status, 'completed')
+  assert.equal(disposed, true, 'The stalled iterator must be released at the write deadline')
+  const acceptedPrefix = emitted
   socket.resume()
   await closed
-  assert.ok(received > 0 && received < 12 * content.length, 'The stalled response was cut off before sending the whole page')
+  assert.ok(received > 0)
+  assert.equal(emitted, acceptedPrefix, 'A released observer cannot resume production')
+  // An OS may still deliver every already-buffered byte after destroy. The
+  // invariant is an aborted HTTP stream, not loss of a particular TCP prefix.
+  assert.equal(tail.endsWith('0\r\n\r\n'), false, 'The aborted stream has no successful chunked terminator')
 })
