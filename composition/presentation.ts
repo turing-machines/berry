@@ -2,7 +2,7 @@ import type { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
-import { address } from '../machine/memory/value.ts'
+import { address, type Json } from '../machine/memory/value.ts'
 import { reference, isReference } from '../machine/memory/memory.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
@@ -10,6 +10,7 @@ import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { siteFiles } from '../routines/site.ts'
 import { Site } from '../server/site.ts'
+import { uiClient } from '../server/ui-client.ts'
 import type { Resource } from '../server/resource.ts'
 import { actionSchema, bindInterfaceActions, readInterfaces } from '../routines/interfaces.ts'
 
@@ -21,6 +22,8 @@ const retire: ToolDefinition = {name: 'retire_ui', description: 'Retire an owned
   input: sourceSchema, output: {type: 'object'}}
 type PublicationInput = {title: string; fallback: string; root: string; index: string; previous?: SurfaceReference;
   actions: {name: string; entry: string; uses: number; limits: UIAction['limits']}[]}
+type Mount = {opening: Promise<{site: Site; url: string}>; expiresAt: number; lifetime: AbortController}
+const mountLifetime = 90000
 
 // Binds machine publication to packaged HTML and disposable HTTP views. Neither
 // the page nor its URL receives the owner token or arbitrary invocation access.
@@ -29,12 +32,14 @@ export class Presentation {
   readonly bindings: readonly Binding[]
   readonly resource: Resource
   readonly #machine: Machine
-  readonly #views = new Map<string, Promise<{site: Site; url: string}>>()
+  readonly #views = new Map<string, Mount>()
+  readonly #clock: Clock
   #closed = false
 
   constructor(machine: Machine, clock: Clock) {
     if (!machine.state) throw new Error('Presentation requires persistent state')
     this.#machine = machine
+    this.#clock = clock
     this.surfaces = new Surfaces(machine.state, clock, async interaction => {
       // Recover admitted work even when its old binding is currently unavailable.
       const existing = machine.queries.request(interaction.id)
@@ -78,16 +83,29 @@ export class Presentation {
           error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
       send: async (value, signal) => {
         signal.throwIfAborted()
+        if (isObject(value) && (value.operation === 'act' || value.operation === 'inspect')) {
+          const fields = value.operation === 'act' ? ['action', 'input', 'requestId'] : ['interactionId']
+          if (!hasKeys(value, ['operation', 'machineId', 'generation', 'source', ...fields])
+            || value.machineId !== machine.id || value.generation !== machine.generation) throw new UIRefusal('UI machine identity or generation changed')
+          const source = readSurface(value.source)
+          if (value.operation === 'act') {
+            if (typeof value.action !== 'string' || typeof value.requestId !== 'string') throw new UIRefusal('Invalid UI action')
+            return this.#act(source, value.action, value.input as Json, value.requestId)
+          }
+          if (typeof value.interactionId !== 'string') throw new UIRefusal('Invalid UI interaction')
+          return this.#inspect(source, value.interactionId)
+        }
         if (isObject(value) && value.operation === 'launch') {
           if (!hasKeys(value, ['operation', 'root', 'name', 'requestId']) || typeof value.root !== 'string' || typeof value.name !== 'string'
             || typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new UIRefusal('Invalid interface launch')
           return this.launch(value.root, value.name, value.requestId, signal)
         }
-        if (!isObject(value) || !['resolve', 'mount', 'unmount'].includes(String(value.operation))
+        if (!isObject(value) || !['resolve', 'mount', 'unmount', 'renew'].includes(String(value.operation))
           || !hasKeys(value, value.operation === 'resolve' ? ['operation', 'source'] : ['operation', 'source', 'mount'])) throw new UIRefusal('Unknown UI operation')
         const source = readSurface(value.source), publication = await this.surfaces.resolve(source)
         if (value.operation !== 'resolve' && (typeof value.mount !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.mount))) throw new UIRefusal('Invalid mount identity')
         if (value.operation === 'unmount') { await this.unmount(source, value.mount as string); return {closed: true} }
+        if (value.operation === 'renew') { this.renew(source, value.mount as string); return {renewed: true} }
         const head = (await this.surfaces.list()).find(item => item.surface === source.surface)!
         return {...summary(publication), current: head.revision === source.revision && head.active,
           ...(value.operation === 'mount' ? {url: await this.mount(source, value.mount as string)} : {})}
@@ -145,6 +163,21 @@ export class Presentation {
     catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid HTML resources') }
   }
 
+  async #act(source: SurfaceReference, name: string, input: Json, requestId: string): Promise<Json> {
+    try {
+      const interaction = await this.surfaces.accept(source, name, input, requestId)
+      return {interactionId: interaction.id, executionId: interaction.executionId!}
+    } catch (error) {
+      if (error instanceof UIRefusal) return {refused: error.message}
+      throw error
+    }
+  }
+
+  async #inspect(source: SurfaceReference, id: string): Promise<Json> {
+    const interaction = await this.surfaces.interaction(source, id)
+    return {interactionId: id, executionId: interaction.executionId!, outcome: this.#machine.inspect(interaction.executionId!).outcome}
+  }
+
   async mount(source: SurfaceReference, mount: string): Promise<string> {
     const publication = await this.surfaces.resolve(source)
     const head = (await this.surfaces.list()).find(item => item.surface === source.surface)
@@ -154,43 +187,56 @@ export class Presentation {
     let view = this.#views.get(key)
     if (!view) {
       if (this.#views.size >= 16) throw new UIRefusal('UI view capacity reached')
-      view = (async () => {
+      const opening = (async () => {
         const files = await this.#files(publication.document)
         const site = new Site({...files,
-          call: async (name, input, requestId) => {
-            try {
-              const interaction = await this.surfaces.accept(source, name, input ?? null, requestId)
-              return {interactionId: interaction.id, executionId: interaction.executionId!}
-            } catch (error) {
-              if (error instanceof UIRefusal) return {refused: error.message}
-              throw error
-            }
-          },
-          inspect: async id => {
-            const interaction = await this.surfaces.interaction(source, id)
-            return {interactionId: id, executionId: interaction.executionId!, outcome: this.#machine.inspect(interaction.executionId!).outcome}
-          },
+          clientScript: uiClient,
+          call: (name, input, requestId) => this.#act(source, name, input ?? null, requestId),
+          inspect: id => this.#inspect(source, id),
         })
         try { return {site, url: await site.listen()} } catch (error) { await site.close(); throw error }
       })()
+      view = {opening, expiresAt: this.#clock.now() + mountLifetime, lifetime: new AbortController()}
       this.#views.set(key, view)
-      void view.catch(() => { if (this.#views.get(key) === view) this.#views.delete(key) })
+      const owned = view
+      void opening.catch(() => {
+        owned.lifetime.abort()
+        if (this.#views.get(key) === owned) this.#views.delete(key)
+      })
+      void this.#expire(source, mount, owned)
     }
-    return (await view).url
+    return (await view.opening).url
+  }
+
+  renew(source: SurfaceReference, mount: string): void {
+    const view = this.#views.get(address([source, mount]))
+    if (!view || view.lifetime.signal.aborted || view.expiresAt <= this.#clock.now()) throw new UIRefusal('UI mount expired; explicitly reopen the interface')
+    view.expiresAt = this.#clock.now() + mountLifetime
+  }
+
+  async #expire(source: SurfaceReference, mount: string, view: Mount): Promise<void> {
+    try {
+      while (!view.lifetime.signal.aborted) {
+        await this.#clock.wait(Math.max(1, view.expiresAt - this.#clock.now()), view.lifetime.signal)
+        if (view.lifetime.signal.aborted || this.#views.get(address([source, mount])) !== view) return
+        if (view.expiresAt <= this.#clock.now()) { await this.unmount(source, mount); return }
+      }
+    } catch { /* Unmount/host close cancels this disposable listener's lease. */ }
   }
 
   async unmount(source: SurfaceReference, mount: string): Promise<void> {
     const key = address([source, mount]), view = this.#views.get(key)
     if (!view) return
     // Delete only after closing; a concurrent retry must not overlap listeners.
-    const opened = await view.catch(() => undefined)
+    view.lifetime.abort()
+    const opened = await view.opening.catch(() => undefined)
     await opened?.site.close()
     if (this.#views.get(key) === view) this.#views.delete(key)
   }
 
   async close(): Promise<void> {
     this.#closed = true
-    await Promise.all([...this.#views.values()].map(async view => { const opened = await view.catch(() => undefined); await opened?.site.close() }))
+    await Promise.all([...this.#views.values()].map(async view => { view.lifetime.abort(); const opened = await view.opening.catch(() => undefined); await opened?.site.close() }))
     this.#views.clear()
   }
 }

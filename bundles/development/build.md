@@ -565,17 +565,27 @@ history remains inert until the user explicitly opens the interface. Presentatio
 is separate from the model's input/media format. This first profile supports text
 and surface references, not A2UI components or a new expression language.
 
-Surface HTML uses the same relative HTTP paths as a site, but `api/calls/name`
-selects a declared action name, not any public export. The response contains
-`{interactionId,executionId}` or `{refused}`. Poll `api/executions/` with the
-**interactionId** to observe its outcome. Allocate an ID before submission and
-retain the exact action, input and ID until acknowledgement; retry the same
-request after a lost response. A deliberate second action needs a new ID even
-when its input is equal. Do not automatically resubmit on reload. Draft and
-outbox browser storage are temporary: durable application records belong in
-machine state. Closing a mount loses its temporary origin, but not accepted
-work. Cross-host draft/outbox recovery remains later work. Ordinary standalone
-sites still use `serve` above.
+For recoverable surface actions include `<script src="api/client.js"></script>`.
+It supplies `berryUI.pending()`, `submit(action,input,requestId)`, `retry(requestId)`,
+`inspect(requestId)` and `acknowledge(requestId)`. Allocate a UUID for each new
+intent. The enclosing Berry client retains the exact source/action/input/ID before
+sending; a lost response remains pending after browser restart or remount in the
+same client profile and origin. Offer recovery of pending requests on reopening;
+never generate replacement IDs or automatically submit on replay. `submit`/`retry`
+return `{interactionId,executionId}` or `{refused}`; `inspect` returns the recorded
+outcome (null while running), or the retained refusal. Show the actual result,
+then acknowledge it. Only terminal results or known refusals can be acknowledged;
+HTTP/bridge failures are not refusals. Accepted work survives closing the UI.
+
+The bridge is restricted to this publication's declared actions and saved
+requests. It has no machine credentials, arbitrary target selection or approval
+authority. Berry also displays pending actions outside the HTML, including for a
+historical revision that cannot be mounted. Direct `api/calls/name` and
+`api/executions/interactionId` HTTP remain available, but bypass the client outbox:
+the caller then owns retention and recovery of IDs. This SDK applies to published
+surfaces; ordinary `serve` sites keep their own contract. Drafts, different client
+profiles/origins, cross-device synchronization and durable domain data are separate.
+Use machine state or managed backend files for application records.
 
 For a graphical interface offered by an installed composition, declare it during
 `build_agent` with `interfaces:[{name:"diary",title:"My diary",fallback:"Read and

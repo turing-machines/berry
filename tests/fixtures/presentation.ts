@@ -14,6 +14,7 @@ import type { SurfaceReference } from '../../machine/ui/content.ts'
 
 export const html = `<!doctype html><html><head><title>Shared form</title></head><body>
 <h1>Shared form</h1><label>Note <input id="note"></label><button id="save">Save</button><button id="retry">Retry pending</button><button id="load">Load saved</button><output id="result"></output>
+<script src="api/client.js"></script>
 <script>
 const output = document.querySelector('#result');
 let busy = false;
@@ -21,24 +22,18 @@ async function deliver(action, input) {
   if (busy) return;
   busy = true;
   try {
-    let pending = JSON.parse(sessionStorage.getItem('pending') || 'null');
+    let pending = (await berryUI.pending())[0];
     if (!pending) {
       if (!action) { output.textContent = 'No pending action'; return; }
       pending = {action, input, requestId: crypto.randomUUID()};
-      sessionStorage.setItem('pending', JSON.stringify(pending));
+      await berryUI.submit(action, input, pending.requestId);
     } else if (action) { output.textContent = 'Retry pending action first'; return; }
-    const response = await fetch('api/calls/' + pending.action, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({requestId:pending.requestId,input:pending.input})});
-    if (!response.ok) throw Error('Delivery unconfirmed; retry the pending action');
-    const receipt = await response.json();
-    if (receipt.refused) { sessionStorage.removeItem('pending'); throw Error(receipt.refused); }
-    // Keep the exact request until its result is observed, including page reload.
+    else await berryUI.retry(pending.requestId);
     for (;;) {
-      const response = await fetch('api/executions/' + encodeURIComponent(receipt.interactionId));
-      if (!response.ok) throw Error('Result unconfirmed; retry the pending action');
-      const observed = await response.json();
-      if (observed.outcome) {
-        sessionStorage.removeItem('pending');
-        output.textContent = JSON.stringify(observed.outcome.content);
+      const observed = await berryUI.inspect(pending.requestId);
+      if (observed.refused || observed.outcome) {
+        output.textContent = observed.refused || JSON.stringify(observed.outcome.content);
+        await berryUI.acknowledge(pending.requestId);
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 50));

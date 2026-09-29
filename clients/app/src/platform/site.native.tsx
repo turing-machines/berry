@@ -1,4 +1,5 @@
 import { Text } from 'react-native'
-export function SiteView({name}: {url: string; name: string}) {
+import type { Json } from '../../../../machine/memory/value.ts'
+export function SiteView({name}: {url: string; name: string; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
   return <Text>{name} is available in the desktop and web clients.</Text>
 }

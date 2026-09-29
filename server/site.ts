@@ -8,6 +8,7 @@ export type SiteContent = Readonly<{
   index: string
   call(name: string, input: Json | undefined, requestId: string): Promise<Json>
   inspect(id: string): Json | Promise<Json>
+  clientScript?: string
 }>
 
 // An ordinary HTTP origin. The unguessable path grants this site's operations,
@@ -83,6 +84,11 @@ export class Site {
       catch { throw new HTTPError(400, 'Invalid encoded path') }
       if (path.includes('\\') || path.includes('\0') || path.split('/').some(part => part === '..' || part === '.')) throw new HTTPError(400, 'Invalid site path')
       if (path.startsWith('/api/')) {
+        if (path === '/api/client.js' && this.#content.clientScript !== undefined && !url.search && request.method === 'GET') {
+          response.writeHead(200, {'content-type': 'application/javascript; charset=utf-8'})
+          response.end(this.#content.clientScript)
+          return
+        }
         if (url.search || this.#pending >= 4) throw new HTTPError(429, 'Site request admission is unavailable')
         this.#pending++
         try {

@@ -1,0 +1,21 @@
+// Optional HTML presentation SDK. Transport requests only the enclosing view's
+// bounded bridge; there is no owner credential or ambient conversation here.
+export const uiClient = `(() => {
+  const send = command => new Promise((resolve, reject) => {
+    if (parent === window) { reject(Error('Open this interface inside Berry')); return; }
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => { channel.port1.close(); reject(Error('Delivery unconfirmed; inspect pending actions in Berry')); }, 35000);
+    channel.port1.onmessage = event => {
+      clearTimeout(timer); channel.port1.close();
+      if (event.data.error) reject(Error(event.data.error)); else resolve(event.data.result);
+    };
+    parent.postMessage({protocol: 'berry.ui/1', command}, '*', [channel.port2]);
+  });
+  window.berryUI = Object.freeze({
+    pending: () => send({operation: 'pending'}),
+    submit: (action, input, requestId = crypto.randomUUID()) => send({operation: 'submit', action, input, requestId}),
+    retry: requestId => send({operation: 'retry', requestId}),
+    inspect: requestId => send({operation: 'inspect', requestId}),
+    acknowledge: requestId => send({operation: 'acknowledge', requestId})
+  });
+})();`

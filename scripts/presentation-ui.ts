@@ -30,5 +30,5 @@ try {
   assert.equal(status, 0)
   assert.deepEqual((await fixture.machine.state!.get('user', 'ui-notes')).value, ['from conversation', 'from page'])
   assert.equal(fixture.machine.executions.length, 5, 'One publisher, two saves and two reads; no rendering inference')
-  console.log('PASS: shared UI in conversation and Resources, isolated HTML, lost acknowledgement/reload, durable notes, no inference')
+  console.log('PASS: shared UI in conversation and Resources, isolated HTML, lost acknowledgement/browser restart/new origin, durable notes, no inference')
 } finally {await host.close(); await fixture.close(); await assets.close()}

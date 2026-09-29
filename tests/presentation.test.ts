@@ -2,11 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { presentationFixture } from './fixtures/presentation.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { Surfaces } from '../machine/ui/surfaces.ts'
+import { Surfaces, UIRefusal } from '../machine/ui/surfaces.ts'
 import { readPresentation } from '../machine/ui/content.ts'
 import { address } from '../machine/memory/value.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { FaultStore } from './helpers.ts'
+import { Presentation } from '../composition/presentation.ts'
+import type { Clock } from '../machine/control/clock.ts'
 
 test('identical forms have separate identities, pinned grants and isolated mounts without inference', async t => {
   const f = await presentationFixture(); t.after(f.close)
@@ -33,6 +35,39 @@ test('a publisher cannot delegate prepared resource grants it does not hold', as
   const {sources} = await f.publish(1, ['publish_ui'])
   assert.match(JSON.stringify(sources), /exceeds publisher grants/)
   assert.deepEqual(await f.ui.surfaces.list(), [])
+})
+
+test('abandoned mounts expire, renewal keeps only a live listener, and expiry never cancels accepted work', async t => {
+  const f = await presentationFixture(); t.after(f.close)
+  const source = (await f.publish()).sources[0]!
+  let now = Date.now()
+  const waits = new Set<{until: number; finish(): void}>()
+  const clock: Clock = {now: () => now, wait: (ms, signal) => new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
+    const abort = () => {waits.delete(item); reject(signal?.reason)}
+    const item = {until: now + ms, finish: () => {waits.delete(item); signal?.removeEventListener('abort', abort); resolve()}}
+    waits.add(item); signal?.addEventListener('abort', abort, {once: true})
+  })}
+  const ui = new Presentation(f.machine, clock); t.after(() => ui.close())
+  const advance = async (ms: number) => {now += ms; for (const item of [...waits]) if (item.until <= now) item.finish(); await new Promise(resolve => setImmediate(resolve))}
+  const lost = await ui.mount(source, 'lost-ack'), live = await ui.mount(source, 'live')
+  const action = await ui.surfaces.accept(source, 'save', 'survives view expiry', 'save')
+  await advance(60000)
+  ui.renew(source, 'live')
+  await advance(30001)
+  await assert.rejects(fetch(lost))
+  assert.equal((await fetch(live)).status, 200)
+  assert.throws(() => ui.renew(source, 'lost-ack'), /expired/)
+  assert.equal(f.machine.inspect(action.executionId!).outcome, null)
+  await f.machine.run(action.executionId!)
+  assert.deepEqual((await f.machine.state!.get('user', 'ui-notes')).value, ['survives view expiry'])
+  await advance(60000)
+  await assert.rejects(fetch(live))
+  assert.equal(waits.size, 0)
+  const reopened = await ui.mount(source, 'explicit-open')
+  assert.equal((await fetch(reopened)).status, 200)
+  await ui.close()
+  assert.equal(waits.size, 0)
 })
 
 test('durable interaction identity distinguishes retries from equal intentional inputs across restart and revisions', async t => {
@@ -75,6 +110,16 @@ test('lost start acknowledgement reconciles one execution and does not block oth
   await f.machine.run(retry.executionId!)
   assert.equal(f.machine.executions.length, 2)
   assert.deepEqual((await f.machine.state!.get('user', 'ui-notes')).value, ['one effect'])
+})
+
+test('a saturated retry queue cannot report a definitive refusal of concurrently admitted work', async t => {
+  const f = await presentationFixture(); t.after(f.close)
+  const source = (await f.publish()).sources[0]!
+  const requests = Array.from({length: 32}, () => f.ui.surfaces.accept(source, 'save', 'once', 'concurrent'))
+  await assert.rejects(f.ui.surfaces.accept(source, 'save', 'once', 'concurrent'), error => error instanceof Error && !(error instanceof UIRefusal) && /unconfirmed/.test(error.message))
+  const receipts = await Promise.all(requests)
+  assert.equal(new Set(receipts.map(item => item.executionId)).size, 1)
+  assert.equal(f.machine.executions.length, 2)
 })
 
 test('HTTP view actions cannot reach undeclared exports or another revision results', async t => {

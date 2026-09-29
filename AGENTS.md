@@ -47,8 +47,13 @@ flags as privileged approval. Historical UI stays inert until explicit opening;
 closing a view does not cancel accepted work. Retry one interaction using the
 same source, request ID, input, target and recorded deadline. The first HTML
 profile and its limits are in [UI publication](docs/UI_PRESENTATION.md); A2UI,
-AG-UI, MCP Apps, durable browser outboxes across mounts
-and the installed-desktop product gate remain separate work.
+AG-UI, MCP Apps and the installed-desktop product gate remain separate work.
+The HTML SDK now routes through a client-owned outbox scoped to machine identity,
+generation and exact publication. Persist before sending; recover explicitly with
+the same request. Transport failures remain uncertain. Only observed terminal
+results or known refusals may be acknowledged. The web/desktop client profile
+survives remounts and browser restart; cross-client drafts/data sync is separate.
+Mounts have renewable leases; expiry closes only the listener, never accepted work.
 Native bundle interface offers are now optional composition content, validated
 at build and receiving-side load and projected from selected installations.
 Opening an offer publishes its exact prepared HTML and handler bindings without

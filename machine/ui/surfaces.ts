@@ -204,7 +204,9 @@ export class Surfaces {
   }
 
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.#queued >= maximum.queued) return Promise.reject(new UIRefusal('UI admission queue is full'))
+    // A concurrent retry may already be admitted in this queue. Saturation is
+    // an uncertain observation, never a definitive rejection of that request.
+    if (this.#queued >= maximum.queued) return Promise.reject(new Error('UI admission queue is full; delivery is unconfirmed'))
     this.#queued++
     const next = this.#tail.then(operation)
     this.#tail = next.catch(() => {}).finally(() => { this.#queued-- })
