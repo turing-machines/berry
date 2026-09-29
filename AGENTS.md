@@ -57,9 +57,17 @@ Mounts have renewable leases; expiry closes only the listener, never accepted wo
 Native bundle interface offers are now optional composition content, validated
 at build and receiving-side load and projected from selected installations.
 Opening an offer publishes its exact prepared HTML and handler bindings without
-fabricating an agent execution. An export association is not attachment to a
-specific live instance and does not route input to its conversation. Existing
-publications retain their old roots after installation selection changes.
+fabricating an agent execution. An export association alone is not attachment.
+An offer with `scope: instance` requires an explicitly selected initial root of
+its exact prepared export. Attached publications cannot switch instances; their
+offers remain discoverable after installation selection changes. Ordinary finite
+handlers and the conversation can use `get_instance_context` to read the stable
+instance identity from admitted calls/interaction receipts, including before the
+execution acknowledgement is written. This is provenance and explicit data-key
+coordination, not state/filesystem isolation or delegated publication authority.
+No graphical input routes to a conversation implicitly; accepted work keeps its
+old roots, grants and deadlines. Direct input-to-conversation actions remain a
+separate contract.
 
 Model admission clarification (2026-09-29): requirements apply to every model
 operation and interaction, including future live/realtime sessions. Keep common

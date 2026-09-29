@@ -17,6 +17,7 @@
     "test:observations:live": "node --env-file-if-exists=.env scripts/observations-live.ts",
     "test:web:ui": "node scripts/web-ui.ts",
     "test:presentation:ui": "node scripts/presentation-ui.ts",
+    "test:instance:ui": "node scripts/instance-ui.ts",
     "desktop": "node scripts/desktop.ts",
     "desktop:build": "node scripts/desktop-build.ts",
     "desktop:runtime": "node scripts/desktop-runtime.ts",

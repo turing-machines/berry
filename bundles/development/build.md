@@ -4,7 +4,7 @@ description: Implement one requested development attempt and report prepared art
 model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 65536
-tools: [get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
+tools: [get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, get_instance_context, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
 input:
   type: object
   properties:
@@ -599,10 +599,27 @@ the same composition. Pack the HTML and its dependencies as resources. A static
 interface can have `sources:[]`, no entry and `actions:[]`; do not create a dummy
 routine to make its graphical view appear. Preparation validates these contracts
 under receiving-machine grants. Selected installations' offers appear in Agents;
-preparation, listing and opening graphics do not run the associated agent. This
-association does not select a live instance or its conversation. Action state is
-owned explicitly by the handler. Existing opened interfaces retain their exact
-root when installation selection changes. The current finite action allowances
+preparation, listing and opening graphics do not run the associated agent. Without `scope`, this
+association does not select a live instance or its conversation. To offer UI for
+an existing instance, add `scope:"instance"` alongside `entry`. The shared client
+then opens it from that specific instance, with its exact prepared root; opening
+does not create another agent or deliver a chat message. Two instances receive
+different surfaces, and each keeps its old root after installation changes.
+
+For shared conversation/graphical data, declare `get_instance_context` in the
+finite handlers' tools and composition requirements. It takes `{}` and returns
+`{instanceId}` plus the exact `source` when invoked under an attached UI action.
+Use this identifier to choose an explicit domain key, e.g. `notes:<instanceId>`.
+The same handler called from the conversation receives that same stable identity,
+including after continuation. Do not trust an instance ID supplied by a page or
+use the currently selected conversation. Standalone UI actions have no attached
+instance and this Tool refuses them. Existing get_state/set_state grants still
+share their host-selected namespace: key naming does not enforce privacy or
+filesystem isolation. Context does not permit a handler to revise/retire the
+parent surface; publication authority remains with its recorded owner.
+
+Action state is owned explicitly by the handler. Closing UI does not cancel work,
+and accepted requests retain their target and deadline. Current finite allowances
 are per published surface; do not describe them as unlimited application usage.
 
 For an application with an authored backend process, write its server and UI

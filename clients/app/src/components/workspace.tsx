@@ -30,18 +30,32 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', state.resources?.includes('ui') ?? false)
   const [interfaceError, setInterfaceError] = useState('')
   const [openingInterface, setOpeningInterface] = useState(false)
+  const [instanceOffers, setInstanceOffers] = useState<InterfaceOffer[]>([])
+  useEffect(() => {
+    const controller = new AbortController()
+    setInstanceOffers([])
+    if (state.instanceId && state.resources?.includes('ui')) {
+      void api.resource('ui', controller.signal, {operation: 'offers', instanceId: state.instanceId}).then(value => {
+        if (!controller.signal.aborted) setInstanceOffers((value as {items: InterfaceOffer[]}).items)
+      }).catch(error => { if (!controller.signal.aborted) setInterfaceError(error instanceof Error ? error.message : 'Instance interfaces unavailable') })
+    }
+    return () => controller.abort()
+  }, [api, state.instanceId, state.generation, state.resources])
   const openInterface = async (offer: InterfaceOffer) => {
     setInterfaceError(''); setOpeningInterface(true)
     try {
       // A reusable installed interface is a presentation scope, not a singleton
       // agent. Retrying/reopening this launcher action recovers the same surface.
-      const source = await api.resource('ui', new AbortController().signal, {operation: 'launch', root: offer.root, name: offer.name, requestId: 'launcher'}) as SurfaceReference
+      const source = await api.resource('ui', new AbortController().signal, {operation: 'launch', root: offer.root, name: offer.name, requestId: 'launcher',
+        ...(offer.instanceId ? {instanceId: offer.instanceId} : {})}) as SurfaceReference
       setSurface(source); setPlace('surface')
     } catch (error) { setInterfaceError(error instanceof Error ? error.message : 'Could not open interface') }
     finally {setOpeningInterface(false)}
   }
-  const offerButton = (offer: InterfaceOffer) => <Button key={`${offer.selection.id}/${offer.name}`} label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
-    disabled={!offer.available || openingInterface || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
+  const offerButton = (offer: InterfaceOffer) => offer.scope === 'instance' && !offer.instanceId
+    ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open an agent instance to use {offer.title}.</Text>
+    : <Button key={`${offer.root}/${offer.name}`} label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
+      disabled={!offer.available || openingInterface || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
   const [instanceSearch, setInstanceSearch] = useState('')
   const views = useMemo(() => new Views(environment.storage, `${api.url}/${state.machineId}/${state.generation}/closed-views`), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
@@ -79,6 +93,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   }, [dockWidth, resizing, environment])
   useEffect(() => { setPanel(undefined); setConfirmReset(false); setServiceId(undefined); setPlace('chat') }, [state.generation])
   const agent = selectedAgent(state)
+  const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   useEffect(() => {
     if (viewState.ready && place === 'chat' && state.instanceId && viewState.closed.includes(state.instanceId)) setPlace('resources')
   }, [viewState, place, state.instanceId])
@@ -209,12 +224,12 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
             onPress={() => { void showInstance(conversation.launch(item.id)) }} />}
           </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
-        {(surfaces.value?.offers ?? []).filter(offer => offer.target === item.target && (!item.selection || offer.selection.id === item.selection.id)).map(offerButton)}
+        {(surfaces.value?.offers ?? []).filter(offer => offer.target === item.target && (!item.selection || offer.selection?.id === item.selection.id)).map(offerButton)}
         {item.selection && <Button label={`Remove ${label}`} icon="remove-circle-outline" disabled={state.status !== 'connected' || !!state.resetting}
           onPress={() => { void conversation.removeAgent(item.id) }} />}
       </View>})}
-      {(surfaces.value?.offers ?? []).filter(offer => !state.agents?.some(agent => agent.target === offer.target && (!agent.selection || agent.selection.id === offer.selection.id))).map(offer =>
-        <View key={`${offer.selection.id}/${offer.name}`} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+      {(surfaces.value?.offers ?? []).filter(offer => !state.agents?.some(agent => agent.target === offer.target && (!agent.selection || agent.selection.id === offer.selection?.id))).map(offer =>
+        <View key={`${offer.selection?.id}/${offer.root}/${offer.name}`} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
           <Text style={{color: color.ink, fontWeight: '600'}}>{offer.title}</Text>
           <Text style={{color: color.secondary}}>{offer.fallback}</Text>
           {!!offer.reason && <Text style={{color: color.danger}}>{offer.reason}</Text>}
@@ -224,7 +239,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
     </ScrollView> : place === 'surface' && surface ? <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
       <Button label="Back to Resources" onPress={() => setPlace('resources')} />
-      <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity} />
+      <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
+        {...(attachedInstance ? {onInstance: () => {void showInstance(conversation.selectInstance(attachedInstance.id))}} : {})} />
     </ScrollView> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
       close={() => { if (serviceId) void views.close(serviceId); setPlace('resources') }} /> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
@@ -249,6 +265,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
       </View>}
     </ScrollView> : <KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView {...scroll} accessibilityLabel="Conversation history" style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 80, paddingBottom: composerHeight + 64, gap: 10 }}>
+        {instanceOffers.map(offerButton)}
+        {!!interfaceError && <Text accessibilityRole="alert" style={{color: color.danger}}>{interfaceError}</Text>}
         {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>{agent?.conversation ? 'Send a message or bring a file to work on.' : 'No conversation interface. View the result in Activity.'}</Text>}
         {state.messages.map(message => <Message key={message.id} value={message.content} mine={message.role === 'user'} onOpen={onOpen}
           renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`} api={api} source={source} identity={environment.identity} />} />)}

@@ -127,3 +127,19 @@ test('refusals, unknown outcomes and pending work remain distinct and cannot be 
   await assert.rejects(box.submit('save', 'x'.repeat(65537), 'large'), /64 KiB/)
   assert.equal(dispatches, before)
 })
+
+test('recorded deadline and unknown execution outcomes can be observed without replaying their work', async () => {
+  for (const status of ['deadline', 'unknown']) {
+    let dispatches = 0
+    const box = new UIOutbox(new Storage(), scope, async value => {
+      if ((value as {operation: string}).operation === 'act') {dispatches++; return receipt}
+      return {...receipt, outcome: {status, content: 'Retained execution diagnostic'}}
+    })
+    await box.submit('save', 'original', 'one')
+    assert.equal((await box.inspect('one') as any).outcome.status, status)
+    await box.retry('one')
+    assert.equal(dispatches, 1)
+    await box.acknowledge('one')
+    assert.deepEqual(await box.list(), [])
+  }
+})

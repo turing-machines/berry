@@ -8,13 +8,13 @@ import { Button } from './button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
 
-export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string}
-export type InterfaceOffer = {root: string; name: string; title: string; fallback: string; target?: string; available: boolean; reason?: string; selection: {id: string; root: string; version: number}}
+export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
+export type InterfaceOffer = {root: string; name: string; title: string; fallback: string; target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: {id: string; root: string; version: number}}
 type Resolved = SurfaceView & {current: boolean; url?: string}
 
 // A retained reference is inert on replay. Only an explicit open mounts code.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity}: {api: Api; source: SurfaceReference; identity(): string}) {
+export function Surface({api, source, identity, onInstance}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: (id: string) => void}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [value, setValue] = useState<Resolved>()
@@ -94,6 +94,7 @@ export function Surface({api, source, identity}: {api: Api; source: SurfaceRefer
   return <View style={{width: '100%', minWidth: 240, padding: 12, gap: 10, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
     <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>
     {!!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
+    {value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
     {!!error && <><Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
     {value && !value.current && <Text style={{color: color.muted}}>Historical revision. Open the current interface in Resources.</Text>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>

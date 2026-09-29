@@ -15,22 +15,23 @@ export type UIAction = Readonly<{
 export type UIDocument = Readonly<{format: string; content: Json}>
 export type Publication = SurfaceReference & Readonly<{
   owner: string; request: string; title: string; fallback: string; document: UIDocument
-  actions: readonly UIAction[]; active: boolean
+  actions: readonly UIAction[]; active: boolean; instanceId?: string
 }>
 export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
 type Ledger = Readonly<{publications: readonly Publication[]; interactions: readonly Interaction[]}>
-type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active'>
+type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId'>
 const empty: Ledger = {publications: [], interactions: []}
 const key = 'entries', namespace = 'machine.ui'
 const maximum = {publications: 256, interactions: 512, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
-  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active'])) throw new Error('Invalid UI publication')
+  if (!isObject(value) || !hasKeys(value, ['surface', 'revision', 'owner', 'request', 'title', 'fallback', 'document', 'actions', 'active', ...(value.instanceId === undefined ? [] : ['instanceId'])])) throw new Error('Invalid UI publication')
   readSurface({surface: value.surface, revision: value.revision})
   if (typeof value.owner !== 'string' || !value.owner || typeof value.request !== 'string' || !value.request
+    || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId || value.instanceId.length > 256)
     || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 200
     || typeof value.fallback !== 'string' || value.fallback.length > 4000 || typeof value.active !== 'boolean'
     || !isObject(value.document) || !hasKeys(value.document, ['format', 'content']) || typeof value.document.format !== 'string'
@@ -75,7 +76,7 @@ export class Surfaces {
     for (const publication of value.publications) {
       validatePublication(publication)
       const previous = heads.get(publication.surface)
-      if (publication.revision !== (previous?.revision ?? 0) + 1 || previous && previous.owner !== publication.owner || requests.has(publication.request)) throw new Error('Invalid retained UI lineage')
+      if (publication.revision !== (previous?.revision ?? 0) + 1 || previous && (previous.owner !== publication.owner || previous.instanceId !== publication.instanceId) || requests.has(publication.request)) throw new Error('Invalid retained UI lineage')
       heads.set(publication.surface, publication); requests.add(publication.request)
     }
     for (const item of value.interactions) {
@@ -111,6 +112,15 @@ export class Surfaces {
     return ledger.publications.find(item => item.request === request)
   }
 
+  // An admitted action may be running before its execution acknowledgement was
+  // written. Its request identity, not the optional executionId, is the join.
+  async context(requestId: string): Promise<{interaction: Interaction; publication: Publication} | undefined> {
+    const {ledger} = await this.#read(), interaction = ledger.interactions.find(item => item.id === requestId)
+    if (!interaction) return undefined
+    const publication = ledger.publications.find(item => item.surface === interaction.source.surface && item.revision === interaction.source.revision)!
+    return {interaction, publication}
+  }
+
   async resolve(source: SurfaceReference): Promise<Publication> {
     source = immutable(readSurface(source))
     const {ledger} = await this.#read()
@@ -135,6 +145,7 @@ export class Surfaces {
         return prior
       }
       const head = ledger.publications.findLast(p => p.surface === publication.surface)
+      if (head && head.instanceId !== publication.instanceId) throw new UIRefusal('A surface cannot change its attached instance')
       if (previous && (!head || head.owner !== owner || head.revision !== previous.revision)
         || !previous && head) throw new UIRefusal('Surface owner or revision conflict')
       if (ledger.publications.length >= maximum.publications) throw new UIRefusal('UI publication capacity reached')

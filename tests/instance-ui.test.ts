@@ -1,0 +1,130 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { instanceUIFixture } from './fixtures/instance-ui.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
+import { buildComposition } from '../routines/build.ts'
+import { Surfaces } from '../machine/ui/surfaces.ts'
+
+test('two instances share conversation/UI handlers while keeping explicit data keys and exact attachment distinct', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const a = await f.agents.start(f.entry.target, undefined, 'a'), b = await f.agents.start(f.entry.target, undefined, 'b')
+  const count = f.machine.executions.length
+  const aOffers = await f.ui.instanceOffers(a), bOffers = await f.ui.instanceOffers(b)
+  assert.equal(aOffers[0]!.instanceId, a); assert.equal(bOffers[0]!.instanceId, b)
+  const first = await f.ui.launch(f.root, 'notes', 'launcher', undefined, a)
+  const second = await f.ui.launch(f.root, 'notes', 'launcher', undefined, b)
+  assert.notEqual(first.surface, second.surface)
+  assert.equal((await f.ui.surfaces.resolve(first)).instanceId, a)
+  assert.equal(f.machine.executions.length, count); assert.equal(f.requests.length, 0, 'Discovery and opening perform no inference')
+  const saved = await f.ui.surfaces.accept(first, 'save', {note: 'from graphics A'}, 'save')
+  assert.equal((await f.machine.run(saved.executionId!)).status, 'completed')
+  assert.match(String(await f.chat(a, 'load', 'read-a')), /from graphics A/)
+  assert.match(String(await f.chat(b, 'save: from conversation B', 'write-b')), /from conversation B/)
+  const readB = await f.ui.surfaces.accept(second, 'load', {}, 'read-b')
+  assert.deepEqual((await f.machine.run(readB.executionId!)).content, await f.machine.state!.get('user', `notes:${b}`))
+  assert.deepEqual((await f.machine.state!.get('user', `notes:${a}`)).value, ['from graphics A'])
+  assert.deepEqual((await f.machine.state!.get('user', `notes:${b}`)).value, ['from conversation B'])
+  assert.match(String(await f.chat(a, 'save: after continuation A', 'write-a')), /after continuation A/)
+  assert.notEqual(f.machine.queries.latest(a), a)
+  assert.deepEqual((await f.machine.state!.get('user', `notes:${a}`)).value, ['from graphics A', 'after continuation A'])
+  assert.deepEqual(await f.ui.launch(f.root, 'notes', 'launcher', undefined, a), first)
+  assert.ok(f.machine.inspect(saved.executionId!).calls.some(call => call.target?.definition.name === 'get_instance_context'))
+})
+
+test('attachment survives selection replacement/restart without switching handlers or requiring selected membership', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const id = await f.agents.start(f.entry.target, undefined, 'old')
+  const source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
+  const initial = await f.ui.surfaces.resolve(source)
+  const selection = await f.machine.selectInstallation('notebook', 0, f.root)
+  const revised = await f.machine.install(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
+    [{...f.offer, title: 'Changed instance notes'}]), f.grants)
+  await f.machine.selectInstallation('notebook', selection.version, revised)
+  assert.equal((await f.ui.offers())[0]!.root, revised)
+  assert.equal((await f.ui.instanceOffers(id))[0]!.root, f.root)
+  await assert.rejects(f.ui.launch(revised, 'notes', 'new', undefined, id), /exact instance binding/)
+  const interaction = await f.ui.surfaces.accept(source, 'save', {note: 'old binding'}, 'old-save')
+  await f.machine.run(interaction.executionId!)
+  await f.close()
+  const reopened = await instanceUIFixture(new MemoryStore(await Array.fromAsync(f.store.read()))); t.after(reopened.close)
+  assert.deepEqual(await reopened.ui.surfaces.resolve(source), initial)
+  assert.deepEqual(await reopened.ui.launch(f.root, 'notes', 'launcher', undefined, id), source)
+  assert.equal((await reopened.ui.instanceOffers(id))[0]!.root, f.root)
+  assert.equal((await reopened.ui.surfaces.accept(source, 'save', {note: 'old binding'}, 'old-save')).executionId, interaction.executionId)
+  assert.match(String(await reopened.chat(id, 'load', 'after-restart')), /old binding/)
+  assert.deepEqual((await reopened.machine.state!.get('user', `notes:${id}`)).value, ['old binding'])
+})
+
+test('missing/wrong instance, continuation/child identity and mutable attachment are refused', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const {entry: omittedEntry, ...missingEntry} = f.offer
+  assert.ok(omittedEntry)
+  assert.throws(() => buildComposition([], null, [], [], [], f.resources, [missingEntry]), /Invalid/)
+  await assert.rejects(f.ui.launch(f.root, 'notes', 'missing'), /instance scope/)
+  const a = await f.agents.start(f.entry.target, undefined, 'a'), b = await f.agents.start(f.entry.target, undefined, 'b')
+  const source = await f.ui.launch(f.root, 'notes', 'one', undefined, a), publication = await f.ui.surfaces.resolve(source)
+  await assert.rejects(f.ui.surfaces.publish(publication.owner, 'move', {...publication, instanceId: b}, source), /cannot change/)
+  await f.chat(a, 'load', 'first')
+  const child = f.machine.inspect(a).calls.find(call => call.childId)?.childId
+  assert.ok(child)
+  await assert.rejects(f.ui.launch(f.root, 'notes', 'child', undefined, child), /initial root/)
+  const continuation = await f.agents.resume(a)
+  await assert.rejects(f.ui.launch(f.root, 'notes', 'continuation', undefined, continuation), /initial root/)
+  const {scope: omittedScope, ...unattached} = f.offer
+  assert.equal(omittedScope, 'instance')
+  const standalone = await f.machine.install(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources, [unattached]), f.grants)
+  await assert.rejects(f.ui.launch(standalone, 'notes', 'wrong', undefined, a), /instance scope/)
+  const free = await f.ui.launch(standalone, 'notes', 'standalone')
+  const action = await f.ui.surfaces.accept(free, 'load', {}, 'load')
+  const outcome = await f.machine.run(action.executionId!)
+  assert.equal(outcome.status, 'failed')
+  assert.match(JSON.stringify(outcome.content), /no attached instance/)
+})
+
+test('context joins the accepted interaction before execution acknowledgement and never trusts page-authored instance fields', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const id = await f.agents.start(f.entry.target, undefined, 'one'), source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
+  await assert.rejects(f.ui.surfaces.accept(source, 'save', {note: 'forged', instanceId: 'other'}, 'forged'), /additional|property|properties|input/i)
+  const surfaces = new Surfaces(f.machine.state!, f.clock, async interaction => {
+    const executionId = await f.machine.start(interaction.target, interaction.input, interaction.permissions, interaction.limits, interaction.id)
+    assert.equal((await f.ui.surfaces.context(interaction.id))!.interaction.executionId, undefined)
+    assert.equal((await f.machine.run(executionId)).status, 'completed')
+    throw new Error('Lost execution acknowledgement')
+  })
+  await assert.rejects(surfaces.accept(source, 'save', {note: 'before acknowledgement'}, 'lost'), /Lost execution acknowledgement/)
+  const count = f.machine.executions.length
+  const recovered = await f.ui.surfaces.accept(source, 'save', {note: 'before acknowledgement'}, 'lost')
+  assert.ok(recovered.executionId)
+  assert.equal(f.machine.executions.length, count)
+  assert.deepEqual((await f.machine.state!.get('user', `notes:${id}`)).value, ['before acknowledgement'])
+  const publication = await f.ui.surfaces.resolve(source)
+  assert.notEqual(publication.owner, recovered.executionId, 'Context association does not transfer publication ownership')
+  const tool = f.ui.bindings.find(item => item.id === 'get_instance_context')!
+  assert.ok('tool' in tool)
+  await assert.rejects(tool.tool.execute({}, {id: 'page-authored-call', signal: new AbortController().signal}), /Unknown|call/i)
+})
+
+test('an attached action cannot retire its interface merely because it can read the instance context', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const handler = {path: 'retire_attached.md', content: `---
+name: retire_attached
+description: Attempt a publication mutation from an action.
+language: javascript
+input: {type: object, properties: {surface: {type: string}, revision: {type: integer}}, required: [surface, revision], additionalProperties: false}
+tools: [retire_ui]
+---
+export function step({state,input,results}) {
+  if (state === null) return {state:true,consume:[],calls:[{target:'retire_ui',args:input}]};
+  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome};
+}`}
+  const root = await f.machine.install(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'retire_attached'],
+    ['get_instance_context', 'get_state', 'set_state', 'retire_ui'], [], f.resources,
+    [{...f.offer, actions: [{name: 'retire', entry: 'retire_attached', uses: 1, limits: {calls: 4, steps: 12, concurrency: 1, timeout: 30000}}]}]), f.grants)
+  const id = await f.machine.startInstalled(root, 'notebook', undefined, {calls: 8, steps: 24, concurrency: 1, deadline: f.clock.now() + 30000}, 'fixture-root')
+  const source = await f.ui.launch(root, 'notes', 'launcher', undefined, id)
+  const action = await f.ui.surfaces.accept(source, 'retire', source, 'retire')
+  const outcome = await f.machine.run(action.executionId!)
+  assert.equal(outcome.status, 'failed')
+  assert.match(JSON.stringify(outcome.content), /outside this agent instance/)
+  assert.equal((await f.ui.surfaces.resolve(source)).active, true)
+})

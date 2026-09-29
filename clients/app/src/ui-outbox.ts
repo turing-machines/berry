@@ -89,7 +89,7 @@ export class UIOutbox {
     if ('refused' in item.receipt) return item.receipt
     const result = await this.#send({operation: 'inspect', ...this.#scope, interactionId: item.receipt.interactionId})
     if (!isObject(result) || result.interactionId !== item.receipt.interactionId || result.executionId !== item.receipt.executionId || !Object.hasOwn(result, 'outcome')
-      || result.outcome !== null && (!isObject(result.outcome) || !['completed', 'failed', 'cancelled'].includes(String(result.outcome.status)) || !Object.hasOwn(result.outcome, 'content'))) throw new Error('Invalid UI result')
+      || result.outcome !== null && (!isObject(result.outcome) || !['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(String(result.outcome.status)) || !Object.hasOwn(result.outcome, 'content'))) throw new Error('Invalid UI result')
     return result as Json
   }
   async acknowledge(id: string): Promise<void> {
