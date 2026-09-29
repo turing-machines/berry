@@ -9,7 +9,8 @@ import {createHash} from 'node:crypto'
 import {imageInputs} from '../../../scripts/fixtures/vision.ts'
 
 if (process.platform !== 'win32') throw new Error('Run with packaged Windows Node')
-const [executable, environmentFile, repetitions = '5'] = process.argv.slice(2)
+const [executable, environmentFile, repetitions = '5', clientPort = '17893', serverPort = '0'] = process.argv.slice(2)
+for (const port of [clientPort, serverPort]) assert.ok(/^\d+$/.test(port) && Number(port) <= 65535, 'Invalid evaluation port')
 const count = Number(repetitions)
 assert.ok(Number.isSafeInteger(count) && count >= 1 && count <= 5)
 const key = parseEnv(readFileSync(environmentFile, 'utf8')).OPENROUTER_API_KEY
@@ -25,6 +26,9 @@ writeFileSync(join(directory, 'photo-source.txt'), 'Red Apple by Abhijit Tembhek
 const reports = []
 const environment = {...process.env}
 delete environment.OPENROUTER_API_KEY
+// WSL does not implicitly forward arbitrary environment variables to Windows.
+// Pass isolated host settings explicitly across that process boundary.
+environment.BERRY_SERVER_PORT = serverPort
 for (let run = 1; run <= count; run++) {
   const artifacts = join(directory, String(run)), profile = join(artifacts, 'profile')
   mkdirSync(artifacts)
@@ -32,13 +36,25 @@ for (let run = 1; run <= count; run++) {
   mkdirSync(workspace, {recursive: true})
   writeFileSync(join(workspace, 'sample-food.jpg'), photo)
   let app, page, result = {run, goal, status: 'failed'}
-  const errors = []
+  const errors = [], transport = []
   const connection = () => JSON.parse(readFileSync(join(profile, 'machine/connection.json'), 'utf8'))
   const get = async path => {
-    const c = connection()
-    const response = await fetch(c.url + path, {headers: {authorization: `Bearer ${c.token}`}, signal: AbortSignal.timeout(15000)})
-    assert.equal(response.status, 200, path)
-    return response.json()
+    // Observe through brief connection loss just as the client does. Only GET
+    // reads are retried; HTTP refusals and invalid JSON remain test failures.
+    for (let attempt = 0; ; attempt++) {
+      const c = connection()
+      try {
+        const response = await fetch(c.url + path, {headers: {authorization: `Bearer ${c.token}`}, signal: AbortSignal.timeout(15000)})
+        assert.equal(response.status, 200, path)
+        return await response.json()
+      } catch (error) {
+        if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error
+        transport.push({path, attempt, at: Date.now(), error: error.message, cause: error.cause?.code})
+        writeFileSync(join(artifacts, 'transport.json'), JSON.stringify(transport, null, 2))
+        if (attempt === 2) throw error
+        await new Promise(resolve => setTimeout(resolve, 500))
+      }
+    }
   }
   const allCalls = async id => {
     let after = 0, calls = []
@@ -49,10 +65,16 @@ for (let run = 1; run <= count; run++) {
     return calls
   }
   const launch = async () => {
-    app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${profile}`], env: environment, timeout: 60000})
+    app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${profile}`,
+      `--client-port=${clientPort}`], env: environment, timeout: 60000})
     // The evaluator observes Electron guests too. Their dialogs belong to the
     // machine's browser driver, not Playwright's default automatic dismissal.
     app.context().on('dialog', () => {})
+    await app.evaluate(({dialog}) => {
+      globalThis.nativeDialogCalls = 0
+      const show = dialog.showMessageBox
+      dialog.showMessageBox = (...args) => {globalThis.nativeDialogCalls++; return show(...args)}
+    })
     page = await app.firstWindow()
     page.setDefaultTimeout(30000)
     page.on('pageerror', error => errors.push(error.message))
@@ -84,11 +106,20 @@ for (let run = 1; run <= count; run++) {
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
       await new Promise(resolve => setTimeout(resolve, 2000))
     }
+    // A rejected inner review is still part of a user conversation. Let the
+    // developer report its result before ending the witness, including failure.
+    // Otherwise closing Electron interrupts the final response and resembles a
+    // machine crash, losing the user's actual terminal experience.
+    await expect.poll(async () => {
+      const view = await get('/executions/' + encodeURIComponent(developer.executionId))
+      return view.waitingInput || view.outcome !== null
+    }, {timeout: 180000}).toBe(true)
+    calls = await allCalls(developer.executionId)
     writeFileSync(join(artifacts, 'calls.json'), JSON.stringify(calls, null, 2))
     assert.equal(work?.outcome?.status, 'completed', 'Development did not complete')
     assert.equal(work.outcome.content.done, true, JSON.stringify(work.outcome.content))
-    // Observe the final human answer too, not merely an inner workflow verdict.
-    await expect.poll(async () => (await get('/executions/' + encodeURIComponent(developer.executionId))).waitingInput, {timeout: 180000}).toBe(true)
+    assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
+      'Builder browser actions must not open a native modal over the user window')
     assert.ok(live, 'The active model must expose live progress')
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
     if (await page.getByRole('button', {name: 'Close activity', exact: true}).count() === 0)
@@ -109,8 +140,8 @@ for (let run = 1; run <= count; run++) {
     assert.equal(service.driver, 'process', 'The requested authored process must own the UI')
     assert.ok(service.configuration.recipient, 'Application IO must belong to the service, surviving its builder')
     const open = async () => {
-      await page.getByRole('button', {name: 'Agents', exact: true}).click()
-      // Service cards precede routine exports; scope by their observed status.
+      await page.getByRole('button', {name: 'Resources', exact: true}).click()
+      // Hosting does not install an agent. Open the observed running service.
       const card = page.locator('div').filter({has: page.getByRole('button', {name: `Open ${service.name}`, exact: true})})
         .filter({has: page.getByText('running', {exact: true})})
       await card.last().getByRole('button', {name: `Open ${service.name}`, exact: true}).click()
@@ -191,12 +222,14 @@ for (let run = 1; run <= count; run++) {
     writeFileSync(join(artifacts, 'chain.json'), JSON.stringify({service, uploads, trace, retainedFiles}, null, 2))
     assert.deepEqual(errors, [])
     result = {...result, status: 'passed', work: work.outcome.content, modelCalls, liveUsage: live, service: service.name,
-      checks: ['user prompt in installed desktop', 'M3 creation and independent Jev', 'live and final tokens', 'launch from Agents',
+      checks: ['user prompt in installed desktop', 'M3 creation and independent Jev', 'live and final tokens', 'open hosted application from Resources',
         'real photo upload', 'authored HTTP process → stdio → native agent → actual M3 image request',
         'automatic durable diary write and displayed result', 'reload persistence', 'backend restart persistence', 'new photo through restored process']}
     console.log(`PASS ${run}/${count}`)
   } catch (error) {
     result.error = error.message
+    result.cause = error.cause?.code
+    result.stack = error.stack
     if (page && !page.isClosed()) {
       await page.screenshot({path: join(artifacts, 'failure.png')}).catch(() => {})
       writeFileSync(join(artifacts, 'page.txt'), await page.locator('body').innerText().catch(() => ''))

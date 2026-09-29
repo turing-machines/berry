@@ -15,9 +15,9 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       const request = JSON.parse(init!.body as string) as typeof requests[number]
       if ('questions' in request) {
         const classification = request as unknown as {model: string; questions: Record<string, {criteria: Record<string, string>}>;
-          state: {input: {evidence: {id: string; text: string}[]}}}
+          state: {input: {evidence: {id: string; content: unknown}[]}}}
         assert.equal(classification.model, 'typesafe/jev-1.13')
-        assert.ok(classification.state.input.evidence.some(item => item.id.includes('/source:') && item.text.includes('format_note')))
+        assert.ok(classification.state.input.evidence.some(item => item.id.includes('/source:') && JSON.stringify(item.content).includes('format_note')))
         requests.push(request)
         return Response.json({model: classification.model, answers: Object.fromEntries(Object.entries(classification.questions)
           .map(([name, question]) => [name, {type: 'choice', choice: 'complete', confidence: 1,
@@ -95,8 +95,8 @@ export function step({input}) {
 }` },
       ] })
       }
-      if (previous === 'build_agent') return call('install_agent', { root: result.root })
-      if (previous === 'install_agent') {
+      if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
+      if (previous === 'prepare_agent') {
         const schema = request.tools!.find(tool => tool.function.name === 'start_agent').function.parameters
         assert.equal(schema.properties.input.type, 'string', 'M3 receives an explicit JSON-value encoding')
         return call('start_agent', { root: result.root, entry: 'notebook', input: JSON.stringify('trial') })
@@ -105,7 +105,7 @@ export function step({input}) {
         assert.equal(result.outcome, null, 'A completed answer does not terminate a conversation')
         assert.equal(result.output.response.content, `${revision}: TRIAL`)
         const installation = messages.findLast((message, index) => message.role === 'tool'
-          && messages[index - 1]?.tool_calls?.[0]?.function.name === 'install_agent')
+          && messages[index - 1]?.tool_calls?.[0]?.function.name === 'prepare_agent')
         assert.ok(installation)
         const root = JSON.parse(installation.content).root
         const prior = JSON.parse(text).previous?.installations?.[0]

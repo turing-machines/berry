@@ -5,6 +5,16 @@ import type { Schema, ToolDefinition } from '../control/tool-definition.ts'
 import type { Message } from '../ports/port.ts'
 import type { Retry } from './error.ts'
 import type { Budget } from '../control/limits.ts'
+import type { StepInput } from '../control/step.ts'
+import type { tokenUsage } from './usage.ts'
+
+export type GenerationObservation = Readonly<{
+  execution?: NonNullable<StepInput['observation']>
+  model: Readonly<{connection: string; context_tokens: number; max_output_tokens: number}>
+  context: Readonly<{completed_turns: number; omitted_turns: number; has_summary: boolean;
+    last_reported_usage?: NonNullable<ReturnType<typeof tokenUsage>>}>
+  previous_cycle_ms?: number
+}>
 
 export type GenerationResult = Readonly<{
   status: 'completed' | 'tool_calls' | 'incomplete' | 'refused'
@@ -22,6 +32,7 @@ export type GenerationResult = Readonly<{
 
 export type GenerationTurn = Readonly<{
   budget?: Budget
+  observation?: GenerationObservation
   messages?: readonly Message[]
   response: GenerationResult
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
@@ -29,6 +40,7 @@ export type GenerationTurn = Readonly<{
 
 export type GenerationInput = Readonly<{
   budget?: Budget
+  observation?: GenerationObservation
   retry?: Retry
   instructions: string
   input?: Json

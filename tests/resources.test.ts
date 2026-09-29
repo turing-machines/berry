@@ -176,7 +176,7 @@ test('development builds, installs and runs packaged data through the public too
     assert.equal(refused.isError, true)
     assert.match(JSON.stringify(refused.content), /exactly one of text or blob/)
   }
-  const installed = await execute('install_agent', { root: built.root! })
+  const installed = await execute('prepare_agent', { root: built.root! })
   const inspected = await execute('inspect_agent', {target: installed.root!})
   assert.deepEqual(inspected.resources, [{uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]'}])
   const started = await execute('start_agent', { root: installed.root!, entry: 'resource_report' })

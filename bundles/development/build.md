@@ -1,10 +1,10 @@
 ---
 name: developer_build
-description: Implement one requested development attempt and report installed artifacts and tests.
+description: Implement one requested development attempt and report prepared artifacts and tests.
 model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 65536
-tools: [build_agent, install_agent, start_agent, inspect_agent, serve, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
+tools: [build_agent, prepare_agent, start_agent, inspect_agent, serve, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
 input:
   type: object
   properties:
@@ -20,10 +20,10 @@ output:
     summary: {type: string}
     installations:
       type: array
-      items: {type: string, description: "Exact root returned by install_agent, not a build root or source address. No annotations."}
+      items: {type: string, description: "Exact prepared root returned by prepare_agent or start_agent, not a build root or source address. No annotations. Preparation does not install the artifact in Agents."}
     tests:
       type: array
-      items: {type: string, description: "Exact executionId returned by start_agent. Never a service ID, call ID or URL. Put service receipts and test descriptions in summary."}
+      items: {type: string, description: "Exact executionId returned by start_agent or a recorded endpoint invocation, including process IO. Never a service ID, call ID or URL. Put service receipts and test descriptions in summary."}
     selections:
       type: array
       description: Proposed publication after independent acceptance. Empty for inspection-only work. Updates retain the selection ID and inspected version.
@@ -55,6 +55,10 @@ When exec returns a session_id, continue that existing session with write_stdin
 to obtain its output or finish its input. A new exec starts another process; it
 does not wait for, read, or resume a previous one. Use the returned cursor when
 reading incremental output. Do not launch empty commands as a waiting mechanism.
+Test processes must exit after their assertions: close sockets and clear or unref
+watchdog timers. Output printed before a timeout is not a successful process
+exit. If model work can exceed 30 seconds, use an exec session with an explicit
+lifetime and read that session to completion; do not repeat an uncertain mutation.
 
 For a revision, inspect the previous report's installations before writing code.
 Change only what the user requested, preserve the other behavior in those sources,
@@ -85,15 +89,28 @@ bounds. For a durable application process, instead declare its finite recipient
 directly in start_service; the service then owns that connection and restores it
 with a fresh process after orderly shutdown. A separate connect_service remains
 an execution-scoped attachment and does not resume automatically.
+After replacing a routine, reconnect or restart its own service against the exact
+prepared revision you will report. Inspect services after the final change and
+verify that exact process is running before testing its URL. An older process can
+still respond at the same URL when its replacement failed. Stop abandoned probes;
+do not claim their successful spawn receipts prove availability.
 For the JSONL connection, stdout requests contain exactly `id` and `content`.
+`id` is a non-empty string of at most 256 characters, for example
+`crypto.randomUUID()`. Numeric IDs are rejected, not converted to strings.
 `content` is the actual invocation value matching the recipient input schema.
 Serialize the whole frame once: `JSON.stringify({id,content:input}) + '\n'`.
+One connection selects one recipient. To serve multiple operations, bind a code
+router whose input declares `action`; send `{id,content:{action:"list"}}`, and let
+that routine call the selected dependency. A top-level `method` or `entry` cannot
+choose another export. Keep the bridge function signature and all callers aligned
+when changing from separate arguments to one structured input.
 Do not stringify an object inside `content` when the recipient requires an object.
 The machine assigns the execution identity: stdin first reports
 `{id,accepted:{executionId,sequence?}}`, then output records or a terminal
 `{id,executionId,outcome}` for finite invocations. Never invent an executionId
 in the process or acknowledge an HTTP request before that machine receipt.
-Invalid invocation parameters instead receive `{id,error:{code:-32602,message}}`
+An invalid envelope receives `{id,error:{code:-32600,message}}`;
+invalid invocation parameters instead receive `{id,error:{code:-32602,message}}`
 without an accepted receipt or execution. Return that error to the pending HTTP
 request; the connection remains usable for a corrected request.
 Resident output uses `{executionId,sequence,kind,content}` independently of
@@ -168,6 +185,10 @@ set_state({key, version, value}) using the observed version. On a conflict read
 again and decide; do not overwrite or merge implicitly. Different agents granted
 these tools share the same scope. Agent-private data must not be promised by
 choosing a different key name. Bundle resources remain immutable.
+Distinguish a successful missing-key read from a failed read. Propagate dependency
+failures; never turn them into a successful empty collection or confirm a write
+that failed. When review identifies incorrect code, inspect those branches and
+any helper return values, calculations and UI labels before repeating tests.
 Tests use that same shared state: never clear a user's records to set up or clean
 up a test. Use a separate test key explicitly supported by the composition, or
 report that destructive persistence checks require isolated state.
@@ -235,8 +256,9 @@ export function step({ input }) {
 }
 ```
 
-Every returned transition must include `state`, `consume`, and `calls`, even if
-their values are null or empty arrays. A successful terminal transition also
+Every returned transition must include `state`, `consume`, and `calls`.
+`state` may be null; `consume` and `calls` must always be arrays, using [] when
+empty. A successful terminal transition also
 includes `result: {status: 'completed', content: value}`. Returning just a value
 or omitting `result.status` is invalid. For calls followed by another step:
 
@@ -304,10 +326,20 @@ failure. Settle the batch before returning its failure. For multiple phases,
 save `calls.length` when submitting each batch so earlier calls stay out of it.
 Inspection reports execution errors; use their specific diagnostic to fix the
 source before rebuilding, rather than repeatedly installing unchanged logic.
+For semantic review of executions use `inspect_agent` with `evidence: true`:
+it describes retained encoded binary outputs instead of recopying their bytes.
+Inputs, arguments and artifact sources remain exact. Omit this option when the
+task requires the exact result bytes; descriptions do not establish image content.
 
 The common `input` and `output` fields declare schemas on both model and code
 routines. Every model receiving an object must declare that object input schema;
 describing its fields in instructions does not change the default text input.
+If another routine consumes a structured result, declare its producer's `output`
+schema too. On model routines this also supplies the model's final response
+format; use that contract instead of hand-written JSON extraction from prose.
+All returned state, calls and outcomes must be JSON values. An absent optional
+input field is `undefined`: omit it from state/arguments or explicitly use null
+when that matches the receiving schema. Do not retain undefined values.
 Every array schema requires `items`, for example `{type: array, items: {}}` for
 arbitrary JSON values. Use object `properties`, `required` and
 `additionalProperties` when fields need validation; `{}` accepts any JSON value.
@@ -447,9 +479,11 @@ a capability declaration or a tested implementation. Initial media arguments use
 `{parts: [{text: "Describe this image"}, {mediaType: "image/png", raw: "BASE64"}]}`
 with real bytes and a matching object input schema on a finite worker. Fields
 such as `{image: "BASE64", mediaType: "image/jpeg"}` are application JSON, not
-model media; forwarding that object unchanged sends text. A code routine must
-explicitly construct the native `parts` argument before calling the model
-routine. Do not ask a model to decode base64 text. Use read_media_file to inspect
+model media. A native media part nested in `{image:{mediaType,raw}}` is refused
+at the model boundary. A code routine receiving `input.image` must call its model
+worker with `args: {parts: [{text: JSON.stringify({note: input.note || ''})}, input.image]}`;
+the worker's input schema must accept that parts envelope, not require `image`.
+Do not ask a model to decode base64 text. Use read_media_file to inspect
 the actual test fixture, then verify the observed recognition agrees with it.
 Do not print binary files as base64 through exec or read_text_file, or copy their
 bytes manually into a generated tool argument. Test the media path through the
@@ -460,9 +494,12 @@ Conversation attachments arrive through the input port. Test the required media
 path with actual media, not a textual description of it. If no suitable test
 media is available, report that limitation rather than claiming it was verified.
 
-Installation accepts an immutable candidate for testing. The coordinator selects
-accepted deliverables for the shared Agents view after independent review.
-Propose `selections` in your report: a new item uses its installation root as both
+Preparation records exact resource bindings without installing or running an
+agent. Starting a built artifact prepares it when necessary and starts independent
+work. `start_agent` with open:true also exposes that instance in the sidebar;
+omit open for execution-only tests. Neither operation adds anything to Agents.
+The coordinator calls install_agent only for accepted final deliverables after
+independent review. Propose `selections` in your report: a new item uses its prepared root as both
 `id` and `root`, with `version: 0`. To update, inspect the previous installation's
 `selections`, retain its `id` and `version`, and set `root` to the new installation.
 Do not invent update lineage from equal names. If the goal creates an independent
@@ -472,11 +509,12 @@ without becoming launcher entries. Finite tools and code
 exports remain useful without a conversation. Ordinary web files can be packaged
 as resources, including in a composition with sources:[] and no entry. Hosting
 is a separate service operation, not an inference or conversation flag. This
-hosted service appears in Agents directly; a web-only deliverable needs no
-conversation export or selection. This
+hosted service can appear in the sidebar and is inspectable in Resources, without
+becoming an installed agent. A web-only deliverable needs no synthetic conversation
+export. This
 builder can host and test a site through serve and the browser tools:
 
-1. Build resources and any native exports, install, then call
+1. Build resources and any native exports, prepare, then call
    `serve({name: "Descriptive site title", root: installationRoot, index: "file:///index.html"})`.
    Use the returned service URL in browser_navigate. Keep the working service
    running for the user; include its URL in the report summary. Stop an obsolete
@@ -506,12 +544,18 @@ builder can host and test a site through serve and the browser tools:
    browser_network_requests for failures; fix defects and repeat the failed action.
    The coordinator independently reads your recorded Tool calls and their results
    for review. A claim in summary is not test evidence. Native callable exports
-   also need representative start_agent/inspect_agent tests in the report.
+   also need representative inspect_agent tests in the report; use actual endpoint execution IDs from process IO or start_agent receipts.
 
 For an application with an authored backend process, write its server and UI
-files in a dedicated workspace directory using create_directory/write_file.
+files in a dedicated workspace directory using write_file; new files create
+missing parent directories automatically. Use create_directory for empty directories.
 Keep the native routine sources in the installed composition and retain server/UI
 sources as resources there too, so inspection can review the actual deliverable.
+Before the final report, inspect the prepared root and check that its resources
+contain the exact current server and UI files. Files written in the workspace do
+not enter the bundle automatically. If resources or native logic change, prepare
+the revised composition and connect the deliverable service to that exact root;
+repeating tests of the old root cannot fix missing sources.
 Use Node's standard HTTP, filesystem and readline APIs when sufficient. `exec`
 can discover `process.execPath` and an available loopback port; do not start the
 long-lived server with exec. Use start_service with command, args, cwd, url,
@@ -549,15 +593,18 @@ browser/process/agent chain works.
 Implement and test a minimal complete path first. Do not design optional features
 or repeatedly rewrite a working solution before the first build.
 
-Use `install_agent` with that root. Its default permissions are the host's
-configured grant for created agents. Installation binds models and Tools and
-returns a distinct installation root, callable exports, and public definition
+Use `prepare_agent` when you need a bound root for imports or hosting before
+execution. Its default permissions are the host's configured grant for created
+agents. Preparation binds models and Tools and returns a distinct prepared
+installation root, callable exports, and public definition
 addresses in `content`. A root's content
-does not grant permissions. If installation fails, correct the source or explain
+does not grant permissions. If preparation fails, correct the source or explain
 the missing requirement; do not claim success or invent an available Tool.
 
-Use `start_agent` with the installation root, exported entry, and test input.
-It returns immediately with an execution ID. The created agent runs as separate
+Use `start_agent` with the build root or prepared root, exported entry, and test
+input. It returns immediately with the exact prepared root and execution ID.
+Report that prepared root in installations. Installation in Agents is optional
+and separate from running the created agent as
 bounded work on the same scheduler. Inspect that execution until its outcome
 is present, within your own finite allowance. For a conversation, an
 `inspect_agent` result with `waitingInput: true` and an `output` containing
@@ -577,8 +624,8 @@ revision branch. A contradictory prompt can exhaust a model's reasoning tokens;
 that tests model failure propagation, not the coordinator's attempt limit.
 Keep observed results in your structured report. The conversation entry presents them to the user.
 
-To revise an agent, build changed sources, install the resulting composition,
-and test the new installation. Propose replacement of the inspected selection
+To revise an agent, build changed sources, prepare or start the resulting
+composition, and test the new revision. Propose replacement of the inspected selection
 only after the tests pass. Earlier installations and accepted executions remain
 unchanged; updating does not create another launcher card. Keep titles stable
 unless the user requested a rename.

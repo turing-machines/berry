@@ -71,19 +71,21 @@ export class BrowserView {
     this.#selectNewPage = name === 'browser_tabs' && isObject(args) && args.action === 'new'
   }
 
-  async completed(name: string, args: Json): Promise<void> {
+  async completed(name: string, args: Json, modal = false): Promise<void> {
     // These are the selected MCP tools' tab transitions. Popups do not select
     // themselves; closing the current tab selects its adjacent survivor.
     if (name === 'browser_tabs' && isObject(args)) {
       if (args.action === 'select' && typeof args.index === 'number') this.#active = this.#tabs[args.index]
     }
-    await this.refresh()
+    if (!modal) await this.refresh()
     if (this.#embedded) await this.#active?.page.bringToFront()
     this.#reconcile()
   }
 
   async refresh(): Promise<void> {
-    await Promise.all(this.#tabs.map(async tab => { tab.title = await tab.page.title().catch(() => '') }))
+    // A pending dialog can temporarily reject page evaluation. Retain the last
+    // observed title instead of blanking the tab while its caller handles it.
+    await Promise.all(this.#tabs.map(async tab => { tab.title = await tab.page.title().catch(() => tab.title) }))
     this.#publish()
   }
 

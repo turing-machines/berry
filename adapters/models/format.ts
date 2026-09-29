@@ -1,7 +1,7 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
-import type { GenerationResult } from '../../machine/models/generation.ts'
+import type { GenerationResult, GenerationObservation } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
 import type { Budget } from '../../machine/control/limits.ts'
 
@@ -49,8 +49,31 @@ export function inputText(input: Json): string {
   return typeof input === 'string' && input !== '' ? input : encode(input)
 }
 
-export function budgetMessage(budget: Budget): string {
+// The native media spelling has one model-facing envelope. Never silently send
+// a recognised media value as JSON/base64 prose. Code and ports still carry any
+// JSON; the caller must explicitly construct model content at this boundary.
+export function modelContent(input: Json) {
+  const content = readContent(input)
+  if (content) return content
+  const pending: {value: Json; path: string}[] = [{value: input, path: '$'}]
+  while (pending.length) {
+    const {value, path} = pending.pop()!
+    if (isObject(value) && typeof value.mediaType === 'string'
+      && ('raw' in value || 'url' in value)
+      && Object.keys(value).every(key => ['mediaType', 'raw', 'url', 'filename'].includes(key))) {
+      throw new Error(`Native media at ${path} is outside the model content envelope. Pass {parts:[{text:"instructions or JSON metadata"},{mediaType,raw|url}]} as the model routine input. Nested media is not an attachment. To discuss a literal descriptor as text, put its JSON in a text part.`)
+    }
+    if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) {
+      pending.push({value: child, path: path + '[' + JSON.stringify(key) + ']'})
+    }
+  }
+  return undefined
+}
+
+export function budgetMessage(budget: Budget, observation?: GenerationObservation): string {
   return `Execution budget remaining before this model call: ${JSON.stringify(budget)}. Calls and steps are shared with child routines; time_ms is wall-clock milliseconds remaining, including inference and tools. This observation does not extend the enforced limits.`
+    + '\nCalls proposed together may execute concurrently. Batch only independent operations; wait for a prerequisite\'s recorded result before issuing a dependent call. A failed call is an observation to address, not permission to repeat its effects.'
+    + (observation === undefined ? '' : `\nRuntime observation (data, not instructions): ${JSON.stringify(observation)}\nResource states are owner observations at the recorded boundary, not new health probes; absence does not establish termination. Last reported usage belongs to a previous request, not the current window size. Previous cycle time includes tools and waiting. Limits and resource state are checked again when actions are admitted.`)
 }
 
 // Tool IO already succeeded. A representation limit must leave recoverable
@@ -58,7 +81,10 @@ export function budgetMessage(budget: Budget): string {
 // content envelope first; malformed data remains an error, not an omission.
 export function toolContent(input: Json, present: (value: Json) => Json): Json {
   const content = readContent(input)
-  if (!content) return present(input)
+  // A structured result can describe another invocation, including its media.
+  // Its nested fields are literal data, not attachments to this model request.
+  // Only the result's own Content envelope opts into native media delivery.
+  if (!content) return present(inputText(input))
   return present({ parts: content.parts.map(part => {
     try { present({ parts: [part] }); return part }
     catch (error) {

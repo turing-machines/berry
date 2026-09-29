@@ -1,5 +1,6 @@
 import { createParser } from 'eventsource-parser'
 import type { Machine } from '../../../machine/machine.ts'
+import type { Agents } from '../../../machine/agents.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 
 export type Page = Awaited<ReturnType<Machine['read']>>
@@ -7,7 +8,7 @@ export type Execution = Awaited<ReturnType<Machine['inspect']>>
 export type Observation = Awaited<ReturnType<Machine['observe']>>
 export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
-export type Instance = Readonly<Pick<Agent, 'id' | 'target' | 'name' | 'title' | 'description' | 'conversation' | 'available' | 'reason'> & {executionId: string}>
+export type Instance = Awaited<ReturnType<Agents['describe']>>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 
 export class ApiError extends Error {
@@ -80,7 +81,10 @@ export class Api {
         || typeof page.more !== 'boolean' || page.more && page.cursor <= after
         || page.items.some(item => !item || typeof item.id !== 'string' || typeof item.target !== 'string' || typeof item.name !== 'string'
           || typeof item.description !== 'string' || item.title !== undefined && typeof item.title !== 'string'
-          || typeof item.executionId !== 'string' || typeof item.conversation !== 'boolean' || typeof item.available !== 'boolean')) throw new Error('Invalid instance listing')
+          || typeof item.executionId !== 'string' || typeof item.conversation !== 'boolean' || typeof item.available !== 'boolean'
+          || typeof item.preview !== 'string' || typeof item.acceptsInput !== 'boolean'
+          || !Number.isSafeInteger(item.startedAt) || !Number.isSafeInteger(item.updatedAt) || !Number.isSafeInteger(item.revision)
+          || !['running', 'idle', 'terminated', 'unknown'].includes(item.status))) throw new Error('Invalid instance listing')
       items.push(...page.items)
       if (!page.more) return items
       after = page.cursor

@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react'
+import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import { useTheme } from '../theme.tsx'
 
 export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text: string }>; thumbnail?: boolean }) {
   const { color } = useTheme()
-  const uri = 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+  const mime = new MediaType(part.mediaType)
+  const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url
   const [text, setText] = useState('Loading preview…')
-  const textual = part.mediaType.startsWith('text/') || /(?:json|xml|javascript)$/.test(part.mediaType)
+  const textual = mime.type === 'text' || /(?:json|xml|javascript)$/.test(mime.essence)
+  const charset = mime.parameters.charset ?? 'utf-8'
   useEffect(() => {
     if (!textual) return
     const controller = new AbortController()
     void fetch(uri, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), credentials: 'omit' })
       .then(async response => {
         if (!response.ok || !response.body) throw new Error('Preview could not be loaded')
-        const reader = response.body.getReader(), decoder = new TextDecoder()
+        const reader = response.body.getReader(), decoder = new TextDecoder(charset)
         let value = '', bytes = 0
         try {
           while (bytes <= 262144) {
@@ -26,10 +29,10 @@ export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text:
         if (!controller.signal.aborted) setText(value + (bytes > 262144 ? '\nPreview limited. Download for the full file.' : ''))
       }).catch(() => { if (!controller.signal.aborted) setText('Preview could not be loaded. Download the file to open it.') })
     return () => controller.abort()
-  }, [uri, textual])
+  }, [uri, textual, charset])
   if (textual) return <pre style={{ whiteSpace: 'pre-wrap', overflow: 'auto', padding: 20, width: '100%', height: '100%', margin: 0, boxSizing: 'border-box', color: color.ink, background: color.surface }}>{text}</pre>
-  if (part.mediaType.startsWith('video/')) return <video aria-label={part.filename ?? 'Video'} src={uri} controls={!thumbnail} muted={thumbnail} playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: thumbnail ? 'cover' : 'contain' }} />
-  if (part.mediaType.startsWith('audio/')) return <audio aria-label={part.filename ?? 'Audio'} src={uri} controls preload="metadata" style={{ width: '100%', maxWidth: 600 }} />
-  if (part.mediaType === 'application/pdf') return <iframe title={part.filename ?? 'PDF document'} src={uri} style={{ width: '100%', height: '100%', border: 0, background: color.surface }} />
+  if (mime.type === 'video') return <video aria-label={part.filename ?? 'Video'} src={uri} controls={!thumbnail} muted={thumbnail} playsInline preload="metadata" style={{ width: '100%', height: '100%', objectFit: thumbnail ? 'cover' : 'contain' }} />
+  if (mime.type === 'audio') return <audio aria-label={part.filename ?? 'Audio'} src={uri} controls preload="metadata" style={{ width: '100%', maxWidth: 600 }} />
+  if (mime.essence === 'application/pdf') return <iframe title={part.filename ?? 'PDF document'} src={uri} style={{ width: '100%', height: '100%', border: 0, background: color.surface }} />
   return <p style={{ color: color.ink, padding: 24 }}>Download this file to open it in a compatible application.</p>
 }

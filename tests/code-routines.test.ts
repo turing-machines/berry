@@ -181,6 +181,11 @@ test('guest exceptions and output schema diagnostics survive worker transport an
   try {
     for (const [body, diagnostic] of [
       ['export function step(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined.*routine\.js:1/],
+      ['export function step(){ return Math.random() }', /Source:.*Math\.random/],
+      ['export function step(){ return {state:{pendingEntry:undefined},consume:[],calls:[]} }', /Expected a JSON value at \$\["state"\]\["pendingEntry"\]; received undefined/],
+      ['export function step(){ return {state:null,consume:[],calls:[{target:{name:"get_state"}}]} }', /calls\[0\]\.target must be a non-empty tool name string/],
+      ['export function step(){ return {state:null,consume:[],calls:[null]} }', /calls\[0\]\.target must be a non-empty tool name string/],
+      ['export function step(){ return {state:null,consume:[],calls:[{target:""}]} }', /calls\[0\]\.target must be a non-empty tool name string/],
       ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"completed",content:42}} }', /string/],
       ['export function step(){ return {state:null,consume:[],calls:[],result:{status:"error",content:"Problem"}} }', /Outcome status must be one of: completed, failed, cancelled, deadline, unknown/],
       ['export function step(){ throw new Error("x".repeat(10000)) }', /xxx/],
@@ -198,6 +203,7 @@ ${body}` }], 'broken'), [])
       assert.ok(String(outcome.content).length < 2200)
       assert.doesNotMatch(String(outcome.content), /node_modules|at step|\/home\//)
       assert.equal(machine.inspect(id).steps, 0, 'Failed proposals do not admit state')
+      assert.equal(machine.inspect(id).calls.length, 0, 'Invalid proposals cannot dispatch calls')
     }
   } finally { await machine.close() }
 })

@@ -13,6 +13,8 @@
     "client:build": "npm --prefix clients/app run export:web",
     "test:client": "node scripts/client-ui.ts",
     "test:agents:ui": "node scripts/agents-ui.ts",
+    "test:scroll:ui": "node scripts/scroll-ui.ts",
+    "test:observations:live": "node --env-file-if-exists=.env scripts/observations-live.ts",
     "test:web:ui": "node scripts/web-ui.ts",
     "desktop": "node scripts/desktop.ts",
     "desktop:build": "node scripts/desktop-build.ts",
@@ -45,7 +47,8 @@
     "test:storage:stress": "node scripts/storage-stress.ts",
     "test:history:stress": "node scripts/history-stress.ts",
     "test:history:packed": "node scripts/packed-history-stress.ts",
-    "check": "tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test"
+    "check": "tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test",
+    "test:constraints:live": "node --env-file-if-exists=.env scripts/constraints-live.ts"
   },
   "devDependencies": {
     "@types/node": "24.13.6",

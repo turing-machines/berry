@@ -158,8 +158,11 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
       ...(source.port ? { port: source.port } : {}),
       step: async (input: Parameters<typeof compiled>[0]) => {
         const step = await compiled(input)
-        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript step proposal')
-        return { ...step, calls: step.calls.map(call => {
+        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript step proposal: calls must be an array; use [] when no calls are requested')
+        return { ...step, calls: step.calls.map((call, index) => {
+          if (!call || typeof call.target !== 'string' || !call.target.trim()) {
+            throw new Error(`Invalid JavaScript step proposal: calls[${index}].target must be a non-empty tool name string declared in tools; return {target: name, args: input}, not a target descriptor`)
+          }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
           const name = resolveName(call.target, new Set(source.tools), source.definition.name)
           return { ...call, target: targets.get(name)!.id, permissions: granted(name) }

@@ -4,11 +4,13 @@ import type { Api, Observation } from '../api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { activityUsage } from '../activity.ts'
+import { useAutoScroll } from '../scroll.ts'
 
 // The journal owns call identities and parentage. This view only observes;
 // closing or switching it aborts reads without cancelling execution.
 export function Activity({api, executionId, close}: {api: Api; executionId: string | undefined; close(): void}) {
   const {color} = useTheme()
+  const {scroll} = useAutoScroll(executionId)
   const [view, setView] = useState<Observation>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -53,7 +55,7 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
       <Text style={{color: color.ink, fontWeight: '600'}}>Activity</Text>
       <Button label="Close activity" icon="close" compact onPress={close} />
     </View>
-    <ScrollView contentContainerStyle={{padding: 18, gap: 14}}>
+    <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
       {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
       {outcome && <View style={{gap: 6}}>
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>

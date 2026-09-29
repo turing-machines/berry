@@ -1,6 +1,7 @@
 import { readComposition } from './build.ts'
 import { readResources } from './resources.ts'
 import type { Json } from '../machine/memory/value.ts'
+import { MediaType } from '../utils/media-type.ts'
 
 // HTTP interprets the retained files, not the routine format. A composition may
 // contain only resources; no synthetic callable is needed for a static site.
@@ -8,7 +9,7 @@ export function siteFiles(read: (ref: string) => Json, root: string, index: stri
   const composition = readComposition(read, root)
   const resources = readResources(read, composition.definition.resources ?? [])
   const entry = resources.find(resource => resource.uri === index)
-  if (!entry || entry.mimeType.split(';')[0] !== 'text/html') throw new Error('Site index must be a packaged HTML resource')
+  if (!entry || new MediaType(entry.mimeType).essence !== 'text/html') throw new Error('Site index must be a packaged HTML resource')
   const base = new URL('.', index)
   const files = resources.flatMap(resource => {
     const url = new URL(resource.uri)

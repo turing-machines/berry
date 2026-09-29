@@ -1,5 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {ModelConstraintError} from '../machine/models/constraints.ts'
+import {inputLimit} from '../machine/models/input.ts'
 import {Compaction, compactionPolicy} from '../machine/context/compaction.ts'
 import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
@@ -18,13 +20,18 @@ const descriptor: GenerationDescriptor = {connection: 'model', version: '1', pro
 const response = (text: string, calls: GenerationResult['calls'] = [], usage: Json = null): GenerationResult => ({
   status: calls.length ? 'tool_calls' : 'completed', text, calls, usage, continuation: null, metadata: null})
 
-function fixture(overflow = false, large = false) {
+function fixture(overflow = false, large = false, outputTokens = 512, preflight = false) {
   let effects = 0
   const inputs: GenerationInput[] = []
   const summarizations: GenerationInput[] = []
   const model: Generation = {
     definition: {name: 'generate', description: 'Observed generation', input: {type: 'object'}, output: {type: 'object'}},
-    prepare: input => ({input}),
+    prepare: (input, settings) => {
+      assert.equal(settings.max_output_tokens, input.instructions === compactionPolicy.instructions
+        ? Math.min(outputTokens, compactionPolicy.max_output_tokens) : outputTokens)
+      if (preflight) ModelConstraintError.check(inputLimit({input}, Math.max(descriptor.context_length, outputTokens * 2), outputTokens))
+      return {input}
+    },
     async execute(args) {
       const input = (args as {input: GenerationInput}).input
       inputs.push(input)
@@ -47,7 +54,8 @@ function fixture(overflow = false, large = false) {
     : large ? 'Evidence💚'.repeat(5000) : 'Observed result'}), 'effect')
   assert.ok('tool' in effect)
   const effectBinding = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, output: {}}}}
-  const catalog = new ModelCatalog([{descriptor, generation: model}])
+  const catalog = new ModelCatalog([{descriptor: {...descriptor, max_output_tokens: outputTokens,
+    context_length: Math.max(descriptor.context_length, outputTokens * 2), defaults: {max_output_tokens: outputTokens}}, generation: model}])
   // No compaction field, dependency, grant or summary routine.
   const source = parseRoutine('---\nname: nested\ndescription: Default context witness\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nComplete the task.')
   const routine = composeRoutines([source], catalog, [effectBinding], ['model', 'effect']).routines[0]!
@@ -67,6 +75,9 @@ test('nested generation compacts by default and reactive overflow cannot pin a m
       assert.deepEqual(await control.run(id), {status: 'completed', content: 'done'})
       assert.equal(f.effects(), 3)
       assert.ok(f.summarizations.length)
+      const final = f.inputs.filter(input => input.instructions !== compactionPolicy.instructions).at(-1)!
+      assert.equal(final.observation!.context.has_summary, true)
+      assert.ok(final.observation!.context.omitted_turns > 0)
       assert.ok(f.summarizations.some(input => readContent(input.input)?.parts.some(part => 'raw' in part && part.raw === 'AAAA')))
       assert.ok(f.summarizations.every(input => typeof input.input !== 'string' || !input.input.includes('AAAA')))
       const child = control.executions.find(execution => execution.target.id === 'nested')!
@@ -88,6 +99,17 @@ test('large evidence is partitioned without splitting Unicode or losing bytes', 
     assert.equal((fragment as string).isWellFormed(), true)
     assert.ok(new TextEncoder().encode(fragment as string).length <= (8192 - 512) / 2)
   }
+})
+
+test('automatic summaries have a separate output bound without reducing the authoring allowance', async () => {
+  const f = fixture(true, false, 65536)
+  const {control} = await setup(f.bindings)
+  try {
+    const id = await control.start('parent', undefined, ['model', 'effect', 'nested'], {...limits, calls: 100, steps: 100})
+    assert.equal((await control.run(id)).status, 'completed')
+    assert.ok(f.summarizations.length)
+    assert.equal(f.effects(), 3)
+  } finally {await control.close()}
 })
 
 test('accepted partial compaction resumes after reopening without replaying completed effects or inference', async () => {
@@ -195,5 +217,17 @@ test('concurrent agents compact independently under the shared model capacity', 
       const state = await control.value(control.view(id).state!) as any
       assert.ok(state.context.turns.every((turn: any) => turn.results.every((result: any) => result.outcome.content === `task-${n}`)))
     }
+  } finally {await control.close()}
+})
+
+test('pure preparation refusal compacts completed evidence before another inference is proposed', async () => {
+  const f = fixture(true, true, 512, true)
+  const {control} = await setup(f.bindings)
+  try {
+    const id = await control.start('parent', undefined, ['model', 'effect', 'nested'], {...limits, calls: 100, steps: 100})
+    assert.equal((await control.run(id)).status, 'completed')
+    assert.equal(f.effects(), 3)
+    assert.ok(f.summarizations.length)
+    assert.ok(control.executions.flatMap(execution => execution.calls).every(call => call.outcome?.status === 'completed'))
   } finally {await control.close()}
 })

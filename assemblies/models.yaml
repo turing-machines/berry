@@ -240,6 +240,7 @@ models:
     output_modalities: [decisions]
     interaction: request
     context_length: 32000
+    max_input_tokens: 64000
     settings: {type: object, additionalProperties: false}
     defaults: {}
     pricing:

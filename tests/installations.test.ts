@@ -1,5 +1,5 @@
 import { developmentAccess } from '../composition/development.ts'
-import { after, test, type TestContext } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ import { Installations } from '../machine/installations.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Control } from '../machine/control/control.ts'
 import { Machine } from '../machine/machine.ts'
+import { Agents } from '../machine/agents.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { compose } from '../composition/compose.ts'
 import { buildComposition, readComposition } from '../routines/build.ts'
@@ -27,9 +28,14 @@ import { checkAssembly, loadAssembly } from '../composition/assembly.ts'
 import { writeFileSync } from 'node:fs'
 import { tool, program, flush } from './helpers.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
+import {Endpoint} from '../machine/endpoint.ts'
 
 const javascript = new JavaScript()
-after(() => javascript.close())
+const directories: string[] = []
+after(async () => {
+  await javascript.close()
+  for (const path of directories) rmSync(path, {recursive: true, force: true})
+})
 
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'controlled', id: 'generation', operation: 'generation',
@@ -56,16 +62,139 @@ function model(respond: (input: GenerationInput) => GenerationResult | Promise<G
 function source(name = 'agent', body = 'First revision.', fields = '') {
   return { path: `${name}.md`, content: `---\nname: ${name}\ndescription: Installation witness\nmodel: {select: {operation: generation}}\n${fields}---\n${body}` }
 }
-function directory(t: TestContext) {
+function directory() {
   const dir = mkdtempSync(join(tmpdir(), 'berry-installation-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  directories.push(dir)
   return dir
 }
 const liveLimits = () => ({ ...limits, deadline: Date.now() + 10000 })
 
+test('development diagnostics preserve composition identity and distinguish preparation, exports and services', async t => {
+  const m = model(), clock = new TestClock()
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2,
+    {load: compositionLoader(m.catalog, ['model'], javascript), clock})
+  t.after(() => machine.close())
+  const composition = await machine.admit(buildComposition([source('private_child'), {path: 'agent.md', content: `---
+name: agent
+description: Public entry with a private child
+language: javascript
+tools: [private_child]
+---
+export function step({state,input,results}) {
+  if (state === null) return {state:true,consume:[],calls:[{target:'private_child',args:input}]}
+  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
+}`}], 'agent'))
+  const allowance = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
+  const tools = developmentTools(developmentAccess(machine), ['model'], allowance, clock)
+  const execute = (name: string, args: Json) => {
+    const binding = tools.find(item => item.id === name)!
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, {id: 'diagnostic', signal: new AbortController().signal})
+  }
+  assert.throws(() => new Endpoint(machine, clock, 'connection', {root: composition, entry: 'agent', limits: allowance}), /root is not prepared/)
+  const prepared = await execute('prepare_agent', {root: composition})
+  assert.equal(prepared.isError, false)
+  const receipt = prepared.content as {root: string; compositionRoot: string; permissions: string[]}
+  assert.equal(receipt.compositionRoot, composition)
+  assert.deepEqual(receipt.permissions, ['model'])
+  assert.throws(() => new Endpoint(machine, clock, 'connection', {root: receipt.root, entry: 'missing', limits: allowance}), /missing is not exported/)
+  const revision = machine.revision
+  const changed = await execute('prepare_agent', {root: receipt.root, permissions: []})
+  assert.equal(changed.isError, true)
+  assert.ok(JSON.stringify(changed.content).includes(composition))
+  assert.match(JSON.stringify(changed.content), /Accepted permissions/)
+  assert.equal(machine.revision, revision, 'diagnosing grant conflicts must not prepare another revision')
+  const wrongKind = await execute('inspect_agent', {target: 'service:example'})
+  assert.equal(wrongKind.isError, true)
+  assert.match(JSON.stringify(wrongKind.content), /inspect_services/)
+  const endpoint = new Endpoint(machine, clock, 'owned-process', {root: receipt.root, entry: 'agent', limits: allowance})
+  const accepted = await endpoint.accept({id: 'request', content: 'Process input'})
+  await machine.run(accepted.executionId)
+  const inspected = await execute('inspect_agent', {target: accepted.executionId})
+  assert.equal(inspected.isError, false, JSON.stringify(inspected))
+  assert.equal((inspected.content as any).root, receipt.root)
+  assert.equal((inspected.content as any).input, 'Process input')
+  assert.equal((inspected.content as any).outcome.status, 'completed')
+  const childId = machine.inspect(accepted.executionId).calls[0]!.childId!
+  assert.ok(childId)
+  const child = await execute('inspect_agent', {target: childId})
+  assert.equal(child.isError, false, JSON.stringify(child))
+  assert.equal((child.content as any).root, receipt.root)
+  assert.equal((child.content as any).outcome.status, 'completed')
+  assert.equal((child.content as any).input, 'Process input')
+  const beforeGuess = machine.revision
+  const guessed = await execute('inspect_agent', {target: `${machine.id}/execution/999999`})
+  assert.equal(guessed.isError, true)
+  assert.match(JSON.stringify(guessed.content), /Unknown execution.*calls\[\]\.childId.*opaque/)
+  assert.equal(machine.revision, beforeGuess)
+  const denied = developmentTools(developmentAccess(machine), [], allowance, clock).find(item => item.id === 'inspect_agent')!
+  assert.ok('tool' in denied)
+  const refusal = await denied.tool.execute({target: accepted.executionId}, {id: 'denied', signal: new AbortController().signal})
+  assert.equal(refusal.isError, true)
+  assert.match(JSON.stringify(refusal.content), /outside the development grant/)
+  const refusedChild = await denied.tool.execute({target: childId}, {id: 'denied', signal: new AbortController().signal})
+  assert.equal(refusedChild.isError, true)
+  assert.match(JSON.stringify(refusedChild.content), /outside the development grant/)
+  assert.equal(Endpoint.isRequest('input:forged'), false)
+
+})
+
+test('review inspection projects retained output bytes without changing arguments, artifacts or ordinary inspection', async t => {
+  const m = model(), clock = new TestClock()
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2,
+    {load: compositionLoader(m.catalog, ['model'], javascript), clock})
+  t.after(() => machine.close())
+  const encoded = '/9j/Ab01+'.repeat(16000)
+  const payload = {image_data_url: 'data:image/jpeg;base64,' + encoded, amount: 90, saved: true}
+  const source = {path: 'echo.md', content: `---
+name: echo
+description: Return retained data
+language: javascript
+input: {type: object}
+output: {type: object}
+---
+export function step({input}) { return {state:null,consume:[],calls:[],result:{status:'completed',content:input}} }
+`}
+  const wrapper = {path: 'entry.md', content: `---
+name: entry
+description: Return the child result
+language: javascript
+input: {type: object}
+output: {type: object}
+tools: [echo]
+---
+export function step({state,input,results}) {
+  if(state===null) return {state:true,consume:[],calls:[{target:'echo',args:input}]}
+  return {state,consume:results.map(r=>r.id),calls:[],result:results[0].outcome}
+}`}
+  const root = await machine.install(buildComposition([source, wrapper], 'entry'), [])
+  const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
+  const tools = developmentTools(developmentAccess(machine), [], allowance, clock)
+  const inspect = tools.find(binding => binding.id === 'inspect_agent')!
+  assert.ok('tool' in inspect)
+  const read = (target: string, evidence = false) => inspect.tool.execute({target, evidence}, {id:'read', signal:new AbortController().signal})
+  const endpoint = new Endpoint(machine, clock, 'process', {root, entry:'entry', limits:allowance})
+  const {executionId} = await endpoint.accept({id:'one', content:payload})
+  await machine.run(executionId)
+  const full = await read(executionId), review = await read(executionId, true)
+  assert.equal(review.isError, false)
+  assert.deepEqual((full.content as any).outcome.content, payload)
+  assert.deepEqual((review.content as any).input, payload, 'Invocation input is protected even in review mode')
+  const projected = (review.content as any).outcome.content
+  assert.equal(projected.amount, 90)
+  assert.equal(projected.saved, true)
+  assert.ok(projected.image_data_url.includes(address(encoded)))
+  assert.ok(projected.image_data_url.length < 500)
+  assert.match(projected.image_data_url, /not interpreted or verified as media/)
+  assert.deepEqual((review.content as any).calls[0].outcome.content, projected)
+  assert.deepEqual((review.content as any).calls[0].args, payload, 'Call arguments remain exact')
+  assert.deepEqual(await read(executionId), full, 'Projection does not mutate recorded work')
+  assert.deepEqual(await read(root, true), await read(root), 'Source inspection remains exact')
+})
+
 test('missing or changed resources isolate an installation, preserve history, and recover when restored', async t => {
   for (const scenario of ['missing', 'changed', 'revoked'] as const) {
-    const dir = directory(t), path = join(dir, 'state.sqlite'), m = model()
+    const dir = directory(), path = join(dir, 'state.sqlite'), m = model()
     const options = { load: compositionLoader(m.catalog, ['model'], javascript) }
     const machine = await compose(path, m.catalog.bindings, 1, options)
     t.after(() => machine.close())
@@ -88,6 +217,11 @@ export function step() { return {state: null, consume: [], calls: [], result: {s
     assert.deepEqual(reopened.inspect(unfinished), accepted)
     assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
     assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
+    const prepare = developmentTools(developmentAccess(reopened), ['model'],
+      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock()).find(binding => binding.id === 'prepare_agent')!
+    assert.ok('tool' in prepare)
+    const refused = await prepare.tool.execute({root: old}, {id: 'unavailable-prepare', signal: new AbortController().signal})
+    assert.equal(refused.isError, true, 'preparation cannot present an unavailable retained binding as ready')
     await assert.rejects(async () => await reopened.startInstalled(old, 'agent', undefined, liveLimits()), /unavailable|grant/)
     assert.deepEqual((await reopened.export()), snapshot)
     assert.ok(!reopened.targets.some(target => target.id === accepted.target.id))
@@ -122,7 +256,7 @@ export function step() { return {state: null, consume: [], calls: [], result: {s
 })
 
 test('changed Tools and absent code runtimes are unavailable; unexpected loader errors remain fatal', async t => {
-  const path = join(directory(t), 'state.sqlite'), echo = tool(async () => ({ isError: false, content: 'echo' })), catalog = new ModelCatalog([])
+  const path = join(directory(), 'state.sqlite'), echo = tool(async () => ({ isError: false, content: 'echo' })), catalog = new ModelCatalog([])
   const machine = await compose(path, [echo], 1, { load: compositionLoader(catalog, ['echo'], javascript) })
   t.after(() => machine.close())
   const bytes = buildComposition([{ path: 'code.md', content: `---
@@ -208,7 +342,7 @@ test('generic linking rejects a later missing dependency without publishing an e
 })
 
 test('installation retains the complete graph, is idempotent, survives reopening, and uses the same model catalog', async t => {
-  const dir = directory(t), path = join(dir, 'state.sqlite'), m = model()
+  const dir = directory(), path = join(dir, 'state.sqlite'), m = model()
   const options = { load: compositionLoader(m.catalog, ['model']) }
   const machine = await compose(path, m.catalog.bindings, 1, options)
   const bytes = buildComposition([source('agent', 'Read [[guide]].'), { path: 'guide.md', content: '---\nname: guide\ndescription: Shared guide\n---\nRetained guidance.' }], 'agent')
@@ -232,7 +366,7 @@ test('installation retains the complete graph, is idempotent, survives reopening
 test('revised compositions preserve accepted executions and keep recursive call identities scoped', async t => {
   const m = model(input => input.instructions === 'Main' && !input.turns.length ? call('child', 'work')
     : input.instructions === 'Main' ? answer(String(input.turns[0]!.results[0]!.outcome.content)) : answer(input.instructions))
-  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
   t.after(async () => await machine.close())
   const build = (body: string) => buildComposition([source('main', 'Main', 'tools: [child]\n'), source('child', body)], 'main')
   const first = await machine.install(build('First'), ['model'])
@@ -251,7 +385,7 @@ test('revised compositions preserve accepted executions and keep recursive call 
 })
 
 test('denied requirements and invalid exports fail before content or installed bindings are published', async t => {
-  const m = model(), machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+  const m = model(), machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
     { load: compositionLoader(m.catalog, ['model']) })
   t.after(async () => await machine.close())
   const bytes = buildComposition([source()], 'agent'), root = importBundle(bytes).root
@@ -292,7 +426,7 @@ test('failed and uncertain installation commits cannot publish live bindings; re
 })
 
 test('a new preferred model does not escape an existing installation grant or prevent reopening', async t => {
-  const path = join(directory(t), 'state.sqlite'), old = model(() => answer('OLD'))
+  const path = join(directory(), 'state.sqlite'), old = model(() => answer('OLD'))
   const bytes = buildComposition([source()], 'agent')
   const machine = await compose(path, old.catalog.bindings, 1, {load: compositionLoader(old.catalog, ['model'])})
   const root = await machine.install(bytes, ['model']), snapshot = await machine.export()
@@ -316,8 +450,8 @@ test('a new preferred model does not escape an existing installation grant or pr
   assert.deepEqual(await reopened.run(fresh), {status: 'completed', content: 'NEW'})
 })
 
-test('one portable composition binds independently to two catalogs and never imports resources or authority', async t => {
-  const dir = directory(t), bytes = buildComposition([source()], 'agent'), installations: string[] = []
+test('one portable composition binds independently to two catalogs and never imports resources or authority', async () => {
+  const dir = directory(), bytes = buildComposition([source()], 'agent'), installations: string[] = []
   for (const [index, name] of ['alpha', 'beta'].entries()) {
     const m = model(() => answer(name), { ...descriptor, connection: name, provider: name, id: name })
     const machine = await compose(join(dir, `${index}.sqlite`), m.catalog.bindings, 1, { load: compositionLoader(m.catalog, [name]) })
@@ -333,7 +467,7 @@ test('one portable composition binds independently to two catalogs and never imp
   assert.notEqual(installations[0], installations[1])
 })
 
-test('a native development agent builds, installs, starts and inspects another native agent through ordinary model tool calls', async t => {
+test('an agent builds, starts and opens uninstalled work through ordinary calls, then installs it separately', async t => {
   const work = source('created', 'Created agent result.')
   const m = model(input => {
     if (input.instructions === work.content.split('---\n').at(-1)) return answer('Created agent result.')
@@ -347,18 +481,18 @@ test('a native development agent builds, installs, starts and inspects another n
         assert.match(String(result.error), /created.md: Tool description is required and must be a string/)
         return call('build_agent', { sources: [work], entry: 'created' })
       }
-      return call('install_agent', { root: result.root! })
+      return call('start_agent', { root: result.root!, entry: 'created', input: 'Test it.', open: true })
     }
-    if (name === 'install_agent') return call('start_agent', { root: result.root!, entry: 'created', input: 'Test it.' })
     if (name === 'start_agent' || !result.outcome) return call('inspect_agent', { target: result.executionId! })
     return answer('Verified created agent: ' + (result.outcome as { content: string }).content)
   })
-  const path = join(directory(t), 'state.sqlite'), clock = new TestClock()
+  const path = join(directory(), 'state.sqlite'), clock = new TestClock()
   clock.wait = async () => { assert.fail('Inspection must release the sole scheduler slot for queued work') }
   const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]) }
   const tools = (machine: Machine) => developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
   const bindings = (machine: Machine) => [...m.catalog.bindings, ...tools(machine)]
   const machine = await compose(path, bindings, 1, options)
+  t.after(() => machine.close())
   const sources = [source('builder', 'Build, install, start and inspect the requested agent.', `tools: [${developmentNames.join(', ')}]\n`)]
   const developer = await machine.install(buildComposition(sources, 'builder', [], developmentNames), ['model', ...developmentNames])
   const id = await machine.startInstalled(developer, 'builder', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
@@ -367,22 +501,44 @@ test('a native development agent builds, installs, starts and inspects another n
   const outcome = await machine.run(id)
   assert.deepEqual(outcome, { status: 'completed', content: 'Verified created agent: Created agent result.' })
   const created = machine.installations.find(item => item.root !== developer)!
-  const started = machine.executions.filter(execution => execution.requestId?.startsWith('agent:'))
+  const configured = machine.installations.find(item => item.root === developer)!.installation.exports[0]!
+  const configuration = {entry: configured, limits: {calls: 4, steps: 6, concurrency: 1, timeout: 60000}}
+  const agents = new Agents(machine, configuration, clock)
+  assert.deepEqual(machine.selections, [], 'binding a built artifact for execution does not install it')
+  assert.equal(agents.list().some(agent => agent.name === 'created'), false)
+  const started = machine.executions.filter(execution => execution.requestId?.startsWith('instance:'))
   assert.equal(started.length, 1)
   assert.equal(started[0]!.outcome?.status, 'completed')
   assert.deepEqual(started[0]!.permissions, ['model'])
+  assert.equal((await agents.instances()).items.find(item => item.id === started[0]!.id)?.name, 'created')
+  assert.equal(machine.inspect(id).calls.some(call => ['prepare_agent', 'install_agent'].includes(call.target?.id ?? '')), false)
   assert.ok(machine.inspect(id).calls.some(call => call.target?.id === 'build_agent' && call.dispatched))
   const before = machine.revision
   const start = tools(machine).find(binding => binding.id === 'start_agent')!
   assert.ok('tool' in start)
   const startCall = machine.inspect(id).calls.find(call => call.target?.id === 'start_agent')!
-  await start.tool.execute({ root: created.root, entry: 'created', input: 'Test it.' }, { id: startCall.id, signal: new AbortController().signal })
+  const repeated = await start.tool.execute(await machine.value(startCall.args!), { id: startCall.id, signal: new AbortController().signal })
+  assert.equal(repeated.isError, false)
+  assert.equal((repeated.content as {executionId: string}).executionId, started[0]!.id)
   assert.equal(machine.revision, before, 'lost start acknowledgement reuses the same receipt')
   await machine.close()
   const reopened = await compose(path, bindings, 1, options)
   t.after(async () => await reopened.close())
   assert.deepEqual(reopened.inspect(id).outcome, outcome)
   assert.equal(reopened.installations.length, 2)
+  const reopenedAgents = new Agents(reopened, configuration, clock)
+  assert.equal((await reopenedAgents.instances()).items[0]!.id, started[0]!.id)
+  assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
+  const install = tools(reopened).find(binding => binding.id === 'install_agent')!
+  assert.ok('tool' in install)
+  const installed = await install.tool.execute({id: 'created', version: 0, root: created.root}, {id: 'publish-created', signal: new AbortController().signal})
+  assert.equal(installed.isError, false)
+  assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
+  assert.equal((await reopenedAgents.instances()).items.length, 1, 'installation starts no new work')
+  const removed = await install.tool.execute({id: 'created', version: (installed.content as {version: number}).version, root: null}, {id: 'remove-created', signal: new AbortController().signal})
+  assert.equal(removed.isError, false)
+  assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
+  assert.equal(reopenedAgents.instance(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled instance and outcome')
   const next = await reopened.startInstalled(created.root, 'created', 'Again', liveLimits())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Created agent result.' })
 })
@@ -398,7 +554,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
       signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
     })
   }
-  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2,
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2,
     { load: compositionLoader(m.catalog, ['model']), clock })
   t.after(() => machine.close())
   const root = await machine.install(buildComposition([source()], 'agent'), ['model'])
@@ -434,7 +590,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
 test('development starts typed JSON exports and inspection exposes actual native data flow', async t => {
   const clock = new TestClock()
   clock.time = Date.now()
-  const machine = await compose(join(directory(t), 'state.sqlite'), [], 2,
+  const machine = await compose(join(directory(), 'state.sqlite'), [], 2,
     {load: compositionLoader(new ModelCatalog([]), [], javascript)})
   t.after(() => machine.close())
   const sources = [
@@ -493,7 +649,7 @@ test('inspection releases its slot when a parallel branch needs dispatch, even w
     if (input.instructions === 'First') { entered.resolve(); await release.promise }
     return answer(input.instructions)
   })
-  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
     { load: compositionLoader(m.catalog, ['model'], javascript) })
   t.after(() => machine.close())
   const sources = [source('first', 'First'), source('second', 'Second'), { path: 'parallel.md', content: `---
@@ -529,14 +685,14 @@ export function step({state, results}) {
   assert.equal(m.requests.length, 2)
 })
 
-test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async t => {
+test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async () => {
   for (const acceptAt of [1, 2, Infinity, 0]) {
     const wrongIdentity = acceptAt === 0
     const problems = wrongIdentity ? [] : ['required_behavior: implement_missing_requirements']
     let builds = 0, reviews = 0
     let report: Json = null
     const m = model(input => {
-      const args = input.input as { previous?: Json; problems?: string[]; evidence: {id: string; text: string}[] }
+      const args = input.input as { previous?: Json; problems?: string[]; evidence: {id: string; content: Json}[] }
       if (input.instructions === 'Builder') {
         builds++
         assert.deepEqual(args.problems, builds === 1 ? [] : problems)
@@ -554,11 +710,13 @@ test('development composition independently inspects artifacts, routes review cr
         prepare: input => input as Json,
         async execute(input) {
           reviews++
-          const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; text: string}[]}}).input
+          const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; content: Json}[]}}).input
           assert.equal(evidence.length, 5)
           assert.ok(evidence.some(item => item.id === 'work'))
-          assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && item.text.includes('artifact')))
-          assert.ok(evidence.some(item => item.id === 'test:1' && item.text.includes('Actual artifact result')))
+          assert.equal((evidence.find(item => item.id === 'work')!.content as any).executionIds.length, builds,
+            'Independent review must retain every builder attempt, including report-only corrections')
+          assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && JSON.stringify(item.content).includes('artifact')))
+          assert.ok(evidence.some(item => item.id === 'test:1' && JSON.stringify(item.content).includes('Actual artifact result')))
           const answers = Object.fromEntries(Object.entries((input as ClassificationInput).questions).map(([name, question]) => {
             assert.equal(question.type, 'choice')
             const choice = reviews < acceptAt && name === 'required_behavior' ? 'implement_missing_requirements' : 'complete'
@@ -570,7 +728,7 @@ test('development composition independently inspects artifacts, routes review cr
       }}])
     const grants = ['model', 'classifier', ...developmentNames], clock = new TestClock()
     clock.time = Date.now()
-    const machine = await compose(join(directory(t), 'state.sqlite'), machine => [...catalog.bindings,
+    const machine = await compose(join(directory(), 'state.sqlite'), machine => [...catalog.bindings,
       ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
       { load: compositionLoader(catalog, grants, javascript) })
     try {
@@ -596,7 +754,7 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       const sources = ['work', 'build', 'check'].map(name => {
         const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
           .replace('interaction: stream', 'interaction: request')
-          .replace(/^tools: \[build_agent,.*$/m, 'tools: [build_agent, install_agent, start_agent, inspect_agent]')
+          .replace(/^tools: \[build_agent,.*$/m, 'tools: [build_agent, prepare_agent, start_agent, inspect_agent]')
         return {path:`${name}.md`, content:name === 'work' || name === 'check' ? text
           : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
       })
@@ -607,7 +765,8 @@ export function step() { return {state:null,consume:[],calls:[],result:{status:'
       assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
       assert.equal(builds, attempts)
       assert.equal(reviews, wrongIdentity ? 0 : attempts)
-      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length, (wrongIdentity ? 2 : 3) * attempts)
+      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length,
+        (wrongIdentity ? 2 : 3) * attempts + attempts * (attempts - 1) / 2)
     } finally { await machine.close() }
   }
 })
@@ -628,7 +787,7 @@ test('the shipped development example executes checker feedback and terminates o
       }
       return answer(JSON.stringify({completion: {choice: accept && args.candidate === 'Revised draft' ? 'complete' : 'incomplete'}}))
     })
-    const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+    const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
       { load: compositionLoader(m.catalog, ['model'], javascript) })
     t.after(() => machine.close())
     const sources = [
@@ -665,7 +824,7 @@ test('task code uses typed verdicts, carries feedback and never promotes a faile
       assert.equal(args.candidate, drafts === 1 ? '' : drafts === 2 ? 'Incomplete' : 'READY')
       return answer(drafts === 1 ? 'Incomplete' : 'READY')
     })
-    const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 1,
+    const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
       { load: compositionLoader(m.catalog, ['model'], javascript) })
     t.after(() => machine.close())
     const root = await machine.install(buildComposition(sources, 'task_work'), ['model'])
@@ -680,7 +839,7 @@ test('task code uses typed verdicts, carries feedback and never promotes a faile
 })
 
 test('data admission and history exchange preserve content without treating a root as executable', async t => {
-  const path = join(directory(t), 'state.sqlite'), machine = await compose(path, [], 1)
+  const path = join(directory(), 'state.sqlite'), machine = await compose(path, [], 1)
   const memory = new Memory(), leaf = memory.put({ raw: 'AP+A', mediaType: 'application/octet-stream' })
   const root = memory.put({ image: reference(leaf) }), bytes = exportBundle(memory, root)
   assert.equal(await machine.admit(bytes), root)
@@ -688,7 +847,7 @@ test('data admission and history exchange preserve content without treating a ro
   assert.deepEqual(machine.installations, [])
   const snapshot = (await machine.export())
   await machine.close()
-  const restored = await compose(join(directory(t), 'restored.sqlite'), [], 1, { bundle: snapshot })
+  const restored = await compose(join(directory(), 'restored.sqlite'), [], 1, { bundle: snapshot })
   t.after(async () => await restored.close())
   assert.deepEqual((await restored.export(root)), bytes)
   assert.equal((await restored.value(leaf)) && address((await restored.value(leaf))), leaf)
@@ -697,7 +856,7 @@ test('data admission and history exchange preserve content without treating a ro
   assert.equal(readComposition(ref => importBundle(empty).memory.get(ref), importBundle(empty).root).definition.entry, null)
 })
 
-test('model calls import aliases in one batch, and portable code calls the same model-backed library export', async t => {
+test('model calls import aliases in one batch, and portable code calls the same model-backed library export', async () => {
   const m = model(input => {
     if (input.instructions === 'Caller' && !input.turns.length) return { ...answer(''), status: 'tool_calls', calls: [
       { id: 'first', name: 'validate', args: 'first' }, { id: 'second', name: 'validate', args: 'second' },
@@ -711,7 +870,7 @@ test('model calls import aliases in one batch, and portable code calls the same 
     code('normalize', `export function step({input}) {
       return {state: null, consume: [], calls: [], result: {status: 'completed', content: input.toUpperCase()}}
     }`)], null, ['review'])
-  const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 4,
+  const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 4,
     { load: compositionLoader(m.catalog, ['model'], javascript) })
   try {
     const installed = await machine.install(library, ['model'])

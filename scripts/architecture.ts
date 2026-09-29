@@ -18,11 +18,11 @@ function allowed(from: string, to: string): boolean {
     || to.startsWith('adapters/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
-  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts'].includes(to)
+  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
     || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
-    if (['machine/machine.ts', 'machine/memory/value.ts', 'machine/ports/content.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts'].includes(to)) return true
     if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
@@ -32,7 +32,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('machine/control/')) return to.startsWith('machine/history/') || to.startsWith('machine/memory/') || to.startsWith('machine/control/') || to.startsWith('machine/ports/')
   if (from.startsWith('machine/ports/')) return to.startsWith('machine/ports/') || to === 'machine/memory/value.ts'
   if (from.startsWith('machine/context/')) return to.startsWith('machine/context/')
-    || ['machine/models/generation.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
+    || ['machine/models/generation.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
@@ -80,7 +80,7 @@ try {
         const text = specifier.text
         let target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
         if (text.startsWith('.') && !existsSync(target)) target = ['.ts', '.tsx'].map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
-        if (file.startsWith('clients/app/') && ['machine/machine.ts', 'machine/memory/value.ts'].includes(target)
+        if (file.startsWith('clients/app/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (text.startsWith('.')) dependencies.push(target)

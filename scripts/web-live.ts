@@ -122,7 +122,7 @@ try {
         if (item.name !== 'process') {
           const built = await call('build_agent', {sources: authored.sources, ...(authored.entry ? {entry: authored.entry} : {}), requirements: authored.requirements,
             resources: authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, blob: Buffer.from(file.text).toString('base64')}))})
-          installation = (await call('install_agent', {root: built.root, permissions: authored.requirements})).root
+          installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         }
         let port = 0
         if (item.name === 'process' || processIO) {

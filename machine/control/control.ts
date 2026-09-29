@@ -1,4 +1,5 @@
 import { hasKeys } from '../../utils/object.ts'
+import { errorDiagnostic } from '../../utils/error.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
@@ -10,6 +11,7 @@ import { Executions } from './executions.ts'
 import { validateLimits, type Limits } from './limits.ts'
 import { type Step } from './step.ts'
 import { Bindings } from './bindings.ts'
+import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult } from './tool.ts'
 import { appendMessage, consumeMessages, validateMessage, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
@@ -20,7 +22,7 @@ import type { BundleLimits } from '../memory/bundle.ts'
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
-  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall'>>
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'activity'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
@@ -45,7 +47,7 @@ export class Control {
     const queries = this.#executions = new Executions(history, clock)
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
       first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries),
-      atCall: queries.atCall.bind(queries) })
+      atCall: queries.atCall.bind(queries), activity: queries.activity.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
   }
@@ -76,6 +78,7 @@ export class Control {
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return this.#executions.all() }
   get targets() { return this.#bindings.targets }
+  canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {
     this.#available()
     return this.#subscriptions.watch('machine', notify)
@@ -196,9 +199,8 @@ export class Control {
     const previous = this.view(id)
     const existing = this.#executions.next(id)
     if (existing) return existing
-    const binding = this.#bindings.get(previous.target.id)
-    if (!previous.outcome || previous.parentCallId !== null || !binding || 'tool' in binding.implementation
-      || !binding.implementation.resume || !previous.target.port?.input || !binding.target.port?.input
+    const binding = this.#continuation(previous)
+    if (!previous.outcome || !binding
       || permissions === undefined && address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
     const granted = permissions ?? previous.permissions
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
@@ -212,7 +214,7 @@ export class Control {
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
-    const state = binding.implementation.resume({ state: retained, input, outcome: previous.outcome,
+    const state = binding.resume({ state: retained, input, outcome: previous.outcome,
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls,
       results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
@@ -224,6 +226,13 @@ export class Control {
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [state])
     return next
+  }
+
+  #continuation(previous: ExecutionView) {
+    const binding = this.#bindings.get(previous.target.id)
+    if (previous.parentCallId !== null || !previous.target.port?.input || !binding?.target.port?.input
+      || 'tool' in binding.implementation || !binding.implementation.resume) return undefined
+    return {target: binding.target, resume: binding.implementation.resume}
   }
 
   // One bounded reconciliation pass; accepted continuation lives in history.
@@ -337,6 +346,16 @@ export class Control {
     return this.#closing
   }
 
+  // A continued execution may still own resources started before its pause.
+  // Traverse only its explicit predecessor chain; current grants still filter it.
+  *#observationCalls(execution: ExecutionView): Iterable<Call> {
+    let current: ExecutionView | undefined = execution
+    while (current) {
+      for (let index = current.calls.length - 1; index >= 0; index--) yield current.calls[index]!
+      current = current.previousExecutionId ? this.view(current.previousExecutionId) : undefined
+    }
+  }
+
   async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<void> {
     const configured = this.#bindings.get(execution.target.id)
     if (!configured || address(configured.target) !== address(execution.target) || !('step' in configured.implementation)) {
@@ -360,9 +379,15 @@ export class Control {
       const state = computed || execution.state === null ? null : await this.value(execution.state)
       const input = computed || execution.input === null ? undefined : await this.value(execution.input)
       this.#available()
+      const at = this.#clock.now()
       const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls,
+        observation: executionObservation(execution, target => {
+          const bound = this.#bindings.get(target.id)
+          return bound && 'tool' in bound.implementation && bound.implementation.tool.observe
+            && address(bound.target) === address(target) ? bound.implementation.tool : undefined
+        }, at, this.#observationCalls(execution)),
         budget: Object.freeze({ calls: Math.max(0, execution.limits.calls - usage.calls),
-          steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - this.#clock.now()) }),
+          steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - at) }),
         results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
         messages: immutable(messages) }))
       if (proposal instanceof Promise) {
@@ -491,13 +516,18 @@ export class Control {
     try {
       work = binding.implementation.tool.execute(args, { id: call.id, signal: controller.signal,
         ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
-    } catch { work = Promise.reject(new Error('Tool failed')) }
+    } catch (error) { work = Promise.reject(error) }
+    let phase: 'execute' | 'validate_result' = 'execute'
     void Promise.resolve(work).then(result => {
+      phase = 'validate_result'
       const copy = immutable(result)
-      if (typeof copy.isError !== 'boolean' || !hasKeys(copy, ['content', 'isError'])) throw new Error('Invalid tool result')
+      if (!hasKeys(copy, ['content', 'isError']) || typeof copy.isError !== 'boolean') throw new Error('Invalid tool result')
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
-    }).catch((): Outcome => ({ status: 'unknown', content: 'Tool failed or returned an invalid result; external outcome is unknown' })).then(outcome => {
+    }).catch((error): Outcome => ({ status: 'unknown', content: { error: {
+      type: 'tool_exception', phase, message: 'Tool did not provide a valid result; external outcome is unknown',
+      cause: errorDiagnostic(error),
+    } } })).then(outcome => {
       if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, true))
     }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()

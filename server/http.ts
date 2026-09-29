@@ -184,9 +184,9 @@ export class Server {
         const executionId = await this.#agents.open(id)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
-        json(this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
+        json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
       } else if (resource === 'instances' && id && path.length === 2 && request.method === 'GET') {
-        json(this.#agents.instance(id))
+        json(await this.#agents.describe(id))
       } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
         if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')

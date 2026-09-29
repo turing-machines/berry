@@ -148,7 +148,7 @@ test('development build imports an accepted installation without copying its gra
     }
     const built = await execute('build_agent', { sources: [delegate('agent', 'validate')], entry: 'agent',
       imports: [{ name: 'validate', root, export: 'check' }] })
-    const installed = await execute('install_agent', { root: built.root! })
+    const installed = await execute('prepare_agent', { root: built.root! })
     const started = await execute('start_agent', { root: installed.root!, entry: 'agent', input: 'Development' })
     assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: 'Development installed' })
     const accepted = (await machine.value(built.root as string)) as { imports: { composition: { $ref: string } }[] }

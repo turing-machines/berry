@@ -139,12 +139,16 @@ export class Browser {
       // With an injected context, Playwright MCP disposes its page tracking;
       // this owner remains responsible for physically closing that context.
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
-      if (response.isError !== true) await this.view.completed(definition.name, args as Json)
+      const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
+      // MCP reports a pending chooser/dialog in the action result. Its ordinary
+      // page readers cannot run until that modal is handled; do not manufacture
+      // observation errors for a successful action that opened a chooser.
+      const modal = content.some(block => block.type === 'text' && /### Modal state\n- \[[^\n]+\]: can be handled by /.test(block.text ?? ''))
+      if (response.isError !== true) await this.view.completed(definition.name, args as Json, modal)
       signal.throwIfAborted()
       const page = this.view.page
-      const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
       if (page) content.unshift({ type: 'text', text: 'Observed browser page: ' + JSON.stringify(page) })
-      if (model && page && !['browser_console_messages', 'browser_network_requests', 'browser_network_request'].includes(definition.name)) {
+      if (model && page && !modal && !['browser_console_messages', 'browser_network_requests', 'browser_network_request'].includes(definition.name)) {
         // Automatic SDK snapshots are file links. Explicit snapshots return the
         // state inline, before another model turn can miss transient feedback.
         // Observation failure cannot turn an already performed action into refusal.

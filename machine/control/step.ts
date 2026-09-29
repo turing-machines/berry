@@ -4,6 +4,7 @@ import type { Tool } from './tool.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { Budget } from './limits.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
+import type { ExecutionObservation } from './observation.ts'
 
 export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean }>
 export type StepInput = Readonly<{
@@ -15,6 +16,8 @@ export type StepInput = Readonly<{
   // Remaining shared allowances, observed before this proposal. Admission still
   // checks the current limits; elapsed time and concurrent work can reduce them.
   budget: Budget
+  // Explicit snapshot supplied by Control. Optional for directly composed Steps.
+  observation?: ExecutionObservation
 }>
 export type Step = Readonly<{
   state: Json

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Text, TextInput, View, type TextStyle } from 'react-native'
-import type { Conversation, Snapshot } from '../conversation.ts'
+import { selectedAgent, type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment } from '../platform/environment.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
@@ -13,11 +13,11 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
   const pickingRef = useRef(false)
-  const ended = !!state.execution?.outcome
-  const busy = !ended && !!state.execution?.calls.some(call => !call.outcome)
+  const busy = state.execution?.status === 'running'
   const editable = !!state.machineId && state.status !== 'closed' && !state.selecting && !state.resetting
-  const agent = state.agents?.find(agent => agent.id === state.agentId)
-  const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
+  const agent = selectedAgent(state)
+  const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
+    && (!('acceptsInput' in agent) || agent.acceptsInput) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
     pickingRef.current = true; setPicking(true); setError('')
@@ -51,7 +51,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 11, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
-      {agent && !agent.available && <Text style={{ color: color.danger, fontSize: 13 }}>Unavailable: {agent.reason}</Text>}
+      {!!agent?.reason && <Text style={{ color: agent.available ? color.secondary : color.danger, fontSize: 13 }}>{agent.reason}</Text>}
       {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, fontSize: 13 }}>{error}</Text>}
     </View>
   </View>

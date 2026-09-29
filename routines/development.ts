@@ -10,21 +10,11 @@ import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from './compile.ts'
 import type { ResourceContent } from './resources.ts'
 import { readResources } from './resources.ts'
-import { readContent } from '../machine/ports/content.ts'
+import { textEvidence } from '../machine/context/evidence.ts'
+import { Endpoint } from '../machine/endpoint.ts'
+import { MediaType } from '../utils/media-type.ts'
 
-export const developmentNames = Object.freeze(['build_agent', 'install_agent', 'start_agent', 'inspect_agent', 'select_agent'])
-
-// Inspection describes retained media; it does not copy binary payloads into a
-// coordinator or a text classifier. The exact original stays with the call.
-function inspectionContent(value: Json): Json {
-  const content = readContent(value)
-  if (!content) return value
-  return {parts: content.parts.map(part => 'text' in part ? part : {text: JSON.stringify({
-    recorded_media: {mediaType: part.mediaType, ...(part.filename ? {filename: part.filename} : {}),
-      ...('raw' in part ? {bytes: Buffer.from(part.raw, 'base64').length} : {url: part.url})},
-    notice: 'Original media is retained in the execution history. This descriptor is not a recognition result.',
-  })})}
-}
+export const developmentNames = Object.freeze(['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
 
 export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
   observe: Machine['queries']['observe']
@@ -46,6 +36,21 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     if (!installed || installed.permissions.some(id => !grants.includes(id))) throw new Error('Installation is outside the development grant')
     return installed
   }
+  const permissionSchema: Schema = {...strings, description: 'Optional complete grant set, including model connection IDs. Omit to use host defaults. Supplying only ordinary Tool names excludes model access. A prepared root keeps its exact grants.'}
+  const prepare = async (root: string, permissions?: readonly string[]) => {
+    const existing = machine.installations.find(item => item.root === root)
+    if (existing) {
+      const accepted = authorized(root)
+      if (!existing.available) throw new Error(existing.reason ?? 'Prepared resources are unavailable')
+      if (permissions !== undefined && address([...permissions].sort()) !== address([...accepted.permissions].sort())) {
+        throw new Error(`A prepared root keeps its accepted permissions; prepare the composition root to change grants. Composition root: ${accepted.composition.$ref}. Accepted permissions: ${JSON.stringify(accepted.permissions)}. Omit permissions to use this prepared root unchanged.`)
+      }
+      return root
+    }
+    const requested = permissions ?? defaultGrants
+    if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
+    return machine.install(await machine.export(root), requested)
+  }
   function binding(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
     execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
     const definition = immutable({ name, description, input: { type: 'object' as const, properties, required, additionalProperties: false },
@@ -65,9 +70,9 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } },
         required: ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
-      exports: strings, requirements: strings,
+      exports: strings, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
       resources: { type: 'array', items: { type: 'object', properties: {
-        uri: { type: 'string' }, mimeType: { type: 'string' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
+        uri: { type: 'string' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
         text: {type: 'string', description: 'UTF-8 text content for HTML, CSS, JavaScript, JSON or other text. Supply exactly one of text or blob; do not generate base64 for text files.'},
       }, required: ['uri', 'mimeType'], additionalProperties: false } },
       imports: { type: 'array', items: { type: 'object', properties: {
@@ -78,26 +83,30 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       args.requirements as readonly string[] | undefined ?? [],
       await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
         name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
-      }))), (args.resources as readonly (ResourceContent & {text?: string})[] | undefined ?? []).map(resource => {
+      }))), (args.resources as readonly (ResourceContent & {text?: string})[] | undefined ?? []).map((resource, index) => {
         if ((resource.text === undefined) === (resource.blob === undefined)) throw new Error('Resource requires exactly one of text or blob')
+        const mime = new MediaType(resource.mimeType, `resources[${index}].mimeType (${resource.uri})`)
+        if (resource.text !== undefined && mime.parameters.charset !== undefined
+          && !['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase())) {
+          throw new Error(`resources[${index}].mimeType: text is encoded as UTF-8; use charset=utf-8 or supply blob with bytes matching the declared charset`)
+        }
         return {uri: resource.uri, mimeType: resource.mimeType, blob: resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')}
       }))) })),
-    binding('install_agent', 'Bind a retained composition to permitted machine resources for execution and testing. Returns an immutable installation. Does not select it for the launcher.', {
-      root: { type: 'string' }, permissions: {...strings, description: 'Optional complete grant set, including model connection IDs. Omit to use host defaults. Supplying only ordinary Tool names excludes model access.'},
+    binding('prepare_agent', 'Bind a retained composition to permitted machine resources. Returns an exact prepared root for invocation, imports or hosting. Does not install it in Agents or start work.', {
+      root: { type: 'string' }, permissions: permissionSchema,
     }, ['root'], async args => {
-      const requested = args.permissions as readonly string[] | undefined ?? defaultGrants
-      if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
-      const bytes = await machine.export(args.root as string)
+      const root = await prepare(args.root as string, args.permissions as readonly string[] | undefined)
+      const bytes = await machine.export(authorized(root).composition.$ref)
       const content = importBundle(bytes)
       const source = readComposition(ref => content.memory.get(ref), content.root)
       const exports = [...source.exports, ...source.routines.filter(value => value.definition.name === source.definition.entry)]
       const values = [...new Map(exports.map(value => [value.definition.name, value])).values()]
         .map(value => ({ address: exportedReference(source, value.definition.name)!, ...value.definition }))
-      const root = await machine.install(bytes, requested)
-      return { root, exports: machine.installations.find(item => item.root === root)!.installation.exports,
+      return { root, compositionRoot: authorized(root).composition.$ref, permissions: authorized(root).permissions,
+        exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values }
     }),
-    binding('select_agent', 'Select an accepted installation for use, replace an explicitly identified selection, or remove it with root:null. New selections use version:0. Does not alter retained installations, instances or data.', {
+    binding('install_agent', 'Install a prepared composition in the user environment, replace an explicitly identified installation, or remove it with root:null. Agents lists its callable exports. New installations use version:0. Does not start, stop or modify instances or data.', {
       id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},
       version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
       root: {description: 'Accepted installation root, or null to remove the selection.'},
@@ -108,56 +117,74 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       if (args.root !== null) authorized(args.root)
       return machine.selectInstallation(args.id as string, args.version as number, args.root)
     }),
-    binding('start_agent', 'Start an installed export as separate bounded work. Returns immediately; inspect its execution to obtain the result.', {
-      root: { type: 'string' }, entry: { type: 'string' },
+    binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
+      root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,
+      open: {type: 'boolean', description: 'Open this instance in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
       input: { description: 'Invocation argument: pass the actual JSON value matching the export input schema. Do not stringify an object. Omit only when the export accepts no argument.' },
     }, ['root', 'entry'], async (args, call) => {
-      authorized(args.root as string)
+      const root = await prepare(args.root as string, args.permissions as readonly string[] | undefined)
       const { timeout, ...budget } = limits
-      const executionId = await machine.startInstalled(args.root as string, args.entry as string, args.input,
-        { ...budget, deadline: clock.now() + timeout }, `agent:${address(call.id).slice(7)}`)
-      return { executionId }
+      const executionId = await machine.startInstalled(root, args.entry as string, args.input,
+        { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`)
+      return { root, compositionRoot: authorized(root).composition.$ref, executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
-      target: { type: 'string', description: 'Accepted installation root, execution ID returned by start_agent, or a child execution ID from your own calls.' },
+      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. IDs are opaque: never construct an execution ID from a call ID, cursor or sequence. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
       after: { type: 'integer', description: 'Continue the bounded call listing from a previous cursor when more is true.' },
+      evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Does not summarize prose, change inputs/arguments or alter artifact sources. Default false; coordinator work observations always use this representation.'},
     }, ['target'], async (args, call) => {
+      if (typeof args.target === 'string' && args.target.startsWith('service:')) {
+        throw new Error('Target is a service ID, not an execution ID. Use inspect_services for service state; use the executionId from start_agent to inspect a routine invocation.')
+      }
       const installation = machine.installations.find(item => item.root === args.target)
       if (installation) {
         authorized(installation.root)
         const graph = importBundle(await machine.export(installation.installation.composition.$ref))
         const source = readComposition(ref => graph.memory.get(ref), graph.root)
-        return { root: installation.root, available: installation.available,
+        return { root: installation.root, compositionRoot: installation.installation.composition.$ref,
+          permissions: installation.installation.permissions, available: installation.available,
           selections: machine.selections.filter(item => item.root === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),
           composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })),
           resources: source.definition.resources ? readResources(ref => graph.memory.get(ref), source.definition.resources).map(resource => {
             const {blob, ...metadata} = resource
-            return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(resource.mimeType)
+            const mime = new MediaType(resource.mimeType)
+            return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(mime.essence)
+              && (mime.parameters.charset === undefined || ['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase()))
               ? {...metadata, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Buffer.from(blob, 'base64'))}
               : resource
           }) : [] }
       }
-      const execution = machine.inspect(args.target as string)
-      if (!execution.requestId?.startsWith('agent:')) {
+      if (String(args.target).startsWith('sha256:')) throw new Error('No prepared installation matches this root. build_agent returns a composition root; use prepare_agent or start_agent to bind it, then inspect the returned prepared root. Inspection does not prepare or install content.')
+      let execution: Awaited<ReturnType<Machine['inspect']>>
+      try { execution = machine.inspect(args.target as string) }
+      catch { throw new Error(`Unknown execution: ${String(args.target)}. Copy the exact executionId from a start/endpoint receipt or calls[].childId from inspection. IDs are opaque; do not derive them from a call ID, cursor or sequence.`) }
+      const rootExecution = execution.rootId === execution.id ? execution : machine.inspect(execution.rootId)
+      const present = (view: Awaited<ReturnType<DevelopmentAccess['observe']>>) => ({...view,
+        ...(view.outcome ? {outcome: {...view.outcome, content: textEvidence(view.outcome.content)}} : {}),
+        ...(view.output === undefined ? {} : {output: textEvidence(view.output)}),
+        calls: view.calls.map(call => ({...call, ...(call.outcome ? {
+          outcome: {...call.outcome, content: textEvidence(call.outcome.content)},
+        } : {})})),
+      })
+      if (!/^(agent|instance):[a-f0-9]{64}$/.test(rootExecution.requestId ?? '') && !Endpoint.isRequest(rootExecution.requestId)) {
         const caller = await machine.atCall(call.id)
-        if (!caller.calls.some(item => item.childId === execution.id)) throw new Error('Execution is not an owned child or a test started through start_agent')
+        if (!caller.calls.some(item => item.childId === execution.id)) throw new Error('Execution is not an owned child or a recorded invocation through start_agent or an endpoint')
         // Current artifacts and reported tests are inspected separately. Keep
         // work identities/statuses, but avoid copying every authoring revision
         // and nested inspection into the coordinator again.
         const view = await machine.observe(execution.id, {signal: call.signal, details: {exclude: [
-          'generate', 'classify', 'build_agent', 'install_agent', 'inspect_agent', 'start_agent',
+          'generate', 'classify', 'build_agent', 'prepare_agent', 'inspect_agent', 'start_agent',
           'write_file', 'edit_file', 'read_text_file', 'create_directory', 'list_directory',
         ]}, ...(args.after === undefined ? {} : {after: args.after as number})})
-        return {...view, calls: view.calls.map(call => ({...call, ...(call.outcome ? {
-          outcome: {...call.outcome, content: inspectionContent(call.outcome.content)},
-        } : {})}))}
+        return present(view)
       }
-      const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === execution.target.id))
+      const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === rootExecution.target.id))
       if (!installed) throw new Error('Execution has no installed export')
       authorized(installed.root)
-      return { root: installed.root, ...await machine.observe(execution.id, { signal: call.signal, wait: 30000, details: {exclude: ['generate', 'classify']},
-        ...(args.after === undefined ? {} : { after: args.after as number }) }) }
+      const view = await machine.observe(execution.id, { signal: call.signal, wait: 30000, details: {exclude: ['generate', 'classify']},
+        ...(args.after === undefined ? {} : { after: args.after as number }) })
+      return {root: installed.root, ...(args.evidence === true ? present(view) : view)}
     }),
   ]
 }

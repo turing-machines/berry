@@ -156,10 +156,11 @@ test('two instances of the same installed agent isolate context, drafts and canc
   let fixture = await agentFixture(path)
   let server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   const url = await server.listen(), saved = new Map<string, string>()
-  let sequence = 0, lose = true
+  let sequence = 0, lose = true, loseResume = false
   const api = new Api({url, token}, async (url, init) => {
     const response = await fetch(url, init)
     if (String(url).endsWith('/start') && lose) { lose = false; await response.text(); throw new Error('Lost start acknowledgement') }
+    if (String(url).endsWith('/resume') && loseResume) { loseResume = false; await response.text(); throw new Error('Lost resume acknowledgement') }
     return response
   })
   const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
@@ -207,6 +208,26 @@ test('two instances of the same installed agent isolate context, drafts and canc
   assert.equal(client.snapshot().draft.text, 'First draft')
   assert.equal(client.snapshot().messages.length, 2)
   assert.equal(client.snapshot().messages[0]!.content, 'First context')
+  const retained = await api.instances(AbortSignal.timeout(5000))
+  assert.equal(retained.find(item => item.id === first)!.preview, 'First context')
+  assert.equal(retained.find(item => item.id === second)!.preview, 'Second context')
+  const readAt = fixture.machine.revision
+  await client.selectInstance(second); await client.selectInstance(first)
+  assert.equal(fixture.machine.revision, readAt, 'Reopening saved work is read-only')
+  await client.cancel()
+  loseResume = true
+  await client.send()
+  assert.match(client.snapshot().error!, /Lost resume acknowledgement/)
+  const accepted = fixture.machine.executions.length
+  await client.send()
+  await until(() => client.snapshot().messages.length === 4)
+  assert.equal(fixture.machine.executions.length, accepted, 'Retrying a lost receipt cannot create another continuation')
+  assert.equal(fixture.machine.executions.filter(item => item.previousExecutionId === firstExecution).length, 1)
+  assert.equal(client.snapshot().messages.filter(item => item.content === 'First draft').length, 1)
+  assert.equal(JSON.stringify(fixture.requests.at(-1)).includes('Second context'), false)
+  await client.selectInstance(second); await client.cancel(); await client.send()
+  await until(() => client.snapshot().messages.length === 6)
+  assert.equal(JSON.stringify(fixture.requests.at(-1)).includes('First context'), false)
   const finite = await api.startAgent(fixture.finite.id, 'finite-instance', AbortSignal.timeout(5000))
   await client.refreshAgents()
   await client.selectInstance(finite)

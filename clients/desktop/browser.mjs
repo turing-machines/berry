@@ -66,6 +66,29 @@ export class BrowserHost {
     const view = new WebContentsView({ webPreferences: { session: this.#session,
       nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
     const page = view.webContents
+    // Electron 44's native dialog manager opens a window-modal message box even
+    // when CDP owns the response, and does not implement CDP's UI cleanup hook.
+    // Keep Chromium's real pending dialog and let the connected driver answer
+    // it. Do not auto-accept, replace window.confirm, or block the user's shell.
+    // This version-pinned bridge is confined to our unprivileged guest pages.
+    const nativeDialogs = page.listeners('-run-dialog')
+    if (nativeDialogs.length !== 1) {
+      page.close({waitForBeforeUnload: false})
+      throw new Error('Unsupported Electron guest dialog handler')
+    }
+    page.removeListener('-run-dialog', nativeDialogs[0])
+    const dialogs = new Set()
+    const dismissDialogs = () => {
+      const pending = [...dialogs]
+      dialogs.clear()
+      for (const answer of pending) answer(false, '')
+    }
+    page.on('-run-dialog', (_info, answer) => {
+      if (!this.#wire) answer(false, '')
+      else dialogs.add(answer)
+    })
+    page.on('-cancel-dialogs', dismissDialogs)
+    page.debugger.on('detach', dismissDialogs)
     view.setBounds({ x: 0, y: 0, width: 1280, height: 800 })
     view.setVisible(false)
     this.#window.contentView.addChildView(view)
@@ -83,15 +106,17 @@ export class BrowserHost {
     await page.loadURL('about:blank')
     page.debugger.attach('1.3')
     const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
-    const tab = { view, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set() }
+    const tab = { view, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
     this.#tabs.set(tab.id, tab)
     this.#active ??= tab
     page.debugger.on('message', (_event, method, params, sessionId) => {
+      if (method === 'Page.javascriptDialogClosed') dialogs.clear()
       if (method === 'Target.attachedToTarget') tab.children.add(params.sessionId)
       if (method === 'Target.detachedFromTarget') tab.children.delete(params.sessionId)
       this.#send({ method, params, sessionId: sessionId || tab.session })
     })
     page.once('destroyed', () => {
+      dialogs.clear()
       this.#tabs.delete(tab.id)
       if (this.#active === tab) this.#active = this.#tabs.values().next().value
       this.#window.contentView.removeChildView(view)
@@ -130,7 +155,12 @@ export class BrowserHost {
     } catch { this.#wire = undefined; wire.terminate(); return }
     let pending = 0
     wire.on('error', () => wire.terminate())
-    wire.on('close', () => { if (this.#wire === wire) { this.#wire = undefined; this.#attach = false } })
+    wire.on('close', () => {
+      if (this.#wire === wire) {
+        this.#wire = undefined; this.#attach = false
+        for (const tab of this.#tabs.values()) tab.dismissDialogs()
+      }
+    })
     wire.on('message', bytes => {
       let command
       try { command = JSON.parse(bytes.toString()) } catch { wire.close(1003); return }

@@ -3,6 +3,16 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import type { TextDecoder } from '../models/dialect.ts'
 import { tokenUsage } from '../../machine/models/usage.ts'
+import { transportError, isTransientTransport } from '../models/transport.ts'
+
+export class StreamError extends Error {
+  readonly retryable: boolean
+  constructor(message: string, cause: Error, retryable: boolean) {
+    super(message, { cause })
+    this.name = 'StreamError'
+    this.retryable = retryable
+  }
+}
 
 // The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
@@ -21,6 +31,9 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
   let publication = Promise.resolve()
   let received = 0, reported = clock.now(), progress = 0
   let phase = 'content'
+  const started = clock.now()
+  let lastChunk = started, published = 0
+  let stage: 'receive' | 'decode' | 'publish' = 'receive'
   const flush = async () => {
     timer?.abort()
     timer = undefined
@@ -30,11 +43,14 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
     publication = publication.then(async () => {
       call.signal.throwIfAborted()
       await call.port.emit({ id, kind: 'message', content })
+      published += content.length
     })
     return publication
   }
   try {
     for await (const value of stream) {
+      stage = 'decode'
+      lastChunk = clock.now()
       call.signal.throwIfAborted()
       const chunk = value as unknown as Record<string, Json>
       bytes += new TextEncoder().encode(encode(chunk)).length
@@ -47,6 +63,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       const choice = chunk.choices[0] as Record<string, Json> | undefined
       if (!choice) {
         if (!chunk.usage) throw new Error('Empty model stream frame')
+        stage = 'receive'
         continue
       }
       const delta = choice.delta as Record<string, Json>
@@ -59,6 +76,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
           || Object.entries(delta).some(([key, value]) => !['role', 'content'].includes(key) || key === 'content' && value !== '' && value !== null)) {
           throw new Error('Model emitted content after completion')
         }
+        stage = 'receive'
         continue
       }
       if (delta.role) message.role = delta.role
@@ -114,7 +132,11 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       }
       if (typeof delta.content === 'string' && delta.content) {
         buffer += decoder.write(delta.content)
-        if (sequence === 0 || buffer.length >= 256) await flush()
+        if (sequence === 0 || buffer.length >= 256) {
+          stage = 'publish'
+          await flush()
+          stage = 'decode'
+        }
         else if (!timer) {
           timer = new AbortController()
           const timeout = AbortSignal.any([timer.signal, call.signal])
@@ -144,6 +166,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       if (received && now - reported >= 1000) {
         reported = now
         const usage = tokenUsage(chunk.usage)
+        stage = 'publish'
         await call.port.emit({id: call.id + '/usage/' + progress++, kind: 'progress', content: {
           type: 'usage', at: now, phase, received_chars: received,
           input_tokens: usage?.input_tokens ?? null,
@@ -152,13 +175,17 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
         }})
       }
       if (choice.finish_reason !== null) finish = choice.finish_reason as string
+      stage = 'receive'
     }
+    stage = 'decode'
     call.signal.throwIfAborted()
     if (failure) throw failure
     stream.controller.signal.throwIfAborted()
     if (finish === null || message.role !== 'assistant') throw new Error('Model stream ended without a complete response')
     buffer += decoder.finish()
+    stage = 'publish'
     await flush()
+    stage = 'decode'
     if (details.length) message.reasoning_details = details
     if (calls.size) message.tool_calls = [...calls].sort(([a], [b]) => a - b).map(([index, value], position) => {
       if (index !== position) throw new Error('Missing tool call index')
@@ -166,7 +193,15 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
     })
     return { ...result, choices: [{ finish_reason: finish, message }] }
   } catch (error) {
+    timer?.abort()
     stream.controller.abort()
-    throw failure ?? error
+    await publication.catch(() => {})
+    if (call.signal.aborted) throw new Error('Model stream cancelled')
+    const cause = stage === 'receive' && !failure ? transportError(error)
+      : (failure ?? error) instanceof Error ? (failure ?? error) as Error : new Error('Stream processing failed')
+    const retryable = stage === 'receive' && !failure && isTransientTransport(cause)
+      && published === 0 && sequence === 0 && finish === null && !message.refusal
+    throw new StreamError(`Model stream failed during ${failure ? 'publish' : stage}; elapsed_ms=${Math.max(0, clock.now() - started)}, idle_ms=${Math.max(0, clock.now() - lastChunk)}, received_chars=${received}, published_chars=${published}, pending_tool_calls=${calls.size}, finish_reason=${finish ?? 'none'}`,
+      cause, retryable)
   } finally { timer?.abort(); await publication.catch(() => {}) }
 }

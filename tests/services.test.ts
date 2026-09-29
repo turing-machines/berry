@@ -4,7 +4,27 @@ import { Services, type ServiceDriver } from '../machine/services.ts'
 import { State } from '../machine/history/state.ts'
 import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { FaultStore } from './helpers.ts'
+import { FaultStore, flush } from './helpers.ts'
+
+test('resource observations report confirmed asynchronous exits from the owner without probing handles', async () => {
+  const history = await History.open(new MemoryStore(), () => 'observations')
+  const done = Promise.withResolvers<void>()
+  let probes = 0
+  const services = new Services(new State(history), [{name: 'process', version: '1', recoverable: false, validate: async () => {},
+    start: async () => ({read: () => {probes++; return {status: 'running'}}, close: async () => {}, done: done.promise})}])
+  try {
+    await services.start('Worker', 'process', {secret: 'configuration'}, false, 'call')
+    assert.equal((services.observe('call') as {status: string}).status, 'running')
+    done.reject(new Error('Process exited with code 2'))
+    for (let n = 0; n < 30 && (services.observe('call') as {status: string}).status === 'running'; n++) await flush()
+    const ended = services.observe('call') as {status: string; reason: string}
+    assert.equal(ended.status, 'failed')
+    assert.equal(ended.reason, 'Process exited with code 2')
+    assert.equal(services.observe('other'), undefined)
+    assert.equal(JSON.stringify(ended).includes('configuration'), false)
+    assert.equal(probes, 0)
+  } finally {await services.close(); await history.close()}
+})
 
 test('durable service intent survives restart without blindly repeating an uncertain process', async () => {
   let starts = 0, stops = 0

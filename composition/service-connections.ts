@@ -6,6 +6,7 @@ import type { Clock } from '../machine/control/clock.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { JsonLines } from '../adapters/computer/json-lines.ts'
 import { InvalidParams } from '../machine/control/tool-definition.ts'
+import { validateMessage } from '../machine/ports/port.ts'
 
 type Connection = {
   id: string
@@ -136,6 +137,12 @@ export class ServiceConnections {
       errors: [...this.#errors].map(([service, error]) => ({service, error})) }
   }
 
+  observe(service: string): Json {
+    const error = this.#errors.get(service)
+    return {connected: [...this.#connections.values()].some(item => item.service === service),
+      ...(error ? {last_error: error.slice(0, 1024)} : {})}
+  }
+
   async close(): Promise<void> {
     this.#closed = true
     const connections = [...this.#connections.values()]
@@ -194,7 +201,12 @@ export class ServiceConnections {
     let cursor: number | undefined
     const reply = (content: Json) => connection.io.write(JSON.stringify(content) + '\n', false, signal)
     const observe = async (executionId: string, id?: string) => {
-      for await (const value of endpoint.observe(executionId, signal)) await reply({...value as Record<string, Json>, ...(id ? {id} : {})})
+      for await (const value of endpoint.observe(executionId, signal)) {
+        if (isObject(value) && isObject(value.outcome) && value.outcome.status !== 'completed') {
+          this.#errors.set(connection.service, `Recipient execution ${executionId} ended ${value.outcome.status}: ${JSON.stringify(value.outcome.content).slice(0, 1024)}`)
+        }
+        await reply({...value as Record<string, Json>, ...(id ? {id} : {})})
+      }
     }
     // Outputs of a resident execution are independent messages, not assumed to
     // be one reply per input. Finite calls retain their request correlation.
@@ -207,13 +219,26 @@ export class ServiceConnections {
         if (!isObject(page.content) || typeof page.content.stdout !== 'string') throw new Error('Service does not provide a text stream')
         for (const message of frames.push(page.content.stdout)) {
           if (connection.remaining !== undefined && connection.remaining-- <= 0) throw new Error('Service connection request allowance exceeded')
+          // Envelope rejection happens before admission. Preserve the sender's
+          // scalar ID for correlation, but never coerce it into a valid identity.
+          try { validateMessage(message, false) }
+          catch (error) {
+            const diagnostic = error instanceof Error ? error.message : 'Invalid port message'
+            const id = isObject(message) && (typeof message.id === 'string' && message.id.length <= 256
+              || typeof message.id === 'number' && Number.isFinite(message.id)) ? message.id as string | number : null
+            this.#errors.set(connection.service, diagnostic)
+            await reply({id, error: {code: -32600, message: diagnostic}})
+            continue
+          }
           let receipt
           try { receipt = await endpoint.accept(message) }
           catch (error) {
             if (!(error instanceof InvalidParams)) throw error
+            this.#errors.set(connection.service, error.message)
             await reply({id: message.id, error: {code: -32602, message: error.message}})
             continue
           }
+          this.#errors.delete(connection.service)
           await reply({id: message.id, accepted: receipt})
           if (!('execution' in endpoint.recipient)) await observe(receipt.executionId, message.id)
         }

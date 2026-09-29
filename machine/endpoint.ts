@@ -24,6 +24,11 @@ export type Recipient = Readonly<{ execution: string }> | Readonly<{
 // Routing chooses an existing execution or a fresh invocation. Context policy,
 // computation, input receipts and outcomes remain owned by their existing layers.
 export class Endpoint {
+  // Identifies native invocations admitted through this routing boundary.
+  // Recognition is not authority; inspectors must still check retained grants.
+  static isRequest(requestId: string | undefined): boolean {
+    return /^input:[a-f0-9]{32}:[a-f0-9]{64}$/.test(requestId ?? '')
+  }
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #scope: string
@@ -40,8 +45,10 @@ export class Endpoint {
       this.#target = target.target.id
     } else {
       const installation = machine.installations.find(item => item.root === recipient.root)
+      if (!installation) throw new Error(`Recipient root is not prepared: ${recipient.root}. Bind the composition before connecting an export.`)
+      if (!installation.available) throw new Error(`Recipient binding is unavailable: ${recipient.root}. ${installation.reason ?? 'Inspect its required resources.'}`)
       const entry = installation?.installation.exports.find(item => item.name === recipient.entry)
-      if (!installation?.available || !entry) throw new Error('Recipient export is unavailable')
+      if (!entry) throw new Error(`Recipient export is unavailable: ${recipient.entry} is not exported by prepared root ${recipient.root}. Inspect that exact composition's exports.`)
       this.#target = entry.target
       validateLimits({...recipient.limits, deadline: recipient.limits.timeout}, 0)
     }

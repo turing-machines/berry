@@ -15,15 +15,17 @@ import type { Resource } from '../server/resource.ts'
 import { siteFiles } from '../routines/site.ts'
 import { Refusal, type Workspace } from '../adapters/workspace/workspace.ts'
 import { Process } from '../adapters/computer/process.ts'
+import { commandProperties } from '../adapters/computer/tools.ts'
 
 const processIOBytes = 1048576
+const processProtocol = 'stdout sends JSONL with exactly {id,content}; id is a non-empty string of at most 256 characters and content matches the recipient input schema. stdin returns {id,accepted} then {id,executionId,outcome}; rejected requests return {id,error:{code,message}} without starting work. Keep the same string id when correlating replies. Diagnostics belong on stderr.'
 
 const web: ToolDefinition = { name: 'serve', description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Closing its view does not stop serving.',
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: 'Accepted sha256: installation root containing the site resources, not a workspace path. Use start_service for a workspace server.'},
     index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
 const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or host shutdown. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash.',
-  input: {type: 'object', properties: {name: {type: 'string'}, command: {type: 'string'}, args: {type: 'array', items: {type: 'string'}}, cwd: {type: 'string'}, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. Availability is established by the application, not by successful spawn.'},
-    recipient: {...recipientSchema, description: 'Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite installed exports. stdout sends {id,content}; stdin returns {id,accepted} then {id,executionId,outcome}. Reattached to a fresh process on confirmed orderly restoration. Each message starts separately bounded work; no owner credentials are exposed. Do not also call connect_service.'}},
+  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. Availability is established by the application, not by successful spawn.'},
+    recipient: {...recipientSchema, description: `Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite prepared exports. ${processProtocol} Reattached to a fresh process on confirmed orderly restoration. Each message starts separately bounded work; no owner credentials are exposed. Do not also call connect_service.`}},
     required: ['name', 'command'], additionalProperties: false}, output: {type: 'object'} }
 
 // Assembly connects retained service intent to the two concrete host facilities.
@@ -148,7 +150,11 @@ export class Hosting {
     this.schedules = new Schedules(machine, clock)
     const start = (definition: ToolDefinition, driver: string): Binding => ({id: definition.name,
       version: address({implementation: 'hosting-v1', definition, driver: drivers.find(item => item.name === driver)!.version}),
-      tool: {definition, execute: async (input, call) => {
+      tool: {definition, observe: callId => {
+        const service = this.services.observe(callId)
+        return driver === 'process' && isObject(service) && typeof service.id === 'string'
+          ? {...service, io: this.connections.observe(service.id)} : service
+      }, execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
         const configuration = input as {name: string; restore?: boolean}
@@ -186,7 +192,7 @@ export class Hosting {
     const stop = control('stop_service', 'Revoke a service and stop its locally owned resource. Data and history are retained. An unknown resource remains explicitly unconfirmed.', {id: {type: 'string'}}, ['id'], async input => this.services.stop(input.id as string))
     const pause = control('pause_schedule', 'Pause future schedule occurrences. Accepted executions continue under their original limits.', {id: {type: 'string'}}, ['id'], async input => this.schedules.pause(input.id as string))
     this.bindings = [start(web, 'http'), ...(workspace ? [start(native, 'process')] : []),
-      control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, stdout accepts JSONL {id,content}, and stdin receives acceptance receipts and recorded output/outcomes; stderr is diagnostic. A resident execution retains its own state, while an installed export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
+      control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
         {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
         (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined)),
       control('write_service', 'Write exact UTF-8 text to the live connection returned by connect_service in this same execution. No newline is added. end closes stdin. A failed or interrupted write may be partial; never automatically repeat an uncertain write. Old connections cannot address replacement processes.',

@@ -43,5 +43,7 @@ ${name}` })
   if (!machine.selections.some(item => item.id === 'fixture')) await machine.selectInstallation('fixture', 0, root)
   const agents = new Agents(machine, {entry, limits: {calls: 16, steps: 64, concurrency: 2, timeout: 180000}}, new SystemClock()).list()
   const publicEntry = (name: string) => ({...exports.find(entry => entry.name === name)!, id: agents.find(agent => agent.name === name)!.id})
-  return { machine, entry, requests, tutor: publicEntry('tutor'), finite: publicEntry('finite') }
+  // A retained fixture can reopen after its installation was removed. Resolve
+  // launcher entries only for scenarios that actually use the launcher.
+  return { machine, entry, requests, get tutor() { return publicEntry('tutor') }, get finite() { return publicEntry('finite') } }
 }

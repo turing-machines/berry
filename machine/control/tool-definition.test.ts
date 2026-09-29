@@ -45,8 +45,21 @@ test('schema diagnostics identify nested fields and derive corrections from the 
   for (const [value, message] of [
     [{}, '$: missing items (expected array)'],
     [{ items: ['2'] }, '$.items[0]: expected integer'],
-    [{ items: [5] }, '$.items[0]: expected >= 2 and <= 4'],
+    [{ items: [5] }, '$.items[0]: expected >= 2 and <= 4; received 5'],
     [{ items: [], mode: 'other' }, '$.mode: expected one of ["short","full"]'],
     [{ items: [], extra: true }, '$: unexpected extra; allowed fields: items, mode'],
   ] as const) assert.throws(() => validateValue(value, schema), { message })
+})
+
+test('call diagnostics identify the owning callable and distinguish input from successful output without exposing values', () => {
+  const definition: ToolDefinition = {name: 'extract', description: 'Return text'}
+  assert.throws(() => validateInput(definition, {secret: 'hidden'}), /Input of extract: \$: expected string/)
+  assert.throws(() => validateOutput(definition, {secret: 'hidden'}), error => {
+    assert.match(String(error), /Output of extract: \$: expected string.*default is text/)
+    assert.doesNotMatch(String(error), /hidden/)
+    return true
+  })
+  assert.throws(() => validateOutput({...definition, output: {type: 'array', items: {type: 'integer'}}}, [2, 'wrong']),
+    /Output of extract: \$\[1\]: expected integer/)
+  validateOutput({...definition, output: {}}, {value: 'supported'})
 })

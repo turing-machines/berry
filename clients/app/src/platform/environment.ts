@@ -1,6 +1,7 @@
 import type { Connection } from '../api.ts'
 import type { Storage } from '../conversation.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
+import { MediaType } from '../../../../utils/media-type.ts'
 
 export interface Environment {
   request: typeof fetch
@@ -52,7 +53,7 @@ export const environment: Environment = {
   },
   download: async part => {
     const link = document.createElement('a')
-    link.href = 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+    link.href = 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
     link.download = part.filename ?? 'attachment'
     link.rel = 'noreferrer'
     document.body.appendChild(link); link.click(); link.remove()

@@ -15,7 +15,6 @@ type Descriptor = Readonly<{
   input_modalities: readonly string[]
   output_modalities: readonly string[]
   interaction: 'request' | 'stream'
-  context_length: number
   settings: Schema
   defaults: Readonly<Record<string, Json>>
   pricing: readonly Readonly<{ quantity: string; unit: string; currency: string; amount: string }>[] | null
@@ -24,12 +23,15 @@ type Descriptor = Readonly<{
 }>
 export type GenerationDescriptor = Descriptor & Readonly<{
   operation: 'generation'
+  context_length: number
   tools: boolean
   structured_output: boolean
   max_output_tokens: number
   port?: PortDefinition
 }>
-export type ClassificationDescriptor = Descriptor & Readonly<{ operation: 'classification' }>
+export type ClassificationDescriptor = Descriptor & Readonly<{
+  operation: 'classification'; context_length: number; max_input_tokens?: number
+}>
 export type ModelDescriptor = GenerationDescriptor | ClassificationDescriptor
 
 export type ModelSelection = Readonly<{
@@ -123,15 +125,20 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
     || !['generation', 'classification'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'context_length', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
-      ...(d.operation === 'generation' ? ['tools', 'structured_output', 'max_output_tokens', 'port'] : [])].includes(k))
+      ...(d.operation === 'generation' ? ['tools', 'structured_output', 'max_output_tokens', 'port'] : ['max_input_tokens'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
-    || ![...d.input_modalities, ...d.output_modalities].every(s => typeof s === 'string' && s.length > 0)
-    || !Number.isSafeInteger(d.context_length) || d.context_length < 1) throw new Error('Invalid model descriptor')
+    || ![...d.input_modalities, ...d.output_modalities].every(s => typeof s === 'string' && s.length > 0)) throw new Error('Invalid model descriptor')
+  // Current finite text operations require a context window. This is not a
+  // universal field imposed on every future model operation (e.g. media IO).
+  if ((d.operation === 'generation' || d.operation === 'classification')
+    && (!Number.isSafeInteger(d.context_length) || d.context_length < 1)) throw new Error('Invalid model context capacity')
   validateSchema(d.settings)
   if (d.settings.type !== 'object' || d.settings.additionalProperties !== false) throw new Error('Settings must reject unknown fields')
   validateValue(d.defaults, d.settings)
+  if (d.operation === 'classification' && d.max_input_tokens !== undefined
+    && (!Number.isSafeInteger(d.max_input_tokens) || d.max_input_tokens < 1)) throw new Error('Invalid classification input allowance')
   if (d.interaction === 'stream') {
     if (d.operation !== 'generation' || !d.port) throw new Error('Streaming generation requires a declared port')
     validatePort(d.port)

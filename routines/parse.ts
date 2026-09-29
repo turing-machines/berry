@@ -125,7 +125,8 @@ export function readRoutine(value: Json): RoutineDefinition {
   if (conversation !== undefined && (conversation !== true || parsed || !(port as PortDefinition | undefined)?.input
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   const operation = (model as ModelSelection).select?.operation
-  if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object' || operation === 'generation'
+  if (parsed && operation === 'generation') throw new Error('questions declare classification and cannot be combined with model.select.operation: generation. For generated structured data, remove questions and declare output; for classification, select operation: classification.')
+  if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object'
     : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
     ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { compaction: window }),

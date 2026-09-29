@@ -1,10 +1,11 @@
 import { History } from '../history/history.ts'
 import { immutable, type Json } from '../memory/value.ts'
-import { Execution, type ExecutionView } from './execution.ts'
+import { Execution, executionStatus, type ExecutionView } from './execution.ts'
 import { readEvent, type Event } from './events.ts'
 import type { Clock } from './clock.ts'
 
 export type ExecutionQuery = Readonly<{ rootId?: string; target?: string; roots?: boolean; active?: boolean; after?: number; limit?: number }>
+type Activity = Readonly<{ startedAt: number; updatedAt: number; revision: number; input: string | null }>
 
 // Disposable indexes over accepted events. Control publishes only after the
 // journal acknowledges the complete transition; queries never admit work.
@@ -24,6 +25,7 @@ export class Executions {
   readonly #owners = new Map<string, Readonly<{ id: string; revision: number }>>()
   readonly #calls = new Map<string, string[]>()
   readonly #sequences = new Map<string, number[]>()
+  readonly #activity = new Map<string, Activity>()
 
   constructor(history: History, clock: Clock) { this.#history = history; this.#clock = clock }
   get(id: string): Execution | undefined { return this.#executions.get(id) }
@@ -38,6 +40,7 @@ export class Executions {
   next(id: string): string | undefined { return this.#next.get(id) }
   first(id: string): string { this.view(id); return this.#first.get(id)! }
   latest(id: string): string { return this.#latest.get(this.first(id))! }
+  activity(id: string): Activity { return this.#activity.get(this.first(this.view(id).rootId))! }
   all(): readonly ExecutionView[] { return this.#ids.map(id => this.view(id)) }
   view(id: string): ExecutionView {
     const execution = this.#executions.get(id)
@@ -96,6 +99,16 @@ export class Executions {
         this.#owners.set(call.id, { id, revision: sequence + 1 })
         this.#calls.get(this.view(id).rootId)!.push(call.id)
       }
+      // Root input identifies retained work; descendant activity updates the
+      // same chain. Rebuilt on replay, never a second persisted lifecycle.
+      const root = this.view(id).rootId, first = this.first(root)
+      const previous = this.#activity.get(first)
+      this.#activity.set(first, Object.freeze({
+        startedAt: previous?.startedAt ?? event.at,
+        updatedAt: Math.max(previous?.updatedAt ?? event.at, event.at), revision: sequence + 1,
+        input: previous?.input ?? (event.type === 'execution.started' && id === root ? event.input
+          : event.type === 'port.message' && event.portId === root && event.message.direction === 'input' ? event.message.content : null),
+      }))
     }
   }
 
@@ -159,7 +172,7 @@ export class Executions {
     const output = execution.ports[id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
     return immutable({ executionId: id, entry: execution.target.definition.name,
       ...(execution.input === null ? {} : { input: await this.#history.value(execution.input) }),
-      outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
+      status: executionStatus(execution), outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
       calls: await Promise.all(selected.map(async ({ executionId, call }) => {
         const progress = this.view(executionId).ports[call.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'progress')
         return ({

@@ -2,6 +2,7 @@ import { immutable } from '../memory/value.ts'
 import { isReference, type Reference } from '../memory/memory.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
+import { tokenUsage } from '../models/usage.ts'
 
 export type ContextSelection = Readonly<{ start: number; summary?: string }>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
@@ -60,9 +61,18 @@ export class Context {
     return { turns: this.turns, selection: this.selection, ...(this.references.length ? { references: this.references } : {}) }
   }
 
+  get observation() {
+    const last = this.turns.at(-1)
+    const usage = last && tokenUsage(last.response.usage)
+    return immutable({completed_turns: this.turns.length, omitted_turns: this.selection.start,
+      has_summary: this.selection.summary !== undefined,
+      ...(usage ? {last_reported_usage: usage} : {})})
+  }
+
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget }) => ({ response, results,
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation }) => ({ response, results,
       ...(budget === undefined ? {} : { budget }),
+      ...(observation === undefined ? {} : { observation }),
       ...(messages === undefined ? {} : { messages }) })),
       ...(this.selection.start === 0 ? {} : { summary: this.selection.summary ?? 'Earlier completed exchanges were omitted without a summary.' }) })
   }

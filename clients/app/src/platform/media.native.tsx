@@ -1,6 +1,7 @@
 import { Pressable, Text, View } from 'react-native'
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { useVideoPlayer, VideoView } from 'expo-video'
+import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import { useTheme } from '../theme.tsx'
 
@@ -17,9 +18,10 @@ function Audio({ uri }: { uri: string }) {
   </Pressable>
 }
 export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text: string }>; thumbnail?: boolean }) {
-  const uri = 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+  const mime = new MediaType(part.mediaType)
+  const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url
   const { color } = useTheme()
-  if (part.mediaType.startsWith('video/')) return <Video uri={uri} thumbnail={thumbnail} />
-  if (part.mediaType.startsWith('audio/')) return <Audio uri={uri} />
+  if (mime.type === 'video') return <Video uri={uri} thumbnail={thumbnail} />
+  if (mime.type === 'audio') return <Audio uri={uri} />
   return <View style={{ padding: 24 }}><Text style={{ color: color.ink }}>Use Download file to open this document with another application.</Text></View>
 }

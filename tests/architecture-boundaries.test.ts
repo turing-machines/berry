@@ -97,7 +97,7 @@ test('two instances keep independent input, cancellation and continuation throug
   const agents = new Agents(restored, configuration, clock)
   assert.equal(agents.instance(first.instanceId).executionId, resumed.executionId)
   assert.equal(agents.instance(second.instanceId).executionId, second.executionId)
-  assert.equal(agents.instances().items.length, 2)
+  assert.equal((await agents.instances()).items.length, 2)
   for (const [instance, expected] of [[first, 'First input'], [second, 'Second input']] as const) {
     const output = restored.inspect(instance.executionId).ports[instance.executionId]!.records.find(record => record.direction === 'output')!
     assert.equal(await restored.value(output.content), expected)

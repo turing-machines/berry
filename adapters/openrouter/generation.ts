@@ -7,12 +7,15 @@ import type { Generation, GenerationInput, GenerationResult } from '../../machin
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
-import { streamCompletion } from './stream.ts'
+import { streamCompletion, StreamError } from './stream.ts'
+import { transportError } from '../models/transport.ts'
+import { errorDiagnostic } from '../../utils/error.ts'
 import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
+import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
@@ -63,7 +66,7 @@ export class OpenRouterGeneration implements Generation {
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
       // Plain reasoning text is replayable data. Encrypted, signed or unknown
@@ -81,7 +84,7 @@ export class OpenRouterGeneration implements Generation {
           : encode(result.outcome) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
     const streaming = this.#descriptor.interaction === 'stream'
     const files = messages.some(value => {
       const message = value as Record<string, Json>
@@ -100,7 +103,16 @@ export class OpenRouterGeneration implements Generation {
       } } }),
       ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }) }
     const retry = readRetry(input.retry)
-    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
+    const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
+    ModelConstraintError.check(this.#capacity(prepared))
+    return prepared
+  }
+
+  #capacity(request: Prepared) {
+    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
+      value && typeof value === 'object' && ['image_url', 'video_url', 'input_audio', 'file'].includes(value.type)
+        ? {type: value.type} : value)) as Json
+    return inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
@@ -115,10 +127,7 @@ export class OpenRouterGeneration implements Generation {
     }
     // Binary media size is not its model token cost. Capability admission has
     // already checked it; only textual context participates in this estimate.
-    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
-      value && typeof value === 'object' && ['image_url', 'video_url', 'input_audio', 'file'].includes(value.type)
-        ? {type: value.type} : value)) as Json
-    const overflow = inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    const overflow = this.#capacity(request)
     if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
     let response
@@ -137,13 +146,20 @@ export class OpenRouterGeneration implements Generation {
         return { isError: true, content: apiError('OpenRouter', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof OpenAI.APIConnectionError) return { isError: true, content: apiError('OpenRouter', undefined) }
-      throw error
+      throw transportError(error)
     }
-    // Once HTTP streaming has begun, errors cannot replay a possibly visible answer.
+    // Partial tool proposals never execute. Only a recognized transport failure
+    // before publication/terminal evidence may request a recorded fresh inference.
     const decoder = this.#dialect.text()
-    const body = request.body.stream
+    let body: Record<string, Json>
+    try { body = request.body.stream
       ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes, decoder)
       : response as unknown as Record<string, Json>
+    } catch (error) {
+      call.signal.throwIfAborted()
+      if (!(error instanceof StreamError) || !error.retryable) throw error
+      return { isError: true, content: { ...apiError('OpenRouter', undefined), diagnostic: errorDiagnostic(error) } }
+    }
     if (body?.error) {
       const status = (body.error as { code?: number }).code
       if (Number.isInteger(status) && typeof status === 'number' && status >= 400 && status <= 599 && !body.choices) {

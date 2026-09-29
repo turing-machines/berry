@@ -5,6 +5,9 @@ import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { digest, encode } from '../../machine/memory/value.ts'
 import { buildDirectory, readDirectory, directoryName, DirectoryBudget, type Directory } from './directory.ts'
+import type { Schema } from '../../machine/control/tool-definition.ts'
+
+export const workspacePath: Schema = {type: 'string', description: 'Path relative to the workspace root, or an absolute path inside it. Use "." for the root. A relative name such as "workspace" names a child directory, not the root.'}
 
 // Refusals precede publication. Other IO failures may have an uncertain effect.
 export class Refusal extends Error {}
@@ -13,6 +16,7 @@ export class Workspace {
   readonly root: string
   readonly version: string
   readonly maxBytes = 1_048_576
+  readonly maxTextBytes = 32768
   readonly #identity: string
   #writes: Promise<unknown> = Promise.resolve()
 
@@ -22,11 +26,12 @@ export class Workspace {
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
     this.version = digest(encode({ implementation: 1, root: this.root, identity: this.#identity, maxBytes: this.maxBytes,
-      paths: ['relative', 'absolute'] }))
+      maxTextBytes: this.maxTextBytes, paths: ['relative', 'absolute'] }))
   }
 
   #resolve(path: string): string {
-    if (typeof path !== 'string' || !path || path.includes('\0')) throw new Refusal('Expected a workspace path without NUL bytes')
+    if (typeof path !== 'string' || !path) throw new Refusal('Expected a nonempty workspace path; use "." for the workspace root')
+    if (path.includes('\0')) throw new Refusal('Workspace path must not contain NUL bytes')
     const target = resolve(this.root, path), rel = relative(this.root, target)
     if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Refusal(`Path leaves the workspace: ${this.root}`)
     return target
@@ -42,7 +47,7 @@ export class Workspace {
       current = join(current, part)
       const stat = await lstat(current).catch(error => {
         if (absent && index === parts.length - 1 && error.code === 'ENOENT') return undefined
-        if (error.code === 'ENOENT') throw new Refusal('Path does not exist')
+        if (error.code === 'ENOENT') throw new Refusal(`Path does not exist: ${JSON.stringify(relative(this.root, current))}. Paths are relative to workspace root ${JSON.stringify(this.root)}; use "." to access that root.`)
         throw error
       })
       if (stat && (stat.isSymbolicLink() || !(stat.isDirectory() || stat.isFile()))) throw new Refusal('Links and special files are not supported')
@@ -52,12 +57,13 @@ export class Workspace {
   }
 
   async directory(path = '.'): Promise<string> {
-    const target = await this.path(path)
+    const target = await this.path(path === '' ? '.' : path)
     if (!(await lstat(target)).isDirectory()) throw new Refusal('Expected a directory')
     return target
   }
 
   async list(path: string, limit: number, signal: AbortSignal) {
+    if (path === '') path = '.'
     const entries: { name: string; type: string }[] = []
     let truncated = false
     for await (const entry of await opendir(await this.directory(path))) {
@@ -106,27 +112,38 @@ export class Workspace {
   }
 
   createDirectory(path: string, signal: AbortSignal) {
-    return this.#serialize(async () => {
+    return this.#serialize(() => this.#createDirectory(path, signal))
+  }
+
+  async #createDirectory(path: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const rel = relative(this.root, this.#resolve(path))
+    await this.directory('.')
+    let current = '.'
+    for (const part of rel ? rel.split(sep) : []) {
+      current = join(current, part)
+      const target = await this.path(current, true)
       signal.throwIfAborted()
-      const rel = relative(this.root, this.#resolve(path))
-      await this.directory('.')
-      let current = '.'
-      for (const part of rel ? rel.split(sep) : []) {
-        current = join(current, part)
-        const target = await this.path(current, true)
-        signal.throwIfAborted()
-        try { await mkdir(target, { mode: 0o700 }) }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-        await this.directory(current)
-      }
-      return { path }
-    })
+      try { await mkdir(target, { mode: 0o700 }) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+      await this.directory(current)
+    }
+    return { path }
   }
 
   async window(path: string, offset: number, limit: number, signal: AbortSignal) {
     const { content, version, bytes } = await this.read(path, signal)
     const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? []
-    const end = Math.min(offset + limit, lines.length)
+    let end = Math.min(offset, lines.length), size = 0
+    while (end < Math.min(offset + limit, lines.length)) {
+      const length = Buffer.byteLength(lines[end]!)
+      if (size + length > this.maxTextBytes) {
+        if (end === offset) throw new Refusal(`Text line ${offset} contains ${length} bytes; the read limit is ${this.maxTextBytes}. Process large data with code and return selected fields; use read_media_file for media. Do not repeat this unchanged text read.`)
+        break
+      }
+      size += length
+      end++
+    }
     return { path, content: lines.slice(offset, end).join(''), version, bytes, total_lines: lines.length, offset,
       ...(end < lines.length ? { next: end } : {}) }
   }
@@ -138,9 +155,9 @@ export class Workspace {
   edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
     return this.#serialize(async () => {
       const prior = await this.read(path, signal)
-      if (prior.version !== version) throw new Refusal('Version conflict; read the file again')
+      this.#checkVersion(version, prior.version)
       const at = prior.content.indexOf(oldText)
-      if (!oldText || at < 0 || prior.content.indexOf(oldText, at + 1) >= 0) throw new Refusal('oldText must match exactly once')
+      if (!oldText || at < 0 || prior.content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`oldText must match exactly once in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found'}. Read the current file and use an exact, unique fragment.`)
       return this.#publish(path, prior.content.slice(0, at) + newText + prior.content.slice(at + oldText.length), version, signal)
     })
   }
@@ -230,22 +247,30 @@ export class Workspace {
 
   async close(): Promise<void> { await this.#writes }
 
+  #checkVersion(expected: string, actual: string): void {
+    if (expected !== actual) throw new Refusal('Version conflict; read the file again and pass its complete version unchanged, including the "sha256:" prefix. Do not delete and recreate the file to bypass this check.')
+  }
+
   async #publish(path: string, content: string, version: string | undefined, signal: AbortSignal) {
     signal.throwIfAborted()
     const bytes = Buffer.from(content, 'utf8')
     if (bytes.length > this.maxBytes || bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
+    const resolved = this.#resolve(path)
+    // One queued mutation owns parent creation and file publication. A versioned
+    // replacement must still find the observed file; it cannot create a new tree.
+    if (version === undefined && resolved !== this.root) await this.#createDirectory(dirname(resolved), signal)
     const target = await this.path(path, true)
     const check = async () => {
       if (version !== undefined) {
         const prior = await this.read(path, signal)
-        if (prior.version !== version) throw new Refusal('Version conflict; read the file again')
+        this.#checkVersion(version, prior.version)
         return prior.mode
       }
       const exists = await lstat(target).then(() => true, error => {
         if (error.code === 'ENOENT') return false
         throw error
       })
-      if (exists) throw new Refusal('Destination exists; read its version before replacing')
+      if (exists) throw new Refusal(`Destination exists: ${JSON.stringify(path)}. Read the current file and pass its complete version to replace it. Do not delete and recreate the file to bypass version checks.`)
       return 0o600
     }
     const mode = await check()

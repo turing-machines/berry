@@ -288,6 +288,68 @@ const requestProcess = (messages: Json[]) => `
   }, 1)
 `
 
+test('invalid process envelopes receive precise rejections without closing the connection or starting work', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const service = await f.start(requestProcess([
+    {id:1,content:'READY'}, {id:'',content:'READY'}, {id:'missing'},
+    {id:'extra',content:'READY',method:'answer'}, null,
+    {id:'1',content:'READY'},
+  ]))
+  await f.connect(service, {root,entry:'answer',limits:{calls:0,steps:2,concurrency:1,timeout:5000}})
+  const replies = await until(f.replies, values => values.some(value => value.outcome))
+  assert.deepEqual(replies.slice(0, 5).map(value => [value.id,value.error.code]),
+    [[1,-32600],['',-32600],['missing',-32600],['extra',-32600],[null,-32600]])
+  assert.match(replies[0].error.message, /id must be a non-empty string/)
+  assert.match(replies[1].error.message, /id must be a non-empty string/)
+  assert.match(replies[2].error.message, /expected exactly content, id/)
+  assert.match(replies[2].error.message, /missing: content; unexpected: none/)
+  assert.match(replies[3].error.message, /missing: none; unexpected: method/)
+  assert.equal(replies.filter(value => value.accepted).length, 1)
+  assert.equal(replies.at(-1).id, '1', 'The machine never coerces a rejected numeric identity')
+  assert.equal(replies.at(-1).outcome.status, 'completed')
+  assert.equal(f.machine.executions.filter(value => value.requestId?.startsWith('input:')).length, 1)
+  assert.equal(f.connections().length, 1)
+  assert.deepEqual((f.hosting.connections.observations() as {errors:Json[]}).errors, [])
+})
+
+test('a failed recipient is visible beside a running service and a corrected request clears the diagnostic', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.install(buildComposition([{path: 'worker.md', content: `---
+name: worker
+description: Report an explicit failure or a successful result.
+language: javascript
+input: {type: string}
+output: {type: string}
+---
+export function step({input}) {return {state:null,consume:[],calls:[],result:{status:input === 'bad' ? 'failed' : 'completed',content:input === 'bad' ? 'Observed computation failure' : 'READY'}}}
+`}], 'worker'), [])
+  const service = await f.start(`
+    const fs = require('node:fs'), readline = require('node:readline')
+    readline.createInterface({input:process.stdin}).on('line', line => {
+      if (line === 'retry') process.stdout.write(JSON.stringify({id:'next',content:'good'}) + '\\n')
+      else fs.appendFileSync('replies',line + '\\n')
+    })
+    process.stdout.write(JSON.stringify({id:'first',content:'bad'}) + '\\n')
+  `)
+  await f.connect(service, {root,entry:'worker',limits:{calls:0,steps:2,concurrency:1,timeout:5000}})
+  const first = (await until(f.replies, values => values.some(value => value.outcome))).find(value => value.outcome)
+  assert.equal(first.outcome.status, 'failed')
+  const start = f.hosting.bindings.find(binding => binding.id === 'start_service')!
+  assert.ok('tool' in start)
+  const observed = start.tool.observe!('launch-1') as any
+  assert.equal(observed.status, 'running', 'Process lifetime differs from its recipient outcome')
+  assert.equal(observed.io.connected, true)
+  assert.match(observed.io.last_error, /Observed computation failure/)
+  assert.ok(observed.io.last_error.includes(first.executionId))
+  const {io} = await f.hosting.services.io(service)
+  await io.write('retry\n', false, AbortSignal.timeout(2000))
+  const replies = await until(f.replies, values => values.filter(value => value.outcome).length === 2)
+  assert.equal(replies.at(-1).outcome.status, 'completed')
+  assert.deepEqual((start.tool.observe!('launch-1') as any).io, {connected: true})
+  assert.equal(f.machine.inspect(first.executionId).outcome!.status, 'failed', 'Recovery cannot rewrite the failed invocation')
+})
+
 test('invalid invocation arguments receive a correlated rejection and the same process can submit corrected work', async t => {
   const f = await fixture(t)
   const root = await f.machine.install(buildComposition([{path:'echo.md',content:`---
@@ -307,8 +369,8 @@ export function step({input}) {return {state:null,consume:[],calls:[],result:{st
   ]))
   await f.connect(service, {root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}})
   const replies = await until(f.replies, values => values.filter(value => value.outcome).length === 2)
-  assert.deepEqual(replies[0], {id:'one',error:{code:-32602,message:'$: expected object'}})
-  assert.deepEqual(replies[1], {id:'missing',error:{code:-32602,message:'$: missing text (expected string)'}})
+  assert.deepEqual(replies[0], {id:'one',error:{code:-32602,message:'Input of echo: $: expected object'}})
+  assert.deepEqual(replies[1], {id:'missing',error:{code:-32602,message:'Input of echo: $: missing text (expected string)'}})
   assert.deepEqual(replies.filter(value => value.outcome).map(value => value.outcome), [
     {status:'completed',content:{text:'READY'}}, {status:'completed',content:{text:'NEXT'}},
   ])
@@ -507,7 +569,6 @@ test('malformed, incomplete and oversized process frames end observation without
   for (const [source, reason] of [
     [JSON.stringify('{"id":'), /incomplete/],
     [JSON.stringify('{"id": nope}\n'), /JSON|Unexpected/],
-    [JSON.stringify('{"id":"one","content":"READY","executionId":"invented"}\n'), /expected exactly content, id/],
     ["JSON.stringify({id:'large',content:'x'.repeat(1048576)}) + '\\n'", /1048576 bytes/],
   ] as const) {
     const service = await f.start(`process.stdin.once('data', () => process.stdout.write(${source}, () => process.exit(0)))`)

@@ -61,7 +61,7 @@ try {
       const path = join(directory, `${item.name}-${attempt}`)
       mkdirSync(path)
       const workspace = new Workspace(path)
-      const grants = [connection, 'get_state', 'set_state', 'build_agent', 'install_agent', 'serve', 'start_service', 'stop_service', 'connect_service', 'create_schedule', 'pause_schedule']
+      const grants = [connection, 'get_state', 'set_state', 'build_agent', 'prepare_agent', 'serve', 'start_service', 'stop_service', 'connect_service', 'create_schedule', 'pause_schedule']
       let hosting!: Hosting
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
@@ -130,7 +130,7 @@ export function step({state,input,results}) {
 }`}], 'invoke', [], grants), grants)
         const built = await call('build_agent', {sources: authored.sources, entry: authored.entry, requirements: authored.requirements,
           resources: authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, blob: Buffer.from(file.text).toString('base64')}))})
-        installation = (await call('install_agent', {root: built.root, permissions: authored.requirements})).root
+        installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         await boot()
         const runtimeRequests = requests
         if (item.name !== 'scheduled') {

@@ -9,11 +9,33 @@ import { Host } from '../composition/host.ts'
 import { Hosting } from '../composition/hosting.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { buildComposition } from '../routines/build.ts'
+import { developmentTools } from '../routines/development.ts'
+import { developmentAccess } from '../composition/development.ts'
+import { Agents } from '../machine/agents.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-web-ui-'))
 console.log(`Web UI acceptance: ${directory}`)
 const fixture = await agentFixture(join(directory, 'machine.sqlite'))
 const hosting = new Hosting(fixture.machine, new SystemClock())
+const tools = developmentTools(developmentAccess(fixture.machine), ['openrouter-haiku'],
+  {calls: 8, steps: 32, concurrency: 1, timeout: 180000}, new SystemClock())
+const created = await fixture.machine.admit(buildComposition([{path: 'preview.md', content: `---
+name: preview
+title: Uninstalled preview
+description: A created conversation used before installation.
+model: {select: {operation: generation}}
+conversation: true
+port: {input: true, output: true, limits: {messages: 64, bytes: 1048576, pending: 8}}
+---
+preview`}], 'preview'))
+const start = tools.find(binding => binding.id === 'start_agent')!
+assert.ok('tool' in start)
+const preview = await start.tool.execute({root: created, entry: 'preview', open: true}, {id: 'preview-view', signal: new AbortController().signal})
+assert.equal(preview.isError, false)
+const agents = new Agents(fixture.machine, {entry: fixture.entry,
+  limits: {calls: 16, steps: 64, concurrency: 2, timeout: 180000}}, new SystemClock())
+const finite = await agents.start(fixture.finite.id, 'Finish the finite task', 'finite-view')
+assert.equal((await fixture.machine.run(finite)).status, 'completed')
 const root = await fixture.machine.install(buildComposition([], null, [], [], [], [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(`<!doctype html>
 <html><head><title>Counter</title></head><body><h1>Counter</h1><output id="count"></output><button>Increment</button>
 <script>let count=Number(localStorage.getItem('count')||0); const output=document.querySelector('output'); output.textContent=count;
@@ -38,7 +60,8 @@ try {
   const child = spawn(node, [translate(resolve('clients/app/scripts/web.mjs')), translate(configuration)], {stdio: 'inherit', timeout: 120000})
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
   assert.equal(status, 0)
-  assert.equal(fixture.requests.length, 0, 'Viewing and operating a site must never invoke a model')
+  assert.equal(fixture.requests.length, 2, 'Only the finite fixture and explicit preview message invoke a model; view and site actions do not')
+  assert.equal(fixture.machine.selections.some(item => item.root === (preview.content as {root: string}).root), false, 'Opening and interacting with a created agent never installs it')
   assert.equal((await hosting.services.list() as any[]).filter(item => item.desired === 'running').length, 1)
-  console.log('PASS web surfaces: isolated origins, scoped credentials, sidebar/launcher, independent view and service lifetimes, no inference')
+  console.log('PASS lifecycle UI: waiting conversation retained, terminal work excluded from sidebar and inspectable in Resources, persistent view preferences, independent stop/close; viewing does not invoke models')
 } finally {await host.close(); await assets?.close()}

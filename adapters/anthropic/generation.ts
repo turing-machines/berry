@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { transportError } from '../models/transport.ts'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
@@ -10,6 +11,7 @@ import { userContent } from './content.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
@@ -51,7 +53,7 @@ export class AnthropicGeneration implements Generation {
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
@@ -64,7 +66,7 @@ export class AnthropicGeneration implements Generation {
           : encode(result.outcome) })) })
     }
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
     // An instruction-only invocation still needs an initial user turn in this
     // protocol. Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'
@@ -80,7 +82,15 @@ export class AnthropicGeneration implements Generation {
         return { name: tool.name, description: tool.description, input_schema: toolSchema(tool) }
       }) }
     const retry = readRetry(input.retry)
-    return immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
+    const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
+    ModelConstraintError.check(this.#capacity(prepared))
+    return prepared
+  }
+
+  #capacity(request: Prepared) {
+    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
+      value && typeof value === 'object' && ['image', 'document'].includes(value.type) ? {type: value.type} : value)) as Json
+    return inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
@@ -88,9 +98,7 @@ export class AnthropicGeneration implements Generation {
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
-    const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
-      value && typeof value === 'object' && ['image', 'document'].includes(value.type) ? {type: value.type} : value)) as Json
-    const overflow = inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    const overflow = this.#capacity(request)
     if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
     let body: Record<string, Json>
@@ -105,7 +113,7 @@ export class AnthropicGeneration implements Generation {
         return { isError: true, content: apiError('Anthropic', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof Anthropic.APIConnectionError) return { isError: true, content: apiError('Anthropic', undefined) }
-      throw error
+      throw transportError(error)
     }
     if (!body || !Array.isArray(body.content) || typeof body.stop_reason !== 'string') throw new Error('Malformed model response')
     let text = ''

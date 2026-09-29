@@ -5,6 +5,51 @@ import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
 
+test('Control records synchronous exceptions, rejected promises and invalid results without replaying effects', async t => {
+  const cause = Object.assign(new Error('Response body stopped arriving'), { code: 'UND_ERR_BODY_TIMEOUT', headers: { authorization: 'not-recordable' } })
+  const exception = new TypeError('Stream terminated', { cause })
+  exception.stack = 'not-recordable-stack'
+  for (const mode of ['sync', 'async', 'schema', 'shape', 'json'] as const) await t.test(mode, async t => {
+    let effects = 0
+    const echo = tool(() => {
+      effects++
+      if (mode === 'sync') throw exception
+      if (mode === 'async') return Promise.reject(exception)
+      if (mode === 'schema') return Promise.resolve({ isError: false, content: 42 })
+      if (mode === 'shape') return Promise.resolve(null as unknown as ToolResult)
+      return Promise.resolve({ isError: false, content: undefined } as unknown as ToolResult)
+    })
+    const received: unknown[] = []
+    const bindings = [program(({ state, results }) => state === null
+      ? { state: 'waiting', consume: [], calls: [{ target: 'echo' }] }
+      : (received.push(results[0]!.outcome), { state: 'done', consume: results.map(r => r.id), calls: [],
+          result: { status: 'completed', content: [] } })), echo]
+    const first = await setup(bindings)
+    t.after(() => first.control.close())
+    const id = await first.control.start('main', undefined, ['echo'], limits)
+    await first.control.run(id)
+    const outcome = first.control.view(id).calls[0]!.outcome!
+    assert.equal(outcome.status, 'unknown')
+    assert.deepEqual(received, [outcome])
+    const content = outcome.content as { error: { phase: string; cause: { name: string; message: string; cause?: { code: string; message: string } } } }
+    assert.equal(content.error.phase, ['sync', 'async'].includes(mode) ? 'execute' : 'validate_result')
+    if (mode === 'sync' || mode === 'async') {
+      assert.equal(content.error.cause.name, 'TypeError')
+      assert.equal(content.error.cause.message, 'Stream terminated')
+      assert.equal(content.error.cause.cause!.code, 'UND_ERR_BODY_TIMEOUT')
+      assert.equal(content.error.cause.cause!.message, 'Response body stopped arriving')
+    } else assert.match(content.error.cause.message, mode === 'schema' ? /Output of echo/ : mode === 'shape' ? /Invalid tool result/ : /undefined/)
+    const records = await Array.fromAsync(first.store.read())
+    assert.equal(JSON.stringify(records).includes('not-recordable'), false)
+    await first.control.close()
+    const restored = await setup(bindings, new MemoryStore(records))
+    t.after(() => restored.control.close())
+    await restored.control.run(id)
+    assert.deepEqual(restored.control.view(id).calls[0]!.outcome, outcome)
+    assert.equal(effects, 1)
+  })
+})
+
 test('step budgets observe shared admitted work and elapsed time across children and restart', async t => {
   const observed: { calls: number; steps: number; time_ms: number }[] = []
   const clock = new TestClock()

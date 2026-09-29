@@ -37,6 +37,76 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Model admission clarification (2026-09-29): requirements apply to every model
+operation and interaction, including future live/realtime sessions. Keep common
+constraint measurements, scopes, units and structured preparation refusal in
+`machine/models/constraints.ts`; operation adapters measure their actual prepared
+representation using the selected catalog descriptor. Do not put provider/model
+branches or speculative realtime transports in Control. Native generation repairs
+eligible completed context before proposing inference; classification may partition
+independent named questions with identical full state, never silently split state
+or merge partial-state verdicts. Retained observations may have explicit derived
+text descriptions; protected goals and exact authored sources stay unchanged.
+A planning estimate is not an exact tokenizer or proof of provider acceptance.
+The finite request witnesses do not establish realtime lifecycle support. See
+[Model admission](docs/MODEL_ADMISSION.md) for the implementation and remaining gate.
+
+Runtime observation clarification (2026-09-29): the user requested machine state
+as feedback to model decisions, with SSOT ownership. Control supplies an explicit
+snapshot to Steps; Tool owners may expose synchronous `observe(callId)` of their
+existing facts without IO or mutation. Native generation records/presents the
+snapshot with model/context facts; retries keep the exact old observation and
+new decisions receive fresh facts. Hosting projects its existing service records.
+Scope follows accepted calls and explicit predecessors under current grants,
+never all user resources. Original input, fixed `env.*`, classification evidence
+and authority stay separate. Missing observations do not prove termination;
+unknown states remain explicit. [Context](docs/CONTEXT.md#runtime-observations-2026-09-29)
+owns the implemented boundary; [research](docs/RUNTIME_OBSERVATIONS_REVIEW.md)
+records primary sources and the legacy comparison. Live MiniMax process checks
+are mechanism witnesses, not the desktop product gate.
+
+Retained work clarification (2026-09-29): returning to work uses the existing
+opened root and continuation chain over History. Do not add projects, a second
+session registry, automatic forks or replacement instances. Resources discovers
+retained instances using bounded first-input previews and activity projected from
+accepted events. Opening reads history; explicit input continues only through the
+existing Control contract, with unavailable/non-continuable reasons visible.
+Closing a view survives client restart and does not stop work. Independent state
+and context do not imply filesystem isolation or ownership of detached services.
+[Lifecycles](docs/LIFECYCLES.md#finding-and-continuing-retained-work) owns the
+contract and tests.
+
+Feed scrolling clarification (2026-09-28): growing conversation, Activity and
+service-output feeds share `clients/app/src/scroll.ts`. Follow new content and
+layout changes while the reader is at the end; preserve the position after an
+upward scroll, and resume following on return to the end. Keep this presentation
+policy in one hook, independent of messages, calls and process lifecycles. Static
+navigation and forms are not history feeds. The UI witness is
+`npm run test:scroll:ui`; native mobile behavior remains separately unverified.
+
+Browser isolation clarification (2026-09-28): an agent's test-page confirmation
+belongs to its browser interaction, not the user's main window. Guest dialogs
+must remain observable and answerable through ordinary browser Tools without a
+native modal stealing the user's focus. Never auto-accept to unblock tests.
+Disconnect/cancellation declines pending guest requests; accepted responses are
+not replayed. [Browser](docs/BROWSER.md) owns the Electron compatibility boundary
+and its Windows witness, including the independent negative check.
+
+Creation and installation clarification (2026-09-28): a built agent may be
+started by any authorized agent without being installed in the user environment.
+That launch may expose an instance in the sidebar, including for testing.
+Preparation binds and records exact resources/grants; installation selects a
+prepared revision for continued use. `prepare_agent` performs preparation,
+`start_agent` accepts built or prepared roots with optional `open:true`, and
+`install_agent` performs explicit version-checked membership changes. No separate
+test-agent type, registry or authority path exists. Agents projects configured
+exports and selected installations only. Resources observes instances, services
+and schedules. Sidebar views may show uninstalled work; closing a view is a
+client preference and must not stop work, remove an installation or erase history.
+Retain existing v1 binding receipts and exact historical targets without rewriting
+user state. [Development](docs/DEVELOPMENT.md) and [Clients](docs/CLIENTS.md) own
+the current contracts.
+
 Context management correction (2026-09-28): the user rejected opt-in context
 compaction as a requirement placed on each agent author. Working-context capacity
 is a machine responsibility and must work for nested generation by default.
@@ -168,9 +238,25 @@ instance and creating another are separate actions. The default launcher action
 is still a client policy to settle, not a core restriction. These are product
 requirements; external harness integration remains deferred.
 
-Instance and Activity clarification (2026-09-27): test executions started by
-development Tools remain inspectable work, not automatically opened sidebar
-instances. The sidebar follows explicit startup/open/instance launch receipts.
+Instance and Activity clarification (2026-09-27, extended 2026-09-28): test
+executions remain inspectable work; `start_agent(open:true)` records an explicit
+instance launch without installing it. The sidebar follows startup/open/instance
+launch receipts independently of installed membership.
+Sidebar lifetime correction (2026-09-28): confirmed stopped, completed and failed
+services leave the sidebar automatically; retained observations remain available
+in Resources. Instance status is derived from its latest execution and the
+binding's continuation capability, independently of interface metadata:
+`running`, `idle`, `terminated`, or `unknown` when a finished instance's binding
+is unavailable. An input wait is idle only after pending input, calls and results
+are consumed. A terminal bounded execution may leave a resumable instance idle;
+a finite instance becomes terminated and leaves the sidebar. Execution outcomes
+remain separate and unchanged. Control owns the continuation check used by both
+observation and resume. Project existing execution/service facts rather than
+persisting another lifecycle registry. Detached services retain their own
+lifetime; causality does not imply aggregate ownership or cascading stop.
+An unconfirmed service termination remains visible as unknown. Closing a view
+still changes presentation only. [Lifecycles](docs/LIFECYCLES.md) owns these
+implemented distinctions and their limits.
 Activity must display nested routine and Tool calls with their recorded parent
 identities and live statuses, not only the selected root's immediate calls.
 Keep call labels aligned near the left edge; show nesting with one thin vertical
@@ -216,6 +302,21 @@ format instructions. Machine mechanisms supply inspection and schema validation.
 The development coordinator returns missing/mismatched artifact observations to
 the builder before invoking the semantic checker; a model cannot waive that
 check, and invalid reports must not spend a review inference.
+Review scope clarification (2026-09-28): judge the current deliverable using exact
+retained sources, representative tests and observed runtime behavior. A runtime
+window requires recorded starts for every current live deliverable service;
+without those receipts preserve the full observation window. Known failures of
+earlier construction remain indexed in History, uncertain effects remain explicit,
+and current failures and browser results remain evidence. Do not count stopped
+prototype configuration as current implementation, silently trim protected input,
+or retry an unchanged request after capacity refusal. Full-trajectory audits still
+inspect the complete journal, including service-initiated executions.
+Review retains all builder attempts, including when a later attempt only corrects
+its report. Inspect owned services after their final change: intended-running
+services must actually run against reported prepared revisions. A responding URL
+cannot certify a different or failed process. Preserve process exit failures even
+when their enclosing Tool call completed. These checks stay in the development
+composition; the machine continues recording exact operation outcomes.
 
 Conversation output clarification (2026-09-27): once assistant text is shown, it
 must remain in the transcript. Text before a Tool call is an assistant message,
@@ -248,7 +349,16 @@ empty completion, schema violations and fully received invalid model representat
 give concrete feedback and bounded fresh
 generation attempts under the existing execution allowance. Retain prior effects,
 visible output and all observed failures. Do not retry cancellation, refusal,
-unknown effects or an interrupted stream as if no work happened. The final user
+unknown effects or an interrupted stream as if no work happened.
+Transport recovery clarification (2026-09-29): Control
+records bounded exception messages, codes and causes for synchronous throws,
+Promise rejection and result validation. Tool owners sanitize external errors;
+Control preserves unknown effects and never retries ordinary Tools. OpenRouter
+may identify a known network interruption before text publication was attempted
+and before terminal evidence as a retryable API failure. The existing Routine
+budget records each fresh inference and retains progress and prior tool effects.
+Cancellation, refusal, port failures, visible partial answers and missing durable
+outcomes remain non-retryable. The final user
 selection remains MiniMax M3 generation and Jev classification; the intervening
 Sonnet 5 switch request was withdrawn before deployment. Never execute tool markup
 from prose; surface the adapter diagnostic through common generation feedback.
@@ -599,6 +709,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `composition/development.ts` | Frozen capability surface supplied to native development Tools; no full owner Machine object crosses that boundary. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
+| `clients/app/src/views.ts` | Client-local closed-view preferences; opening and closing presentation never owns execution, service intent or installed membership. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
 | `bench/terminal-bench/` | Harbor installed-agent adapter, frozen source/runtime preparation and Terminal-Bench 2.1 runs over the ordinary workspace composition. Dataset, cache and results stay untracked; legacy is not a dependency. |

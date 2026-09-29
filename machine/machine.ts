@@ -4,7 +4,7 @@ import type { Limits } from './control/limits.ts'
 import type { Message } from './ports/port.ts'
 import type { Installations } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
-import type { ExecutionView } from './control/execution.ts'
+import { executionStatus, type ExecutionView } from './control/execution.ts'
 import type { State } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
@@ -41,6 +41,7 @@ export class Machine {
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
+  canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
@@ -49,9 +50,12 @@ export class Machine {
   subscribe(id: string, options: Readonly<{ signal: AbortSignal; after?: number; limit?: number }>) {
     return this.#control.subscribe(id, options)
   }
-  inspect(id: string): ExecutionView
-  inspect(id: string, revision: number): Promise<ExecutionView>
-  inspect(id: string, revision?: number) { return revision === undefined ? this.#control.view(id) : this.#control.view(id, revision) }
+  inspect(id: string): ExecutionView & Readonly<{status: ReturnType<typeof executionStatus>}>
+  inspect(id: string, revision: number): Promise<ExecutionView & Readonly<{status: ReturnType<typeof executionStatus>}>>
+  inspect(id: string, revision?: number) {
+    const observe = (view: ExecutionView) => Object.freeze({...view, status: executionStatus(view)})
+    return revision === undefined ? observe(this.#control.view(id)) : this.#control.view(id, revision).then(observe)
+  }
   value(ref: string): Promise<Json> { return this.#control.value(ref) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }

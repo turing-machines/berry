@@ -1,6 +1,6 @@
 import { chromium, _electron, expect } from '@playwright/test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,10 +8,10 @@ const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 let app, browser, page
 const errors = []
 const requests = []
+const profile = config.executable ? mkdtempSync(join(tmpdir(), 'berry-agents-profile-')) : undefined
 try {
   if (config.executable) {
-    const profile = mkdtempSync(join(tmpdir(), 'berry-agents-profile-'))
-    app = await _electron.launch({ executablePath: config.executable, args: [`--user-data-dir=${profile}`], timeout: 60000 })
+    app = await _electron.launch({ executablePath: config.executable, args: [`--user-data-dir=${profile}`, `--client-port=${new URL(config.client).port}`], timeout: 60000 })
     page = await app.firstWindow()
     await page.getByRole('button', { name: 'Connect to a remote machine', exact: true }).click()
   } else {
@@ -106,10 +106,60 @@ try {
   await expect(composer).toBeEditable()
   await expect(composer).toHaveValue('Independent draft')
   await expect(page.getByText('tutor: Independent message', {exact: true})).toBeVisible()
+  await composer.press('Enter')
+  await expect(page.getByText('tutor: Independent draft', {exact: true})).toBeVisible()
   await page.screenshot({ path: join(config.artifacts, 'tutor.png') })
+  // Closing views does not stop work. Stop each bounded execution explicitly
+  // so the next explicit message must use the retained continuation mechanism.
+  const instances = (await request('/instances')).items.filter(item => item.name === 'tutor')
+  assert.equal(instances.length, 2)
+  for (const instance of instances) await request(`/executions/${encodeURIComponent(instance.executionId)}/cancel`, {})
+  await page.getByRole('button', {name: 'Close view', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Switch to tutor 2', exact: true})).toHaveCount(0)
+  await page.getByRole('button', {name: 'Switch to tutor 1', exact: true}).click()
+  await page.getByRole('button', {name: 'Close view', exact: true}).click()
+  await expect(page.getByRole('button', {name: /^Switch to tutor/})).toHaveCount(0)
+  if (app) { await app.close(); app = undefined }
+  writeFileSync(join(config.artifacts, 'restart-request'), 'restart')
+  await expect.poll(() => existsSync(join(config.artifacts, 'restart-ready')), {timeout: 30000}).toBe(true)
+  if (config.executable) {
+    app = await _electron.launch({executablePath: config.executable,
+      args: [`--user-data-dir=${profile}`, `--client-port=${new URL(config.client).port}`], timeout: 60000})
+    page = await app.firstWindow()
+    page.on('pageerror', error => errors.push(error.message))
+    // Remote credentials deliberately live in sessionStorage. Authenticate
+    // again through the ordinary UI; retained work and drafts must survive.
+    await page.getByRole('button', {name: 'Connect to a remote machine', exact: true}).click()
+    await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
+    await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
+    await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  } else await page.reload()
+  await expect(page.getByRole('button', {name: 'Resources', exact: true})).toBeVisible()
+  await expect(page.getByRole('button', {name: /^Switch to tutor/})).toHaveCount(0)
+  const reopenedComposer = page.getByRole('textbox', {name: 'Message', exact: true})
+  const initialCount = (await request('/instances')).items.length
+  for (const [index, preview, input, absent] of [[0, 'Tutor message', 'Draft after restart', 'Independent message'],
+    [1, 'Independent message', 'Continue second saved work', 'Tutor message']]) {
+    await page.getByRole('button', {name: 'Resources', exact: true}).click()
+    await page.getByRole('textbox', {name: 'Find saved work', exact: true}).fill(preview)
+    await expect(page.getByText(preview, {exact: true})).toBeVisible()
+    await page.getByRole('button', {name: 'Open instance of tutor', exact: true}).click()
+    await expect(page.getByRole('button', {name: `Switch to tutor ${index + 1}`, exact: true})).toHaveAttribute('aria-current', 'page')
+    await expect(page.getByText(`tutor: ${preview}`, {exact: true})).toBeVisible()
+    await expect(page.getByText(`tutor: ${absent}`, {exact: true})).toHaveCount(0)
+    assert.equal((await request('/instances')).items.length, initialCount)
+    const observed = (await request('/instances')).items.find(item => item.id === instances[index].id)
+    assert.equal(observed.executionId, instances[index].executionId, 'Opening cannot resume work')
+    if (index === 0) await expect(reopenedComposer).toHaveValue(input)
+    else await reopenedComposer.fill(input)
+    await reopenedComposer.press('Enter')
+    await expect(page.getByText(`tutor: ${input}`, {exact: true})).toBeVisible()
+    assert.equal((await request('/instances')).items.length, initialCount)
+  }
+  await page.screenshot({path: join(config.artifacts, 'reopened.png')})
   assert.deepEqual(errors, [])
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({ status: 'passed', delivery: config.executable ? 'installed Windows renderer' : 'exported web renderer',
-    scenario: 'Two instances of one installed agent keep independent transcripts and drafts. Switching and reopening preserve instance identity. The assistant keeps one conversation.', errors }, null, 2))
+    scenario: 'Two instances of one installed agent keep independent transcripts and drafts. Closing both views, restarting the backend and desktop, finding saved work and continuing preserve instance identity. The assistant keeps one conversation.', errors }, null, 2))
 } catch (error) {
   if (page && !page.isClosed()) {
     await page.screenshot({ path: join(config.artifacts, 'failure.png') }).catch(() => {})

@@ -124,6 +124,37 @@ test('cancelling desktop startup while credentials load cannot spawn a later bac
   await assert.rejects(start, /cancelled/)
 })
 
+test('a desktop backend failure retains bounded diagnostics with credentials redacted', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-failure-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(bin, {recursive: true})
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  symlinkSync(process.execPath, join(bin, process.platform === 'win32' ? 'node.exe' : 'node'))
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.once('message', message => {
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      setTimeout(() => {process.stderr.write('x'.repeat(70000) + message.credentials.openrouter + ' FAILURE', () => process.exit(2))}, 10)
+    })
+  `)
+  const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const machine = new DesktopMachine({directory: profile, runtime, origin:'http://127.0.0.1:1', environment:{},
+    credentials:async () => ({openrouter:'fixture-secret-not-for-diagnostics'})})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true})})
+  await machine.ensure()
+  const file = join(profile, 'backend-error.json'), deadline = Date.now() + 5000
+  let failure
+  while (!failure) {
+    assert.ok(Date.now() < deadline, 'Backend failure must remain observable after process exit')
+    try { failure = JSON.parse(readFileSync(file, 'utf8')) } catch { /* Wait for the diagnostic write to finish. */ }
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(failure.code, 2)
+  assert.ok(failure.diagnostics.length <= 65536)
+  assert.match(failure.diagnostics, /\[redacted\] FAILURE$/)
+  assert.ok(!failure.diagnostics.includes('fixture-secret'))
+})
+
 test('packaged assets allow only their origin and safe static paths', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-assets-test-'))
   writeFileSync(join(directory, 'index.html'), '<html>Berry</html>')

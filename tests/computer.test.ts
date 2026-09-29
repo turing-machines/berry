@@ -11,11 +11,22 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
+import { readFileSync } from 'node:fs'
+import { models } from '../composition/models.ts'
+import { composeRoutines } from '../routines/compose.ts'
+import { parseRoutine } from '../routines/parse.ts'
 
 type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;
   state: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean; deadline: number }
 const clock = new SystemClock(), signal = new AbortController().signal
 const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
+
+test('an empty cwd uses the workspace root through the shared directory resolver', async t => {
+  const f = await fixture(t)
+  const result = await f.call('exec', {command: process.execPath, args: ['-e', 'process.stdout.write(process.cwd())'], cwd: ''})
+  assert.equal(result.isError, false)
+  assert.equal((result.content as Observation).stdout, f.workspace.root)
+})
 
 test('a refused command string explains argv without running a shell or rejecting spaced executable paths', { skip: process.platform === 'win32' }, async t => {
   const f = await fixture(t)
@@ -122,6 +133,55 @@ test('invalid cursors and conflicting operations reject input before effects', a
   assert.equal(await readFile(join(f.root, 'observed.txt'), 'utf8'), 'accepted')
 })
 
+test('repeated schema refusals reach MiniMax context and only corrected stdin can dispatch', async t => {
+  const f = await fixture(t)
+  const started = await f.start(`let value='';process.stdin.on('data',data=>value+=data);
+    process.stdin.on('end',()=>require('node:fs').writeFileSync('accepted.txt',value));`)
+  const stdin = f.tools.find(tool => tool.definition.name === 'write_stdin')!
+  let requests = 0
+  const send: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init!.body))
+    assert.equal(body.model, 'minimax/minimax-m3')
+    const schema = body.tools.find((item: any) => item.function.name === 'write_stdin').function.parameters
+    assert.deepEqual(schema.properties.yield_time_ms, stdin.definition.input!.properties!.yield_time_ms)
+    const refusals = body.messages.filter((message: any) => message.role === 'tool'
+      && message.content.includes('rejected before dispatch'))
+    assert.equal(refusals.length, Math.min(requests, 2), 'Earlier refusals remain in later provider requests')
+    for (const [index, message] of refusals.entries()) {
+      assert.equal(message.tool_call_id, 'provider-' + index)
+      assert.match(message.content, /yield_time_ms: expected >= 0 and <= 30000/)
+      assert.match(message.content, /not the process lifetime/)
+      assert.ok(message.content.includes('received ' + [90000, 60000][index]))
+    }
+    const index = requests++
+    const message = index < 3 ? {role:'assistant', content:null, tool_calls:[{id:'provider-' + index, type:'function',
+      function:{name:'write_stdin', arguments:JSON.stringify({session_id:started.session_id,
+        chars:index < 2 ? 'must not write' : 'accepted', end:true, yield_time_ms:[90000,60000,0][index]})}}]}
+      : {role:'assistant', content:'done'}
+    return Response.json({choices:[{finish_reason:index < 3 ? 'tool_calls' : 'stop', message}]})
+  }
+  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter:'fixture-key'}, send)
+  const binding: Binding = {id:'write_stdin', version:f.processes.version, tool:stdin}
+  const [routine] = composeRoutines([parseRoutine(`---
+name: witness
+description: Correct arguments after a refusal
+model: {select: {operation: generation, interaction: request}}
+tools: [write_stdin]
+---
+Write once to the supplied process.
+`)], catalog, [binding], [...catalog.bindings.map(binding => binding.id), binding.id]).routines
+  const {control} = await setup([...catalog.bindings, binding, routine!.binding])
+  t.after(() => control.close())
+  const id = await control.start('witness', 'Run the check', routine!.permissions, {calls:20,steps:20,concurrency:1,deadline:10000})
+  assert.equal((await control.run(id)).status, 'completed')
+  const writes = control.view(id).calls.filter(call => call.target?.definition.name === 'write_stdin')
+  assert.deepEqual(writes.map(call => call.dispatched), [false,false,true])
+  assert.deepEqual(writes.map(call => call.outcome?.status), ['failed','failed','completed'])
+  await f.drain(await f.observe(started.session_id), page => page.state === 'exited')
+  assert.equal(await readFile(join(f.root, 'accepted.txt'), 'utf8'), 'accepted')
+  assert.equal(requests, 4)
+})
+
 test('session timeout, output overflow and host capacity have finite observable outcomes', async t => {
   const f = await fixture(t)
   const timeout = await f.drain(await f.start(`setInterval(() => {}, 1000)`, { timeout: 150 }), page => page.state === 'exited')
@@ -162,4 +222,19 @@ test('accepted process observations survive recovery while host handles are neve
   assert.equal(lost.isError, true)
   assert.match(String(lost.content), /Unknown process session/)
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'x')
+})
+
+test('long process lifetimes automatically yield a bounded observation without changing noninteractive stdin', async t => {
+  const f = await fixture(t)
+  const result = await f.call('exec', {command: process.execPath,
+    args: ['-e', 'process.stdin.resume(); process.stdin.on("end", () => {console.log("stdin closed"); setInterval(() => {}, 1000)})'], timeout: 60000})
+  assert.equal(result.isError, false)
+  const page = result.content as Observation
+  assert.equal(typeof page.session_id, 'string')
+  assert.equal(page.state, 'running')
+  const ready = await f.drain(page, value => value.stdout.includes('stdin closed'))
+  assert.equal(ready.deadline, page.deadline)
+  const end = await f.observe(page.session_id, {terminate: true, after: ready.cursor})
+  assert.equal(end.state, 'exited')
+  assert.equal(end.timedOut, false)
 })

@@ -1,4 +1,4 @@
-import { hasKeys } from '../../utils/object.ts'
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 
 export type PortDefinition = Readonly<{
@@ -32,12 +32,23 @@ export function validatePort(definition: PortDefinition): void {
     || Object.values(definition.limits).some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error('Invalid port declaration')
 }
 
-export function validateMessage(message: Message | (Message & Update), output: boolean): void {
+export function validateMessage(message: unknown, output: true): asserts message is Message & Update
+export function validateMessage(message: unknown, output: false): asserts message is Message
+export function validateMessage(message: unknown, output: boolean): asserts message is Message | (Message & Update)
+export function validateMessage(message: unknown, output: boolean): asserts message is Message {
   encode(message)
   const fields = output ? ['content', 'id', 'kind'] : ['content', 'id']
-  if (!hasKeys(message, fields)) throw new Error(`Invalid port message: expected exactly ${fields.join(', ')}`)
-  if (typeof message.id !== 'string' || !message.id || message.id.length > 256
-    || output && (!('kind' in message) || !['message', 'progress'].includes(message.kind))) throw new Error('Invalid port message')
+  if (!isObject(message) || !hasKeys(message, fields)) {
+    const missing = fields.filter(field => !isObject(message) || !Object.hasOwn(message, field))
+    const extra = isObject(message) ? Object.keys(message).filter(field => !fields.includes(field)) : []
+    throw new Error(`Invalid port message: expected exactly ${fields.join(', ')}; missing: ${missing.join(', ') || 'none'}; unexpected: ${extra.join(', ') || 'none'}. Put application data inside content; the connection selects the recipient.`)
+  }
+  if (typeof message.id !== 'string' || !message.id || message.id.length > 256) {
+    throw new Error('Invalid port message: id must be a non-empty string of at most 256 characters')
+  }
+  if (output && message.kind !== 'message' && message.kind !== 'progress') {
+    throw new Error('Invalid port message: kind must be message or progress')
+  }
 }
 
 export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, content: Json): PortState {

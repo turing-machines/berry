@@ -116,14 +116,18 @@ export class Compiler {
     const selected = new Set<string>(), values = new Map<string, PendingValue>(), requirements = new Set<string>()
     const compile = (name: string): SourceDefinition => {
       const definition = source(name), parts = 'code' in definition ? [] : expand(name, [])
+      const tool = (id: string, index: number): string => {
+        try { return resolve(id, name) }
+        catch (error) { throw new Error(`${(error as Error).message}. tools[${index}] must name a supplied routine/import or a declared external requirement. For a machine Tool, declare ${JSON.stringify(id)} in composition requirements; requirements do not grant permissions.`) }
+      }
       const references = [...new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))].sort()
       const dependencies = references.filter(name => !imports.has(name))
       for (const dependency of dependencies) selected.add(dependency)
       const normalized = 'model' in definition ? readRoutine({ ...definition,
-        tools: definition.tools.map(id => resolve(id, name)),
+        tools: definition.tools.map(tool),
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
-      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(id => resolve(id, name)) })
-        : readInstructions({ ...definition, ...(definition.tools ? { tools: definition.tools.map(id => resolve(id, name)) } : {}) })
+      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(tool) })
+        : readInstructions({ ...definition, ...(definition.tools ? { tools: definition.tools.map(tool) } : {}) })
       values.set(name, { dependencies, value: addresses => {
         let size = 0
         const instructions = parts.map(part => {

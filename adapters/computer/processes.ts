@@ -35,9 +35,9 @@ export class Processes {
   exec(args: Command, call: Invocation): Promise<ToolResult> {
     return this.#invoke(call, async signal => {
       if (!args.command || args.command.includes('\0') || args.args?.some(value => value.includes('\0'))) throw new Refusal('Expected an executable and arguments without NUL bytes')
-      const yielded = args.yield_time_ms !== undefined
-      const timeout = args.timeout ?? (yielded ? 120000 : 30000)
-      if (!yielded && timeout > 30000) throw new Refusal('Commands over 30 seconds require yield_time_ms and an explicit process session')
+      const interactive = args.yield_time_ms !== undefined
+      const timeout = args.timeout ?? (interactive ? 120000 : 30000)
+      const yielded = interactive || timeout > 30000
       const cwd = await this.#workspace.directory(args.cwd ?? '.')
       signal.throwIfAborted()
       if (this.#closed) throw new Refusal('Computer is closed')
@@ -58,8 +58,8 @@ export class Processes {
       try {
         await process.ready
         signal.throwIfAborted()
+        if (!interactive) await process.write('', true, signal)
         if (!yielded) {
-          await process.write('', true, signal)
           await process.done
           signal.throwIfAborted()
           let page = process.read(), stdout = page.stdout, stderr = page.stderr
@@ -67,7 +67,7 @@ export class Processes {
           return { isError: false, content: { stdout, stderr, exitCode: page.exitCode, signal: page.signal,
             timedOut: page.timedOut, truncated: page.truncated } }
         }
-        const page = await process.observe(0, args.yield_time_ms!, signal)
+        const page = await process.observe(0, args.yield_time_ms ?? 1000, signal)
         signal.throwIfAborted()
         // Old completed handles may be evicted; a live process is never evicted.
         while (this.#sessions.size >= 32) {

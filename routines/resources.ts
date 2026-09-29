@@ -3,7 +3,8 @@ import { compare } from '../utils/string.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import { readContent } from '../machine/ports/content.ts'
+import { MediaType } from '../utils/media-type.ts'
+import { validateBase64 } from '../utils/base64.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Tool } from '../machine/control/tool.ts'
 import { validateInput } from '../machine/control/tool-definition.ts'
@@ -11,18 +12,19 @@ import { validateInput } from '../machine/control/tool-definition.ts'
 export type ResourceContent = Readonly<{ uri: string; mimeType: string; blob: string }>
 export type Resource = Readonly<{ uri: string; mimeType: string; blob: Reference }>
 
-function validate(resource: ResourceContent): void {
+function validate(resource: ResourceContent, index: number): void {
   if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || typeof resource.uri !== 'string') throw new Error('Invalid resource')
   const uri = new URL(resource.uri)
   if (uri.href !== resource.uri || uri.username || uri.password) throw new Error('Resource URI must be canonical and without credentials')
-  readContent({ parts: [{ mediaType: resource.mimeType, raw: resource.blob }] })
+  new MediaType(resource.mimeType, `resources[${index}].mimeType (${resource.uri})`)
+  validateBase64(resource.blob, `resources[${index}].blob (${resource.uri})`)
 }
 
 export function buildResources(memory: Memory, contents: readonly ResourceContent[]): readonly Resource[] {
   if (!Array.isArray(contents) || contents.length > bundleLimits.values) throw new Error('Invalid resource list')
   let bytes = 0
-  const resources = contents.map(content => {
-    validate(content)
+  const resources = contents.map((content, index) => {
+    validate(content, index)
     bytes += content.blob.length
     if (bytes > bundleLimits.bytes) throw new Error('Resource content exceeds bundle limit')
     return { uri: content.uri, mimeType: content.mimeType, blob: reference(memory.put(content.blob)) }
@@ -33,12 +35,12 @@ export function buildResources(memory: Memory, contents: readonly ResourceConten
 
 export function readResources(read: (ref: string) => Json, resources: readonly Resource[]): readonly ResourceContent[] {
   if (!Array.isArray(resources) || !resources.length || resources.length > bundleLimits.values) throw new Error('Invalid composition resources')
-  const contents = resources.map(resource => {
+  const contents = resources.map((resource, index) => {
     if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || !isReference(resource.blob)) throw new Error('Invalid resource reference')
     const blob = read(resource.blob.$ref)
     if (typeof blob !== 'string') throw new Error('Resource blob must contain base64 text')
     const content = { uri: resource.uri, mimeType: resource.mimeType, blob }
-    validate(content)
+    validate(content, index)
     return content
   })
   if (contents.some((content, index) => index > 0 && compare(contents[index - 1]!.uri, content.uri) >= 0)) throw new Error('Resource URIs must be unique and sorted')

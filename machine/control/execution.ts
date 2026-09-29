@@ -25,6 +25,14 @@ export type ExecutionView = Readonly<{
   previousExecutionId?: string
 }>
 
+// Waiting is idle only after all accepted work and input have been consumed.
+// The recorded wait flag can coexist with outgoing calls or queued messages.
+export function executionStatus(view: ExecutionView) {
+  return view.outcome?.status ?? (view.waitingInput && !view.inbox.length
+    && !view.calls.some(call => !call.outcome) && !(view.ports[view.id]?.pending.length)
+    ? 'idle' as const : 'running' as const)
+}
+
 export class Execution {
   #view: ExecutionView
 

@@ -1,5 +1,3 @@
-import type { Message } from '../../machine/ports/port.ts'
-
 // Stream chunks are not messages. Preserve a bounded incomplete frame across
 // reads; binary payloads use the same base64 content convention as other IO.
 export class JsonLines {
@@ -11,14 +9,14 @@ export class JsonLines {
   }
   get pending(): boolean { return this.#buffer.length !== 0 }
 
-  push(text: string): readonly Message[] {
+  push(text: string): readonly unknown[] {
     this.#buffer += text
-    const messages: Message[] = []
+    const messages: unknown[] = []
     let end: number
     while ((end = this.#buffer.indexOf('\n')) !== -1) {
       const line = this.#buffer.slice(0, end)
       this.#bound(line)
-      messages.push(JSON.parse(line) as Message)
+      messages.push(JSON.parse(line))
       this.#buffer = this.#buffer.slice(end + 1)
     }
     this.#bound(this.#buffer)

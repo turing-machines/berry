@@ -30,6 +30,53 @@ test('content accepts open MIME types and rejects malformed, ambiguous or creden
   ]) assert.throws(() => readContent(input))
 })
 
+test('media diagnostics identify the part and required representation without echoing supplied bytes', () => {
+  assert.throws(() => readContent({parts: [{text: 'Analyze'}, {type: 'image', base64: 'PRIVATE_MEDIA'}]}), error => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /parts\[1\].*mediaType.*raw.*url/)
+    assert.match(error.message, /received fields: type, base64/)
+    assert.doesNotMatch(error.message, /PRIVATE_MEDIA/)
+    return true
+  })
+})
+
+test('MIME validity and concrete model transport support remain separate', () => {
+  const input = {parts: [{mediaType: 'Image/PNG; profile="PreserveMe"', raw: 'AAAA'}]}
+  assert.deepEqual(readContent(input), input)
+  for (const compile of [openrouter, anthropic]) {
+    assert.throws(() => compile(input, ['image']), /adapter does not implement MIME parameters/)
+    assert.deepEqual(compile({parts: [{mediaType: 'Image/PNG', raw: 'AAAA'}]}, ['image']), compile({parts: [{mediaType: 'image/png', raw: 'AAAA'}]}, ['image']))
+  }
+  assert.throws(() => readContent({parts: [{mediaType: 'image/png; profile', raw: 'AAAA'}]}), /parts\[0\]\.mediaType.*parameter/)
+  assert.deepEqual(input.parts[0], {mediaType: 'Image/PNG; profile="PreserveMe"', raw: 'AAAA'})
+})
+
+test('model boundaries refuse misplaced native media before inference rather than stringify bytes', () => {
+  const media = {mediaType: 'image/png', raw: 'AAAA'}
+  for (const compile of [openrouter, anthropic]) {
+    for (const input of [media, {image: media, note: 'Inspect'}, {nested: [{parts: [media]}]}]) {
+      assert.throws(() => compile(input, ['text', 'image']), error => {
+        assert.ok(error instanceof Error)
+        assert.match(error.message, /Native media at.*outside.*envelope/)
+        assert.match(error.message, /parts/)
+        assert.doesNotMatch(error.message, /AAAA/)
+        return true
+      })
+    }
+    const literal = {parts: [{text: JSON.stringify(media)}]}
+    assert.deepEqual(compile(literal, ['text']), [{type: 'text', text: JSON.stringify(media)}])
+    assert.equal(compile({image: 'a label', amount: 42}, ['text']), '{"amount":42,"image":"a label"}')
+  }
+  for (const connection of ['openrouter-minimax-m3-stream', 'anthropic-haiku']) {
+    const catalog = models(source, {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+      assert.fail('Invalid model content must not issue provider IO')
+    }, [connection])
+    const model = catalog.resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false})
+    assert.ok('generation' in model)
+    assert.throws(() => model.generation.prepare({instructions: 'Inspect the image', input: {image: media}, tools: [], turns: []}, model.settings), /outside.*envelope/)
+  }
+})
+
 test('compaction passes original media to its summarizer without converting it to base64 prose', () => {
   const context = new Context({ selection: { start: 0 }, turns: [0, 1, 2].map(index => ({ id: `turn-${index}`,
     response: { status: 'completed' as const, text: 'Observed', calls: [], continuation: null, metadata: null, usage: { total_tokens: 500 } },
@@ -126,6 +173,27 @@ test('unsupported tool media is explicitly projected while supported parts and o
     assert.throws(() => model.generation.prepare({ ...input, turns: [{ ...input.turns[0]!, results: [
       { id: 'read', outcome: { status: 'completed', content: { parts: [{ mediaType: 'image/png', raw: 'invalid' }] } } },
     ] }] }, model.settings), /Invalid base64/)
+  }
+})
+
+test('inspection of another media invocation stays literal Tool evidence for both model protocols', () => {
+  for (const provider of ['openrouter', 'anthropic']) {
+    const connection = provider === 'openrouter' ? 'openrouter-deepseek-v4.1-flash' : 'anthropic-haiku'
+    const model = models(source, {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+      throw new Error('Preparation must not dispatch')
+    }, [connection]).resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: true, structured_output: false})
+    const report = {executionId: 'observed', input: image, outcome: {status: 'failed', content: 'Invalid image'}}
+    const response = {status: 'tool_calls' as const, text: '', calls: [{id: 'inspect', name: 'inspect_agent', args: {target: 'observed'}}],
+      usage: null, metadata: null, continuation: provider === 'openrouter'
+        ? {role: 'assistant', content: null, tool_calls: [{id: 'inspect', type: 'function', function: {name: 'inspect_agent', arguments: '{"target":"observed"}'}}]}
+        : [{type: 'tool_use', id: 'inspect', name: 'inspect_agent', input: {target: 'observed'}}]}
+    const prepared = model.generation.prepare({instructions: 'Inspect the result and repair failures.', tools: [], turns: [{response,
+      results: [{id: 'inspect', outcome: {status: 'completed', content: report}}]}]}, model.settings) as any
+    const last = prepared.body.messages.at(-1)
+    const text = provider === 'openrouter' ? last.content : last.content[0].content
+    assert.equal(typeof text, 'string')
+    assert.deepEqual(JSON.parse(text), report, 'Inspection data remains exact literal evidence, not a new attachment')
+    assert.throws(() => model.generation.prepare({instructions: 'Inspect', input: report, tools: [], turns: []}, model.settings), /outside.*envelope/)
   }
 })
 

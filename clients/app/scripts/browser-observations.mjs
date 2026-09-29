@@ -1,4 +1,4 @@
-import {_electron} from '@playwright/test'
+import {_electron, chromium} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {mkdtempSync, writeFileSync} from 'node:fs'
@@ -18,27 +18,30 @@ const app = await _electron.launch({executablePath: executable, args: [`--user-d
 // This observer also attaches to guest pages. Leave their dialogs to the
 // machine's browser driver; Playwright otherwise dismisses them automatically.
 app.context().on('dialog', () => {})
-let browser, writes = 0
+let browser, driver, writes = 0
 const site = createServer((request, response) => {
   if (request.url === '/favicon.ico') { response.writeHead(204); response.end(); return }
   if (request.url === '/missing') { response.writeHead(404, {'content-type': 'text/plain'}); response.end('missing desktop data'); return }
   if (request.url === '/save') { writes++; response.end('saved'); return }
   response.setHeader('content-type', 'text/html')
-  response.end(`<!doctype html><title>Desktop diagnostics</title><h1>Desktop diagnostics</h1><p id="status">Unsaved</p><button onclick="fetch('/save').then(()=>{document.querySelector('#status').textContent='Acknowledged';console.error('saved then failed')})">Save</button><button id="confirm" onclick="document.querySelector('#decision').textContent=confirm('Apply the change?')?'Change applied':'Change declined'">Confirm change</button><p id="decision"></p><script>console.error('desktop console witness');fetch('/missing');throw new Error('desktop exception witness')</script>`)
+  response.end(`<!doctype html><title>Desktop diagnostics</title><h1>Desktop diagnostics</h1><p id="status">Unsaved</p><button onclick="fetch('/save').then(()=>{document.querySelector('#status').textContent='Acknowledged';console.error('saved then failed')})">Save</button><button id="confirm" onclick="document.querySelector('#decision').textContent=confirm('Apply the change?')?'Change applied':'Change declined'">Confirm change</button><button id="prompt" onclick="document.querySelector('#decision').textContent=prompt('Name the entry','Default')??'Prompt declined'">Name entry</button><button id="alert" onclick="alert('Saved');document.querySelector('#decision').textContent='Alert closed'">Show notice</button><p id="decision"></p><script>console.error('desktop console witness');fetch('/missing');throw new Error('desktop exception witness')</script>`)
 })
 try {
   // Exercise the exact packaged guest owner and adapter without provider calls
   // or touching the user's machine. The ordinary application's host stays idle.
   await app.firstWindow()
-  const endpoint = await app.evaluate(async ({app, BrowserWindow}, directory) => {
+  const endpoint = await app.evaluate(async ({app, BrowserWindow, dialog}, {directory, module}) => {
     const {join} = process.getBuiltinModule('node:path')
     const require = process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(), 'main.mjs'))
-    const {BrowserHost} = require('./browser.mjs')
+    const {BrowserHost} = require(module || './browser.mjs')
+    globalThis.nativeDialogCalls = 0
+    const showMessageBox = dialog.showMessageBox
+    dialog.showMessageBox = (...args) => {globalThis.nativeDialogCalls++; return showMessageBox(...args)}
     globalThis.observationBrowser = new BrowserHost(BrowserWindow.getAllWindows()[0], join(directory, 'guest'))
     const endpoint = await globalThis.observationBrowser.listen()
     globalThis.observationBrowser.present({x: 0, y: 80, width: 900, height: 650})
     return endpoint
-  }, directory)
+  }, {directory, module: process.env.BERRY_BROWSER_HOST_MODULE})
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${site.address().port}/`
   browser = await Browser.create({workspace: directory, profile: join(directory, 'unused-profile'), headless: false, environment: {}, cdpEndpoint: endpoint})
@@ -63,20 +66,57 @@ try {
   assert.ok(index, network)
   assert.match(await call('browser_network_request', {index: Number(index), part: 'response-body'}), /missing desktop data/)
   assert.match(await call('browser_console_messages', {level: 'error'}), /desktop exception witness/)
-  assert.match(await call('browser_click', {target: '#confirm'}), /browser_handle_dialog/)
+  const confirmation = await call('browser_click', {target: '#confirm'})
+  assert.match(confirmation, /browser_handle_dialog/)
+  assert.match(confirmation, /"title":"Desktop diagnostics"/)
+  assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
+    'An agent-owned confirmation must never open a native modal over the user window')
+  await app.evaluate(() => globalThis.observationBrowser.present(null))
+  const shell = await app.firstWindow()
+  await shell.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).fill('independent user draft')
+  assert.equal(await shell.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).inputValue(), 'independent user draft')
+  assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].isEnabled()), true)
   assert.match(await call('browser_handle_dialog', {accept: false}), /Change declined/)
   await call('browser_click', {target: '#confirm'})
   assert.match(await call('browser_handle_dialog', {accept: true}), /Change applied/)
+  // Electron replaces prompt() before Chromium's dialog manager. Preserve the
+  // explicit unsupported observation; do not fabricate a prompt response.
+  assert.match(await call('browser_click', {target: '#prompt'}), /prompt\(\) is not supported/)
+  await call('browser_click', {target: '#alert'})
+  assert.match(await call('browser_handle_dialog', {accept: true}), /Alert closed/)
+  assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0)
   await app.evaluate(async ({BrowserWindow}, path) => {
     const window = BrowserWindow.getAllWindows()[0]
     const guest = window.contentView.children.find(view => view.webContents && view.webContents !== window.webContents && view.webContents.getURL().startsWith('http://127.0.0.1:'))
     if (!guest) throw new Error('Packaged guest was not created')
     process.getBuiltinModule('node:fs').writeFileSync(path, (await guest.webContents.capturePage()).toPNG())
   }, join(directory, 'guest.png'))
+  await browser.close(); browser = undefined
+  // A lost driver must release its pending dialog without applying the change.
+  // Disconnect CDP without closing its pages, then reconnect to that same guest.
+  driver = await chromium.connectOverCDP(endpoint, {noDefaults: true})
+  const page = await driver.contexts()[0].newPage()
+  await page.goto(url)
+  page.on('dialog', () => {})
+  const pending = page.waitForEvent('dialog')
+  const click = page.locator('#confirm').click().catch(() => {})
+  await pending
+  await driver.close(); driver = undefined
+  await click
+  driver = await chromium.connectOverCDP(endpoint, {noDefaults: true})
+  const retained = driver.contexts()[0].pages()[0]
+  assert.equal(await retained.locator('#decision').textContent(), 'Change declined')
+  retained.once('dialog', dialog => dialog.accept())
+  await retained.locator('#confirm').click()
+  assert.equal(await retained.locator('#decision').textContent(), 'Change applied')
+  await retained.close()
+  await driver.close(); driver = undefined
+  assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0)
   writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', platform: process.platform, writes,
-    checks: ['packaged guest and adapter', 'inline console, exception and 404', 'inline post-action page state', 'successful write with rendering error', 'network response body', 'explicit console read', 'accept and decline guest dialogs without observer interference'], opened}, null, 2))
+    checks: ['packaged guest and adapter', 'inline console, exception and 404', 'inline post-action page state', 'successful write with rendering error', 'network response body', 'explicit console read', 'confirm and alert handled by driver', 'unsupported Electron prompt reported', 'no native modal; user composer remains editable', 'disconnect declines pending dialog; reconnect accepts a new dialog'], opened}, null, 2))
   console.log('PASS packaged Windows browser observations; no inference')
 } finally {
+  await driver?.close()
   await browser?.close()
   await app.evaluate(async () => {await globalThis.observationBrowser?.close()}).catch(() => {})
   await app.close()

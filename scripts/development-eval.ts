@@ -195,10 +195,10 @@ const scenarios: Record<string, (e: Evaluation) => Promise<Json>> = {
       'Browser diagnostics must be observed; the adapter may supply them with the action')
     const check = work.calls.findLast(call => call.target?.definition.name === 'developer_check')!
     assert.equal(check.outcome?.status, 'completed')
-    const evidence = (await e.machine.value(check.args!) as {evidence: {id: string; text: string}[]}).evidence
-    assert.ok(evidence.some(item => item.id === 'work' && item.text.includes('browser_click') && item.text.includes('serve')),
+    const evidence = (await e.machine.value(check.args!) as {evidence: {id: string; content: Json}[]}).evidence
+    assert.ok(evidence.some(item => item.id === 'work' && JSON.stringify(item.content).includes('browser_click') && JSON.stringify(item.content).includes('serve')),
       'The classifier must receive actual browser observations')
-    assert.ok(evidence.some(item => item.id.startsWith('artifact:') && item.text.includes('text/html') && item.text.includes('<')),
+    assert.ok(evidence.some(item => item.id.startsWith('artifact:') && JSON.stringify(item.content).includes('text/html') && JSON.stringify(item.content).includes('<')),
       'The classifier must receive retained UI source')
     const browser = await chromium.launch({headless: true, channel: 'chromium'})
     const food = 'Independent witness oats ' + directory.split('/').at(-1)

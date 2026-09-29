@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
-import { models } from '../composition/models.ts'
+import { models, parseModelCatalog } from '../composition/models.ts'
+import { OpenRouterGeneration } from '../adapters/openrouter/generation.ts'
 import { parseRoutine } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import type { GenerationDescriptor, ModelDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, type GenerationDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Schema } from '../machine/control/tool-definition.ts'
 import { address, type Json } from '../machine/memory/value.ts'
@@ -25,7 +26,7 @@ const chunk = (delta: Json, finish: string | null = null, extra: Record<string, 
 })
 type Request = { body: Record<string, any>; response: ServerResponse }
 
-async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSource = source, output?: Schema, port?: PortDefinition) {
+async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSource = source, output?: Schema, port?: PortDefinition, fastClock = false) {
   const pending: Request[] = []
   const receivers: ((request: Request) => void)[] = []
   const requests: Request[] = []
@@ -42,7 +43,13 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   t.after(async () => { server.closeAllConnections(); await server.close() })
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
-  const catalog = models(catalogSource, { openrouter: 'fixture-key' }, send, ['openrouter-haiku', 'openrouter-haiku-stream'])
+  const connections = ['openrouter-haiku', 'openrouter-haiku-stream']
+  const data = parseModelCatalog(catalogSource, connections)
+  let time = 0
+  const clock = {now: () => time += 1000, wait: async (_ms: number, signal?: AbortSignal) => { signal?.throwIfAborted() }}
+  const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({descriptor: descriptor as GenerationDescriptor,
+    generation: new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock)})), data.preference)
+    : models(catalogSource, { openrouter: 'fixture-key' }, send, connections)
   const selected = catalog.resolve(selection, needs)
   const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\n${stringify({ model: selection })}${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
   const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test')).routines
@@ -205,6 +212,88 @@ test('provider interruption after progress remains unknown across reopening and 
   assert.equal((await second.control.read(c.callId)).records[0]!.content, 'Partial')
   assert.equal((await second.control.read(c.id)).records[0]!.content, 'Partial')
   assert.equal(c.requests.length, 1)
+})
+
+test('a transport interruption before publication retries only inference, retaining prior effects and diagnostics', { timeout: 8000 }, async t => {
+  let effects = 0
+  const echo: Binding = { id: 'echo', version: '1', tool: { definition: { name: 'echo', description: 'Count effects' },
+    async execute() { effects++; return { isError: false, content: 'recorded effect' } } } }
+  const c = await fixture(t, [echo], source, undefined, undefined, true)
+  const first = await c.request()
+  c.event(first.response, chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'accepted', type: 'function', function: { name: 'echo', arguments: '{}' } }] }, 'tool_calls'))
+  c.end(first.response)
+  const running = c.control.run(c.id)
+  const interrupted = await c.request()
+  const call = c.control.view(c.id).calls.at(-1)!
+  const reader = c.control.subscribe(call.id, { signal: t.signal }).getReader()
+  await reader.read()
+  c.clock.time += 1000
+  const progress = reader.read()
+  c.event(interrupted.response, chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'partial', type: 'function', function: { name: 'echo', arguments: '{"unfinished":' } }] }))
+  assert.equal((await progress).value!.records[0]!.kind, 'progress')
+  interrupted.response.destroy()
+  const next = await c.request()
+  // The accepted tool exchange remains in context; partial proposals never enter it.
+  assert.deepEqual(next.body, interrupted.body)
+  assert.equal(effects, 1)
+  c.event(next.response, chunk({ role: 'assistant', content: 'Done' }, 'stop'))
+  c.end(next.response)
+  assert.equal((await running).status, 'completed')
+  const failure = c.control.view(c.id).calls.find(entry => entry.id === call.id)!.outcome!
+  assert.equal(failure.status, 'failed')
+  assert.match(JSON.stringify(failure.content), /UND_ERR_SOCKET/)
+  assert.match(JSON.stringify(failure.content), /pending_tool_calls=1/)
+  assert.match(JSON.stringify(failure.content), /published_chars=0/)
+  assert.equal((await c.control.read(call.id)).records[0]!.kind, 'progress')
+  assert.equal(c.requests.length, 3)
+  assert.equal(effects, 1)
+  await reader.cancel()
+})
+
+test('stream interruption after visible text, refusal or a terminal marker is never retried', { timeout: 8000 }, async t => {
+  for (const mode of ['text', 'refusal', 'terminal']) await t.test(mode, async t => {
+    const c = await fixture(t, [], source, undefined, undefined, true)
+    const { response } = await c.request()
+    const reader = c.reader()
+    await reader.read()
+    c.clock.time += 1000
+    const progress = reader.read()
+    c.event(response, chunk({ role: 'assistant', reasoning: 'private', ...(mode === 'text' ? { content: 'Visible' } : {}),
+      ...(mode === 'refusal' ? { refusal: 'Refused' } : {}) }, mode === 'terminal' ? 'stop' : null))
+    await progress
+    // All writes in this frame finish before the server connection is destroyed.
+    await flush()
+    response.destroy()
+    const outcome = await c.control.run(c.id)
+    assert.equal(outcome.status, 'unknown')
+    assert.match(JSON.stringify(outcome), /UND_ERR_SOCKET/)
+    assert.equal(c.requests.length, 1)
+    const records = (await c.control.read(c.callId)).records
+    if (mode === 'text') assert.equal(records[0]!.content, 'Visible')
+    assert.equal(JSON.stringify(outcome).includes('private'), false)
+    await reader.cancel()
+  })
+})
+
+test('pre-publication transport retries stop at the common model retry budget', { timeout: 8000 }, async t => {
+  const c = await fixture(t, [], source, undefined, undefined, true)
+  const running = c.control.run(c.id)
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const { response } = await c.request()
+    const call = c.control.view(c.id).calls.at(-1)!
+    const reader = c.control.subscribe(call.id, { signal: t.signal }).getReader()
+    await reader.read()
+    c.clock.time += 1000
+    const progress = reader.read()
+    c.event(response, chunk({ role: 'assistant', reasoning: 'private unfinished reasoning' }))
+    await progress
+    response.destroy()
+    await reader.cancel()
+  }
+  assert.equal((await running).status, 'failed')
+  assert.equal(c.requests.length, 4)
+  assert.equal(c.control.view(c.id).calls.length, 4)
+  assert.ok(c.control.view(c.id).calls.every(call => call.outcome?.status === 'failed'))
 })
 
 test('EOF, provider errors and content after terminal evidence cannot become a successful generation', { timeout: 5000 }, async t => {

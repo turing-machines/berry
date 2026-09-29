@@ -4,8 +4,10 @@ import { validateValue, type ToolDefinition } from '../../machine/control/tool-d
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { transportError } from '../models/transport.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
 import { readQuestions, readClassification, type Classification, type ClassificationInput } from '../../machine/models/classification.ts'
+import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification implements Classification {
@@ -36,7 +38,16 @@ export class OpenRouterClassification implements Classification {
     }
     if (input.state !== null && typeof input.state !== 'string' && typeof input.state !== 'object') throw new Error('Unsupported System One state')
     const retry = readRetry(input.retry)
-    return immutable({ model: this.#descriptor.id, state: input.state, questions, ...(retry ? { retry } : {}) })
+    const prepared = immutable({ model: this.#descriptor.id, state: input.state, questions, ...(retry ? { retry } : {}) })
+    ModelConstraintError.check(this.#capacity(prepared))
+    return prepared
+  }
+
+  #capacity(prepared: Record<string, Json>) {
+    const {retry: _retry, ...payload} = prepared
+    return inputLimit(payload, this.#descriptor.max_input_tokens ?? this.#descriptor.context_length)
+      ?? Object.entries(payload.questions as Record<string, Json>).map(([name, question]) =>
+        inputLimit({state: payload.state!, questions: {[name]: question}}, this.#descriptor.context_length, 0, `question:${name}`)).find(Boolean)
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
@@ -47,10 +58,9 @@ export class OpenRouterClassification implements Classification {
         throw new Error('Invalid classification request')
       }
       request = this.prepare(value, {})
-    } catch { return { isError: true, content: 'Invalid prepared classification request' } }
+    } catch (error) { return {isError: true, content: error instanceof ModelConstraintError
+      ? error.content : 'Invalid prepared classification request'} }
     const { retry, ...payload } = request as Record<string, Json>
-    const overflow = inputLimit(payload, this.#descriptor.context_length)
-    if (overflow) return {isError: true, content: overflow}
     await waitForRetry(retry, this.#clock, call.signal)
     let wire: Record<string, Json>
     try {
@@ -66,7 +76,7 @@ export class OpenRouterClassification implements Classification {
         return { isError: true, content: apiError('OpenRouter classification', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof APIConnectionError) return { isError: true, content: apiError('OpenRouter classification', undefined) }
-      throw error
+      throw transportError(error)
     }
     try {
       if (!wire || typeof wire.model !== 'string') throw new Error('Missing serving model')

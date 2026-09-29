@@ -4,7 +4,7 @@ import { validateInput } from '../../machine/control/tool-definition.ts'
 import { address } from '../../machine/memory/value.ts'
 import type { BundleLimits } from '../../machine/memory/bundle.ts'
 import { readDirectory, directoryLimits, directoryBundleLimits } from './directory.ts'
-import { Workspace, Refusal } from './workspace.ts'
+import { Workspace, Refusal, workspacePath } from './workspace.ts'
 
 // This grant covers retained directory snapshots shared by the machine, not
 // arbitrary addressed values, executions, or compositions. No mutable registry.
@@ -20,7 +20,7 @@ export function directoryTools(workspace: Workspace, content: DirectoryContent):
     const definition = { name, description: write
       ? 'Restore a retained directory snapshot to an absent workspace path. Requires root from import_directory or an explicitly admitted directory bundle. Restores exact bytes and empty directories; refuses existing destinations and other content types. Parent must exist. All directory snapshots are shared under this grant.'
       : 'Retain a selected workspace directory as an immutable bundle graph. Captures every regular file, including binary bytes and empty directories, within 1024 entries, 32 levels, 1 MiB per file and 16 MiB total. Refuses links and partial capture. Returns a root for export_directory. This is a bounded observation, not an atomic filesystem snapshot.',
-    input: { type: 'object' as const, properties: { path: { type: 'string' as const }, ...(write ? { root: { type: 'string' as const } } : {}) },
+    input: { type: 'object' as const, properties: { path: workspacePath, ...(write ? { root: { type: 'string' as const } } : {}) },
       required: write ? ['path', 'root'] : ['path'], additionalProperties: false }, output: { type: 'object' as const } }
     const tool: Tool = { definition, async execute(args, call) {
       validateInput(definition, args)

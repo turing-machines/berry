@@ -20,6 +20,27 @@ async function fixture(t: TestContext) {
   return { root, workspace, call }
 }
 
+test('directory root has a default spelling while relative names remain literal children', async t => {
+  const f = await fixture(t)
+  await writeFile(join(f.root, 'photo.jpg'), 'Photo')
+  for (const args of [{}, {path: ''}, {path: '.'}, {path: f.root}]) {
+    const result = await f.call('list_directory', args)
+    assert.equal(result.isError, false)
+    assert.deepEqual((result.content as {entries: unknown}).entries, [{name: 'photo.jpg', type: 'file'}])
+  }
+  const absent = await f.call('list_directory', {path: 'workspace'})
+  assert.equal(absent.isError, true)
+  assert.match(String(absent.content), /Path does not exist: "workspace".*use "\."/)
+  await mkdir(join(f.root, 'workspace'))
+  await writeFile(join(f.root, 'workspace', 'child'), 'Child')
+  const child = await f.call('list_directory', {path: 'workspace'})
+  assert.deepEqual((child.content as {entries: unknown}).entries, [{name: 'child', type: 'file'}])
+  for (const path of ['', '../outside']) {
+    const refused = await f.call('write_file', {path, content: 'Do not write'})
+    assert.equal(refused.isError, true)
+  }
+})
+
 test('UTF-8 file windows preserve BOM and hash all bytes; empty files and pages are explicit', async t => {
   const f = await fixture(t)
   const content = '\ufeffOne\r\n🌍 Two\nThree'
@@ -54,6 +75,78 @@ test('create, exact edit, external change and stale writes obey optimistic versi
   assert.equal((await f.call('edit_file', { path: 'x', version: edited.version, oldText: 'One', newText: 'Wrong' })).isError, true)
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'External')
   assert.deepEqual(await readdir(f.root), ['x'])
+  const current = await f.workspace.read('x', signal)
+  for (const [name, args] of [
+    ['write_file', {path: 'x', content: 'Wrong', version: current.version.slice(7)}],
+    ['edit_file', {path: 'x', oldText: 'External', newText: 'Wrong', version: current.version.slice(7)}],
+  ] as const) {
+    const refused = await f.call(name, args)
+    assert.equal(refused.isError, true)
+    assert.match(String(refused.content), /complete version.*sha256:/)
+    assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'External')
+  }
+  const recovered = await f.call('edit_file', {path: 'x', oldText: 'External', newText: 'Updated', version: current.version})
+  assert.equal(recovered.isError, false)
+  assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'Updated')
+})
+
+test('write_file creates shared missing parents for a batch without weakening exclusive creation', async t => {
+  const f = await fixture(t)
+  const results = await Promise.all(Array.from({length: 6}, (_, index) => f.call('write_file', {
+    path: index % 2 ? join(f.root, 'project/agent', index + '.md') : 'project/agent/' + index + '.md',
+    content: 'Routine ' + index,
+  })))
+  assert.ok(results.every(result => !result.isError))
+  for (let index = 0; index < results.length; index++) {
+    assert.equal(await readFile(join(f.root, 'project/agent', index + '.md'), 'utf8'), 'Routine ' + index)
+  }
+  assert.deepEqual(await readdir(join(f.root, 'project/agent')), ['0.md', '1.md', '2.md', '3.md', '4.md', '5.md'])
+  const competing = await Promise.all(['first', 'second'].map(content => f.call('write_file', {path: 'new/nested/file', content})))
+  assert.equal(competing.filter(result => !result.isError).length, 1)
+  assert.equal(await readFile(join(f.root, 'new/nested/file'), 'utf8'), 'first')
+  assert.deepEqual(await readdir(join(f.root, 'new/nested')), ['file'])
+})
+
+test('automatic parents preserve boundary, replacement and pre-mutation validation rules', async t => {
+  const f = await fixture(t)
+  await writeFile(join(f.root, 'regular'), 'Keep')
+  await mkdir(join(f.root, 'directory'))
+  await symlink(join(f.root, 'directory'), join(f.root, 'alias'), 'junction')
+  for (const path of ['regular/child/file', 'alias/child/file', '../outside/nested/file', join(f.root + '-outside', 'nested/file')]) {
+    const result = await f.call('write_file', {path, content: 'Refuse'})
+    assert.equal(result.isError, true, path)
+  }
+  assert.equal(await readFile(join(f.root, 'regular'), 'utf8'), 'Keep')
+  assert.deepEqual(await readdir(join(f.root, 'directory')), [])
+  for (const content of ['\ud800', 'x'.repeat(f.workspace.maxBytes + 1), 'text\0binary']) {
+    await assert.rejects(f.workspace.write('invalid/parent/file', content, undefined, signal), /UTF-8/)
+  }
+  await assert.rejects(f.workspace.write('cancelled/parent/file', 'x', undefined, AbortSignal.abort()), /abort/i)
+  await assert.rejects(f.workspace.write('replacement/parent/file', 'x', 'sha256:' + '0'.repeat(64), signal), /does not exist/)
+  await assert.rejects(f.workspace.edit('edit/parent/file', 'sha256:' + '0'.repeat(64), 'x', 'y', signal), /does not exist/)
+  assert.deepEqual((await readdir(f.root)).sort(), ['alias', 'directory', 'regular'])
+})
+
+test('text windows bound bytes as well as lines and never silently cut a line', async t => {
+  const f = await fixture(t)
+  const line = '🌍'.repeat(1000) + '\n'
+  await writeFile(join(f.root, 'lines.txt'), line.repeat(20))
+  const first = await f.workspace.window('lines.txt', 0, 1000, signal)
+  assert.ok(Buffer.byteLength(first.content) <= 32768)
+  assert.ok(first.next && first.next < 20)
+  let content = first.content, page = first
+  while (page.next !== undefined) {
+    page = await f.workspace.window('lines.txt', page.next, 1000, signal)
+    assert.equal(page.version, first.version)
+    content += page.content
+  }
+  assert.equal(content, line.repeat(20))
+  await writeFile(join(f.root, 'large-line.json'), 'x'.repeat(768509))
+  const refused = await f.call('read_text_file', {path: 'large-line.json', limit: 1})
+  assert.equal(refused.isError, true)
+  assert.match(String(refused.content), /line 0.*768509.*32768/)
+  assert.ok(JSON.stringify(refused).length < 1000)
+  assert.equal((await f.workspace.read('large-line.json', signal)).bytes, 768509)
 })
 
 test('absolute and relative paths address the same workspace files without widening authority', async t => {
@@ -100,7 +193,7 @@ test('file paths refuse escape, symlinks, root replacement and invalid or oversi
   for (const path of ['../escape', '/tmp/outside', 'linked', 'linked/new', 'invalid', 'binary', 'large', '.']) {
     await assert.rejects(f.workspace.read(path, signal))
   }
-  await assert.rejects(f.workspace.write('nested/missing/new', 'x', undefined, signal), /does not exist/)
+  await assert.rejects(f.workspace.write('linked/missing/new', 'x', undefined, signal), /Links/)
   await assert.rejects(f.workspace.write('new', '\ud800', undefined, signal), /UTF-8/)
   await assert.rejects(f.workspace.write('new', 'x'.repeat(f.workspace.maxBytes + 1), undefined, signal), /1 MiB/)
   const original = f.workspace.version
@@ -110,6 +203,8 @@ test('file paths refuse escape, symlinks, root replacement and invalid or oversi
   t.after(() => rm(moved, { recursive: true, force: true }))
   await mkdir(f.root)
   await assert.rejects(f.workspace.directory(), /root has changed/)
+  await assert.rejects(f.workspace.write('new/child/file', 'x', undefined, signal), /root has changed/)
+  assert.deepEqual(await readdir(f.root), [])
   assert.notEqual(new Workspace(f.root).version, original)
 })
 

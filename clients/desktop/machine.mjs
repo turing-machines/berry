@@ -91,7 +91,21 @@ export class DesktopMachine {
         ...(options.environment.BERRY_SERVER_PORT === undefined ? {} : { BERRY_SERVER_PORT: options.environment.BERRY_SERVER_PORT }) },
     })
     this.#child = child
-    child.stderr.on('data', () => {})
+    let diagnostics = ''
+    const redact = text => Object.values(credentials).filter(value => typeof value === 'string' && value)
+      .reduce((result, secret) => result.replaceAll(secret, '[redacted]'), text)
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', text => { diagnostics = (diagnostics + text).slice(-65536) })
+    child.on('message', message => {
+      if (message?.type === 'failed' && typeof message.message === 'string') diagnostics = (diagnostics + '\n' + message.message).slice(-65536)
+    })
+    // Keep a bounded host failure after the process and its HTTP endpoint are
+    // gone. This is diagnostic evidence, never another machine state owner.
+    child.once('exit', (code, signal) => {
+      if (code === 0 && signal === null) return
+      void writeFile(join(options.directory, 'backend-error.json'), JSON.stringify({at: Date.now(), code, signal,
+        diagnostics: redact(diagnostics)}), {mode: 0o600}).catch(() => {})
+    })
     this.#exited = new Promise(resolve => {
       const exited = () => { if (this.#child === child) { this.#child = undefined; this.#connection = undefined; this.#change('Stopped') }; resolve() }
       child.once('exit', exited)

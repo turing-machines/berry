@@ -21,7 +21,7 @@ console.log(directory)
 let requests = 0
 const usage: unknown[] = []
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
-  assert.ok(++requests <= 6, 'Review calibration request allowance exceeded')
+  assert.ok(++requests <= 7, 'Review calibration request allowance exceeded')
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'typesafe/jev-1.13')
   writeFileSync(join(directory, `request-${requests}.json`), JSON.stringify(request, null, 2))
@@ -83,8 +83,8 @@ let fixture = evidence
 let builds = 0
 let feedback: string[] = []
 const observations: Binding[] = [
-  {id: 'select_agent', version: '1', tool: {
-    definition: {name: 'select_agent', description: 'Observe a calibration publication intent.', input: {type: 'object'}, output: {type: 'object'}},
+  {id: 'install_agent', version: '1', tool: {
+    definition: {name: 'install_agent', description: 'Observe a calibration publication intent.', input: {type: 'object'}, output: {type: 'object'}},
     async execute(args) { return {isError: false, content: args as Json} },
   }},
   {id: 'developer_build', version: '1', tool: {
@@ -160,7 +160,10 @@ try {
   }
   // Exact review evidence from the desktop-created tracker that passed page
   // reload but lost its browser-local diary after the service origin changed.
-  const browserStorage = JSON.parse(readFileSync('tests/fixtures/development-browser-storage.json', 'utf8'))
+  const browserBytes = readFileSync('tests/fixtures/development-browser-storage.bundle')
+  const browserEvidence = importBundle(browserBytes)
+  await machine.admit(browserBytes)
+  const browserStorage = browserEvidence.memory.get(browserEvidence.root)
   const id = await machine.start('developer_check', browserStorage,
     routines.find(item => item.binding.id === 'developer_check')!.permissions,
     {calls: 5, steps: 10, concurrency: 1, deadline: Date.now() + 60000})
@@ -172,7 +175,10 @@ try {
   console.log('PASS browser-only persistence regression')
   // Exact installed sources from a failed desktop product run: the builder
   // delivered built-in site calls despite an explicitly requested process.
-  const missingProcess = JSON.parse(readFileSync('tests/fixtures/development-missing-process.json', 'utf8'))
+  const processBytes = readFileSync('tests/fixtures/development-missing-process.bundle')
+  const processEvidence = importBundle(processBytes)
+  await machine.admit(processBytes)
+  const missingProcess = processEvidence.memory.get(processEvidence.root)
   const processReview = await machine.start('developer_check', missingProcess,
     routines.find(item => item.binding.id === 'developer_check')!.permissions,
     {calls: 5, steps: 10, concurrency: 1, deadline: Date.now() + 60000})
@@ -182,4 +188,19 @@ try {
   assert.equal((processVerdict.content as any).required_behavior.choice, 'implement_missing_requirements',
     'Built-in hosting cannot substitute an explicitly requested authored process')
   console.log('PASS missing authored process regression')
+  // Retained desktop trajectory: working photo uploads did not make the
+  // authored files part of the artifact or make a non-restoring server durable.
+  const incompleteBytes = readFileSync('tests/fixtures/development-incomplete-host.bundle')
+  const incomplete = importBundle(incompleteBytes)
+  await machine.admit(incompleteBytes)
+  const incompleteReview = await machine.start('developer_check', incomplete.memory.get(incomplete.root),
+    routines.find(item => item.binding.id === 'developer_check')!.permissions,
+    {calls: 5, steps: 10, concurrency: 1, deadline: Date.now() + 60000})
+  const incompleteVerdict = await machine.run(incompleteReview)
+  writeFileSync(join(directory, 'incomplete-host.json'), JSON.stringify(incompleteVerdict, null, 2))
+  assert.equal(incompleteVerdict.status, 'completed')
+  assert.equal((incompleteVerdict.content as any).artifact_sources.choice, 'retain_authored_process_and_ui_sources_in_bundle')
+  assert.equal((incompleteVerdict.content as any).code_correctness.choice, 'correct_logic_or_calculation')
+  assert.equal((incompleteVerdict.content as any).service_lifecycle.choice, 'restore_continuing_services_and_stop_temporary_tests')
+  console.log('PASS incomplete hosted application: precise source, failure and lifecycle criteria')
 } finally { await machine.close(); javascript.close() }

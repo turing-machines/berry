@@ -14,7 +14,9 @@ else {
   let window, assets, resident, machine, browser
   app.on('window-all-closed', () => { if (!resident) app.quit() })
   app.whenReady().then(async () => {
-    assets = await serveAssets(join(app.getAppPath(), 'renderer'))
+    const clientPort = app.commandLine.getSwitchValue('client-port')
+    if (clientPort && (!/^\d+$/.test(clientPort) || Number(clientPort) > 65535)) throw new Error('Invalid client port')
+    assets = await serveAssets(join(app.getAppPath(), 'renderer'), clientPort ? Number(clientPort) : 17891)
     const directory = app.getPath('userData')
     const credentials = join(directory, 'credentials.bin')
     await mkdir(directory, { recursive: true, mode: 0o700 })

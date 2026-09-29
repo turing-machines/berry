@@ -1,12 +1,15 @@
 import { encode, type Json } from '../memory/value.ts'
+import { exceededConstraints } from './constraints.ts'
 
 // Planning estimate, not provider billing or an exact tokenizer. The catalog
 // supplies capacity; this conservative text policy leaves half the usual
 // four-byte estimate as headroom. Provider rejection remains authoritative.
-export function inputLimit(value: Json, contextLength: number, outputTokens = 0) {
+export function inputLimit(value: Json, contextLength: number, outputTokens = 0, scope = 'request') {
   const bytes = new TextEncoder().encode(encode(value)).length
   const maximum = Math.max(0, contextLength - outputTokens) * 2
-  return bytes <= maximum ? undefined : contextError(contextLength, maximum, bytes)
+  const constraints = exceededConstraints([{name: 'context', scope, unit: 'utf8_bytes',
+    value: bytes, maximum, estimated: true}])
+  return constraints.length ? {error: {...contextError(contextLength, maximum, bytes).error, constraints}} : undefined
 }
 
 export function contextError(contextLength: number, maximum?: number, bytes?: number) {

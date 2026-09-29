@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { parseRoutine, readRoutine } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
 import type { Json } from '../machine/memory/value.ts'
@@ -19,6 +19,13 @@ const result = { answers, usage: classification.usage, metadata: { model: classi
 const needs = { operation: 'classification' as const }
 const selection = { provider: 'openrouter', id: 'typesafe/jev-1.13' }
 const call = { id: 'machine-classification', signal: new AbortController().signal }
+
+test('routine diagnostics distinguish generation output from classification questions', () => {
+  assert.throws(() => readRoutine({...definition, model: {select: {operation: 'generation'}}}), /questions declare classification.*remove questions and declare output/)
+  const {questions: unused, ...generation} = definition
+  assert.equal(readRoutine({...generation, model: {select: {operation: 'generation'}}}).questions, undefined)
+  assert.deepEqual(readRoutine({...definition, model: {select: {operation: 'classification'}}}).questions, definition.questions)
+})
 
 test('classification validates all three question and answer types against the original criteria', () => {
   assert.deepEqual(readQuestions(questions), questions)
@@ -147,4 +154,40 @@ test('classification routine returns structured answers after restart without re
   assert.equal((await changed.control.run(id)).status, 'failed')
   assert.equal(requests, 1)
   await changed.control.close()
+})
+
+test('classification partitions independent questions before dispatch and joins answers by identity', async () => {
+  const data = parse(declaration)
+  const descriptor = data.models.find((d: any) => d.connection === 'openrouter-jev')
+  descriptor.context_length = 1000
+  descriptor.max_input_tokens = 1000
+  const states: Json[] = [], names: string[] = []
+  const qs = Object.fromEntries(Array.from({length: 8}, (_, i) => ['q' + i, {type: 'noul', instructions: 'Evaluate this criterion. '.repeat(25)}]))
+  const catalog = models(stringify(data), {openrouter: 'fixture'}, async (_url, init) => {
+    const request = JSON.parse(String(init?.body))
+    states.push(request.state)
+    names.push(...Object.keys(request.questions))
+    return Response.json({model: descriptor.id, answers: Object.fromEntries(Object.keys(request.questions).map(name =>
+      [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])), usage: {input_tokens: 100, output_tokens: 0}})
+  }, ['openrouter-jev'])
+  const native = readRoutine({...definition, definition: {...definition.definition, name: 'batch'}, instructions: 'Evaluate the full input.', questions: qs})
+  const routine = composeRoutines([native], catalog, [], ['openrouter-jev']).routines[0]!
+  const {control} = await setup([...catalog.bindings, routine.binding])
+  try {
+    const id = await control.start('batch', 'the same complete input', routine.permissions, limits)
+    const outcome = await control.run(id)
+    assert.equal(outcome.status, 'completed')
+    assert.ok(states.length > 1)
+    assert.deepEqual([...names].sort(), Object.keys(qs).sort())
+    assert.ok(states.every(state => JSON.stringify(state) === JSON.stringify(states[0])))
+    assert.deepEqual(outcome.content, Object.fromEntries(Object.keys(qs).map(name => [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])))
+    const calls = control.view(id).calls
+    assert.equal(calls.length, states.length)
+    assert.equal(new Set(calls.map(c => c.id.split('/').slice(0, -1).join('/'))).size, 1, 'All independent requests are proposed in one fan-out')
+    const tooBig = await control.start('batch', 'x'.repeat(4000), routine.permissions, limits)
+    const rejected = await control.run(tooBig)
+    assert.equal(rejected.status, 'failed')
+    assert.equal((rejected.content as any).error.type, 'context_length_exceeded')
+    assert.equal(control.view(tooBig).calls.length, 0, 'An indivisible oversized input starts no partial review')
+  } finally {await control.close()}
 })

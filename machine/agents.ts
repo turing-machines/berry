@@ -3,6 +3,7 @@ import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, immutable, type Json } from './memory/value.ts'
+import { isObject } from '../utils/object.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
 type ListedEntry = PublicEntry & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string; selection?: Machine['selections'][number] }>
@@ -23,6 +24,7 @@ export class Agents {
   #installations: Machine['installations'] | undefined
   #selections: Machine['selections'] | undefined
   #entries = new Map<string, ListedEntry>()
+  readonly #previews = new Map<string, Promise<string>>()
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
     if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry.target) {
@@ -97,17 +99,52 @@ export class Agents {
     if (!this.#opened(initial)) throw new Error('Unknown public agent instance')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
     const definition = initial.target.definition
+    const available = entry?.available === true
+    const continuable = available && this.#machine.canResume(execution.id)
+    const reason = !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
+      : execution.outcome && !continuable ? 'This instance has finished and does not support continuation' : undefined
+    const activity = this.#machine.queries.activity(id)
+    // Interface metadata never decides lifetime. A continuing binding can wait
+    // between bounded executions; outcome still describes the last work only.
+    const status = !execution.outcome ? execution.status as 'running' | 'idle'
+      : !available ? 'unknown' as const
+      : continuable ? 'idle' as const : 'terminated' as const
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
       ...(definition.title === undefined ? {} : {title: definition.title}),
       executionId: execution.id, conversation: entry?.conversation === true,
-      ...(entry && 'reason' in entry && entry.reason !== undefined ? {reason: entry.reason} : {}),
-      available: entry?.available === true, outcome: execution.outcome, waitingInput: execution.waitingInput })
+      ...(reason === undefined ? {} : {reason}),
+      startedAt: activity.startedAt, updatedAt: activity.updatedAt, revision: activity.revision,
+      acceptsInput: available && (execution.outcome ? continuable : execution.target.port?.input === true),
+      available, status, outcome: execution.outcome, waitingInput: execution.waitingInput })
   }
 
-  instances(after = 0, limit = 64, target?: string) {
+  async describe(id: string) {
+    const instance = this.instance(id), input = this.#machine.queries.activity(id).input
+    if (input === null) return {...instance, preview: ''}
+    let preview = this.#previews.get(input)
+    if (!preview) {
+      preview = this.#machine.value(input).then(value => {
+        const brief = (text: string) => text.slice(0, 512).replace(/\s+/g, ' ').trim().slice(0, 200)
+        if (typeof value === 'string') return brief(value)
+        if (isObject(value) && Array.isArray(value.parts)) {
+          return brief(value.parts.slice(0, 8).map(part => isObject(part)
+            ? typeof part.text === 'string' ? brief(part.text)
+              : typeof part.mediaType === 'string' ? `[${brief(typeof part.filename === 'string' ? part.filename : part.mediaType)}]` : ''
+            : '').filter(Boolean).join(' '))
+        }
+        // Structured input is opaque application data. Do not stringify media
+        // bytes or guess a task title from arbitrary nested fields.
+        return Array.isArray(value) ? 'Structured input (array)' : isObject(value) ? 'Structured input (object)' : String(value)
+      }).catch(error => { this.#previews.delete(input); throw error })
+      this.#previews.set(input, preview)
+    }
+    return {...instance, preview: await preview}
+  }
+
+  async instances(after = 0, limit = 64, target?: string) {
     const page = this.#machine.queries.list({ roots: true, after, limit, ...(target === undefined ? {} : { target }) })
-    return { ...page, items: page.items.filter(execution => this.#opened(execution))
-      .map(execution => this.instance(execution.id)) }
+    return { ...page, items: await Promise.all(page.items.filter(execution => this.#opened(execution))
+      .map(execution => this.describe(execution.id))) }
   }
 
   #accepted(target: string) {
@@ -146,7 +183,7 @@ export class Agents {
   resume(id: string): Promise<string> {
     const previous = this.#machine.inspect(id), entry = this.#retained(previous.target.id)
     this.instance(this.#machine.queries.first(id))
-    if (!entry?.conversation || previous.parentCallId !== null) throw new Error('Execution does not expose a public conversation')
+    if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
     if (!entry.available) throw new Error('Agent is unavailable')
     return this.#machine.resume(id, this.#limits(), entry.permissions)
   }

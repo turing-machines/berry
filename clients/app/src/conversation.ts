@@ -34,6 +34,11 @@ export type Snapshot = Readonly<{
   error?: string | undefined
 }>
 
+export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
+  return state.instances?.find(instance => instance.id === state.instanceId)
+    ?? state.agents?.find(agent => agent.id === state.agentId)
+}
+
 const empty: Draft = { text: '', attachments: [] }
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
 const retryable = (error: unknown) => error === undefined || error instanceof TypeError
@@ -166,6 +171,7 @@ export class Conversation {
       }
       this.#publish({ status: 'connected' })
       if (id && agent.conversation) this.#observe(id, lifetime.signal)
+      void this.#observeAgents(lifetime.signal)
       return
     } catch (error) {
       if (!await this.#retry(error, ++failures, lifetime.signal)) return
@@ -210,7 +216,7 @@ export class Conversation {
     } finally { this.#publish({ launching: false }) }
   }
 
-  async refreshAgents(): Promise<void> {
+  async refreshAgents(reportError = true): Promise<void> {
     const signal = this.#lifetime.signal
     try {
       const info = await this.#api.info(signal)
@@ -218,8 +224,19 @@ export class Conversation {
       signal.throwIfAborted()
       if (info.machineId === this.#snapshot.machineId) this.#publish({ agents: info.agents, instances })
     } catch (error) {
-      if (!signal.aborted) this.#publish({ error: errorText(error) })
+      if (!signal.aborted && (reportError || !retryable(error))) this.#publish({ error: errorText(error) })
     }
+  }
+
+  // Instances may be opened by another agent or client while this conversation
+  // is idle. Observation cannot start work, select a view or change its draft.
+  async #observeAgents(signal: AbortSignal): Promise<void> {
+    try {
+      while (!signal.aborted) {
+        await pause(1000, signal)
+        if (this.#snapshot.status === 'connected') await this.refreshAgents(false)
+      }
+    } catch (error) { if (!signal.aborted) this.#publish({error: errorText(error)}) }
   }
 
   async removeAgent(id: string): Promise<void> {
@@ -263,9 +280,12 @@ export class Conversation {
 
   async send(): Promise<void> {
     let id = this.#snapshot.executionId
-    const agent = this.#snapshot.instances?.find(instance => instance.id === this.#snapshot.instanceId)
-      ?? this.#snapshot.agents?.find(agent => agent.id === this.#snapshot.agentId)
+    const agent = selectedAgent(this.#snapshot)
     if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
+    if ('acceptsInput' in agent && !agent.acceptsInput) {
+      this.#publish({error: agent.reason ?? 'This instance cannot accept input'})
+      return
+    }
     const signal = this.#lifetime.signal
     try {
       let pending = this.#saved.pending

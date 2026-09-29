@@ -11,7 +11,9 @@ parentPort.on('message', async ({ id, source, input }: { id: number; source: str
     const cause = error instanceof Error ? error.cause as { stack?: unknown } | undefined : undefined
     const locations = cause && typeof cause.stack === 'string'
       ? [...cause.stack.matchAll(/\broutine\.js:\d+(?::\d+)?\b/g)].slice(0, 8).map(match => match[0]).join(', ') : ''
+    const line = /routine\.js:(\d+)/.exec(locations)?.[1]
+    const excerpt = line ? source.split('\n')[Number(line) - 1]?.trim().slice(0, 240) : undefined
     parentPort!.postMessage({ id, error: `JavaScript step failed: ${error instanceof Error
-      ? error.message.slice(0, 2048) : 'Guest threw a non-Error value'}${locations ? ` (${locations})` : ''}` })
+      ? error.message.slice(0, 1700) : 'Guest threw a non-Error value'}${locations ? ` (${locations})` : ''}${excerpt ? ` Source: ${excerpt}` : ''}` })
   }
 })

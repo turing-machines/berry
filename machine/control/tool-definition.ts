@@ -85,7 +85,7 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
   if (typeof value === 'number' && (schema.minimum !== undefined && value < schema.minimum
     || schema.maximum !== undefined && value > schema.maximum)) {
     throw new Error(`${path}: expected ${[schema.minimum === undefined ? '' : `>= ${schema.minimum}`,
-      schema.maximum === undefined ? '' : `<= ${schema.maximum}`].filter(Boolean).join(' and ')}`)
+      schema.maximum === undefined ? '' : `<= ${schema.maximum}`].filter(Boolean).join(' and ')}; received ${value}${schema.description ? `. ${schema.description}` : ''}`)
   }
   if (schema.type === 'array') (value as readonly unknown[]).forEach((item, i) => validateValue(item, schema.items!, `${path}[${i}]`))
   if (schema.type === 'object') {
@@ -109,11 +109,15 @@ export function validateInput(definition: ToolDefinition, args: unknown): void {
     if (args !== undefined) encode(args)
     if (definition.input || args !== undefined) validateValue(args, definition.input ?? { type: 'string' })
   } catch (error) {
-    throw new InvalidParams(error instanceof Error ? error.message : 'Invalid invocation parameters', {cause: error})
+    throw new InvalidParams(`Input of ${definition.name}: ${error instanceof Error ? error.message : 'Invalid invocation parameters'}`, {cause: error})
   }
 }
 
 export function validateOutput(definition: ToolDefinition, value: unknown): void {
   encode(value)
-  validateValue(value, definition.output ?? { type: 'string' })
+  try { validateValue(value, definition.output ?? { type: 'string' }) }
+  catch (error) {
+    throw new Error(`Output of ${definition.name}: ${error instanceof Error ? error.message : 'Invalid result'}${definition.output === undefined
+      ? '. No output schema is declared; the default is text. Declare output for a structured result.' : ''}`, {cause: error})
+  }
 }

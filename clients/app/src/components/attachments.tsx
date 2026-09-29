@@ -1,6 +1,7 @@
 import { memo, useEffect, useState } from 'react'
 import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import type { Environment } from '../platform/environment.ts'
 import { Media } from '../platform/media'
@@ -8,22 +9,22 @@ import { useTheme } from '../theme.tsx'
 import { Button, type IconName } from './button.tsx'
 
 export type MediaPart = Exclude<Part, { text: string }>
-export const mediaUri = (part: MediaPart): string => 'raw' in part ? `data:${part.mediaType};base64,${part.raw}` : part.url
+export const mediaUri = (part: MediaPart): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
 const name = (part: MediaPart) => part.filename ?? part.mediaType
-const glyph = (part: MediaPart): IconName => part.mediaType.startsWith('audio/') ? 'musical-note-outline'
-  : part.mediaType.startsWith('video/') ? 'videocam-outline' : part.mediaType === 'application/pdf' ? 'document-text-outline' : 'document-outline'
-const visual = (part: MediaPart) => /^(image|video)\//.test(part.mediaType)
+const glyph = (part: MediaPart): IconName => new MediaType(part.mediaType).type === 'audio' ? 'musical-note-outline'
+  : new MediaType(part.mediaType).type === 'video' ? 'videocam-outline' : new MediaType(part.mediaType).essence === 'application/pdf' ? 'document-text-outline' : 'document-outline'
+const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(part.mediaType).type)
 const bytes = (part: MediaPart) => 'raw' in part ? `${Math.ceil(part.raw.length * 0.75 / 1024)} KB · ${part.mediaType}` : part.mediaType
 
 function Thumbnail({ part, onAspect }: { part: MediaPart; onAspect?: (aspect: number) => void }) {
   const uri = mediaUri(part)
   useEffect(() => {
-    if (!onAspect || !part.mediaType.startsWith('image/')) return
+    if (!onAspect || new MediaType(part.mediaType).type !== 'image') return
     let live = true
     Image.getSize(uri, (width, height) => { if (live && width && height) onAspect(width / height) }, () => {})
     return () => { live = false }
   }, [uri, part.mediaType, onAspect])
-  return part.mediaType.startsWith('image/')
+  return new MediaType(part.mediaType).type === 'image'
     ? <Image accessibilityLabel={name(part)} source={{ uri }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
     : <Media part={part} thumbnail />
 }
@@ -60,11 +61,11 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
         return <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
           style={{ backgroundColor: color.fill, width: pictures.length === 1 || pictures.length === 3 && at === 0 ? width : cell, height, overflow: 'hidden' }}>
           <Thumbnail part={part} {...(pictures.length === 1 ? { onAspect: setAspect } : {})} />
-          {part.mediaType.startsWith('video/') && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}><Ionicons name="play-circle" size={38} color="white" /></View>}
+          {new MediaType(part.mediaType).type === 'video' && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, justifyContent: 'center', alignItems: 'center' }}><Ionicons name="play-circle" size={38} color="white" /></View>}
         </Pressable>
       })}
     </View>}
-    {parts.map((part, index) => visual(part) ? null : part.mediaType.startsWith('audio/')
+    {parts.map((part, index) => visual(part) ? null : new MediaType(part.mediaType).type === 'audio'
       ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
       : <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
         style={{ flexDirection: 'row', gap: 10, alignItems: 'center', borderRadius: 14, backgroundColor: color.fill, padding: 10 }}>
@@ -88,7 +89,7 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
       <Button label="Close viewer" icon="close" compact onPress={close} />
     </View>
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
-      {part.mediaType.startsWith('image/') ? <Image accessibilityLabel={name(part)} source={{ uri: mediaUri(part) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} /> : <Media key={index} part={part} />}
+      {new MediaType(part.mediaType).type === 'image' ? <Image accessibilityLabel={name(part)} source={{ uri: mediaUri(part) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} /> : <Media key={index} part={part} />}
     </View>
     {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, padding: 12 }}>{error}</Text>}
     {parts.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 14 }}>

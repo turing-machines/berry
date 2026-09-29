@@ -1,11 +1,12 @@
 import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
 import type { Json } from '../../machine/memory/value.ts'
-import { Workspace, Refusal } from './workspace.ts'
+import { Workspace, Refusal, workspacePath } from './workspace.ts'
 import { readContent } from '../../machine/ports/content.ts'
 
 const text: Schema = { type: 'string' }
 const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000 }
+const version: Schema = { type: 'string', description: 'Complete version returned by read_text_file or the last successful write, including the sha256: prefix. Copy it unchanged; do not compute or strip it.' }
 
 export function fileTools(workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
@@ -22,26 +23,26 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
     } }
   }
   return [
-    tool('create_directory', 'Create workspace directories, including missing parents. Existing directories are accepted; links and files are refused.',
-      { path: text }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
+    tool('create_directory', 'Create the requested directory including all missing parents. Pass the deepest needed path in one call; do not call separately for its parents. Existing directories are accepted; links and files are refused.',
+      { path: workspacePath }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
     tool('list_directory', 'List a bounded page of workspace directory entries.',
-      { path: text, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
-    tool('read_text_file', 'Read a UTF-8 file window and its whole-file version. Use the version for writes. Lines are zero-based.',
-      { path: text, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],
+      { path: {...workspacePath, description: workspacePath.description + ' Omit path or pass an empty string to list the root.'}, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
+    tool('read_text_file', `Read a UTF-8 file window of at most ${workspace.maxTextBytes} bytes and its whole-file version. Use the version for writes. Lines are zero-based; next is the next unread line. An oversized single line is refused; process large data with code instead of copying it through model text.`,
+      { path: workspacePath, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],
       (a, s) => workspace.window(a.path as string, a.offset as number ?? 0, a.limit as number ?? 200, s)),
     tool('read_media_file', 'Read at most 1 MiB of file bytes as native media content. Supply its MIME mediaType; the selected model must support it. Does not infer MIME type or fetch a URL.',
-      { path: text, mediaType: text }, ['path', 'mediaType'], async (a, s) => {
+      { path: workspacePath, mediaType: text }, ['path', 'mediaType'], async (a, s) => {
         const path = a.path as string, mediaType = a.mediaType as string
         readContent({ parts: [{ mediaType, raw: '', filename: path }] })
         const file = await workspace.bytes(path, s)
         return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes }) },
           { mediaType, raw: file.content.toString('base64'), filename: path }] }
       }),
-    tool('write_file', 'Write UTF-8 text. Omit version only to create a new file; provide the last read version to replace an existing file.',
-      { path: text, content: text, version: text }, ['path', 'content'],
+    tool('write_file', 'Write UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; provide the last read version to replace an existing file.',
+      { path: workspacePath, content: text, version }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),
     tool('edit_file', 'Replace exactly one occurrence of oldText with newText. Requires the version from read_text_file; ambiguous or stale edits fail.',
-      { path: text, version: text, oldText: text, newText: text }, ['path', 'version', 'oldText', 'newText'],
+      { path: workspacePath, version, oldText: text, newText: text }, ['path', 'version', 'oldText', 'newText'],
       (a, s) => workspace.edit(a.path as string, a.version as string, a.oldText as string, a.newText as string, s)),
   ]
 }

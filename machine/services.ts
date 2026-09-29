@@ -37,6 +37,7 @@ export type Service = Readonly<{
   reason?: string
 }>
 type Store = Pick<State, 'get' | 'set'>
+const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}`
 
 // History-backed intent and disposable host handles have distinct owners. This
 // controller never substitutes a retained PID or port for a live driver handle.
@@ -102,7 +103,7 @@ export class Services {
       if (!name || name.length > 128 || !requestId || requestId.length > 256 || typeof restore !== 'boolean') throw new Error('Invalid service start')
       const driver = this.#drivers.get(driverName)
       if (!driver) throw new Error('Unknown service driver')
-      const id = `service:${address(requestId).slice(7)}`
+      const id = serviceId(requestId)
       const prior = this.#records.find(record => record.id === id)
       const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore }
       if (prior) {
@@ -134,6 +135,15 @@ export class Services {
       const { reason: _, ...held } = record
       return this.#save({ ...held, desired: 'stopped', status: 'stopped' })
     })
+  }
+
+  // Existing owner state only: no handle reads or new host probes during a Step.
+  // Configuration/output can contain private data and require explicit inspection.
+  observe(requestId: string): Json | undefined {
+    const record = this.#records.find(item => item.id === serviceId(requestId))
+    if (!record) return undefined
+    return immutable({id: record.id, name: record.name, desired: record.desired, status: record.status,
+      ...(this.#fault ? {status: 'unknown', reason: 'Service storage is unavailable'} : record.reason ? {reason: record.reason} : {})})
   }
 
   async list(): Promise<readonly Json[]> {

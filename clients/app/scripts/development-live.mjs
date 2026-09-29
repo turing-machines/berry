@@ -136,7 +136,7 @@ try {
   await expect(page.getByText('SECOND: ANOTHER NOTE', { exact: true })).toBeVisible()
   await page.screenshot({ path: join(directory, 'created-agent.png') })
   const view = await request(`/executions/${encodeURIComponent(developer.executionId)}`)
-  const installations = view.calls.filter(call => call.target?.definition.name === 'install_agent' && call.outcome?.status === 'completed')
+  const installations = view.calls.filter(call => call.target?.definition.name === 'prepare_agent' && call.outcome?.status === 'completed')
   assert.equal(new Set(installations.map(call => call.outcome.content.root)).size, 2)
   assert.ok(view.calls.filter(call => call.target?.definition.name === 'inspect_agent' && call.outcome?.content?.output?.type === 'response.completed').length >= 2)
   await page.getByRole('button', { name: 'Switch to developer', exact: true }).click()
