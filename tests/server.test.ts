@@ -48,7 +48,7 @@ test('host resources inherit HTTP authority and release transient observers with
   }
   const w = await fixture(t, undefined, 'http://127.0.0.1:17891', [resource])
   const revision = w.machine.revision
-  assert.deepEqual((await (await w.request('/machine')).json()).resources, ['browser'])
+  assert.deepEqual((await (await w.request('/machine')).json()).resources, ['browser', 'ag-ui'])
   for (const [headers, status] of [[{ authorization: '' }, 401], [{ origin: 'https://untrusted.example' }, 403]] as const) {
     const denied = await w.request('/resources/browser', {}, headers)
     assert.equal(denied.status, status); await denied.text()

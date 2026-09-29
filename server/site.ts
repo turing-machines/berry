@@ -8,6 +8,7 @@ export type SiteContent = Readonly<{
   index: string
   call(name: string, input: Json | undefined, requestId: string): Promise<Json>
   inspect(id: string): Json | Promise<Json>
+  policy?: 'embedded'
   clientScript?: string
 }>
 
@@ -57,7 +58,9 @@ export class Site {
     response.setHeader('cache-control', 'no-store')
     response.setHeader('x-content-type-options', 'nosniff')
     response.setHeader('referrer-policy', 'no-referrer')
-    response.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors http://127.0.0.1:* http://localhost:*; worker-src 'none'")
+    response.setHeader('content-security-policy', this.#content.policy === 'embedded'
+      ? "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors http://127.0.0.1:* http://localhost:*"
+      : "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors http://127.0.0.1:* http://localhost:*; worker-src 'none'")
     const json = (value: Json, status = 200) => {
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
       response.end(JSON.stringify(value))

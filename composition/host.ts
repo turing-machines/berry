@@ -1,3 +1,4 @@
+import {agUI} from './ag-ui.ts'
 import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
@@ -21,12 +22,12 @@ export class Host {
 
   constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
     this.#machine = machine
-    this.#resources = resources
     const agents = new Agents(machine, { entry: configuration.entry, limits: configuration.limits,
       ...(configuration.exports ? { exports: configuration.exports } : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
+    this.#resources = [...resources, agUI(machine, agents)]
     this.server = new Server(machine, agents, { token: configuration.token,
-      ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, resources,
+      ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, this.#resources,
       reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined)
     let settle!: (error?: unknown) => void
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })

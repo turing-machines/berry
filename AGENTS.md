@@ -72,9 +72,16 @@ explicitly. The normal host also registers the finite A2UI packaged-forms profil
 with catalog `urn:berry:a2ui:forms:1` and pinned official v0.9.1 envelope schemas.
 It produces isolated host-authored DOM and uses ordinary exact-bound actions;
 it does not imply Basic Catalog or live A2A transport support. The
-[A2UI adapter](adapters/a2ui/README.md) owns the profile and limits. AG-UI, MCP Apps,
-native-mobile and the five-success installed-desktop product gate remain separate
-integrations/acceptance. [UI publication](docs/UI_PRESENTATION.md) owns the common
+[A2UI adapter](adapters/a2ui/README.md) owns the profile and limits.
+[AG-UI](adapters/ag-ui/README.md) exposes finite public exports through an owner
+endpoint: exact full-input retry reuses accepted work; disconnect ends observation.
+Client Tools and interrupt resumption are explicitly unsupported in this profile.
+[MCP Apps](adapters/mcp-app/README.md) uses the official SDK handshake, packaged
+resources, optional separate initial data, isolated origin/CSP and source-bound
+native actions over the existing outbox. Initial data is authored content, not
+an execution receipt. Protocol data never expands grants. Arbitrary remote MCP
+catalogs, native-mobile and the five-success installed-desktop product gate remain
+separate integrations/acceptance. [UI publication](docs/UI_PRESENTATION.md) owns the common
 publication and authority contract.
 
 Model admission clarification (2026-09-29): requirements apply to every model

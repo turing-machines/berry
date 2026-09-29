@@ -1,0 +1,58 @@
+import {chromium,expect} from '@playwright/test'
+import assert from 'node:assert/strict'
+import {readFileSync,writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+const config=JSON.parse(readFileSync(process.argv[2],'utf8')),profile=join(config.artifacts,'profile'),errors=[]
+let browser,page
+async function open(){
+  browser=await chromium.launchPersistentContext(profile,{headless:true,channel:'chromium',viewport:{width:1140,height:900}})
+  page=await browser.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message))
+  await page.goto(config.client)
+  await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
+  await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
+  await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await expect(page.getByText('Before the form',{exact:true})).toBeVisible()
+  await expect(page.locator('iframe')).toHaveCount(0)
+  await page.getByRole('button',{name:'Open interface: MCP notes',exact:true}).click()
+  const frame=page.frameLocator('iframe[title="MCP notes"]')
+  await expect(frame.getByRole('button',{name:'Save note',exact:true})).toBeEnabled()
+  return frame
+}
+try{
+  let form=await open()
+  const frame=page.frames().find(f=>f!==page.mainFrame())
+  const capabilities=await frame.evaluate(()=>window.capabilities)
+  assert.ok(capabilities.serverTools)
+  await expect.poll(()=>frame.evaluate(()=>window.initialInput)).toEqual({arguments:{note:'initial data'}})
+  await expect.poll(()=>frame.evaluate(()=>window.initialResult?.structuredContent)).toEqual({note:'initial data'})
+  assert.equal(capabilities.message,undefined);assert.equal(capabilities.updateModelContext,undefined)
+  assert.equal(capabilities.sampling,undefined)
+  assert.deepEqual(capabilities.sandbox.csp.connectDomains,[])
+  assert.equal(await frame.evaluate(()=>{try{return parent.document.body.innerText}catch(e){return e.name}}),'SecurityError')
+  await form.getByLabel('Note',{exact:true}).fill('official SDK note')
+  await form.getByRole('button',{name:'Save note',exact:true}).click()
+  await expect(form.locator('#result')).toContainText('official SDK note')
+  assert.equal((await frame.evaluate(()=>window.lastResult)).isError,false)
+  await form.getByRole('button',{name:'Try ungranted tool',exact:true}).click()
+  await expect(form.locator('#result')).toContainText('not granted')
+  await form.getByLabel('Note',{exact:true}).fill('survives lost reply')
+  let intercepted=false
+  await page.route('**/resources/ui',async route=>{
+    const body=route.request().postDataJSON()
+    if(intercepted || body?.operation!=='act' || body.action!=='save')return route.continue()
+    intercepted=true;await route.fetch();await route.abort('failed')
+  })
+  await form.getByRole('button',{name:'Save note',exact:true}).click()
+  await expect(form.locator('#result')).not.toContainText('not granted')
+  await page.screenshot({path:join(config.artifacts,'lost-reply.png')})
+  await browser.close()
+  form=await open()
+  // Recovery uses the original Berry receipt, not a new SDK request after reload.
+  const recover=page.getByRole('button',{name:'Recover action: save',exact:true})
+  await expect(recover).toHaveCount(2)
+  await recover.last().click()
+  await expect(page.getByText(/survives lost reply/).last()).toBeVisible()
+  await page.screenshot({path:join(config.artifacts,'recovered.png')})
+  assert.deepEqual(errors,[])
+  writeFileSync(join(config.artifacts,'report.json'),JSON.stringify({passed:true,errors,capabilities,checks:['official SDK handshake','native tool result','capability refusal','isolated origin','lost response','restart recovery']},null,2))
+}finally{await browser?.close()}

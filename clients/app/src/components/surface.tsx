@@ -1,3 +1,4 @@
+import type {Json} from '../../../../machine/memory/value.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
@@ -10,7 +11,7 @@ import { uiStorage } from '../platform/ui-storage'
 
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
 export type InterfaceOffer = {root: string; name: string; title: string; fallback: string; target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: {id: string; root: string; version: number}}
-type Resolved = SurfaceView & {current: boolean; url?: string}
+type Resolved = SurfaceView & {current: boolean; url?: string; initial?: Json}
 
 // A retained reference is inert on replay. Only an explicit open mounts code.
 // This component has no conversation dependency and owns no application state.
@@ -105,7 +106,7 @@ export function Surface({api, source, identity, onInstance}: {api: Api; source: 
       </View>
     </View>)}
     {!!result && <Text selectable style={{color: color.ink}}>{result}</Text>}
-    {value?.url && <View style={{height: 420}}><SiteView url={value.url} name={value.title} bridge={bridge} /></View>}
+    {value?.url && <View style={{height: 420}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} /></View>}
     {value?.current && <Button label={opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
 }

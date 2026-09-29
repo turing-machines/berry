@@ -32,7 +32,7 @@ const revise: ToolDefinition = {name: 'revise_ui', description: 'Replace only th
     required: ['root', 'index', 'title', 'fallback'], additionalProperties: false}, output: {type: 'object'}}
 type PublicationInput = {title: string; fallback: string; root: string; index: string; format?: string; previous?: SurfaceReference;
   actions: {name: string; entry: string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}[]}
-type Mount = {opening: Promise<{site: Site; url: string}>; expiresAt: number; lifetime: AbortController}
+type Mount = {opening: Promise<{site: Site; url: string; initial?: Json}>; expiresAt: number; lifetime: AbortController}
 const mountLifetime = 90000
 
 // Binds machine publication to packaged HTML and disposable HTTP views. Neither
@@ -188,7 +188,7 @@ export class Presentation {
         if (value.operation === 'renew') { this.renew(source, value.mount as string); return {renewed: true} }
         const head = await this.surfaces.head(source)
         return {...summary(publication), current: head.revision === source.revision && head.active,
-          ...(value.operation === 'mount' ? {url: await this.mount(source, value.mount as string)} : {})}
+          ...(value.operation === 'mount' ? await this.#mount(source, value.mount as string) : {})}
       },
       subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
     }
@@ -294,6 +294,10 @@ export class Presentation {
   }
 
   async mount(source: SurfaceReference, mount: string): Promise<string> {
+    return (await this.#mount(source, mount)).url
+  }
+
+  async #mount(source: SurfaceReference, mount: string): Promise<{url: string; initial?: Json}> {
     const publication = await this.surfaces.resolve(source)
     const head = await this.surfaces.head(source)
     if (!head?.active || head.revision !== source.revision) throw new UIRefusal('Historical UI is inert; open the current revision in Resources')
@@ -309,7 +313,7 @@ export class Presentation {
           call: (name, input, requestId) => this.#act(source, name, input ?? null, requestId),
           inspect: id => this.#inspect(source, id),
         })
-        try { return {site, url: await site.listen()} } catch (error) { await site.close(); throw error }
+        try { return {site, url: await site.listen(), ...(files.initial === undefined ? {} : {initial: files.initial})} } catch (error) { await site.close(); throw error }
       })()
       view = {opening, expiresAt: this.#clock.now() + mountLifetime, lifetime: new AbortController()}
       this.#views.set(key, view)
@@ -320,7 +324,8 @@ export class Presentation {
       })
       void this.#expire(source, mount, owned)
     }
-    return (await view.opening).url
+    const {url, initial} = await view.opening
+    return {url, ...(initial === undefined ? {} : {initial})}
   }
 
   renew(source: SurfaceReference, mount: string): void {

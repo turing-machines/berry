@@ -211,17 +211,27 @@ export class Server {
           if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
           json(await target.send(value, lifetime.signal))
         }
-        else if (action === 'events' && request.method === 'GET') {
+        else if (action === 'events' && (request.method === 'GET' || request.method === 'POST' && target.stream)) {
           if (request.headers['last-event-id']) throw new HTTPError(400, 'Resource observations have no replay cursor')
-          clearTimeout(timeout)
-          timeout = undefined
-          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
-          for await (const value of target.subscribe(lifetime.signal)) {
-            const data = `data: ${JSON.stringify(value)}\n\n`
-            if (Buffer.byteLength(data) > 2_097_152) throw new Error('Resource observation exceeds 2 MiB')
-            if (!response.write(data)) await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
-          }
-          response.end()
+          const stream = request.method === 'POST'
+            ? target.stream!(await body(request) as Json, lifetime.signal) : target.subscribe(lifetime.signal)
+          // Validate/admit before committing streaming headers; HTTP failures
+          // remain distinguishable from a started protocol run.
+          const iterator = stream[Symbol.asyncIterator]()
+          try {
+            const first = request.method === 'POST' ? await iterator.next() : undefined
+            clearTimeout(timeout)
+            timeout = undefined
+            response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' })
+            let item = first ?? await iterator.next()
+            while (!item.done) {
+              const data = `data: ${JSON.stringify(item.value)}\n\n`
+              if (Buffer.byteLength(data) > 2_097_152) throw new Error('Resource observation exceeds 2 MiB')
+              if (!response.write(data)) await once(response, 'drain', { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)]) })
+              item = await iterator.next()
+            }
+            response.end()
+          } finally { await iterator.return?.() }
         } else throw new HTTPError(404, 'Unknown resource endpoint')
       } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
         const value = object(await body(request), ['requestId', 'input'])

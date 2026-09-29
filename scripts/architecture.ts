@@ -23,6 +23,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts'].includes(to)) return true
+    if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
@@ -48,6 +49,8 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'routines/code.ts'].includes(to)
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
+    || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
+    || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
     || from.startsWith('adapters/a2ui/') && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
