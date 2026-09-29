@@ -29,6 +29,18 @@ try{
   assert.equal(capabilities.sampling,undefined)
   assert.deepEqual(capabilities.sandbox.csp.connectDomains,[])
   assert.equal(await frame.evaluate(()=>{try{return parent.document.body.innerText}catch(e){return e.name}}),'SecurityError')
+  // Probe the host directly, bypassing the App SDK's client-side capability
+  // checks: unsupported methods must not gain ambient owner authority.
+  for(const method of ['ui/message','ui/update-model-context','ui/open-link','resources/read','sampling/createMessage']){
+    const reply=await frame.evaluate(method=>new Promise((resolve,reject)=>{
+      const id='negative:'+method
+      const receive=event=>{if(event.source===parent && event.data?.id===id){clearTimeout(timer);window.removeEventListener('message',receive);resolve(event.data)}}
+      const timer=setTimeout(()=>{window.removeEventListener('message',receive);reject(Error('Missing host refusal'))},2000)
+      window.addEventListener('message',receive)
+      parent.postMessage({jsonrpc:'2.0',id,method,params:{}},'*')
+    }),method)
+    assert.ok(reply.error,method+' must be refused by the host')
+  }
   await form.getByLabel('Note',{exact:true}).fill('official SDK note')
   await form.getByRole('button',{name:'Save note',exact:true}).click()
   await expect(form.locator('#result')).toContainText('official SDK note')
@@ -54,5 +66,5 @@ try{
   await expect(page.getByText(/survives lost reply/).last()).toBeVisible()
   await page.screenshot({path:join(config.artifacts,'recovered.png')})
   assert.deepEqual(errors,[])
-  writeFileSync(join(config.artifacts,'report.json'),JSON.stringify({passed:true,errors,capabilities,checks:['official SDK handshake','native tool result','capability refusal','isolated origin','lost response','restart recovery']},null,2))
+  writeFileSync(join(config.artifacts,'report.json'),JSON.stringify({passed:true,errors,capabilities,checks:['official SDK handshake','native tool result','capability refusal','raw host-method refusals','isolated origin','lost response','restart recovery']},null,2))
 }finally{await browser?.close()}
