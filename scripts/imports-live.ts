@@ -6,8 +6,8 @@ import { stringify } from 'yaml'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { models } from '../composition/models.ts'
-import { buildComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
+import { buildComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 // Paid and bounded: shared classifier imports and a model/code revision chain.
@@ -28,11 +28,9 @@ try {
   const complete = 'Task: write the report. Evidence: the final report was written, saved, and checked successfully. No requested work remains.'
   const incomplete = 'Task: write the report. Evidence: work has not started. The report does not exist.'
   const library = buildComposition([
-    source('classify', { model: { provider: 'openrouter', id: 'typesafe/jev-1.13' }, output: { type: 'object' },
-      questions: { done: { type: 'noul', instructions: 'Does the supplied evidence establish that the requested task is completed?',
-        criteria: { true: 'The requested result exists and the requested work is complete.', false: 'Work is missing, pending, failed, or not started.' } } } },
+    source('classify', { model: { provider: 'openrouter', id: 'typesafe/jev-1.13' }, output: {type:'object', properties:{done:{type:'number',minimum:0,maximum:1,description:'Does the supplied evidence establish that the requested task is completed?'}}, required:['done'],additionalProperties:false} },
     'Judge completion from the supplied evidence only.'),
-    source('check', { language: 'javascript', tools: ['classify'] }, `export default async function(input, tools) { const value=await tools.classify(input); return value.done.noul >= 0.8 ? 'DONE' : 'PENDING' }`),
+    source('check', { language: 'javascript', tools: ['classify'] }, `export default async function(input, tools) { const value=await tools.classify(input); return value.done >= 0.8 ? 'DONE' : 'PENDING' }`),
   ], null, ['check'])
   const imports = [{ name: 'judge', bundle: library, export: 'check' }]
   const native = buildComposition([source('assistant', { model: { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5', max_output_tokens: 256 }, tools: ['judge'] },

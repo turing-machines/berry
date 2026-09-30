@@ -9,7 +9,7 @@ import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
-import { developmentNames } from '../routines/development.ts'
+import { developmentNames } from '../composition/development.ts'
 
 test('shipped developer creates, tests and revises mixed agents through shared conversations on the same machine', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-development-ui-')), path = join(directory, 'machine.sqlite')

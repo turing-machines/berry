@@ -1,7 +1,8 @@
-import {AppBridge} from '@modelcontextprotocol/ext-apps/app-bridge'
+import {AppBridge,McpUiHostContextSchema} from '@modelcontextprotocol/ext-apps/app-bridge'
 import {parseJSONRPCMessage,type Transport,type JSONRPCMessage} from '@modelcontextprotocol/client'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
+import type {UIAppearance} from '../ui-appearance.ts'
 
 // SDK protocol semantics over a host-selected window AND origin. A sibling,
 // parent, or navigated-away document cannot use the mounted app's capability.
@@ -29,13 +30,23 @@ class FrameTransport implements Transport {
   async close(){this.#closed=true;window.removeEventListener('message',this.#receive);this.onclose?.()}
 }
 
-export async function connectMcpApp(target:Window,url:string,send:(value:unknown)=>Promise<Json>,initial?:Json,report?:(error:Error)=>void,resize?:(height:number)=>void){
+export async function connectMcpApp(target:Window,url:string,send:(value:unknown)=>Promise<Json>,initial?:Json,report?:(error:Error)=>void,resize?:(height:number)=>void,appearance?:UIAppearance){
+  if(!isObject(initial) || typeof initial.html!=='string' || initial.toolResult!==undefined && initial.toolInput===undefined)throw Error('Invalid MCP App sandbox resource or initial data ordering')
   const lifetime=new AbortController(),session=crypto.randomUUID()
   const transport=new FrameTransport(target,new URL(url).origin)
+  const context=(value:UIAppearance)=>{
+    const variables=McpUiHostContextSchema.parse({styles:{variables:{'--color-background-primary':value.colors.background,'--color-background-secondary':value.colors.card,
+      '--color-background-tertiary':value.colors.muted,'--color-text-primary':value.colors.foreground,'--color-text-secondary':value.colors['muted-foreground'],
+      '--color-border-primary':value.colors.border,'--color-text-danger':value.colors.destructive,'--color-ring-primary':value.colors.primary,'--font-sans':'system-ui'}}}).styles!.variables!
+    return {theme:value.scheme,styles:{variables}}
+  }
+  const base={platform:'web' as const,displayMode:'inline' as const,availableDisplayModes:['inline' as const],locale:navigator.language}
   const bridge=new AppBridge(null,{name:'Berry',version:'0.1.0'},
     {serverTools:{},sandbox:{permissions:{},csp:{connectDomains:[],resourceDomains:[],frameDomains:[],baseUriDomains:[]}}},
-    {hostContext:{platform:'web',displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language}})
+    {hostContext:{...base,...(appearance?context(appearance):{})}})
+  const present=(value:UIAppearance)=>bridge.setHostContext({...base,...context(value)})
   bridge.onerror=error=>report?.(error)
+  bridge.onsandboxready=()=>{void bridge.sendSandboxResourceReady({html:initial.html as string}).catch(error=>report?.(error instanceof Error?error:Error('MCP App sandbox setup failed')))}
   bridge.addEventListener('sizechange', ({height})=>{if(height!==undefined)resize?.(height)})
   let initialized=false,pending=0
   bridge.oninitialized=()=>{
@@ -74,9 +85,9 @@ export async function connectMcpApp(target:Window,url:string,send:(value:unknown
   // Only inline is negotiated. No ambient chat/context writes, sampling,
   // remote resources, external links, downloads or privileged approvals.
   await bridge.connect(transport)
-  return async()=>{
+  return {present,close:async()=>{
     lifetime.abort()
     if(initialized)await bridge.teardownResource({}, {timeout:500}).catch(()=>{})
     await bridge.close()
-  }
+  }}
 }

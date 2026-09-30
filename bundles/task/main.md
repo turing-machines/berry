@@ -3,12 +3,18 @@ name: task
 description: Solve tasks through a bounded JavaScript loop with a separate goal checker and explicit feedback.
 conversation: true
 model:
-  select: {operation: generation, interaction: stream}
-tools: [task_work]
+  select:
+    operation: generation
+    interaction: stream
+tools:
+  - task_work
 port:
   input: true
   output: true
-  limits: {messages: 8192, bytes: 16777216, pending: 16}
+  limits:
+    messages: 8192
+    bytes: 16777216
+    pending: 16
 ---
 Help the user complete tasks. For an actionable task, call task_work with the
 user's goal, constraints, and necessary context from this conversation. Ask for

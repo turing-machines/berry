@@ -7,8 +7,8 @@ import {models} from '../composition/models.ts'
 import {Hosting} from '../composition/hosting.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {composeRoutines} from '../routines/compose.ts'
-import {parseRoutine} from '../routines/parse.ts'
+import {composeRoutines} from '../native/compose.ts'
+import {parseRoutine} from '../native/parse.ts'
 import type {GenerationObservation} from '../machine/models/generation.ts'
 
 // Real provider + real host process witness. This is deliberately smaller than

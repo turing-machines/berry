@@ -9,8 +9,8 @@ import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
 import { models } from '../composition/models.ts'
 import { compose } from '../composition/compose.ts'
-import { buildComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
+import { buildComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 // Ordinary installed agents repair different sites through the same browser

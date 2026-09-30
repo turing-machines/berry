@@ -1,6 +1,6 @@
 import { newQuickJSWASMModule, newVariant, RELEASE_SYNC, Scope, type QuickJSContext } from 'quickjs-emscripten'
 import { encode, immutable, digest } from '../../machine/memory/value.ts'
-import { moduleName, type CodeRuntime, type CodeOptions } from '../../routines/code.ts'
+import { moduleName, type CodeRuntime, type CodeOptions } from '../../native/code.ts'
 import { limits, version, microtasks, arena } from './limits.ts'
 import { replay } from './replay.ts'
 import { callReceipt } from '../../machine/control/call.ts'

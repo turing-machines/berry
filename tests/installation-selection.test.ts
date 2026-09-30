@@ -11,7 +11,7 @@ import {Control} from '../machine/control/control.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
-import {parseSource} from '../routines/parse.ts'
+import {parseSource} from '../native/parse.ts'
 import {FaultStore, TestClock} from './helpers.ts'
 
 const clock = new TestClock()

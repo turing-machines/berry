@@ -2,14 +2,25 @@
 name: developer_request
 description: Carry out the current development request using the original message and recorded prior result. Takes no generated specification.
 language: javascript
-input: {type: object, properties: {}, additionalProperties: false}
-output: {type: object}
-tools: [get_context, developer_work, present_ui]
-forward: [present_ui]
+input:
+  type: object
+  properties:
+    {}
+  additionalProperties: false
+output:
+  type: object
+tools:
+  - get_context
+  - developer_work
+  - show_ui:
+      output: true
 port:
   input: false
   output: true
-  limits: {messages: 64, bytes: 1048576, pending: 1}
+  limits:
+    messages: 64
+    bytes: 1048576
+    pending: 1
 ---
 export default async function (_, tools) {
   const {input, turns, pending, calls, callId, messages: current} = await tools.get_context({})
@@ -34,8 +45,8 @@ export default async function (_, tools) {
     ...(turn.response.text ? [{role: 'assistant', content: turn.response.text}] : []),
   ])
   const result = await tools.developer_work({goal, context, previous: prior?.outcome.content.report ?? {}})
-  if (result.done && result.report.surfaces?.length) {
-    try { await tools.present_ui({presentation: result.report.surfaces}) }
+  if (result.done && result.report.ui?.length) {
+    try { for (const document of result.report.ui) await tools.show_ui(document) }
     catch (error) {
       if (error.outcome?.status !== 'failed') throw error
       return {...result, presentationError: error.outcome.content}

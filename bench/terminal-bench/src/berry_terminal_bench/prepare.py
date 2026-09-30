@@ -12,7 +12,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[4]
 NODE_VERSION = "24.20.0"
 DATASET_COMMIT = "7131e4375048a0e408a8fb404b5f499d726b695b"
-SOURCE_DIRS = ("machine", "server", "adapters", "routines", "utils", "composition", "assemblies", "bundles")
+SOURCE_DIRS = ("machine", "server", "adapters", "native", "utils", "composition", "assemblies", "bundles")
 
 
 def sha256(data: bytes) -> str:

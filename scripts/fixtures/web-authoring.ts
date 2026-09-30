@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {parseSource} from '../../routines/parse.ts'
+import {parseSource} from '../../native/parse.ts'
 
 const reference = parseSource(readFileSync('bundles/development/build.md', 'utf8'))
 const instructions = 'instructions' in reference ? reference.instructions : ''

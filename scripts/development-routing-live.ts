@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseSource } from '../routines/parse.ts'
-import { isRoutine } from '../routines/definition.ts'
-import { contextTool } from '../routines/context.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseSource } from '../native/parse.ts'
+import { isRoutine } from '../native/definition.ts'
+import { contextTool } from '../composition/context.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Control } from '../machine/control/control.ts'
 import { History } from '../machine/history/history.ts'
@@ -46,7 +46,7 @@ const {routines} = composeRoutines(['main', 'request', '../compaction/main'].map
   const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
   assert.ok(isRoutine(source))
   return source
-}), catalog, [worker, context, unusedPresentation], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui'], new Map(), false, new Map(), code)
+}), catalog, [worker, context, unusedPresentation], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction', 'show_ui'], new Map(), false, new Map(), code)
 const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])
 const path = join(directory, 'machine.sqlite')
 const open = async () => Control.open(await History.open(new FileStore(path), () => 'routing-live'), bindings, new SystemClock(), 2)

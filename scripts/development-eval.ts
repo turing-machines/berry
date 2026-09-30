@@ -1,4 +1,4 @@
-import {toolNames} from '../routines/links.ts'
+import {toolNames} from '../native/links.ts'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -11,7 +11,7 @@ import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/app/src/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
-import { readComposition } from '../routines/build.ts'
+import { readComposition } from '../native/build.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Machine } from '../machine/machine.ts'
@@ -275,8 +275,8 @@ review_work is a JavaScript composition with object input {goal: string, candida
     // Inspect the called contract: the author may package the checker in an
     // imported library instead of placing every routine in one composition.
     assert.equal(checks[0]!.target.definition.output?.type, 'object')
-    assert.equal((checks[0]!.outcome!.content as {completion: {choice: string}}).completion.choice, 'incomplete')
-    assert.equal((checks.at(-1)!.outcome!.content as {completion: {choice: string}}).completion.choice, 'complete')
+    assert.equal((checks[0]!.outcome!.content as {completion: string}).completion, 'incomplete')
+    assert.equal((checks.at(-1)!.outcome!.content as {completion: string}).completion, 'complete')
     for (const check of checks) assert.ok(check.calls.some(call => call.target?.id === 'openrouter-jev'), 'The checker must invoke the classification connection')
     const drafts = e.tree(accepted.id).filter(item => item.target.definition.name === 'review_draft')
     const feedback = await e.machine.value(drafts[0]!.input!)

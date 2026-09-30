@@ -3,29 +3,27 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
-import { parseRoutine, readModelRoutine } from '../routines/parse.ts'
-import { composeRoutines } from '../routines/compose.ts'
+import { parseRoutine, readModelRoutine } from '../native/parse.ts'
+import { composeRoutines } from '../native/compose.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
-import { answers, classification } from './fixtures/classification.ts'
+import { answers, classification, questions, nativeClassification, nativeOutput } from './fixtures/classification.ts'
 
 const declaration = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const source = readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8')
 const definition = parseRoutine(source)
 assert.ok('model' in definition)
-const questions = definition.questions!
 const result = { answers, usage: classification.usage, metadata: { model: classification.model } }
 const needs = { operation: 'classification' as const }
 const selection = { provider: 'openrouter', id: 'typesafe/jev-1.13' }
 const call = { id: 'machine-classification', signal: new AbortController().signal }
 
-test('routine diagnostics distinguish generation output from classification questions', () => {
-  assert.throws(() => readModelRoutine({...definition, model: {select: {operation: 'generation'}}}), /questions declare classification.*remove questions and declare output/)
-  const {questions: unused, ...generation} = definition
-  assert.equal(readModelRoutine({...generation, model: {select: {operation: 'generation'}}}).questions, undefined)
-  assert.deepEqual(readModelRoutine({...definition, model: {select: {operation: 'classification'}}}).questions, definition.questions)
+test('routines use one output schema; superseded questions declarations are rejected', () => {
+  assert.throws(() => readModelRoutine({...definition, questions}), /Unsupported routine field/)
+  assert.deepEqual(readModelRoutine({...definition, model: {select: {operation: 'generation'}}}).definition.output, definition.definition.output)
+  assert.deepEqual(readModelRoutine({...definition, model: {select: {operation: 'classification'}}}).definition.output, definition.definition.output)
 })
 
 test('classification validates all three question and answer types against the original criteria', () => {
@@ -71,9 +69,9 @@ test('catalog keeps classification distinct from generation settings and capabil
   const data = parse(declaration)
   data.models.find((d: { connection: string }) => d.connection === 'openrouter-jev').max_output_tokens = 0
   assert.throws(() => models(stringify(data), {}, fetch))
-  for (const output of ['', 'output: {}']) assert.doesNotThrow(() => parseRoutine(source.replace('output: {type: object}', output)))
-  for (const invalid of [source.replace('output: {type: object}', 'output: {type: string}'),
-    source.replace('output: {type: object}', 'output: {type: object}\ntools: [some-tool]')]) assert.throws(() => parseRoutine(invalid))
+  const {output, ...untyped} = definition.definition
+  assert.throws(() => readModelRoutine({...definition, definition:untyped, model:{select:{operation:'classification'}}}), /output schema/)
+  assert.throws(() => readModelRoutine({...definition, tools:['some-tool'], model:{select:{operation:'classification'}}}), /no model-directed tools/)
 })
 
 test('TypeSafe SDK sends the recorded System One request with cancellation and retains serving metadata', async () => {
@@ -132,10 +130,10 @@ test('classification adapters make one attempt, sanitize error bodies and reject
   assert.equal(requests, 3)
 })
 
-test('classification returns structured answers without an output schema after restart without repeating inference', async () => {
+test('classification decodes its declared output after restart without repeating inference', async () => {
   let requests = 0
-  const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(classification) })
-  const native = source.replace('output: {type: object}', '')
+  const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(nativeClassification) })
+  const native = source
   const routine = composeRoutines([parseRoutine(native)], catalog, [], ['openrouter-jev']).routines[0]!
   const bindings = [...catalog.bindings, routine.binding]
   const first = await setup(bindings)
@@ -148,7 +146,7 @@ test('classification returns structured answers without an output schema after r
   assert.equal(prepared.state.instructions, definition.instructions)
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
-  assert.deepEqual(await restored.control.run(id), { status: 'completed', content: answers })
+  assert.deepEqual(await restored.control.run(id), { status: 'completed', content: nativeOutput })
   assert.equal(requests, 1)
   await restored.control.close()
 
@@ -173,7 +171,9 @@ test('classification partitions independent questions before dispatch and joins 
     return Response.json({model: descriptor.id, answers: Object.fromEntries(Object.keys(request.questions).map(name =>
       [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])), usage: {input_tokens: 100, output_tokens: 0}})
   }, ['openrouter-jev'])
-  const native = readModelRoutine({...definition, definition: {...definition.definition, name: 'batch'}, instructions: 'Evaluate the full input.', questions: qs})
+  const native = readModelRoutine({...definition, definition: {...definition.definition, name: 'batch', output:{type:'object',
+    properties:Object.fromEntries(Object.entries(qs).map(([name,q])=>[name,{type:'number',minimum:0,maximum:1,description:q.instructions}])),
+    required:Object.keys(qs),additionalProperties:false}}, instructions: 'Evaluate the full input.'})
   const routine = composeRoutines([native], catalog, [], ['openrouter-jev']).routines[0]!
   const {control} = await setup([...catalog.bindings, routine.binding])
   try {
@@ -183,7 +183,7 @@ test('classification partitions independent questions before dispatch and joins 
     assert.ok(states.length > 1)
     assert.deepEqual([...names].sort(), Object.keys(qs).sort())
     assert.ok(states.every(state => JSON.stringify(state) === JSON.stringify(states[0])))
-    assert.deepEqual(outcome.content, Object.fromEntries(Object.keys(qs).map(name => [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])))
+    assert.deepEqual(outcome.content, Object.fromEntries(Object.keys(qs).map(name => [name, Number(name.slice(1)) / 10])))
     const calls = control.view(id).calls
     assert.equal(calls.length, states.length)
     assert.equal(new Set(calls.map(c => c.id.split('/').slice(0, -1).join('/'))).size, 1, 'All independent requests are proposed in one fan-out')

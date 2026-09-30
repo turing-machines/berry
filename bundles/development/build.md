@@ -2,50 +2,114 @@
 name: developer_build
 description: Implement one requested development attempt and report prepared artifacts and tests.
 model:
-  select: {operation: generation, interaction: stream}
+  select:
+    operation: generation
+    interaction: stream
   max_output_tokens: 65536
-tools: [load, get_state, set_state, build_agent, prepare_agent, start_agent, inspect_agent, serve, publish_ui, retire_ui, get_instance_context, get_instance_state, set_instance_state, revise_ui, send_instance_input, start_service, connect_service, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, inspect_services, stop_service, browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_file_upload, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests]
+tools:
+  - load
+  - gen_ui
+  - get_state
+  - set_state
+  - build_agent
+  - prepare_agent
+  - start_agent
+  - inspect_agent
+  - serve
+  - show_ui
+  - unpublish_ui
+  - get_instance_context
+  - get_instance_state
+  - set_instance_state
+  - update_ui
+  - send_instance_input
+  - start_service
+  - connect_service
+  - create_directory
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+  - inspect_services
+  - stop_service
+  - browser_navigate
+  - browser_snapshot
+  - browser_click
+  - browser_type
+  - browser_press_key
+  - browser_select_option
+  - browser_file_upload
+  - browser_handle_dialog
+  - browser_take_screenshot
+  - browser_console_messages
+  - browser_network_requests
 input:
   type: object
   properties:
-    goal: {type: string}
-    context: {type: array, items: {}}
-    previous: {type: object}
-    problems: {type: array, items: {type: string}}
-  required: [goal, previous, problems]
+    goal:
+      type: string
+    context:
+      type: array
+      items:
+        {}
+    previous:
+      type: object
+    problems:
+      type: array
+      items:
+        type: string
+  required:
+    - goal
+    - previous
+    - problems
   additionalProperties: false
 output:
   type: object
   properties:
-    summary: {type: string}
+    summary:
+      type: string
     installations:
       type: array
-      items: {type: string, description: "Exact prepared root returned by prepare_agent or start_agent, not a build root or source address. No annotations. Preparation does not install the artifact in Agents."}
+      items:
+        type: string
+        description: "Exact prepared root returned by prepare_agent or start_agent, not a build root or source address. No annotations. Preparation does not install the artifact in Agents."
     tests:
       type: array
-      items: {type: string, description: "Exact executionId returned by start_agent or a recorded endpoint invocation, including process IO. Never a service ID, call ID or URL. Put service receipts and test descriptions in summary."}
-    surfaces:
+      items:
+        type: string
+        description: "Exact executionId returned by start_agent or a recorded endpoint invocation, including process IO. Never a service ID, call ID or URL. Put service receipts and test descriptions in summary."
+    ui:
       type: array
-      description: Exact publish_ui receipts to display inline after acceptance. Omit when no interface should be shown.
+      description: Structured show_ui documents to display after acceptance. Omit when no inline interface is needed.
       items:
         type: object
-        properties:
-          surface: {type: string}
-          revision: {type: integer, minimum: 1}
-        required: [surface, revision]
-        additionalProperties: false
     selections:
       type: array
       description: Proposed publication after independent acceptance. Empty for inspection-only work. Updates retain the selection ID and inspected version.
       items:
         type: object
         properties:
-          id: {type: string}
-          version: {type: integer, minimum: 0, description: "Expected observed selection version, not the new agent revision. Use 0 for a new selection, including after rebuilding an uninstalled draft; otherwise copy the inspected selection version exactly. Never increment or guess it."}
-          root: {type: string}
-        required: [id, version, root]
+          id:
+            type: string
+          version:
+            type: integer
+            minimum: 0
+            description: "Expected observed selection version, not the new agent revision. Use 0 for a new selection, including after rebuilding an uninstalled draft; otherwise copy the inspected selection version exactly. Never increment or guess it."
+          root:
+            type: string
+        required:
+          - id
+          - version
+          - root
         additionalProperties: false
-  required: [summary, installations, tests, selections]
+  required:
+    - summary
+    - installations
+    - tests
+    - selections
   additionalProperties: false
 ---
 Implement the supplied goal in this machine. Use retained conversation context
@@ -97,6 +161,17 @@ inventing unrelated tests or rewriting accepted behavior. The outer composition 
 independent review and decides whether another development attempt is necessary.
 
 A source is a Markdown file with YAML frontmatter and an implementation body.
+Write frontmatter in YAML 1.2 block style: expand all nonempty mappings and
+sequences onto indented lines, including schemas, model selection, tools and
+limits. Use two-space indentation; keep empty mappings/sequences as {} and [].
+Flow/JSON style is accepted by the parser, but authored routines use block style.
+Use true/false/null for those values. Quote numeric-looking strings
+and text containing ': ' or ' #'. Duplicate keys, aliases, merge expansion and
+unknown tags are unavailable. !ref is the only native custom tag; it links data
+at build time. Body text is model instructions, reusable instructions, or an
+ECMAScript 2023 module when language: javascript is declared. Do not wrap code
+bodies in Markdown fences. JSON Schema, JSONPath and JavaScript keep their own
+syntax; tools, next, port and model are Berry contracts, not JavaScript statements.
 Process IO and invocation policy are separate: connect_service can bind a JSONL
 process to {root,entry,limits} for fresh invocations or {execution} for retained
 state. Either recipient may be any native composition. This needs no authored
@@ -178,8 +253,9 @@ literally `entry` or `main`.
 Use normal YAML scalars for metadata. Quote a description containing a colon,
 for example `description: "Format text: uppercase and prefix it."`.
 Without an input schema, a routine accepts absent input or any JSON value. Without
-an output schema, code returns its actual JSON value, classification returns its
-answers object, and generation returns text. Declare schemas to constrain these
+an output schema, code returns its actual JSON value and generation returns text.
+Classification requires an output schema and returns its declared JSON value.
+Declare schemas to constrain these
 values; declare generation output to request structured data. A routine
 may declare `tools: [other_routine]` for a synchronous nested call: the caller
 receives the complete invoked chain's result. Use `tools: [other_routine: async]`
@@ -298,8 +374,10 @@ callable contract as model routines.
 name: text_length
 description: Count characters in the supplied text.
 language: javascript
-input: {type: string}
-output: {type: integer}
+input:
+  type: string
+output:
+  type: integer
 ---
 export default text => text.length;
 ```
@@ -374,6 +452,12 @@ when that matches the receiving schema. Do not retain undefined values.
 Every array schema requires `items`, for example `{type: array, items: {}}` for
 arbitrary JSON values. Use object `properties`, `required` and
 `additionalProperties` when fields need validation; `{}` accepts any JSON value.
+The common schema profile supports type, description, const, enum, oneOf, object
+properties/required/boolean additionalProperties, array items and numeric
+minimum/maximum. Declare one explicit type when using its specific keywords.
+Do not emit $schema, $defs, schema $ref, type arrays, anyOf, allOf, format, pattern,
+default or boolean schemas: they are outside this profile. Integers must be safe
+integers. oneOf requires exactly one match; it is not a first-match switch.
 A structured argument
 arrives directly as the code's `input`; do not JSON-encode it unless the target
 expects text. Return the successful value directly. The declared
@@ -393,17 +477,48 @@ A conditional link selects a permitted target from data:
 
 ```yaml
 next:
-  select: /output/completion/choice
-  cases: {complete: null, incomplete: draft}
-  input: /input
+  select: $.output.completion
+  cases:
+    complete: null
+    incomplete: draft
+  input: $.input
 ```
 
-The path is a JSON pointer into {input, output}; `input: /input` explicitly
+The path is absolute JSONPath (RFC 9535) into {input, output}; `input: $.input` explicitly
 forwards the current invocation argument. Without input projection, the next
 routine receives output. A fixed projected link uses `next: {to: check, input: ...}`.
-Projection may also map destination field names to input/output JSON pointers.
-All next targets are supplied routines or explicit imports; they are not tools
-that the model must call. A null case returns the current result. Failures are
+Use singular paths with child names and array indices: $.output.decision,
+$.output.items[0], $.output.items[-1], or $.output['key.with.dots'].
+The $ root marker is mandatory. A missing path fails; an existing null is data.
+Wildcards, filters, unions, slices and descendant searches are rejected before
+execution because these boundaries require one selected value. Old /output/...
+paths are not accepted. To pass an entire array, select its field ($.output.items).
+Projection can build nested objects and arrays from JSONPath selections, JSON
+primitives and {$literal: value}. The YAML tag !ref source_name embeds an exact
+content address at build time. {select: $.output.choice, cases: {a: ..., b: ...}} selects
+an authored value; this works for output from any model or code routine. Missing
+paths and unknown cases fail explicitly. No field of a model result executes
+anything by itself. For example:
+
+```yaml
+next:
+  to: load
+  input:
+    from:
+      select: $.output.format.choice
+      cases:
+        html: !ref ui.html
+        catalogs: !ref ui.catalogs
+```
+
+All next targets are supplied routines, imports or declared machine Tools. Tool
+connections compile to ordinary recorded calls, never an unrecorded effect.
+For a Tool with an output port, next:{to: tool_name, output: true} connects it to
+the current invocation's output; the caller must declare an output port.
+A chain whose every successful terminal path returns an exact load result is a
+composed reader. A model caller retains that verified result in its own context;
+arbitrary lookalike JSON does not activate content. Loading any definition,
+including model or code routines, reads its data without executing it. A null case returns the current result. Failures are
 not successful transitions. Output and destination input schemas must agree.
 Keep the original goal, evidence, candidate and needed counters in the typed
 payload. Declare an exhaustion choice when retries must stop after a requested
@@ -429,36 +544,60 @@ Declare the corresponding input schema on check:
 input:
   type: object
   properties:
-    goal: {type: string}
-    candidate: {type: string}
-  required: [goal, candidate]
+    goal:
+      type: string
+    candidate:
+      type: string
+  required:
+    - goal
+    - candidate
   additionalProperties: false
 ```
 
-The checker declares its questions, not a request for generated JSON:
+The checker declares its result through the same output schema as any routine:
 
 ```yaml
 model:
-  select: {operation: classification, interaction: request}
-output: {type: object}
-questions:
-  completion:
-    type: choice
-    instructions: Does the supplied candidate fulfill the supplied goal?
-    criteria:
-      complete: The requested result is present and all required evidence is available.
-      incomplete: The result is wrong, incomplete, empty, or relies on unavailable evidence. Explaining a blocker does not complete the goal.
+  select:
+    operation: classification
+    interaction: request
+output:
+  type: object
+  properties:
+    completion:
+      type: string
+      description: Does the supplied candidate fulfill the supplied goal?
+      oneOf:
+        - const: complete
+          description: The requested result is present and all required evidence is available.
+        - const: incomplete
+          description: The result is wrong, incomplete, empty, or relies on unavailable evidence. Explaining a blocker does not complete the goal.
+  required:
+    - completion
+  additionalProperties: false
 ```
 
 Use no generation settings or tools on a classification routine. The body gives
 evaluation instructions; invocation input and those instructions become its
-state. The model adapter validates answers against the declared questions; a
-continuation selector can read /output/completion/choice without a second model.
-An answer also contains probabilities and confidence; they are not generated
-explanations. Define more named questions when distinct fixed criteria need
-independent decisions. Use descriptive rejection labels so the coordinator can
-pass the failed criterion and choice directly as a problem. The classifier owns
-the criteria; do not duplicate their rules in a JavaScript decision table.
+state. The classification integration derives questions from the schema and
+returns the declared values, e.g. {completion:"complete"}. A continuation reads
+$.output.completion. Probabilities remain in the recorded model call, not inside
+every returned value. Use enum or oneOf with const/description for fixed choices;
+boolean selects true/false without a hidden probability threshold. A described
+number bounded exactly from 0 to 1 returns the proposition's probability.
+Nested objects must be closed with all fields required. Optional choices need an
+explicit null alternative. Free text, variable arrays and arbitrary numeric
+ranges are not classification outputs; use generation or code for those tasks.
+For an exact content address, use const: !ref source_name or an enum item tagged
+!ref source_name. Build resolves it to an ordinary string and captures the
+dependency for any routine type. !ref is Berry's local YAML tag, not a JSON Schema
+keyword. An object such as {$ref: name} inside const is literal data; it does not
+link content. Quoted '!ref name' is also literal text. Never tag tool names or next
+targets: those already name declared callable connections.
+Declare output {from: ...} and next: load to read the selected content without a
+second mapping. Never put questions in native frontmatter. Add named schema
+properties for independent criteria, and descriptive rejection values so the
+coordinator can forward failures without generated explanations or another table.
 Propagate failed, cancelled, deadline, and unknown child outcomes unchanged.
 Return the child's outcome as result before reading its content as success data.
 Do not convert a failed child into status:completed, even with done:false and
@@ -475,7 +614,10 @@ When the user wants to open the created agent and talk to it, declare
 port:
   input: true
   output: true
-  limits: {messages: 8192, bytes: 16777216, pending: 16}
+  limits:
+    messages: 8192
+    bytes: 16777216
+    pending: 16
 ```
 
 Select `model.select: {operation: generation, interaction: stream}` for the
@@ -573,13 +715,15 @@ builder can host and test a site through serve and the browser tools:
    also need representative inspect_agent tests in the report; use actual endpoint execution IDs from process IO or start_agent receipts.
 
 Before authoring generated UI, publication actions, packaged interface offers or
-renderer-specific content, load the shared instructions by their exact reference
-with load({from: reference}). Do not load them for work that does not need UI.
-[[gen_ui]]
+renderer-specific content, call gen_ui with the intended interaction and format.
+It selects and loads the relevant instructions into this context. Follow further
+references with load when needed. Work without UI does not need this call.
 
-Keep exact publish_ui receipts in the report's optional surfaces array. After
-independent acceptance, this development composition presents them in the
-conversation. Do not bypass the coordinator's review/delivery policy.
+Return structured show_ui arguments in the report's optional ui array. After
+independent acceptance, the coordinator sends each document through show_ui.
+Do not publish first or bypass the coordinator's review/delivery policy.
+Read the catalog from show_ui's description; this builder has no connected UI
+output. Return the document instead of calling the Tool here.
 
 For an application with an authored backend process, write its server and UI
 files in a dedicated workspace directory using write_file; new files create
@@ -680,12 +824,16 @@ Return the installation root and exported entry so the user
 can run that exact result again. Build and test only what the user requested.
 
 For a request for an interactive card, form or list in the conversation, deliver a
-compact publication and include its receipt in surfaces. Prefer A2UI for its
-supported component catalog, or isolated HTML for richer interactions. A separate
+compact structured document in ui for display after review.
+Prefer installed declarative catalogs for ordinary controls; reserve HTML for
+custom rendering. A separate
 website/service is appropriate when the user requests a standalone application.
-Created conversation agents can declare tools:[present_ui], forward:[present_ui]
-and both input/output ports to show existing owned publications alongside normal
-text. forward explicitly connects a declared dependency's output port; it never
+Created conversation agents can declare tools:[request_user_input: {output: true}, show_ui: {output: true}]
+and both input/output ports to ask questions with native choices and show owned publications alongside normal
+text. output:true on a tool connection explicitly connects its output port; it never
 parses model prose or expands permissions. It also works for code routines and
-nested compositions. Use present_ui({presentation:[{text:"..."},receipt]}); do not
-ask a model to reproduce the interface's bytes or encode its normal answer as JSON.
+nested compositions. request_user_input displays its own controls in one call.
+show_ui accepts an installed format, document, title, fallback and optional
+bound actions. This is the single generated UI path; it emits immediately.
+Conversation text remains ordinary text. Never print a serialized Tool call or
+ask a model to reproduce bytes already retained in a packaged application.

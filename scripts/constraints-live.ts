@@ -5,8 +5,8 @@ import {join} from 'node:path'
 import {parse, stringify} from 'yaml'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
-import {composeRoutines} from '../routines/compose.ts'
-import {parseRoutine} from '../routines/parse.ts'
+import {composeRoutines} from '../native/compose.ts'
+import {parseRoutine} from '../native/parse.ts'
 
 // A deliberately smaller local planning allowance forces question partitioning
 // on real Jev without sending a truly oversized request or running a product eval.

@@ -1,20 +1,33 @@
 ---
 name: task_check
 description: Judge the candidate against the original goal and report actionable unmet requirements.
-model: {select: {operation: generation, interaction: request}}
+model:
+  select:
+    operation: generation
+    interaction: request
 input:
   type: object
   properties:
-    goal: {type: string}
-    candidate: {type: string}
-  required: [goal, candidate]
+    goal:
+      type: string
+    candidate:
+      type: string
+  required:
+    - goal
+    - candidate
   additionalProperties: false
 output:
   type: object
   properties:
-    done: {type: boolean}
-    problems: {type: array, items: {type: string}}
-  required: [done, problems]
+    done:
+      type: boolean
+    problems:
+      type: array
+      items:
+        type: string
+  required:
+    - done
+    - problems
   additionalProperties: false
 ---
 Judge the actual candidate against the original goal. Check every explicit

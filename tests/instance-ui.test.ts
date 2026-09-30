@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { instanceUIFixture } from './fixtures/instance-ui.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { buildComposition } from '../routines/build.ts'
+import { buildComposition } from '../native/build.ts'
 import { Surfaces } from '../machine/ui/surfaces.ts'
 
 test('two instances share conversation/UI handlers while keeping explicit data keys and exact attachment distinct', async t => {
@@ -111,11 +111,11 @@ name: retire_attached
 description: Attempt a publication mutation from an action.
 language: javascript
 input: {type: object, properties: {surface: {type: string}, revision: {type: integer}}, required: [surface, revision], additionalProperties: false}
-tools: [retire_ui]
+tools: [unpublish_ui]
 ---
-export default async function(input, tools) { return tools['retire_ui'](input) }`}
+export default async function(input, tools) { return tools['unpublish_ui'](input) }`}
   const root = await f.machine.install(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'retire_attached'],
-    ['get_instance_context', 'get_state', 'set_state', 'retire_ui'], [], f.resources,
+    ['get_instance_context', 'get_state', 'set_state', 'unpublish_ui'], [], f.resources,
     [{...f.offer, actions: [{name: 'retire', entry: 'retire_attached', uses: 1, limits: {calls: 4, steps: 12, concurrency: 1, timeout: 30000}}]}]), f.grants)
   const id = await f.machine.startInstalled(root, 'notebook', undefined, {calls: 8, steps: 24, concurrency: 1, deadline: f.clock.now() + 30000}, 'fixture-root')
   const source = await f.ui.launch(root, 'notes', 'launcher', undefined, id)

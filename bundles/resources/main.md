@@ -2,13 +2,18 @@
 name: resource_report
 description: Calculate a report from the immutable table packaged with this agent.
 language: javascript
-tools: [read_resource]
+tools:
+  - read_resource
 output:
   type: object
   properties:
-    items: {type: integer}
-    total: {type: number}
-  required: [items, total]
+    items:
+      type: integer
+    total:
+      type: number
+  required:
+    - items
+    - total
   additionalProperties: false
 ---
 export default async function (_, tools) {

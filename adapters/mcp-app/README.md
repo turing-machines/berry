@@ -13,7 +13,20 @@ Declare a native interface offer or publish with `format:"mcp-app"`. Its index
 must name a packaged `ui://` resource with `text/html;profile=mcp-app`. Include
 local JS/CSS resources beside it, including the App SDK if used. Ordinary
 native actions select exact finite prepared exports, grants and allowances.
-The receiving host pins renderer version `mcp-app-2026-01-26-v1`.
+The receiving host pins renderer version `mcp-app-2026-01-26-v2`.
+
+The web host uses the required host-owned sandbox proxy. AppBridge connects to
+that isolated origin; sandbox-ready/resource-ready notifications initialize an
+inner View. The proxy pins both parent window and origin and forwards only to its
+own child. An inherited HTTP CSP plus a stricter processed inner CSP block
+network, forms, workers and nested View frames. Removing the meta node cannot
+relax an already applied CSP. No machine token enters either frame. Resource
+HTML is limited to 48 KiB within the existing 64 KiB protocol message allowance;
+larger JS/CSS assets remain separately packaged resources.
+
+Optional authored `toolResult` requires an explicit `toolInput`; the bridge sends
+input before result after initialization. Neither field asserts an actual machine
+Tool execution. Result-only packages are rejected, not repaired with fake input.
 
 The App initialization handshake negotiates serverTools, inline display and an
 explicit empty network/media-permission policy. `tools/call` maps only to the
@@ -45,6 +58,11 @@ can be packaged with different data without changing its code. The document is
 limited to 64 KiB; missing resources and malformed data fail before publication.
 
 ## Authority and recovery
+
+The host sends its selected theme and standard style variables through the SDK
+host context, and updates that context without reconnecting the app. This is
+presentation data, not Tool authority. The app remains responsible for consuming
+the theme; the host does not rewrite arbitrary authored HTML or CSS.
 
 The transport checks both the exact iframe window and its isolated origin;
 sibling/parent windows and navigation away from that origin cannot invoke it.

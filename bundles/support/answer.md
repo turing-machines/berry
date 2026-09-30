@@ -4,9 +4,17 @@ description: Prepare a concise support response using the supplied topic.
 input:
   type: object
   properties:
-    message: {type: string}
-    topic: {type: string, enum: [billing, technical, other]}
-  required: [message, topic]
+    message:
+      type: string
+    topic:
+      type: string
+      enum:
+        - billing
+        - technical
+        - other
+  required:
+    - message
+    - topic
   additionalProperties: false
 model:
   select:

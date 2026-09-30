@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {instanceUIFixture} from './fixtures/instance-ui.ts'
-import {buildComposition} from '../routines/build.ts'
+import {buildComposition} from '../native/build.ts'
 import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 
@@ -46,14 +46,14 @@ test('private state is shared with the bound conversation, isolated from other i
 
 test('document delegation preserves attachment, recipients and spent allowances; stale update and ungranted update fail', async t => {
   const f = await instanceUIFixture();t.after(f.close)
-  const edit = handler('edit_document','revise_ui')
+  const edit = handler('edit_document','update_ui')
   const offer = {...f.offer,actions:[{name:'edit',entry:'edit_document',uses:2,limits,access:{publication:'document' as const}},
     {name:'denied',entry:'edit_document',uses:1,limits}]}
   const root = await f.machine.install(buildComposition([...f.sources,edit],'notebook',['save','read_notes','edit_document'],
-    ['get_instance_context','get_state','set_state','revise_ui'],[],f.resources,[offer]),f.grants)
+    ['get_instance_context','get_state','set_state','update_ui'],[],f.resources,[offer]),f.grants)
   const instance = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'edit')
   const source = await f.ui.launch(root,'notes','edit',undefined,instance)
-  const input = {source,root,index:'file:///index.html',title:'Updated',fallback:'Updated document'}
+  const input = {source,format:'html',document:'<!doctype html><title>Updated</title><p>Updated</p>',title:'Updated',fallback:'Updated document'}
   const denied = await f.ui.surfaces.accept(source,'denied',input,'denied')
   assert.match(JSON.stringify(await f.machine.run(denied.executionId!)), /no document authority/)
   const accepted = await f.ui.surfaces.accept(source,'edit',input,'first')

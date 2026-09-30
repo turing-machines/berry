@@ -48,9 +48,9 @@ for (const summary of [false, true]) test(`native routine resumes in a new proce
     child.stderr.on('data', data => { err += data })
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Process witness timed out')) }, 10_000)
     child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('exit', code => {
+    child.once('exit', (code, signal) => {
       clearTimeout(timer)
-      if (code !== 0) reject(new Error(err))
+      if (code !== 0) reject(new Error(`Process witness exited with code ${code}, signal ${signal}: ${err}`))
       else { try { resolve(JSON.parse(out)) } catch (error) { reject(error) } }
     })
   })

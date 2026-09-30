@@ -1,36 +1,89 @@
 import {appDocument} from '../adapters/mcp-app/document.ts'
-import type {Json} from '../machine/memory/value.ts'
-import {a2uiHTML} from '../adapters/a2ui/html.ts'
+import {sandboxHTML} from '../adapters/mcp-app/sandbox.ts'
+import {address, type Json} from '../machine/memory/value.ts'
+import {a2uiSnapshotHTML} from '../adapters/a2ui/html.ts'
+import {parseA2UI,formsCatalog,type A2UICatalog,type A2UISnapshot} from '../adapters/a2ui/protocol.ts'
 import {MediaType} from '../utils/media-type.ts'
-import {htmlFiles} from '../routines/html.ts'
-import type {ResourceContent} from '../routines/resources.ts'
+import {htmlFiles} from '../server/files.ts'
+import type {ResourceContent} from '../machine/resources.ts'
+import type {UICatalog} from './ui-catalogs.ts'
+import {catalog, catalogId} from '../adapters/a2ui/catalog.ts'
+import {descriptor,documentSchema,instructions} from '../adapters/json-render/catalog.ts'
+import {jsonRenderFiles,jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
+import {readInlineSpec,inlineDocument} from '../adapters/json-render/stream.ts'
 
 // Host-installed rendering code consumes packaged bytes. It cannot select an
 // agent, grant an action or acknowledge work. UI publication owns those.
 // Additional formats pin their renderer contract version in retained content.
-type RenderedUI = ReturnType<typeof htmlFiles> & {policy?: 'embedded'; initial?: Json}
+type RenderedUI = ReturnType<typeof htmlFiles> & {policy?: 'embedded' | 'mcp-sandbox'; initial?: Json; actions?: readonly string[]}
 export interface UIRenderer {
   readonly format: string
   readonly version: string
+  readonly catalogs?: readonly UICatalog[]
+  // Structured authoring uses the same packaged validator and retained bytes.
+  readonly document?: Readonly<{mimeType: string; encode(value: Json): string}>
+  readonly response?: Readonly<{
+    read(text:string,complete:boolean):{before:string;after:string;document?:Json;preview?:Json;title?:string;actions?:readonly string[]} | undefined
+    preview():ReturnType<typeof htmlFiles>
+  }>
   prepare(resources: readonly ResourceContent[], index: string): RenderedUI | Promise<RenderedUI>
 }
 
-export const htmlRenderer: UIRenderer = {format:'html',version:'html-v1',prepare:htmlFiles}
+export const htmlRenderer: UIRenderer = {format:'html',version:'html-v1',prepare:htmlFiles,
+  document:{mimeType:'text/html',encode(value){
+    if(typeof value!=='string')throw new Error('HTML document must be a string')
+    return value
+  }}}
 
-export const a2uiRenderer: UIRenderer = {
-  format:'a2ui', version:'a2ui-0.9.1-berry-forms-1',
+export const jsonRenderer: UIRenderer = {
+  format:'json-render',version:descriptor.version,
+  document:{mimeType:'application/json',encode:JSON.stringify},
+  catalogs:[{id:descriptor.id,version:descriptor.version,title:descriptor.title,instructions,schema:documentSchema,components:descriptor.components}],
+  response:{preview:jsonRenderPreviewFiles,read(text,complete){
+    const parsed=readInlineSpec(text,complete)
+    if(!parsed)return undefined
+    const title=parsed.spec?.elements[parsed.spec.root]?.props.title
+    return {before:parsed.before,after:parsed.after,...(parsed.spec?{document:inlineDocument(parsed.spec),preview:parsed.spec as Json}:{}),
+      ...(typeof title==='string' && title?{title}:{}),...(parsed.actions?{actions:parsed.actions}:{})}
+  }},
+  prepare(resources,index){
+    const entry=resources.find(resource=>resource.uri===index)
+    if(!entry || new MediaType(entry.mimeType).essence!=='application/json')throw Error('JSON-render index must be a packaged JSON resource')
+    return jsonRenderFiles(Buffer.from(entry.blob,'base64'))
+  },
+}
+
+export type InstalledA2UICatalog = UICatalog & A2UICatalog & Readonly<{render(snapshot:A2UISnapshot):string}>
+export const berryForms:InstalledA2UICatalog={...formsCatalog,id:catalogId,version:'a2ui-0.9.1-berry-forms-1',title:'Berry A2UI forms',
+    instructions:'Packaged A2UI v0.9.1 JSONL. One active surface, root component ID root. Static children, data paths and explicitly bound Button actions. This is not the upstream Basic Catalog.',
+    schema:catalog,components:(catalog as {components:Record<string,Json>}).components,render:a2uiSnapshotHTML}
+
+export function createA2UIRenderer(catalogs:readonly InstalledA2UICatalog[]):UIRenderer {
+  if(!catalogs.length || new Set(catalogs.map(item=>item.id)).size!==catalogs.length)throw Error('Invalid A2UI catalog registration')
+  const installed=catalogs.map(item=>Object.freeze({...item}))
+  return {
+  format:'a2ui', version:address(installed.map(({id,version,schema})=>({id,version,schema}))),
+  catalogs:installed,
+  document:{mimeType:'application/jsonl',encode(value){
+    if(!Array.isArray(value))throw new Error('A2UI document requires an array of protocol messages')
+    return value.map(item=>JSON.stringify(item)).join('\n')
+  }},
   prepare(resources,index) {
     const entry=resources.find(resource=>resource.uri===index)
     if (!entry || !['application/jsonl','application/x-ndjson'].includes(new MediaType(entry.mimeType).essence)) {
       throw new Error('A2UI index must be a packaged JSONL resource')
     }
-    return {index:'/index.html',files:[{path:'/index.html',mimeType:'text/html',bytes:Buffer.from(a2uiHTML(Buffer.from(entry.blob,'base64')))}]}
+    const snapshot=parseA2UI(Buffer.from(entry.blob,'base64'),installed)
+    const selected=installed.find(item=>item.id===snapshot.catalogId)!
+    return {index:'/index.html',files:[{path:'/index.html',mimeType:'text/html',bytes:Buffer.from(selected.render(snapshot))}]}
   },
+  }
 }
+export const a2uiRenderer: UIRenderer = {...createA2UIRenderer([berryForms]),version:berryForms.version}
 
 
 export const mcpAppRenderer: UIRenderer = {
-  format:'mcp-app', version:'mcp-app-2026-01-26-v1',
+  format:'mcp-app', version:'mcp-app-2026-01-26-v2',
   prepare(resources,index) {
     let initial:Json|undefined
     const document=resources.find(resource=>resource.uri===index)
@@ -42,6 +95,11 @@ export const mcpAppRenderer: UIRenderer = {
     if (!entry || new URL(index).protocol!=='ui:' || new MediaType(entry.mimeType).parameters.profile!=='mcp-app') {
       throw new Error('MCP App index requires a packaged ui:// resource with text/html;profile=mcp-app')
     }
-    return {...htmlFiles(resources,index),policy:'embedded',...(initial===undefined?{}:{initial})}
+    const packaged=htmlFiles(resources,index),proxy='/__berry_mcp_sandbox.html'
+    if(packaged.files.some(file=>file.path===proxy))throw Error('Reserved MCP App sandbox path')
+    const html=Buffer.from(entry.blob,'base64').toString('utf8')
+    if(Buffer.byteLength(html)>49152)throw Error('MCP App HTML exceeds the sandbox message allowance')
+    return {files:[...packaged.files,{path:proxy,mimeType:'text/html',bytes:Buffer.from(sandboxHTML)}],index:proxy,policy:'mcp-sandbox',
+      initial:{...(initial as Record<string,Json>|undefined),html}}
   },
 }

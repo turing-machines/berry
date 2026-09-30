@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { models } from '../composition/models.ts'
 import { compose } from '../composition/compose.ts'
 import { stateTools } from '../machine/state.ts'
-import { buildComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
+import { buildComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
 
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-state-live-'))

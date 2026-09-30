@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseSource } from '../routines/parse.ts'
-import { isRoutine } from '../routines/definition.ts'
-import { contextTool } from '../routines/context.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseSource } from '../native/parse.ts'
+import { isRoutine } from '../native/definition.ts'
+import { contextTool } from '../composition/context.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { Control } from '../machine/control/control.ts'
@@ -57,7 +57,7 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
     assert.ok(isRoutine(source))
     return source
   })
-  const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui']
+  const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction', 'show_ui']
   const {routines} = composeRoutines(sources, catalog, [worker, context, unusedPresentation], grants, new Map(), false, new Map(), code)
   const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])
   const open = async (store = new MemoryStore()) => Control.open(await History.open(store, () => 'context-witness'), bindings, new SystemClock(), 2)

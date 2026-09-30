@@ -1,5 +1,5 @@
 import { address } from '../../machine/memory/value.ts'
-import { codeBytes } from '../../routines/code.ts'
+import { codeBytes } from '../../native/code.ts'
 import { callProtocol } from '../../machine/control/call.ts'
 
 // Step envelopes include input, retained state and recorded call arguments.

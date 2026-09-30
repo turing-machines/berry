@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
-import { buildComposition } from '../../routines/build.ts'
-import { compositionLoader } from '../../routines/load.ts'
+import { buildComposition } from '../../native/build.ts'
+import { compositionLoader } from '../../native/load.ts'
 import { Agents } from '../../machine/agents.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 

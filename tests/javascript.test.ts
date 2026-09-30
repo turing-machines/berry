@@ -2,7 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { evaluator as javascript } from '../adapters/code/evaluate.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
-import { parseSource } from '../routines/parse.ts'
+import { parseSource } from '../native/parse.ts'
 import { components } from '../composition/components.ts'
 import { limits } from '../adapters/code/limits.ts'
 

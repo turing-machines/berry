@@ -1,0 +1,166 @@
+import {validateTools, validateNext, toolNames, connection, type ToolLink, type Next} from './links.ts'
+import { hasKeys, isObject } from '../utils/object.ts'
+import {readFrontmatter, type SourceReference} from './references.ts'
+import { codeBytes, moduleName } from './code.ts'
+import { parse, type AnyNode } from 'acorn'
+import { immutable, type Json } from '../machine/memory/value.ts'
+import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
+import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
+import { readCompactionOptions } from '../machine/context/compaction.ts'
+import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
+import { parseTemplate } from '../utils/template.ts'
+import { bundleLimits } from '../machine/memory/bundle.ts'
+import {UnavailableBinding} from '../machine/control/bindings.ts'
+import { isRoutine, type RoutineDefinition, type ModelRoutineDefinition, type CodeRoutineDefinition, type Instructions, type SourceDefinition } from './definition.ts'
+
+export function readCodeRoutine(value: Json): CodeRoutineDefinition {
+  const raw = immutable(value) as CodeRoutineDefinition
+  if (!isObject(raw)
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'module', 'modules', 'next'].includes(key))
+    || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()) throw new Error('Invalid JavaScript routine')
+  validateTools(raw.tools)
+  if (raw.next !== undefined) validateNext(raw.next)
+  validateDefinition(raw.definition)
+  validateName(raw.definition.name)
+  if (raw.port !== undefined) validatePort(raw.port)
+  validateConnections(raw)
+  if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
+  if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
+    throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
+  }
+  const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
+  if (!program.body.some(defaultExport)) throw new UnavailableBinding('JavaScript module must export a default function')
+  moduleImports(raw.code)
+  if (raw.module !== undefined || raw.modules !== undefined) {
+    if (typeof raw.module !== 'string' || moduleName(raw.module) !== raw.module || !isObject(raw.modules)) throw new Error('Invalid packaged code modules')
+    let bytes = new TextEncoder().encode(raw.code).length
+    for (const [name, body] of Object.entries(raw.modules)) {
+      if (moduleName(name) !== name || name === raw.module || typeof body !== 'string') throw new Error('Invalid packaged module')
+      bytes += new TextEncoder().encode(body).length
+      if (bytes > codeBytes) throw new Error('JavaScript source limit exceeded')
+    }
+    const visited = new Set<string>(), pending = [[raw.module, raw.code]]
+    while (pending.length) {
+      const [name, body] = pending.pop()!
+      for (const specifier of moduleImports(body!)) {
+        const target = moduleName(specifier, name)
+        if (target === raw.module || visited.has(target)) continue
+        if (!Object.hasOwn(raw.modules, target)) throw new Error('Module is not packaged: ' + target)
+        visited.add(target)
+        pending.push([target, raw.modules[target]!])
+      }
+    }
+    if (visited.size !== Object.keys(raw.modules).length) throw new Error('Packaged code contains unreachable modules')
+  }
+  return raw
+}
+
+function defaultExport(node: AnyNode): boolean {
+  return node.type === 'ExportDefaultDeclaration' || node.type === 'ExportNamedDeclaration'
+    && node.specifiers.some(item => ('name' in item.exported ? item.exported.name : item.exported.value) === 'default')
+}
+
+// Static finite module graphs keep runtime independent of host resolution.
+export function moduleImports(source: string): readonly string[] {
+  const program = parse(source, {ecmaVersion: 2023, sourceType: 'module'})
+  const imports: string[] = []
+  for (const node of program.body) if ((node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
+    || node.type === 'ExportNamedDeclaration') && node.source) {
+    const name = String(node.source.value)
+    if (!name.startsWith('.')) moduleName(name)
+    imports.push(name)
+  }
+  const walk = (value: unknown, insideFunction = false): void => {
+    if (!value || typeof value !== 'object') return
+    const node = value as {type?: string; [key: string]: unknown}
+    if (node.type === 'ImportExpression') throw new Error('Dynamic import is unavailable; declare a static packaged import')
+    if (node.type === 'AwaitExpression' && !insideFunction) throw new Error('Top-level await is unavailable; await inside the default function')
+    const nested = insideFunction || ['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression'].includes(node.type ?? '')
+    for (const child of Object.values(node)) if (Array.isArray(child)) child.forEach(item => walk(item, nested)); else if (child && typeof child === 'object') walk(child, nested)
+  }
+  walk(program)
+  return imports
+}
+
+export function parseRoutine(source: string): RoutineDefinition {
+  const definition = parseSource(source)
+  if (!isRoutine(definition)) throw new Error('Routine requires a model or code implementation; reusable instructions are not callable')
+  return definition
+}
+
+export function parseSource(source: string, references?: SourceReference[]): SourceDefinition {
+  const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
+  if (!match) throw new Error('Native source requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
+  const frontmatter = readFrontmatter(match[1]!)
+  if (frontmatter.references.length && !references) throw new Error('Source contains !ref values; compile the complete source closure before binding')
+  references?.push(...frontmatter.references)
+  const raw = frontmatter.value as Record<string, Json>
+  if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
+  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'compaction', 'port', 'conversation', 'language', 'next']
+  const unsupported = Object.keys(raw).find(key => !fields.includes(key))
+  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
+  if (Object.hasOwn(raw, 'language')) {
+    const { language, tools = [], next, port, ...definition } = raw
+    return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}), ...(port === undefined ? {} : { port }) })
+  }
+  if (!Object.hasOwn(raw, 'model')) {
+    const { tools, ...definition } = raw
+    return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
+  }
+  const { model, tools = [], next, compaction, port, conversation, ...definition } = raw
+  return readModelRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(next === undefined ? {} : {next}),
+    ...(compaction === undefined ? {} : { compaction }),
+    ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
+}
+
+export function readInstructions(value: Json): Instructions {
+  const data = immutable(value) as Instructions
+  if (!isObject(data)
+    || !hasKeys(data, ['definition', 'instructions', ...(data.tools === undefined ? [] : ['tools'])])
+    || !data.definition || !hasKeys(data.definition, ['description', 'name', ...(data.definition.title === undefined ? [] : ['title'])])
+    || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
+  validateDefinition(data.definition)
+  validateName(data.definition.name)
+  parseTemplate(data.instructions, 'env', bundleLimits.bytes)
+  if (data.tools !== undefined) validateTools(data.tools)
+  return data
+}
+
+export function readModelRoutine(value: Json): ModelRoutineDefinition {
+  const raw = immutable(value) as ModelRoutineDefinition
+  if (!isObject(raw)
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'compaction', 'port', 'conversation', 'next'].includes(key))) {
+    throw new Error('Unsupported routine field')
+  }
+  const { definition, model, tools, next, instructions, compaction, port, conversation } = raw
+  validateDefinition(definition as ToolDefinition)
+  validateName((definition as ToolDefinition).name)
+  validateSelection(model as ModelSelection)
+  validateTools(tools)
+  if (next !== undefined) validateNext(next)
+  if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
+  parseTemplate(instructions, 'env', bundleLimits.bytes)
+  const classification = model.select?.operation === 'classification'
+  const window = compaction === undefined ? undefined : readCompactionOptions(compaction)
+  if (window && classification) throw new Error('Generation compaction options cannot be used for classification')
+  if (port !== undefined) {
+    validatePort(port as PortDefinition)
+    if (classification) throw new Error('Native routine ports require generation')
+  }
+  validateConnections(raw)
+  if (conversation !== undefined && (conversation !== true || classification || !(port as PortDefinition | undefined)?.input
+    || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
+  if (classification && (tools.length > 0 || definition.output === undefined)) throw new Error('Classification routines require an output schema and no model-directed tools')
+  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}),
+    ...(window === undefined ? {} : { compaction: window }),
+    ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
+}
+
+function validateName(name: string): void {
+  if (name.startsWith('env.')) throw new Error('Native source names cannot use the reserved env. namespace')
+}
+
+// Output is a property of a call connection, not another target-name list.
+function validateConnections(source: {tools: readonly ToolLink[]; port?: PortDefinition; next?: Next}): void {
+  if (!source.port?.output && (toolNames(source).some(name => connection(source, name).output) || typeof source.next === 'object' && source.next.output)) throw new Error('An output connection requires the caller output port')
+}

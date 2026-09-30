@@ -6,14 +6,18 @@ import {catalog, catalogId} from './catalog.ts'
 import {lookup, pointer, update} from './data.ts'
 
 const schema = (name: string) => JSON.parse(readFileSync(new URL(`./schema/${name}.json`,import.meta.url),'utf8'))
-const ajv = new Ajv2020({strict:false,allErrors:false,validateFormats:true})
-ajv.addFormat('date-time', fullFormats['date-time'])
-ajv.addSchema(schema('common_types'))
-ajv.addSchema(catalog as object,'https://a2ui.org/specification/v0_9/catalog.json')
-const serverMessage = ajv.compile(schema('server_to_client'))
-export const clientMessage = ajv.compile(schema('client_to_server'))
+function validator(catalog:Json){
+  const ajv = new Ajv2020({strict:false,allErrors:false,validateFormats:true})
+  ajv.addFormat('date-time', fullFormats['date-time'])
+  ajv.addSchema(schema('common_types'))
+  ajv.addSchema(catalog as object,'https://a2ui.org/specification/v0_9/catalog.json')
+  return {ajv,message:ajv.compile(schema('server_to_client'))}
+}
+export const clientMessage = validator(catalog).ajv.compile(schema('client_to_server'))
 export type Component = Readonly<{id:string;component:string;[key:string]:Json}>
-export type A2UISnapshot = Readonly<{surfaceId:string;sendDataModel:boolean;components:readonly Component[];data:Json}>
+export type A2UISnapshot = Readonly<{catalogId:string;surfaceId:string;sendDataModel:boolean;components:readonly Component[];data:Json}>
+export type A2UICatalog = Readonly<{id:string;schema:Json;validate(snapshot:A2UISnapshot):void}>
+export const formsCatalog:A2UICatalog={id:catalogId,schema:catalog,validate:validateForms}
 const maxBytes = 262144
 const bound = (value: Json) => {if (new TextEncoder().encode(encode(value)).length > maxBytes) throw new Error('A2UI document exceeds 256 KiB')}
 const object = (value: Json): value is Record<string,Json> => !!value && typeof value==='object' && !Array.isArray(value)
@@ -23,18 +27,26 @@ const object = (value: Json): value is Record<string,Json> => !!value && typeof 
 export class A2UI {
   #surface: A2UISnapshot | undefined
   #messages = 0
+  readonly #catalogs:ReadonlyMap<string,A2UICatalog & ReturnType<typeof validator>>
+  constructor(catalogs:readonly A2UICatalog[]=[formsCatalog]){
+    if(!catalogs.length || new Set(catalogs.map(item=>item.id)).size!==catalogs.length)throw Error('Invalid A2UI catalog registration')
+    this.#catalogs=new Map(catalogs.map(item=>[item.id,{...item,...validator(item.schema)}]))
+  }
   apply(input: Json): void {
     if (++this.#messages > 256) throw new Error('A2UI message allowance exceeded')
     const message = immutable(input); bound(message)
-    if (!serverMessage(message)) throw new Error(`Invalid A2UI v0.9.1 message: ${ajv.errorsText(serverMessage.errors)}`)
     const envelope = message as Record<string,Json>
+    const creating=envelope?.createSurface
+    const requested=object(creating ?? null) ? (creating as Record<string,Json>).catalogId : this.#surface?.catalogId
+    const selected=typeof requested==='string' ? this.#catalogs.get(requested) : undefined
+    if(!selected)throw Error('Unsupported A2UI catalog; supported: '+[...this.#catalogs.keys()].join(', '))
+    if (!selected.message(message)) throw new Error(`Invalid A2UI v0.9.1 message: ${selected.ajv.errorsText(selected.message.errors)}`)
     const kind = Object.keys(envelope).find(key=>key!=='version')!, payload = envelope[kind] as Record<string,Json>
     const id = payload.surfaceId as string
     if (!id || id.length>128) throw new Error('Invalid A2UI surface identity')
     if (kind==='createSurface') {
       if (this.#surface) throw new Error('This document permits one active A2UI surface; delete it before creating another')
-      if (payload.catalogId!==catalogId) throw new Error(`Unsupported A2UI catalog; supported: ${catalogId}`)
-      this.#surface=immutable({surfaceId:id,sendDataModel:payload.sendDataModel===true,components:[],data:{}});return
+      this.#surface=immutable({catalogId:selected.id,surfaceId:id,sendDataModel:payload.sendDataModel===true,components:[],data:{}});return
     }
     if (!this.#surface || this.#surface.surfaceId!==id) throw new Error('A2UI message requires its created surface')
     if (kind==='deleteSurface') {this.#surface=undefined;return}
@@ -51,7 +63,13 @@ export class A2UI {
   }
   snapshot(): A2UISnapshot {
     if (!this.#surface) throw new Error('A2UI document has no live surface')
-    const snapshot=this.#surface, components=new Map(snapshot.components.map(item=>[item.id,item]))
+    this.#catalogs.get(this.#surface.catalogId)!.validate(this.#surface)
+    return this.#surface
+  }
+}
+
+export function validateForms(snapshot:A2UISnapshot):void {
+    const components=new Map(snapshot.components.map(item=>[item.id,item]))
     let visited=0
     const visit=(id:string,ancestors:readonly string[],inButton=false):void=>{
       if (++visited>1024 || ancestors.length>=32) throw new Error('A2UI rendered tree exceeds its bounds')
@@ -64,6 +82,13 @@ export class A2UI {
         const value=item[field]
         if (value===undefined) continue
         const resolved=object(value) && typeof value.path==='string' ? lookup(snapshot.data,value.path) : value
+        if (item.component==='ChoicePicker' && field==='value') {
+          const options=item.options as {value:string}[], ids=options.map(option=>option.value)
+          if (new Set(ids).size!==ids.length || resolved!==undefined && (!Array.isArray(resolved)
+            || resolved.some(id=>typeof id!=='string' || !ids.includes(id)) || new Set(resolved).size!==resolved.length
+            || item.variant==='mutuallyExclusive' && resolved.length>1)) throw new Error('A2UI choice binding is invalid')
+          continue
+        }
         if (resolved!==undefined && typeof resolved!==(item.component==='CheckBox' && field==='value' ? 'boolean' : 'string')) throw new Error(`A2UI ${item.id}.${field} has an incompatible data binding`)
       }
       const children=item.children as readonly string[] | undefined ?? (typeof item.child==='string' ? [item.child] : [])
@@ -74,13 +99,11 @@ export class A2UI {
       }
     }
     visit('root',[])
-    return snapshot
-  }
 }
 
-export function parseA2UI(bytes: Uint8Array): A2UISnapshot {
+export function parseA2UI(bytes: Uint8Array,catalogs?:readonly A2UICatalog[]): A2UISnapshot {
   if (bytes.length>maxBytes) throw new Error('A2UI source exceeds 256 KiB')
-  const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes), protocol=new A2UI()
+  const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes), protocol=new A2UI(catalogs)
   const lines=source.split(/\r?\n/).filter(line=>line.trim())
   if (!lines.length) throw new Error('Empty A2UI document')
   for (const line of lines) protocol.apply(JSON.parse(line))

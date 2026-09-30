@@ -4,14 +4,30 @@ description: Inspect, change and verify a project in the host-supplied workspace
 model:
   select:
     operation: generation
-    input_modalities: [text]
-    output_modalities: [text]
-tools: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin]
-compaction: {max_tokens: 120000, keep_turns: 2, summary: compaction}
+    input_modalities:
+      - text
+    output_modalities:
+      - text
+tools:
+  - create_directory
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+compaction:
+  max_tokens: 120000
+  keep_turns: 2
+  summary: compaction
 port:
   input: true
   output: true
-  limits: {messages: 128, bytes: 1048576, pending: 16}
+  limits:
+    messages: 128
+    bytes: 1048576
+    pending: 16
 ---
 Complete the user's task in the workspace. Inspect relevant files before changing
 them. Keep changes within the task. Use read_text_file versions for mutations;

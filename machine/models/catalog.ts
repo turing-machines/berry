@@ -53,6 +53,7 @@ export type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; 
 export type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
 export type ModelConnection = GenerationConnection | ClassificationConnection
 type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean }> | Readonly<{ operation: 'classification' }>
+  | Readonly<{operation?: ModelDescriptor['operation']; tools: boolean; structured_output: boolean}>
 
 export class ModelCatalog {
   readonly #connections: readonly ModelConnection[]
@@ -92,6 +93,7 @@ export class ModelCatalog {
 
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationConnection & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationConnection & { settings: Readonly<Record<string, Json>> }
+  resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelConnection & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelConnection & { settings: Readonly<Record<string, Json>> } {
     validateSelection(selection)
     const { provider, id, select, ...overrides } = selection
@@ -100,10 +102,10 @@ export class ModelCatalog {
     const unavailable: Json[] = []
     for (const connection of this.#connections) {
       const d = connection.descriptor
-      if (d.operation !== needs.operation) continue
+      if (needs.operation !== undefined && d.operation !== needs.operation) continue
       const reasons: string[] = []
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
-      if (needs.operation === 'generation' && d.operation === 'generation') {
+      if ('tools' in needs && d.operation === 'generation') {
         if (needs.tools && !d.tools) reasons.push('tools are unsupported')
         if (needs.structured_output && !d.structured_output) reasons.push('structured output is unsupported')
       }

@@ -9,8 +9,8 @@ import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { readContent } from '../machine/ports/content.ts'
-import { buildComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
+import { buildComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 const text = (value: Json) => readContent(value)!.parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n')

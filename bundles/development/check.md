@@ -12,7 +12,8 @@ input:
         properties:
           id:
             type: string
-          content: {}
+          content:
+            {}
         required:
           - id
           - content

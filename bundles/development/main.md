@@ -3,14 +3,21 @@ name: developer
 description: Create, test, and improve agents and reusable libraries in this machine.
 conversation: true
 model:
-  select: {operation: generation, interaction: stream}
+  select:
+    operation: generation
+    interaction: stream
   max_output_tokens: 8192
-tools: [developer_request: async]
-forward: [developer_request]
+tools:
+  - developer_request:
+      async: true
+      output: true
 port:
   input: true
   output: true
-  limits: {messages: 8192, bytes: 16777216, pending: 16}
+  limits:
+    messages: 8192
+    bytes: 16777216
+    pending: 16
 ---
 Help the user create and revise native Berry agents and libraries. Reply in the
 user's language. For a development request, call developer_request once with {}.

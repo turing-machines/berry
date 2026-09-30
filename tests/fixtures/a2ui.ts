@@ -1,7 +1,7 @@
 import {presentationFixture} from './presentation.ts'
 import {a2uiRenderer,htmlRenderer} from '../../composition/ui-renderers.ts'
 import {catalogId} from '../../adapters/a2ui/catalog.ts'
-import {buildComposition} from '../../routines/build.ts'
+import {buildComposition} from '../../native/build.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 
@@ -22,16 +22,16 @@ export const messages:Json[]=[
 ]
 export const documentBytes=(items:readonly Json[]=messages)=>Buffer.from(items.map(item=>JSON.stringify(item)).join('\n'))
 
-export async function a2uiFixture(){
+export async function a2uiFixture(items: readonly Json[]=messages){
   const f=await presentationFixture(undefined,[htmlRenderer,a2uiRenderer])
   const sources=f.sources.map(source=>({...source,content:source.content.replace('input: {type: string}','input: {type: object}')}))
-  const resources=[{uri:'file:///form.jsonl',mimeType:'application/jsonl',blob:documentBytes().toString('base64')}]
-  const configuration={...f.configuration,title:'Declarative notes',format:'a2ui',index:'file:///form.jsonl',actions:[f.configuration.actions[0]!]}
+  const resources=[{uri:'file:///form.jsonl',mimeType:'application/jsonl',blob:documentBytes(items).toString('base64')}]
+  const configuration={...f.configuration,title:'Declarative notes',format:'a2ui',document:[...items],actions:[f.configuration.actions[0]!]}
   const root=await f.machine.install(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
-    [{name:'notes',title:configuration.title,fallback:configuration.fallback,format:'a2ui',index:configuration.index,entry:'save',actions:configuration.actions}]),['get_state','set_state'])
-  configuration.root=root
+    [{name:'notes',title:configuration.title,fallback:configuration.fallback,format:'a2ui',index:'file:///form.jsonl',entry:'save',actions:configuration.actions.map(({root,...action})=>action)}]),['get_state','set_state'])
+  configuration.actions=configuration.actions.map(action=>({...action,root}))
   const publish=async()=>{
-    const executionId=await f.machine.start('publisher',[{target:'publish_ui',args:configuration}],f.entry.permissions,
+    const executionId=await f.machine.start('publisher',[{target:'show_ui',args:configuration}],f.entry.permissions,
       {calls:16,steps:48,concurrency:1,deadline:f.clock.now()+30000})
     const result=await f.machine.run(executionId)
     if(result.status!=='completed')throw Error(JSON.stringify(result))

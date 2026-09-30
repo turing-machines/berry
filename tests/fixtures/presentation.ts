@@ -1,11 +1,11 @@
 import { compose } from '../../composition/compose.ts'
 import type {UIRenderer} from '../../composition/ui-renderers.ts'
-import { Presentation } from '../../composition/presentation.ts'
+import { UIHost } from '../../composition/ui-host.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { JavaScript } from '../../adapters/code/javascript.ts'
-import { compositionLoader } from '../../routines/load.ts'
-import { buildComposition } from '../../routines/build.ts'
+import { compositionLoader } from '../../native/load.ts'
+import { buildComposition } from '../../native/build.ts'
 import { ModelCatalog } from '../../machine/models/catalog.ts'
 import { stateTools } from '../../machine/state.ts'
 import type { Binding } from '../../machine/control/step.ts'
@@ -49,21 +49,25 @@ document.querySelector('#retry').onclick = () => deliver();
 
 export async function presentationFixture(store: Store = new MemoryStore(), renderers?: readonly UIRenderer[]) {
   const clock = new SystemClock(), code = new JavaScript()
-  let ui!: Presentation
+  let ui!: UIHost
   const publisher: Binding = {id: 'publisher', version: '1', definition: {name: 'publisher', description: 'Publish a presentation', input: {type: 'array', items: {}}, output: {type: 'array', items: {}}},
     port: {input: true, output: true, limits: {messages: 32, bytes: 1048576, pending: 8}},
     step: ({state, input, results}) => {
       const operations = input as {target: string; args: Json}[]
-      if (state === null) return {state: [], consume: [], calls: operations}
+      if (state === null) {
+        if(Array.isArray(input) && input.length && input.every(item=>item && typeof item==='object' && 'surface' in item))
+          return {state:input,consume:[],calls:[],updates:[{kind:'message',content:{presentation:input}}],result:{status:'completed',content:input}}
+        return {state: [], consume: [], calls: operations.map(operation=>({...operation,output:operation.target==='show_ui'})),again:true}
+      }
       const collected = [...state as Json[], ...results.map(item => item.outcome.content)]
       return {state: collected, consume: results.map(item => item.id), calls: [], ...(collected.length === operations.length ? {
-        updates: [{kind: 'message' as const, content: {type: 'response.completed', response: {id: `presentation:${JSON.stringify(collected)}`, content: {presentation: [{text: 'Before the form'}, ...collected, {text: 'After the form'}]}}}}],
+        updates: [{kind: 'message' as const, content: {type: 'response.completed', response: {id: `presentation:${JSON.stringify(collected)}`, content: {presentation: [{text: 'Before the form'}, {text: 'After the form'}]}}}}],
         result: {status: 'completed' as const, content: collected}} : {})}
     }}
   const machine = await compose(store, machine => {
-    ui = new Presentation(machine, clock, renderers)
+    ui = new UIHost(machine, clock, renderers)
     return [publisher, ...ui.bindings, ...stateTools(machine.state!, 'user')]
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'publish_ui', 'present_ui', 'retire_ui', 'get_instance_context'], code)})
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'show_ui', 'unpublish_ui', 'get_instance_context'], code)})
   const sources = [{path: 'save.md', content: `---
 name: save
 description: Save a note in durable machine state.
@@ -83,15 +87,15 @@ tools: [get_state]
 export default async function(input, tools) { return tools['get_state']({key:'ui-notes'}) }`}]
   const root = await machine.install(buildComposition(sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
     [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), ['get_state', 'set_state'])
-  const configuration = {title: 'Shared form', fallback: 'Save a note in the machine.', root, index: 'file:///index.html',
-    actions: ['save', 'load'].map(name => ({name, entry: name === 'load' ? 'read_notes' : name, uses: 32, limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
-  const publish = async (count = 1, permissions = ['publish_ui', 'retire_ui', 'get_state', 'set_state']) => {
-    const executionId = await machine.start('publisher', Array.from({length: count}, () => ({target: 'publish_ui', args: configuration})), permissions,
+  const configuration = {title: 'Shared form', fallback: 'Save a note in the machine.', format:'html', document:html,
+    actions: ['save', 'load'].map(name => ({name, root, entry: name === 'load' ? 'read_notes' : name, uses: 32, limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
+  const publish = async (count = 1, permissions = ['show_ui', 'unpublish_ui', 'get_state', 'set_state']) => {
+    const executionId = await machine.start('publisher', Array.from({length: count}, () => ({target: 'show_ui', args: configuration})), permissions,
       {calls: 16, steps: 48, concurrency: 1, deadline: clock.now() + 30000})
     const outcome = await machine.run(executionId)
     if (outcome.status !== 'completed') throw new Error(JSON.stringify(outcome))
     return {executionId, sources: outcome.content as readonly SurfaceReference[]}
   }
-  return {machine, ui, root, clock, code, store, sources, configuration, publish, entry: {target: 'publisher', permissions: ['publish_ui', 'retire_ui', 'get_state', 'set_state'], conversation: true as const},
+  return {machine, ui, root, clock, code, store, sources, configuration, publish, entry: {target: 'publisher', permissions: ['show_ui', 'unpublish_ui', 'get_state', 'set_state'], conversation: true as const},
     close: async () => {await ui.close(); await machine.close(); await code.close()}}
 }

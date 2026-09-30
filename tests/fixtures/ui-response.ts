@@ -1,0 +1,54 @@
+import {compose} from '../../composition/compose.ts'
+import {UIHost} from '../../composition/ui-host.ts'
+import {jsonRenderer} from '../../composition/ui-renderers.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {MemoryStore} from '../../adapters/stores/memory.ts'
+import {ModelCatalog,type GenerationDescriptor} from '../../machine/models/catalog.ts'
+import type {Generation,GenerationResult} from '../../machine/models/generation.ts'
+import {compositionLoader} from '../../native/load.ts'
+import {buildComposition} from '../../native/build.ts'
+import {stateTools} from '../../machine/state.ts'
+import type {Json} from '../../machine/memory/value.ts'
+
+export const spec={root:'root',state:{form:{key:'inline-record',version:0,value:{note:''}}},elements:{
+  root:{type:'Card',props:{title:'Inline note'},children:['note','save']},
+  note:{type:'Input',props:{label:'Note',name:'note',value:{$bindState:'/form/value/note'}}},
+  save:{type:'Button',props:{label:'Save note'},on:{press:{action:'submit',params:{action:'set_state',input:{$state:'/form'}}}}},
+}}
+export const inlineText='Here is your note.\n```spec\n'+Object.entries(spec).map(([key,value])=>JSON.stringify({op:'add',path:'/'+key,value})).join('\n')+'\n```\nSaved in the machine when you submit.'
+const port={input:false,output:true,limits:{messages:128,bytes:1048576,pending:1}}
+const descriptor:GenerationDescriptor={connection:'model',version:'1',provider:'controlled',id:'inline',operation:'generation',
+  input_modalities:['text'],output_modalities:['text'],interaction:'stream',tools:true,structured_output:true,port,
+  context_length:100000,max_output_tokens:10000,settings:{type:'object',properties:{max_output_tokens:{type:'integer'}},additionalProperties:false},
+  defaults:{max_output_tokens:5000},pricing:null,source:'Controlled UI response witness',observed_at:'2026-09-30'}
+
+export async function uiResponseFixture(options:{text?:string;paused?:boolean;status?:GenerationResult['status'];granted?:boolean;fragmentId?:string}={}){
+  const clock=new SystemClock(),text=options.text??inlineText
+  const ready=Promise.withResolvers<void>(),resume=Promise.withResolvers<void>()
+  if(!options.paused)resume.resolve()
+  const generation:Generation={definition:{name:'generate',description:'UI output witness',input:{},output:{}},prepare:input=>input as Json,
+    async execute(_input,call){
+      await call.port!.emit({id:options.fragmentId??'fragment',kind:'message',content:text})
+      ready.resolve()
+      await Promise.race([resume.promise,new Promise<void>((_,reject)=>call.signal.addEventListener('abort',()=>reject(call.signal.reason),{once:true}))])
+      return {isError:false,content:{status:options.status??'completed',text,calls:[],continuation:null,usage:null,metadata:null}}
+    }}
+  const catalog=new ModelCatalog([{descriptor,generation}]),grants=['model','show_ui','set_state']
+  let ui!:UIHost
+  const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...stateTools(machine.state!,'user')]},2,
+    {load:compositionLoader(catalog,grants)})
+  const source=(name:string)=>({path:name+'.md',content:`---
+name: ${name}
+description: Compose a form as ordinary model output.
+model: {select: {operation: generation, interaction: stream}}
+tools: ${options.granted===false?'[set_state]':'[show_ui, set_state]'}
+port: ${JSON.stringify(port)}
+---
+Return the requested inline spec under the installed UI contract.`})
+  const root=await machine.install(buildComposition([source('first'),source('second')],'first',['second'],options.granted===false?['set_state']:['show_ui','set_state']),grants)
+  const entry=machine.installations.find(item=>item.root===root)!.installation.exports[0]!
+  const limits={calls:8,steps:24,concurrency:1,timeout:30000}
+  const start=(name='first')=>machine.startInstalled(root,name,'Create a note',{...limits,deadline:clock.now()+limits.timeout})
+  return {machine,ui,clock,entry,limits,start,ready:ready.promise,resume:()=>resume.resolve(),
+    close:async()=>{resume.resolve();await ui.close();await machine.close()}}
+}

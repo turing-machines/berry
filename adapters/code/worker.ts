@@ -1,7 +1,7 @@
 import { parentPort } from 'node:worker_threads'
 import { evaluator } from './evaluate.ts'
 import type { StepInput } from '../../machine/control/step.ts'
-import type { CodeOptions } from '../../routines/code.ts'
+import type { CodeOptions } from '../../native/code.ts'
 
 if (!parentPort) throw new Error('JavaScript evaluation requires a worker')
 parentPort.on('message', async ({ id, source, options, input }: { id: number; source: string; options: CodeOptions; input: StepInput }) => {

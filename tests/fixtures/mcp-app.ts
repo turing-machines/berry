@@ -1,8 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {presentationFixture} from './presentation.ts'
 import {htmlRenderer,mcpAppRenderer} from '../../composition/ui-renderers.ts'
-import {buildComposition} from '../../routines/build.ts'
-import type {SurfaceReference} from '../../machine/ui/content.ts'
+import {buildComposition} from '../../native/build.ts'
 
 export const appHTML=`<!doctype html><html><meta charset="utf-8"><title>MCP notes</title>
 <label>Note <input id="note"></label><button id="save" disabled>Save note</button>
@@ -33,13 +32,12 @@ export async function mcpAppFixture(){
     {uri:'ui://notes/sdk.js',mimeType:'application/javascript',blob:readFileSync(new URL('../../clients/app/node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js',import.meta.url)).toString('base64')}]
   const config={...f.configuration,title:'MCP notes',format:'mcp-app',index:'file:///app.json',actions:[f.configuration.actions[0]!]}
   const root=await f.machine.install(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
-    [{name:'notes',title:config.title,fallback:config.fallback,format:'mcp-app',index:config.index,entry:'save',actions:config.actions}]),['get_state','set_state'])
-  config.root=root
+    [{name:'notes',title:config.title,fallback:config.fallback,format:'mcp-app',index:config.index,entry:'save',actions:config.actions.map(({root,...action})=>action)}]),['get_state','set_state'])
   const publish=async()=>{
-    const executionId=await f.machine.start('publisher',[{target:'publish_ui',args:config}],f.entry.permissions,{calls:16,steps:48,concurrency:1,deadline:f.clock.now()+30000})
+    const source=await f.ui.launch(root,'notes','mcp-notes')
+    const executionId=await f.machine.start('publisher',[source],f.entry.permissions,{calls:16,steps:48,concurrency:1,deadline:f.clock.now()+30000})
     const result=await f.machine.run(executionId)
     if(result.status!=='completed')throw Error(JSON.stringify(result))
-    const source=(result.content as readonly SurfaceReference[])[0]!
     await f.ui.surfaces.resolve(source)
     return {executionId,source}
   }

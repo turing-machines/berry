@@ -5,13 +5,18 @@ model:
   select:
     operation: generation
   max_output_tokens: 512
-tools: [load]
+tools:
+  - load
 output:
   type: object
   properties:
-    items: {type: integer}
-    total: {type: number}
-  required: [items, total]
+    items:
+      type: integer
+    total:
+      type: number
+  required:
+    - items
+    - total
   additionalProperties: false
 ---
 Load the following routine by its listed address. Follow its instructions using

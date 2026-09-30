@@ -13,8 +13,8 @@ import type { Binding } from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
 import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseRoutine } from '../native/parse.ts'
 
 type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;
   state: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean; deadline: number }

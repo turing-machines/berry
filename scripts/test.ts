@@ -9,5 +9,5 @@ function files(directory: string): string[] {
 
 const selected = process.argv.slice(2)
 const result = spawnSync(process.execPath, ['--test', `--test-concurrency=${Math.max(1, Math.min(8, availableParallelism() - 1))}`,
-  ...(selected.length ? selected : ['machine', 'adapters', 'routines', 'utils', 'tests'].flatMap(files))], { stdio: 'inherit' })
+  ...(selected.length ? selected : ['machine', 'adapters', 'native', 'utils', 'tests'].flatMap(files))], { stdio: 'inherit' })
 process.exitCode = result.status ?? 1

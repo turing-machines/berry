@@ -3,8 +3,8 @@ import {readFileSync,readdirSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
-import {buildComposition} from '../routines/build.ts'
-import {compositionLoader} from '../routines/load.ts'
+import {buildComposition} from '../native/build.ts'
+import {compositionLoader} from '../native/load.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import type {Json} from '../machine/memory/value.ts'
 
@@ -55,13 +55,13 @@ const scenarios:Scenario[]=[
     'The desktop application crashes when opening Settings.',
     'What is the capital of France?',
   ][index]!,verify(value:any,stages:Stage[]){
-    assert.equal((stages[0]!.output as any).topic.choice,branch)
+    assert.equal((stages[0]!.output as any).topic,branch)
     assert.deepEqual(stages.map(s=>s.name),branch==='other'?['route_request']:['route_request',branch+'_answer'])
     if(branch!=='other'){assert.match(value,new RegExp('^'+branch+':','i'));assert.equal(stages[1]!.input,stages[0]!.input)}
   }})),
   ...([[],['alpha'],['alpha','beta','gamma']]).map(items=>({name:'for-'+items.length,entry:'for_condition',input:{items,index:0,results:[]},
     verify(value:any,stages:Stage[]){
-      assert.equal(value.decision.choice,'done')
+      assert.equal(value.decision,'done')
       assert.deepEqual(stages.map(s=>s.name),[...items.flatMap(()=>['for_condition','for_item']),'for_condition'])
       const end=stages.at(-1)!.input as any
       assert.equal(end.index,items.length);assert.deepEqual(end.results,items.map(s=>s.toUpperCase()))
@@ -76,7 +76,7 @@ const scenarios:Scenario[]=[
     {name:'until-exhaustion',entry:'draft',candidate:'',missing:true,iterations:2,verdict:'exhausted'},
   ]).map(s=>({name:s.name,entry:s.entry,input:{question:s.missing?'What is the exact unpublished seven-digit code of cabinet Z?':question,
     facts:s.missing?[]:facts,candidate:s.candidate,attempt:0,max_attempts:2},verify(value:any,stages:Stage[]){
-      assert.equal(value.decision.choice,s.verdict)
+      assert.equal(value.decision,s.verdict)
       assert.equal(stages.filter(x=>x.name==='draft').length,s.iterations)
       assert.deepEqual(stages.map(x=>x.name),[...(s.entry==='review'?['review']:[]),...Array.from({length:s.iterations},()=>['draft','review']).flat()])
       assert.equal((stages.at(-1)!.input as any).attempt,s.iterations)

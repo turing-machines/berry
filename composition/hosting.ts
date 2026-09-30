@@ -12,7 +12,9 @@ import { isObject } from '../utils/object.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { Site } from '../server/site.ts'
 import type { Resource } from '../server/resource.ts'
-import { siteFiles } from '../routines/site.ts'
+import {readComposition} from '../native/build.ts'
+import {readResources} from '../machine/resources.ts'
+import {htmlFiles} from '../server/files.ts'
 import { Refusal, type Workspace } from '../adapters/workspace/workspace.ts'
 import { Process } from '../adapters/computer/process.ts'
 import { commandProperties } from '../adapters/computer/tools.ts'
@@ -54,7 +56,8 @@ export class Hosting {
     const content = async (configuration: Json) => {
       const {root, index} = siteConfiguration(configuration)
       const source = installed(root), graph = importBundle(await machine.export(source.composition.$ref))
-      return siteFiles(ref => graph.memory.get(ref), graph.root, index)
+      const composition = readComposition(ref => graph.memory.get(ref), graph.root)
+      return htmlFiles(readResources(ref => graph.memory.get(ref), composition.definition.resources ?? []), index)
     }
     const drivers: ServiceDriver[] = [{ name: 'http', version: address({implementation: 'http-service-v1', definition: web}), recoverable: true,
       validate: async configuration => { await content(configuration) },

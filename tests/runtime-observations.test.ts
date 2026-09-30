@@ -6,8 +6,8 @@ import type {Binding} from '../machine/control/step.ts'
 import {Services} from '../machine/services.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {composeRoutines} from '../routines/compose.ts'
-import {parseRoutine} from '../routines/parse.ts'
+import {composeRoutines} from '../native/compose.ts'
+import {parseRoutine} from '../native/parse.ts'
 import {setup, limits, flush} from './helpers.ts'
 
 const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'fixture', id: 'fixture', operation: 'generation',

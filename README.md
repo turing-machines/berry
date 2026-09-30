@@ -79,6 +79,8 @@ Use Node 24 or later. Set `OPENROUTER_API_KEY` and a random 32–256 character
 
 ```sh
 npm ci
+npm --prefix clients/ui-kit ci
+npm run ui:build
 npm run browser:install
 npm start -- /tmp/berry-assistant.sqlite
 ```
@@ -173,6 +175,7 @@ Use Node 24 or later. TypeScript runs through Node's native type stripping.
 
 ```sh
 npm ci
+npm --prefix clients/ui-kit ci
 npm --prefix clients/app ci
 npm run browser:install
 npm run check
@@ -280,8 +283,8 @@ automatic provider retries occur.
 Use the same routine and connection declaration to resume unfinished work;
 changing them cannot silently rebind a recorded execution.
 
-The classification example uses Jev's native `noul`, `choice`, and `score`
-questions and returns structured answers directly:
+The classification example declares an output JSON Schema. Berry derives Jev
+questions and returns the declared values; full model answers remain in History:
 
 ```sh
 npm run cli -- run /tmp/berry-classification.sqlite "My payment failed today" --assembly assemblies/classify.yaml
@@ -438,7 +441,7 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   OpenRouter System One. SDK dependencies stay inside adapters.
 - Native text routines with tool calls and attached routine calls, persisted
   model selection and requests, provider continuation, and schema-checked output.
-- Classification routines with named questions, structured answers, complete
+- Classification routines with schema-shaped output, recorded model answers, complete
   probability distributions, and the same finite-call and recovery guarantees.
 - Historical execution inspection at a committed revision. Explicit context
   selection keeps a completed suffix, with an optional supplied summary, while
@@ -488,6 +491,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Workspace](docs/WORKSPACE.md): files, media reads, finite commands and bounded process sessions.
 - [Model catalog](docs/MODEL_CATALOG.md): declarations, selection, settings, and pricing.
 - [Compositions](docs/COMPOSITIONS.md): classifier-led cascade and dynamic evidence selection.
+- [Native format](docs/NATIVE_FORMAT.md): YAML, JSON Schema, JSONPath, JavaScript and Berry-specific authoring contracts.
 - [Jev use cases](docs/JEV_USE_CASES.md): public examples and remaining coverage gaps.
 - [Manifesto](MANIFESTO.md) and [product hypothesis](PRODUCT_HYPOTHESIS.md).
 

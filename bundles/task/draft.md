@@ -1,14 +1,25 @@
 ---
 name: task_draft
 description: Produce or revise the requested deliverable using concrete checker feedback.
-model: {select: {operation: generation, interaction: request}}
+model:
+  select:
+    operation: generation
+    interaction: request
 input:
   type: object
   properties:
-    goal: {type: string}
-    candidate: {type: string}
-    problems: {type: array, items: {type: string}}
-  required: [goal, candidate, problems]
+    goal:
+      type: string
+    candidate:
+      type: string
+    problems:
+      type: array
+      items:
+        type: string
+  required:
+    - goal
+    - candidate
+    - problems
   additionalProperties: false
 ---
 Produce the deliverable requested in goal. Preserve its language, format, scope,

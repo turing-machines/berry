@@ -6,6 +6,7 @@ workspace/
 .env
 .expo/
 clients/app/dist/
+adapters/json-render/dist/
 clients/app/dist-android/
 clients/app/android/
 clients/app/ios/

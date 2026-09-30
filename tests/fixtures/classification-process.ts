@@ -6,8 +6,8 @@ import { History } from '../../machine/history/history.ts'
 import { Control } from '../../machine/control/control.ts'
 import { Bindings } from '../../machine/control/bindings.ts'
 import { models } from '../../composition/models.ts'
-import { composeRoutines } from '../../routines/compose.ts'
-import { parseRoutine } from '../../routines/parse.ts'
+import { composeRoutines } from '../../native/compose.ts'
+import { parseRoutine } from '../../native/parse.ts'
 
 const [mode, path, endpoint, executionId] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')

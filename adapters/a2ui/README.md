@@ -17,6 +17,22 @@ actions emitted by this renderer use `v0.9.1`.
 - `composition/ui-renderers.ts`: packaged resource → isolated site, registered
   by the normal host composition. No model or Control protocol branches.
 
+## Installed catalog extension
+
+`createA2UIRenderer(catalogs)` accepts explicit host-installed profiles. Each
+profile supplies ID, version, schema, final-snapshot validation and a renderer,
+plus readable component definitions. The parser selects only a registered ID
+and validates its envelopes against that catalog. Profiles do not fetch code or
+schemas from model-authored URIs. Unknown IDs and duplicate registrations fail.
+The supplied profile owns its component semantics; using the A2UI envelope does
+not establish support for another profile's props, functions or rendering.
+
+The normal host still selects Berry forms. Other catalogs are an extension point,
+not an assertion that the complete Basic Catalog is installed. The separate
+json-render/shadcn adapter supplies a richer ready-made web component library.
+`show_ui` exposes installed catalog documentation through ordinary `load`,
+with exact descriptions and schemas owned by the renderer registration.
+
 ## Profile
 
 Use native interface `format: a2ui`, an `index` referencing a packaged
@@ -24,10 +40,10 @@ Use native interface `format: a2ui`, an `index` referencing a packaged
 prepared handler declarations. The renderer pins contract version
 `a2ui-0.9.1-berry-forms-1` in the publication. A document is a finite JSONL
 sequence ending with one complete active surface; a change publishes another
-ordinary Berry revision through `revise_ui` or `publish_ui`. No live protocol
+ordinary Berry revision through `update_ui` or `show_ui`. No live protocol
 stream is implicitly opened.
 
-The catalog has Text, Column, Row, Card, Divider, TextField, CheckBox and Button.
+The catalog has Text, Column, Row, Card, Divider, TextField, CheckBox, ChoicePicker and Button.
 Children are static component IDs; Button contains one Text. Text/labels accept
 strings or absolute `{path:"/key"}` bindings. TextField/CheckBox values are
 writable bindings, missing values display empty/false. Button event context
@@ -74,3 +90,8 @@ or the installed desktop five-success model-driven product gate.
 Primary references: [protocol at the pinned revision](https://github.com/a2ui-project/a2ui/blob/a75c8b09a84a93dc83e313767869ad15a12d2cec/specification/v0_9_1/docs/a2ui_protocol.md)
 and [schema provenance](schema/README.md). Upstream requires peers to agree on a
 catalog; using these envelopes does not imply Basic Catalog support.
+
+ChoicePicker supports bound array values, distinct option IDs and
+`mutuallyExclusive` / `multipleSelection` variants. Both publication validation
+and the host-authored renderer reject invalid selections. This is a form control;
+it does not implicitly answer a conversational input request.

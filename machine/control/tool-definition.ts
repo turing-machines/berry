@@ -4,7 +4,9 @@ import { encode, type Json } from '../memory/value.ts'
 export type Schema = Readonly<{
   type?: 'string' | 'number' | 'integer' | 'boolean' | 'null' | 'array' | 'object'
   description?: string
+  const?: Json
   enum?: readonly Json[]
+  oneOf?: readonly Schema[]
   properties?: Readonly<Record<string, Schema>>
   required?: readonly string[]
   additionalProperties?: boolean
@@ -41,23 +43,30 @@ export function validateDefinition(definition: ToolDefinition): void {
   if (definition.output !== undefined) validateSchema(definition.output, '$.output')
 }
 
-export function validateSchema(schema: Schema, path = '$'): void {
+export function validateSchema(schema: Schema, path = '$', depth = 0): void {
+  if (depth > 64) throw new Error(`${path}: Schema exceeds 64 levels`)
   if (!isObject(schema)
     || schema.type !== undefined && !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
     throw new Error(`${path}: Unsupported schema type`)
   }
-  const allowed = ['type', 'description', 'enum', ...(schema.type === 'object'
+  const allowed = ['type', 'description', 'const', 'enum', 'oneOf', ...(schema.type === 'object'
     ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
       : schema.type === 'number' || schema.type === 'integer' ? ['minimum', 'maximum'] : [])]
   const unsupported = Object.keys(schema).filter(key => !allowed.includes(key))
   if (unsupported.length) throw new Error(`${path}: Unsupported schema keyword: ${unsupported.join(', ')}; allowed for ${schema.type ?? 'any'}: ${allowed.join(', ')}${schema.type === undefined ? '. Declare the type explicitly when using type-specific constraints.' : ''}`)
   if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error(`${path}: Invalid schema description`)
+  if (Object.hasOwn(schema, 'const')) encode(schema.const)
   if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.length === 0)) throw new Error(`${path}: Invalid schema enum`)
+  if (schema.enum && new Set(schema.enum.map(encode)).size !== schema.enum.length) throw new Error(`${path}: Duplicate enum values`)
+  if (schema.oneOf !== undefined) {
+    if (!Array.isArray(schema.oneOf) || !schema.oneOf.length) throw new Error(`${path}: oneOf requires nonempty schemas`)
+    schema.oneOf.forEach((child, i) => validateSchema(child, `${path}.oneOf[${i}]`, depth + 1))
+  }
   if ([schema.minimum, schema.maximum].some(bound => bound !== undefined && (typeof bound !== 'number' || !Number.isFinite(bound)))
     || (schema.minimum !== undefined && schema.maximum !== undefined && schema.minimum > schema.maximum)) throw new Error(`${path}: Invalid numeric bounds`)
   if (schema.type === 'array') {
     if (!schema.items) throw new Error(`${path}: Array schema requires items`)
-    validateSchema(schema.items, `${path}.items`)
+    validateSchema(schema.items, `${path}.items`, depth + 1)
   }
   if (schema.type === 'object') {
     if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
@@ -66,13 +75,18 @@ export function validateSchema(schema: Schema, path = '$'): void {
     if (schema.properties !== undefined && (!isObject(schema.properties))) {
       throw new Error(`${path}: Invalid schema properties`)
     }
-    for (const [key, child] of Object.entries(schema.properties ?? {})) validateSchema(child, `${path}.properties[${JSON.stringify(key)}]`)
+    for (const [key, child] of Object.entries(schema.properties ?? {})) validateSchema(child, `${path}.properties[${JSON.stringify(key)}]`, depth + 1)
     if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some(key => typeof key !== 'string')
       || new Set(schema.required).size !== schema.required.length)) throw new Error(`${path}: Invalid required fields`)
   }
 }
 
 export function validateValue(value: unknown, schema: Schema, path = '$'): void {
+  if (Object.hasOwn(schema, 'const') && encode(value) !== encode(schema.const)) throw new Error(`${path}: expected constant ${encode(schema.const)}`)
+  if (schema.oneOf) {
+    const matches = schema.oneOf.filter(child => { try { validateValue(value, child, path); return true } catch { return false } })
+    if (matches.length !== 1) throw new Error(`${path}: expected exactly one matching oneOf alternative; matched ${matches.length}`)
+  }
   if (schema.type === undefined) encode(value)
   const valid = schema.type === undefined ? true : schema.type === 'null' ? value === null
     : schema.type === 'array' ? Array.isArray(value)

@@ -1,4 +1,4 @@
-import {contextTool} from '../routines/context.ts'
+import {contextTool} from '../composition/context.ts'
 import type {Control} from '../machine/control/control.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,12 +8,12 @@ import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseRoutine } from '../native/parse.ts'
 import { setup, limits, flush, tool, FaultStore } from './helpers.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { ContextState, ContextTurn } from '../machine/context/context.ts'
-import type { ContextPolicy } from '../routines/model.ts'
+import type { ContextPolicy } from '../native/model.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'test-model', version: '1', provider: 'test', id: 'text-model', operation: 'generation',
@@ -697,11 +697,17 @@ test('completion arriving during a transferring decision is delivered to its suc
   } finally { await control.close() }
 })
 
-test('continuation targets must be routines before execution begins', () => {
-  const generation = new ScriptedGeneration()
-  assert.throws(() => composeRoutines([parseRoutine(source('next: echo\n'))], catalog(generation),
-    [tool(async () => ({isError: false, content: 'echo'}))], ['test-model', 'echo']), /executable routine/)
-  assert.equal(generation.requests.length, 0)
+test('a native Tool continuation lowers to a recorded call under the same invocation', async t => {
+  const generation = new ScriptedGeneration(), model = catalog(generation)
+  const echo = tool(async value => ({isError: false, content: value as Json}))
+  const composed = composeRoutines([parseRoutine(source('next: echo\n'))], model, [echo], ['test-model', 'echo'])
+  const {control} = await setup([...model.bindings, echo, ...composed.bindings])
+  t.after(() => control.close())
+  const id = await control.start('native', 'Work', composed.routines[0]!.permissions, limits)
+  assert.deepEqual(await control.run(id), {status: 'completed', content: 'done'})
+  assert.equal(control.executions.length, 1)
+  assert.deepEqual(control.view(id).calls.map(call => call.target?.definition.name), ['generate', 'echo'])
+  assert.equal(generation.requests.length, 1)
 })
 
 

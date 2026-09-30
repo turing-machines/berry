@@ -10,48 +10,77 @@ input:
       description: The original development requirement, supplied by the calling composition.
     context:
       type: array
-      items: {}
+      items:
+        {}
       description: Retained prior conversation for resolving follow-ups; the current goal takes precedence.
     previous:
       type: object
       description: The preceding developer_work report for a follow-up, or an empty object for the first request.
       properties:
-        summary: {type: string}
-        installations: {type: array, items: {type: string}}
-        tests: {type: array, items: {type: string}}
-        surfaces:
+        summary:
+          type: string
+        installations:
           type: array
-          description: Exact publish_ui receipts to display inline after acceptance. Omit when no interface should be shown.
+          items:
+            type: string
+        tests:
+          type: array
+          items:
+            type: string
+        ui:
+          type: array
+          description: Structured show_ui documents to display after acceptance. Omit when no inline interface is needed.
           items:
             type: object
-            properties:
-              surface: {type: string}
-              revision: {type: integer, minimum: 1}
-            required: [surface, revision]
-            additionalProperties: false
         selections:
           type: array
           items:
             type: object
             properties:
-              id: {type: string}
-              version: {type: integer, minimum: 0}
-              root: {type: string}
-            required: [id, version, root]
+              id:
+                type: string
+              version:
+                type: integer
+                minimum: 0
+              root:
+                type: string
+            required:
+              - id
+              - version
+              - root
             additionalProperties: false
       additionalProperties: false
-  required: [goal, previous]
+  required:
+    - goal
+    - previous
   additionalProperties: false
 output:
   type: object
   properties:
-    done: {type: boolean}
-    problems: {type: array, items: {type: string}}
-    report: {type: object}
-    attempts: {type: integer, minimum: 1, maximum: 3}
-  required: [done, problems, report, attempts]
+    done:
+      type: boolean
+    problems:
+      type: array
+      items:
+        type: string
+    report:
+      type: object
+    attempts:
+      type: integer
+      minimum: 1
+      maximum: 3
+  required:
+    - done
+    - problems
+    - report
+    - attempts
   additionalProperties: false
-tools: [developer_build, inspect_agent, inspect_services, developer_check, install_agent]
+tools:
+  - developer_build
+  - inspect_agent
+  - inspect_services
+  - developer_check
+  - install_agent
 ---
 import evidenceFor from './evidence.js'
 
@@ -118,8 +147,8 @@ export default async function(input, tools, context) {
           if (error.outcome?.status !== 'failed') throw error
           return {done: false, problems: ['Independent review could not complete: ' + JSON.stringify(error.outcome.content)], report, attempts}
         }
-        problems = Object.entries(verdict).filter(([, answer]) => answer.choice !== 'complete')
-          .map(([criterion, answer]) => criterion + ': ' + answer.choice)
+        problems = Object.entries(verdict).filter(([, answer]) => answer !== 'complete')
+          .map(([criterion, answer]) => criterion + ': ' + answer)
       }
     }
     if (!problems.length) {

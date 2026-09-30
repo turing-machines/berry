@@ -34,6 +34,7 @@ export class Bindings {
       // Pin the callable surface without freezing a stateful host adapter.
       const implementation: Binding = 'tool' in binding
         ? Object.freeze({ ...common, tool: Object.freeze({ definition: target.definition, execute: binding.tool.execute.bind(binding.tool),
+          ...(binding.tool.content ? {content:Object.freeze({root:binding.tool.content.root,get:binding.tool.content.get.bind(binding.tool.content)})} : {}),
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}) }) })
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
           ...(binding.resume ? { resume: binding.resume.bind(binding) } : {}) })

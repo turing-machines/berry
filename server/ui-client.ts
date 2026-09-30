@@ -1,6 +1,18 @@
-// Optional HTML presentation SDK. Transport requests only the enclosing view's
-// bounded bridge; there is no owner credential or ambient conversation here.
-export const uiClient = `(() => {
+// Read-only host presentation context, also used by opaque previews without an
+// action bridge. These tokens cannot grant authority or change authored state.
+export const uiContext = `(() => {
+  addEventListener('message', event => {
+    if (event.source !== parent || event.data?.protocol !== 'berry.ui.context/1') return;
+    const value = event.data.appearance, root = document.documentElement;
+    if (!value || !['light', 'dark'].includes(value.scheme) || typeof value.inline !== 'boolean') return;
+    root.style.colorScheme = value.scheme;
+    root.classList.toggle('dark', value.scheme === 'dark');
+    root.dataset.inline = String(value.inline);
+    for (const key of ['background','foreground','card','primary','primary-foreground','muted','muted-foreground','border','destructive','scrollbar-thumb','scrollbar-track']) {
+      const color = value.colors?.[key];
+      if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) root.style.setProperty('--berry-' + key, color);
+    }
+  });
   const observeSize = () => {
     let scheduled = false, previous = 0;
     const report = () => {
@@ -9,6 +21,8 @@ export const uiClient = `(() => {
       requestAnimationFrame(() => {
         scheduled = false;
         const body = document.body, style = getComputedStyle(body);
+        // Intrinsic body box: scrollHeight includes the old viewport and prevents
+        // shrinking. Round outward so fractional pixels do not need a scrollbar.
         const height = Math.ceil(body.getBoundingClientRect().height + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0'));
         if (height !== previous) {previous = height; parent.postMessage({protocol:'berry.ui.resize/1',height}, '*');}
       });
@@ -17,6 +31,11 @@ export const uiClient = `(() => {
     report();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observeSize, {once:true}); else observeSize();
+})();`
+
+// Optional HTML presentation SDK. Transport requests only the enclosing view's
+// bounded bridge; there is no owner credential or ambient conversation here.
+export const uiClient = uiContext + `;(() => {
   const send = command => new Promise((resolve, reject) => {
     if (parent === window) { reject(Error('Open this interface inside Berry')); return; }
     const channel = new MessageChannel();

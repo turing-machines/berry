@@ -5,7 +5,8 @@ model:
   select:
     operation: generation
   max_output_tokens: 512
-tools: [resource_report]
+tools:
+  - resource_report
 ---
 Use the interface for calculating a report from the packaged table. The
 resource_report routine reads immutable JSON and calculates the report in

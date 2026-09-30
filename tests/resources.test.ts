@@ -15,11 +15,11 @@ import { ModelCatalog } from '../machine/models/catalog.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference } from '../machine/memory/memory.ts'
-import { buildComposition, readComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
-import { developmentTools } from '../routines/development.ts'
-import type { ResourceContent } from '../routines/resources.ts'
-import type { Source } from '../routines/compile.ts'
+import { buildComposition, readComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
+import { developmentTools } from '../composition/development.ts'
+import type { ResourceContent } from '../machine/resources.ts'
+import type { Source } from '../native/compile.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())

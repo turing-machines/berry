@@ -1,0 +1,67 @@
+import {isObject} from '../utils/object.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
+
+export type Connection = Readonly<{async?: true; output?: true}>
+export type ToolLink = string | Readonly<Record<string, 'async' | Connection>>
+export type Next = string | Readonly<{
+  to?: string
+  select?: string
+  cases?: Readonly<Record<string, string | null>>
+  output?: true
+  input?: ValueExpression
+}>
+
+export function toolNames(source: {tools?: readonly ToolLink[]}): string[] {
+  return (source.tools ?? []).map(link => typeof link === 'string' ? link : Object.keys(link)[0]!)
+}
+export function connection(source: {tools?: readonly ToolLink[]}, name: string): Connection {
+  const link = source.tools?.find(link => typeof link !== 'string' && Object.hasOwn(link, name))
+  const options = typeof link === 'object' ? link[name] : undefined
+  return options === 'async' ? {async: true} : options ?? {}
+}
+export function validateTools(tools: unknown): asserts tools is readonly ToolLink[] {
+  if (!Array.isArray(tools)) throw new Error('Tools require an array of distinct connections')
+  for (const link of tools) {
+    if (typeof link === 'string' && link.trim()) continue
+    if (!isObject(link) || Object.keys(link).length !== 1 || !Object.keys(link)[0]?.trim()) throw new Error('A tool connection requires one target name')
+    const options = Object.values(link)[0]
+    if (options === 'async') continue
+    if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !['async', 'output'].includes(key) || value !== true)) throw new Error('Tool connection options are async:true and output:true')
+  }
+  if (new Set(toolNames({tools})).size !== tools.length) throw new Error('Tools require distinct target names')
+}
+export function mapTools(links: readonly ToolLink[], resolve: (name: string, index: number) => string): ToolLink[] {
+  return links.map((link, index) => typeof link === 'string' ? resolve(link, index)
+    : {[resolve(Object.keys(link)[0]!, index)]: Object.values(link)[0]!})
+}
+export function nextNames(next?: Next): string[] {
+  return next === undefined ? [] : typeof next === 'string' ? [next] : next.to ? [next.to] : Object.values(next.cases!).filter((v): v is string => v !== null)
+}
+export function validateNext(next: unknown): asserts next is Next {
+  if (typeof next === 'string' && next.trim()) return
+  if (!isObject(next) || Object.keys(next).some(k => !['to','select','cases','input','output'].includes(k))) throw new Error('Invalid continuation')
+  if (typeof next.to === 'string' && next.to.trim()) {
+    if (next.select !== undefined || next.cases !== undefined) throw new Error('Continuation cannot combine to and select')
+  } else if (next.to !== undefined || typeof next.select !== 'string'
+    || !isObject(next.cases) || !Object.keys(next.cases).length
+    || Object.values(next.cases).some(v => v !== null && (typeof v !== 'string' || !v.trim()))) throw new Error('Continuation requires to or select and cases')
+  if (next.output !== undefined && next.output !== true) throw new Error('Continuation output must be true')
+  if (next.select !== undefined) validatePath(next.select)
+  if (next.input !== undefined) validateValue(next.input)
+}
+export function mapNext(next: Next, resolve: (name: string) => string): Next {
+  return typeof next === 'string' ? resolve(next) : {...next,
+    ...(next.to ? {to: resolve(next.to)} : {cases: Object.fromEntries(Object.entries(next.cases!).map(([key,value]) => [key,value === null ? null : resolve(value)]))})}
+}
+export function continuation(next: Next, input: Json | undefined, output: Json): {name: string; args: Json} | undefined {
+  const values = {...(input === undefined ? {} : {input}), output}
+  let name: string | null
+  if (typeof next === 'string') name = next
+  else if (next.to) name = next.to
+  else name = choose(values, next.select!, next.cases!)
+  if (name === null) return undefined
+  const mapping = typeof next === 'string' ? undefined : next.input
+  const args = mapping === undefined ? output : evaluate(mapping, values)
+  return {name,args}
+}

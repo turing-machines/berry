@@ -8,11 +8,11 @@ import { compose } from '../composition/compose.ts'
 import { ModelCatalog, type ClassificationConnection, type GenerationConnection } from '../machine/models/catalog.ts'
 import type { ClassificationInput } from '../machine/models/classification.ts'
 import type { GenerationInput } from '../machine/models/generation.ts'
-import type { CodeRuntime } from '../routines/code.ts'
+import type { CodeRuntime } from '../native/code.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
-import { buildComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
-import { parseSource } from '../routines/parse.ts'
+import { buildComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
+import { parseSource } from '../native/parse.ts'
 import { tool } from './helpers.ts'
 
 const javascript = new JavaScript()
@@ -87,7 +87,7 @@ test('body code composes generation, classification, a reusable JS routine and g
         { operation: 'generation', input: { request: 'Explain weekly menu planning.', draft: 'First draft.', instruction } },
       ])
       const child = machine.executions.find(execution => execution.rootId === id && execution.target.definition.name === 'prepare_revision')!
-      const argument = { request: 'Another request.', draft: 'Another draft.', quality: { choice } }
+      const argument = { request: 'Another request.', draft: 'Another draft.', quality: choice }
       const standalone = await machine.startInstalled(root, 'prepare_revision', argument, budget())
       assert.equal(machine.inspect(standalone).target.id, child.target.id)
       assert.equal(machine.inspect(standalone).parentCallId, null)
@@ -111,15 +111,15 @@ test('code input is checked before computation and an invalid output cannot beco
     const source = sources.find(source => source.path === 'prepare_revision.md')!
     const root = await machine.install(buildComposition([source], 'prepare_revision'), [])
     assert.equal(computations, 0, 'build and installation never execute the body')
-    for (const input of ['text', { request: 'Request', draft: 'Draft', quality: { choice: 'unknown' } },
-      { request: 'Request', draft: 1, quality: { choice: 'ready' } }, { request: 'Request', draft: 'Draft' }]) {
+    for (const input of ['text', { request: 'Request', draft: 'Draft', quality: 'unknown' },
+      { request: 'Request', draft: 1, quality: 'ready' }, { request: 'Request', draft: 'Draft' }]) {
       await assert.rejects(machine.startInstalled(root, 'prepare_revision', input, budget()))
     }
     assert.equal(computations, 0)
     const invalid = { ...source, content: source.content.replace(
       'return { request: input.request, draft: input.draft, instruction }', 'return instruction') }
     const broken = await machine.install(buildComposition([invalid], 'prepare_revision'), [])
-    const id = await machine.startInstalled(broken, 'prepare_revision', { request: 'Request', draft: 'Draft', quality: { choice: 'ready' } }, budget())
+    const id = await machine.startInstalled(broken, 'prepare_revision', { request: 'Request', draft: 'Draft', quality: 'ready' }, budget())
     assert.equal((await machine.run(id)).status, 'failed')
     assert.equal(computations, 1)
   } finally { await machine.close() }

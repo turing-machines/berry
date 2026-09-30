@@ -1,12 +1,21 @@
 import {connectMcpApp} from './mcp-app.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Json } from '../../../../machine/memory/value.ts'
+import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 
-export function SiteView({url, name, bridge, format, initial, onResize}: {url: string; name: string; format?: string | undefined; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
+export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: {url: string; name: string; format?: string | undefined; inline?:boolean; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
   const [error, setError] = useState('')
   const frame = useRef<HTMLIFrameElement>(null)
+  const appearance=useUIAppearance(inline)
+  const latest=useRef(appearance);latest.current=appearance
+  const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
+  const present=useCallback(()=>{
+    if(format==='mcp-app')mcp.current?.present(appearance)
+    else frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
+  },[url,appearance,format])
+  useEffect(present,[present])
   const resize = useCallback((height: number) => {
-    if (Number.isFinite(height)) onResize?.(Math.min(900, Math.max(80, Math.ceil(height))))
+    if (Number.isFinite(height)) onResize?.(uiHeight(height))
   }, [onResize])
   useEffect(() => {
     if (!onResize) return
@@ -24,10 +33,10 @@ export function SiteView({url, name, bridge, format, initial, onResize}: {url: s
     if (format === 'mcp-app') {
       let disposed = false, close: (() => Promise<void>) | undefined
       const target = frame.current?.contentWindow
-      if (target) void connectMcpApp(target, url, bridge, initial, error => {if (!disposed) setError(error.message)}, resize).then(value => {
-        if (disposed) void value(); else close = value
+      if (target) void connectMcpApp(target, url, bridge, initial, error => {if (!disposed) setError(error.message)}, resize,latest.current).then(value => {
+        if (disposed) void value.close(); else {mcp.current=value;close=value.close;value.present(latest.current)}
       }).catch(value => {if (!disposed) setError(value instanceof Error ? value.message : 'MCP App connection failed')})
-      return () => { disposed = true; void close?.() }
+      return () => { disposed = true; mcp.current=undefined; void close?.() }
     }
     let pending = 0
     const receive = (event: MessageEvent) => {
@@ -43,7 +52,7 @@ export function SiteView({url, name, bridge, format, initial, onResize}: {url: s
     return () => window.removeEventListener('message', receive)
   }, [url, bridge, format, initial, resize])
   // This iframe receives a scoped site URL, never the privileged API token.
-  return <>{!!error && <p role="alert">{error}</p>}<iframe ref={frame} title={name} src={url} referrerPolicy="no-referrer"
+  return <>{!!error && <p role="alert">{error}</p>}<iframe ref={frame} title={name} src={url} onLoad={present} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
-    style={{border: 0, flex: 1, width: '100%', height: '100%', background: 'white'}} /></>
+    style={{border: 0, display:'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
 }

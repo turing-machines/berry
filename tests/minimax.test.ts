@@ -8,8 +8,8 @@ import { readGeneration, type GenerationInput } from '../machine/models/generati
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { Port } from '../machine/ports/port.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseRoutine } from '../native/parse.ts'
 import { setup, limits } from './helpers.ts'
 
 const models: typeof configuredModels = (source, keys, send) => configuredModels(source, keys, send, ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream'])

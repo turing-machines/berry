@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { answers, classification } from './fixtures/classification.ts'
+import { nativeOutput as answers, nativeClassification as classification } from './fixtures/classification.ts'
 import type { Outcome } from '../machine/control/call.ts'
 
 test('generation calls a classification child and resumes through both SDKs and SQLite in a new process', async t => {

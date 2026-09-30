@@ -19,7 +19,7 @@ const dark: Colors = {
   bubbleIn: '#2b272c', bubbleInInk: '#eee8ec', bubbleOut: '#2b5278', bubbleOutInk: '#ffffff',
 }
 export type ThemeMode = 'system' | 'light' | 'dark'
-type Theme = Readonly<{ color: Colors; mode: ThemeMode; setMode(mode: ThemeMode): void; error: string }>
+type Theme = Readonly<{ color: Colors; scheme: 'light' | 'dark'; mode: ThemeMode; setMode(mode: ThemeMode): void; error: string }>
 const Context = createContext<Theme | undefined>(undefined)
 
 export function ThemeProvider({ storage, children }: { storage: Storage; children: ReactNode }) {
@@ -34,9 +34,10 @@ export function ThemeProvider({ storage, children }: { storage: Storage; childre
     }).catch(() => { if (live) setError('Appearance preference could not be loaded') }).finally(() => { if (live) setReady(true) })
     return () => { live = false }
   }, [storage])
-  const value = useMemo<Theme>(() => ({ color: (mode === 'system' ? system : mode) === 'dark' ? dark : light, mode, error,
+  const scheme = (mode === 'system' ? system : mode) === 'dark' ? 'dark' : 'light'
+  const value = useMemo<Theme>(() => ({ color: scheme === 'dark' ? dark : light, scheme, mode, error,
     setMode: next => { setMode(next); setError(''); void storage.write('appearance', next).catch(() => setError('Appearance preference could not be saved')) },
-  }), [mode, system, error, storage])
+  }), [mode, scheme, error, storage])
   return <Context.Provider value={value}>
     <ThemeStyles dark={value.color === dark} thumb={value.color.muted} hover={value.color.secondary} track={value.color.ground} />
     {ready ? children : null}

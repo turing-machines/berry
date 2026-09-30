@@ -37,16 +37,131 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Native authoring style (2026-09-30): the user prefers expanded YAML block
+mappings and sequences throughout routine frontmatter, including nested schemas,
+model selection, connection options and limits. Use two-space indentation. Keep
+empty mappings/sequences as `{}`/`[]`; do not turn them into null. Flow/JSON
+representations remain accepted syntax, but shipped and newly authored routines
+and full authoring examples should use the block style. This is presentation,
+not a new language restriction or a change to JavaScript and protocol JSON.
+
+Native standards audit (2026-09-30): [Native format](docs/NATIVE_FORMAT.md) owns
+the syntax inventory and supported profiles. Frontmatter uses strict YAML 1.2;
+schemas use a declared JSON Schema subset; singular selections follow RFC 9535;
+code bodies use ECMAScript 2023 modules. Do not claim full schema/Markdown/template
+standard support. Berry connection, environment and execution semantics remain
+explicit native contracts. Authored content references use the local YAML tag
+`!ref source_name`. One compiler-owned pass captures and substitutes addresses in
+schema literals and next.input expressions. No runtime tags or object-key magic:
+`const: {$ref: name}` is literal JSON data. Compiled memory edges still use the
+existing `{$ref: "sha256:..."}` memory contract. Revalidate linked definitions
+before emitting a bundle; aliases must not create duplicate enum values.
+
+Native path syntax (2026-09-30): `next.select`, `next.input` and nested value
+selections use absolute JSONPath per RFC 9535, e.g. `$.output.decision`, `$.input`,
+`$.output.items[-1]`. The shared pure `utils/json-path.ts` uses the pinned RFC
+parser and accepts only singular name/index queries. Missing selection fails;
+null remains data. Wildcards, filters, unions, slices and descendants are refused
+at build time. Slash-path aliases are removed; retained history is not rewritten.
+The `$` root belongs to the value syntax; the `select` field has no `$` prefix.
+Control receives values and bound targets, never JSONPath. External UI protocol
+pointers keep their own standards and are outside this native-format change.
+
+Classification output (2026-09-30): native model routines declare one `output`
+schema. The superseded `questions` frontmatter and implicit answer-envelope output
+are removed. `machine/models/classification-output.ts` derives classification
+questions and reconstructs the declared JSON value; raw answers and distributions
+remain in recorded model calls. This pure mapping is independent of native syntax,
+provider transport and Control. Supported output is finite enum, const, oneOf of
+exact constants, boolean choice, described probability [0,1], and closed required
+objects of these. No implicit threshold or score rounding. Unrepresentable schemas
+fail before dispatch. Native compilation resolves content references inside
+input/output const and enum values for every implementation, capturing the exact
+closure. Gen UI returns `{from: address}` and uses `next: load` without a repeated
+choice table. Ordinary next.input remains for actual data transformations. Old user
+histories are never reset or rewritten.
+
+Native boundary audit (2026-09-30): source-language implementation lives in
+`native/` (formerly `routines/`, removed without aliases). It owns definitions,
+frontmatter, source linking, connection expressions, binding and model/code
+execution. `machine/control/` owns the generic Step/Call/transfer/port guarantees;
+`invoke` shares one recorded single-call implementation between native lowering
+and UI Tool actions. `machine/resources.ts` owns language-independent URI/MIME
+content and read_resource; `server/files.ts` maps it to HTTP paths. Native build
+checks resource presence, never renderer-specific HTML. Development/get_context
+Tools and runtime UI action binding belong to `composition/`, not the compiler.
+Architecture checks reject native imports of the live Machine and control/history
+owners. Do not move native syntax into Control or promote policies into new atoms.
+
+Connections (2026-09-30): output from any routine may select declared values or
+call targets. Native `next.input` supports typed object/array construction,
+singular JSONPath, $literal, !ref and select/cases. The compiler captures source
+references in the immutable closure; a selected value never executes itself.
+`next` may name an ordinary granted Tool, lowered to a recorded Call through a
+Step, with the same grants, budget and recovery. A composed reader must return
+an exact known read on every successful terminal path; only that checked bound
+identity can retain a result in its model caller's context. Lookalike results,
+failed/unknown reads and admission receipts never activate content. Gen UI is
+one ordinary use; document selection uses the same mechanism. Tool connection
+options own async/output flags, e.g. tools:[child: {async: true, output: true}].
+Top-level forward is removed. Loading a definition never executes it or adds
+authority. Existing retained histories are not rewritten or reset.
+
+UI delivery correction (2026-09-30): `show_ui` is the single generated UI
+entrypoint: `{format,document,title,fallback,actions?,previous?}`. It validates,
+retains and emits one document through an explicitly connected output port.
+It returns the exact retained source, not proof of rendering. `publish_ui` and
+reference-only show arguments have been removed, with no aliases. Retention is
+an internal machine guarantee, not an agent-authored publication workflow.
+`update_ui` uses the same format/document contract under delegated authority;
+`unpublish_ui` deactivates a revision without erasing history or accepted work.
+`request_user_input` emits its native controls directly. Explicitly forward the
+Tools; no second show call is needed. The development coordinator passes accepted
+report `ui` documents through this same entrypoint after review.
+Preauthored application offers and MCP Apps retain their existing resource/host
+contracts. UI format and delivery do not establish additional authority. This
+implements Tool-result delivery, not direct model-final JSON admission or live
+patch streaming. [UI publication](docs/UI_PRESENTATION.md) owns the contract.
+
+Installed UI catalogs (2026-09-30): UI libraries are host-installed renderer
+content, independent of agents and placement. `UIRenderer` may publish catalog
+descriptors; `show_ui` exposes their exact immutable graph through ordinary
+`load`. Tool `content` is documentation under the existing Tool grant. Host
+composition admits its closure before execution and native binding captures it;
+reading never installs code or expands permissions. A2UI registers explicit
+schema/validation/rendering profiles. The normal host also ships 36 pinned
+json-render/shadcn components from `clients/ui-kit`, built as local JS/CSS with
+schemas derived from their definitions. Keep these frontend dependencies outside
+the machine runtime. Publications pin the renderer version; mixed/missing/changed
+artifacts fail. Events use existing source-bound actions and outboxes; local
+editing, drafts and domain records remain distinct. Do not invent a second
+scheduler, chat registry or model call for component rendering. See the
+[catalog adapter](adapters/json-render/README.md) for the finite web profile.
+
 Native terminology clarification (2026-09-30): `RoutineDefinition` is the shared
 callable contract for `ModelRoutineDefinition` and `CodeRoutineDefinition`.
 `Instructions` is non-callable reusable content; do not call it a routine.
-`routines/definition.ts` owns these types; parsing/admission remains in `parse.ts`.
-`ModelRoutine` in `routines/model.ts` implements model execution, not a base class
+`native/definition.ts` owns these types; parsing/admission remains in `parse.ts`.
+`ModelRoutine` in `native/model.ts` implements model execution, not a base class
 for all routines. Composition produces `BoundRoutine` bindings for both model
 and code implementations. Instructions, definitions, calls and executions remain
 distinct. Names alone must not change retained content or accepted bindings.
 [Compositions](docs/COMPOSITIONS.md#native-definitions-and-execution) owns this
 boundary; keep machine control independent of the native authoring language.
+
+Structured input correction (2026-09-30): a question with answer choices uses
+`request_user_input`, which emits host-owned controls and a single
+source-bound answer delivered through the existing instance input/continuation.
+It needs no authored HTML, build, service or new agent. `machine/ui/input.ts` owns
+content/answer semantics; `composition/ui-input.ts` binds the retained publication
+and one answer action over existing Surfaces and Control. Generic component actions
+remain distinct from answers. The ordinary `gen_ui` composition selects and reads the appropriate
+guide; UI recipes remain separate addressed content. Do not restore
+HTML as the default for answer controls. Input requests cannot renew their answer
+allowance or be revised; new questions get new publications. Reopening never
+resubmits an answer. Conversation follows external continuations of its selected
+instance without sending its draft. See [UI publication](docs/UI_PRESENTATION.md#structured-user-input-2026-09-30).
+
 
 UI foundation clarification (2026-09-29): generated UI is a producer independent
 of conversation or graphical placement. `machine/ui/` owns retained publications,
@@ -69,7 +184,7 @@ keep their broader boundaries; this is not a process sandbox.
 `access.input: instance` plus `send_instance_input` explicitly delivers to the
 bound initial root's existing continuation chain. Control deduplicates recorded
 port inputs across successors; its receipt is delivery, not an agent answer.
-`access.publication: document` plus `revise_ui` may replace the source document
+`access.publication: document` plus `update_ui` may replace the source document
 and labels, preserving recipients, attachment and remaining action allowances.
 Only a new owner publication or explicit owner `renew_actions` renews allowances.
 The HTML bridge cannot invoke renewal. Drafts use version comparison and remain
@@ -231,7 +346,7 @@ common execution guarantees beneath them. A routine is the native reusable
 unit in the current design. An execution holds running state and may issue many
 calls. Invoking a routine creates a child execution; an ordinary tool call need
 not. Keep machine configuration separate from agent composition. Native format
-support belongs in `routines/`; external harness details belong in adapters.
+support belongs in `native/`; external harness details belong in adapters.
 
 Product framing clarified by the user on 2026-09-25: Berry is a language machine
 and meta-harness for creating, installing, and running native and external agents.
@@ -554,7 +669,7 @@ The last position must consume inherited results and cannot successfully abandon
 open calls. A model routine waits for late results; code can explicitly receive
 them. Cancellation, failure and deadlines close the same owned tree.
 Native `next: B` passes output to input. Conditional native links select an allowed
-connection through an output JSON pointer; the machine does not know `questions`,
+connection through an output JSONPath; the machine does not know `questions`,
 Jev, labels or Markdown. Explicit input projection selects exact input/output
 values without another model or arbitrary code. Model input descriptions have a
 shared lossless textual presentation in adapters; original typed values, media,
@@ -834,10 +949,10 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `adapters/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
 | `adapters/workspace/` | Shared workspace paths, versioned text mutations, bounded file/media reads and directory capture/restoration over common bundles. Snapshot Tools receive narrow machine content access. |
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
-| `routines/` | Native model and JavaScript source validation, compilation, pinned composition imports, build/load, packaged read-only resources, development Tools, composition permissions, and durable generation/classification execution. |
-| `routines/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
-| `routines/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
-| `routines/site.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
+| `native/` | Native language definitions, parsing, compilation, linking, composition loading and model/code execution over public machine contracts; no live Machine access or host Tools. |
+| `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
+| `machine/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
+| `composition/hosting.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
 | `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
@@ -853,7 +968,7 @@ Changes to their allowed dependencies belong in `scripts/architecture.ts`.
 | `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |
 | `composition/hosting.ts` | HTTP/process service drivers, hosting Tools, scoped installed-routine requests and client resource observations. |
 | `composition/service-connections.ts` | Live process-to-machine wiring, exclusive observation, authority, transport replies and explicit disconnection; no second durable inbox. |
-| `composition/development.ts` | Frozen capability surface supplied to native development Tools; no full owner Machine object crosses that boundary. |
+| `composition/development.ts` | Build/prepare/install/start/inspect Tools and their frozen Machine capability surface; native compilation stays separately callable without a live Machine. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
 | `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
 | `clients/app/src/views.ts` | Client-local closed-view preferences; opening and closing presentation never owns execution, service intent or installed membership. |
@@ -1078,37 +1193,48 @@ ordinary deployment distinct from an explicit integrity audit.
 
 Never print or commit `.env` or provider keys.
 
-Inline UI clarification (2026-09-29): publication and delivery are independent.
-`present_ui` validates current owned references and emits an ordered presentation
-through its own output port. Native `forward` explicitly connects selected
-already-declared dependency output ports using existing Control forwarding;
-never infer it from a Tool name, model prose or the currently selected chat.
-The developer shows optional report `surfaces` only after `done:true`, preserving
-accepted artifacts on presentation refusal. Fresh subscribed presentations may
-open once in the active client; replay/reconnect catch-up stays inert. UI size
-reports are bounded host layout hints, not application state or authority.
-[UI publication](docs/UI_PRESENTATION.md#inline-conversation-delivery-2026-09-29)
-owns this boundary and the controlled browser witness; it does not replace the
-installed desktop product gate or claim live component-tree streaming.
+Generated UI boundary (2026-09-30): UI is a machine subsystem available under
+explicit grants to existing agents. Generating a document never requires
+building, preparing, installing or starting another agent. UI actions bind exact
+already-granted Tools or finite prepared exports and use ordinary bounded
+executions. Rendering starts no work. `forward` connects declared dependency
+ports without selecting an ambient chat. Fresh subscribed content may open once;
+replay stays inert. Test the document Tool with no compiler, loader or installed
+composition. Retain exact history without restoring removed public APIs.
 
-Generated UI correction (2026-09-30): UI is a machine subsystem available under
-explicit grants to existing agents. Generating a document must not require
-building, preparing, installing or starting another agent. `publish_ui` accepts
-direct resources; `present_ui` delivers its retained reference through an explicit
-output connection. UI content uses the ordinary Memory closure without a native
-composition. Actions may bind exact already-granted Tools or existing finite
-prepared exports. Direct Tool actions use an ordinary bounded execution under
-Control, not a new agent composition or installation. Rendering alone starts no
-work. Preauthored bundle offers remain an optional packaging path. Generated
-content, rendering profile and placement are independent; model instructions
-cannot grant UI capabilities to an agent that lacks them. Tests must include a
-machine with no compiler, loader or installed composition. The user explicitly
-rejected the earlier build-dependent Gen UI path.
+Generated UI appearance (2026-09-30): installed component output follows the
+selected application theme, including streaming previews. Conversation placement
+uses ordinary assistant bubbles for surrounding prose and omits publication
+borders, Close/Hide and draft-management chrome. Standalone Resources retains
+management controls; recovery remains visible. Size output intrinsically so the
+conversation scrolls, preserving intentional table/field overflow. Theme and
+placement are client presentation context, never grants or model-authored policy.
+
+Inline UI output (2026-09-30): native json-render spec fences are an independent
+producer over the same UI admission/action/retention owner as explicit show_ui
+documents. The composition adapter follows recorded output connections and checks
+captured grants and catalog identity; clients supply record identities, never
+publication authority. History retains exact responses. Partial previews are
+opaque and inert; cancelled/refused/malformed output admits no actions. Replaying
+an admitted response cannot renew allowances. One selected catalog guide includes
+grammar and component schemas. MCP Apps web views use a sandbox proxy and reject
+initial results without preceding explicit inputs. No remote MCP discovery or
+full upstream protocol conformance is implied by these finite profiles.
 
 Shared UI guidance (2026-09-30): common Gen UI authoring instructions belong in
-`bundles/gen-ui.md` (`gen_ui`), an reusable instruction definition. Assistant and builder
-reference it through `[[gen_ui]]` and read it with the existing `load` Tool when
-UI is needed; do not copy the recipe into both base prompts or add a special
-loader. `{{environment}}` remains unconditional source inclusion. Shared UI
-content does not run another agent or grant Tools. Caller capabilities and
-output/review policy remain explicit in each composition.
+`bundles/ui/`, with `ui.guide` owning the general recipe. The current `gen_ui`
+composition selects material and reads it through the ordinary `load` Tool.
+Keep source references and native invocation distinct; do not copy the recipe
+into assistant and builder prompts or add a special loader. `{{environment}}`
+remains unconditional source inclusion. Shared UI content does not build another
+agent or grant Tools. Caller capabilities and output/review policy remain
+explicit in each composition.
+
+Gen UI trace correction (2026-09-30): a directory snapshot returned by
+`import_directory` is not a prepared composition and cannot be used as
+`show_ui.document`. New inline content is passed as a structured document. Keep
+`gen_ui` focused on working user interfaces; optional packaging, protocol and
+advanced-action instructions live in `bundles/ui/` and are read through explicit
+references only when needed. Do not turn a request for UI examples into a
+protocol/source-code reference manual. Reproduce the user's actual short phrase
+when validating routing; a more constrained notes request does not cover it.

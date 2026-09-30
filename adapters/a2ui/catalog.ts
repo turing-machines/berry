@@ -25,6 +25,8 @@ const components = {
   Card:component('Card',{child:id},['child']), Divider:component('Divider',{},[]),
   TextField:component('TextField',{label:string,value:path,variant:{enum:['shortText','longText']}},['label','value']),
   CheckBox:component('CheckBox',{label:string,value:{allOf:[boolean,path]}},['label','value']),
+  ChoicePicker:component('ChoicePicker',{value:path,variant:{enum:['mutuallyExclusive','multipleSelection']},
+    options:{type:'array',minItems:1,maxItems:64,items:{type:'object',properties:{label:string,value:{type:'string',minLength:1,maxLength:256}},required:['label','value'],additionalProperties:false}}},['value','variant','options']),
   Button:component('Button',{child:id,variant:{enum:['default','primary','borderless']},action},['child','action']),
 }
 

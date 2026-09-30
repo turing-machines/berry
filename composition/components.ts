@@ -6,22 +6,23 @@ import { fileTools } from '../adapters/workspace/files.ts'
 import { directoryTools } from '../adapters/workspace/directories.ts'
 import type { Machine } from '../machine/machine.ts'
 import { stateTools } from '../machine/state.ts'
-import { contextTool } from '../routines/context.ts'
-import type { BuildFiles } from '../routines/development.ts'
+import { contextTool } from './context.ts'
+import type { BuildFiles } from './development.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Hosting } from './hosting.ts'
-import { Presentation } from './presentation.ts'
-import {htmlRenderer, a2uiRenderer, mcpAppRenderer} from './ui-renderers.ts'
+import { UIHost } from './ui-host.ts'
+import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
 
 // Installed host code. An assembly selects these IDs; it cannot import code.
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
-  browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>) {
+  browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>,
+  renderers:readonly UIRenderer[]=[htmlRenderer,a2uiRenderer,mcpAppRenderer,jsonRenderer]) {
   const bindings: Binding[] = [
     { id: 'word-count', version: '1', tool: new WordCount() },
     { id: 'text-report', version: '1', definition, step: report },
@@ -51,12 +52,12 @@ export async function components(options?: Readonly<{ workspace: string; environ
   }
   const code = new JavaScript()
   let hosting: Hosting | undefined
-  let presentation: Presentation | undefined
+  let ui: UIHost | undefined
   return { bindings: bindings as readonly Binding[],
     bind: (machine: Machine, grants?: readonly string[]): readonly Binding[] => {
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
-      presentation = new Presentation(machine, new SystemClock(), [htmlRenderer, a2uiRenderer, mcpAppRenderer])
-      return [...bindings, ...hosting.bindings, ...presentation.bindings, ...stateTools(machine.state!, 'user'),
+      ui = new UIHost(machine, new SystemClock(), renderers)
+      return [...bindings, ...hosting.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
@@ -65,8 +66,8 @@ export async function components(options?: Readonly<{ workspace: string; environ
     code, environment: new Map<string, string>(workspace && processes ? [
       ['host.platform', processes.platform], ['host.runtime', processes.runtime], ['composition.workspace', workspace.root],
     ] : []),
-    get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(presentation ? [presentation.resource] : [])] }, async close(): Promise<void> {
-    try { await presentation?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
+    get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : [])] }, async close(): Promise<void> {
+    try { await ui?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
       try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
     } } } }
   } }

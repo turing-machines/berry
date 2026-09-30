@@ -1,11 +1,11 @@
-import {toolNames} from '../routines/links.ts'
+import {toolNames} from '../native/links.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Tool } from '../machine/control/tool.ts'
 import type { Json } from '../machine/memory/value.ts'
-import { parseSource } from '../routines/parse.ts'
+import { parseSource } from '../native/parse.ts'
 import { limits, setup } from './helpers.ts'
 
 const javascript = new JavaScript()
@@ -14,13 +14,11 @@ const source = (name: string) => parseSource(readFileSync(new URL(`../bundles/de
 const evidenceCode = readFileSync(new URL('../bundles/development/evidence.js', import.meta.url), 'utf8')
 const work = source('work'), build = source('build'), check = source('check')
 const sourceCheck = source('check_sources'), runtimeCheck = source('check_runtime')
-assert.ok('questions' in sourceCheck && sourceCheck.questions && 'questions' in runtimeCheck && runtimeCheck.questions)
-const questions = Object.fromEntries(Object.entries({...sourceCheck.questions, ...runtimeCheck.questions}).sort(([a], [b]) => a.localeCompare(b)))
-const verdict = (failed: readonly string[] = []) => Object.fromEntries(Object.entries(questions).map(([name, question]) => {
-  assert.equal(question.type, 'choice')
-  const choice = failed.includes(name) ? Object.keys(question.criteria!).find(label => label !== 'complete')! : 'complete'
-  return [name, {type: 'choice', choice, confidence: 1,
-    probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
+assert.ok('model' in sourceCheck && 'model' in runtimeCheck)
+const criteria = Object.fromEntries(Object.entries({...sourceCheck.definition.output?.properties, ...runtimeCheck.definition.output?.properties}).sort(([a], [b]) => a.localeCompare(b)))
+const verdict = (failed: readonly string[] = []) => Object.fromEntries(Object.entries(criteria).map(([name, schema]) => {
+  const choice = failed.includes(name) ? schema.oneOf!.map(item => item.const as string).find(label => label !== 'complete')! : 'complete'
+  return [name, choice]
 }))
 const report = { summary: 'Observed artifact.', installations: ['installation'], tests: ['execution'], selections: [] }
 const goal = 'Create and test the requested agent.'
@@ -255,8 +253,8 @@ test('instruction libraries need no fabricated execution and baseline tests cann
 test('each failed classification criterion reaches the builder without diagnostic generation', async t => {
   for (const failed of [[], ['code_correctness'], ['required_behavior', 'observed_tests']]) {
     let builds = 0
-    const expected = Object.entries(verdict(failed)).filter(([, answer]) => answer.choice !== 'complete')
-      .map(([name, answer]) => name + ': ' + answer.choice)
+    const expected = Object.entries(verdict(failed)).filter(([, answer]) => answer !== 'complete')
+      .map(([name, answer]) => name + ': ' + answer)
     const {outcome, calls} = await run(t, {
       developer_build: async args => {
         if (builds++) assert.deepEqual((args as {problems: string[]}).problems, expected)

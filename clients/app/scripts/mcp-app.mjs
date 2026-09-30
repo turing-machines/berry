@@ -11,24 +11,34 @@ async function open(){
   await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
   await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
   await page.getByRole('button',{name:'Connect',exact:true}).click()
-  await expect(page.getByText('Before the form',{exact:true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.getByRole('button',{name:'Open interface: MCP notes',exact:true}).click()
-  const frame=page.frameLocator('iframe[title="MCP notes"]')
+  const frame=page.frameLocator('iframe[title="MCP notes"]').frameLocator('iframe[title="MCP App"]')
   await expect(frame.getByRole('button',{name:'Save note',exact:true})).toBeEnabled()
   return frame
 }
 try{
   let form=await open()
-  const frame=page.frames().find(f=>f!==page.mainFrame())
+  const frame=page.frames().find(f=>f.parentFrame()?.parentFrame()===page.mainFrame())
   const capabilities=await frame.evaluate(()=>window.capabilities)
+  await page.emulateMedia({colorScheme:'dark'})
+  await expect.poll(()=>frame.evaluate(()=>window.app.getHostContext().theme)).toBe('dark')
+  assert.equal(await frame.evaluate(()=>window.app.getHostContext().styles.variables['--color-text-primary']),'#eee8ec')
+  await form.getByLabel('Note',{exact:true}).fill('Unsent theme witness')
+  await page.emulateMedia({colorScheme:'light'})
+  await expect.poll(()=>frame.evaluate(()=>window.app.getHostContext().theme)).toBe('light')
+  await expect(form.getByLabel('Note',{exact:true})).toHaveValue('Unsent theme witness')
   assert.ok(capabilities.serverTools)
   await expect.poll(()=>frame.evaluate(()=>window.initialInput)).toEqual({arguments:{note:'initial data'}})
   await expect.poll(()=>frame.evaluate(()=>window.initialResult?.structuredContent)).toEqual({note:'initial data'})
   assert.equal(capabilities.message,undefined);assert.equal(capabilities.updateModelContext,undefined)
   assert.equal(capabilities.sampling,undefined)
   assert.deepEqual(capabilities.sandbox.csp.connectDomains,[])
-  assert.equal(await frame.evaluate(()=>{try{return parent.document.body.innerText}catch(e){return e.name}}),'SecurityError')
+  assert.equal(await frame.evaluate(()=>{try{return top.document.body.innerText}catch(e){return e.name}}),'SecurityError')
+  assert.equal(await frame.evaluate(async()=>{
+    document.querySelector('meta[http-equiv="Content-Security-Policy"]').remove()
+    try{await fetch(new URL('sdk.js',document.baseURI));return 'escaped'}catch{return 'blocked'}
+  }),'blocked','Removing the inner meta element cannot relax its processed CSP')
   // Probe the host directly, bypassing the App SDK's client-side capability
   // checks: unsupported methods must not gain ambient owner authority.
   for(const method of ['ui/message','ui/update-model-context','ui/open-link','resources/read','sampling/createMessage']){

@@ -18,10 +18,10 @@ import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import { parseRoutine } from '../routines/parse.ts'
-import type { RoutineDefinition } from '../routines/definition.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import type { ContextPolicy } from '../routines/model.ts'
+import { parseRoutine } from '../native/parse.ts'
+import type { RoutineDefinition } from '../native/definition.ts'
+import { composeRoutines } from '../native/compose.ts'
+import type { ContextPolicy } from '../native/model.ts'
 import type { ContextState } from '../machine/context/context.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.
@@ -158,14 +158,14 @@ async function check(descriptor: ModelDescriptor, name: string, work: () => Prom
 console.log(`Live model artifacts: ${directory}`)
 for (const descriptor of selected) {
   if (descriptor.operation === 'classification') {
-    await check(descriptor, 'noul-choice-score', async () => {
+    await check(descriptor, 'schema-probability-choices', async () => {
       const source = parseRoutine(childSource.replace('typesafe/jev-1.13', descriptor.id))
       const result = await execute(assemble([source], source.definition.name), text)
       assert.equal(result.outcome.status, 'completed', 'Classification must complete')
-      const answers = result.outcome.content as Record<string, Record<string, Json>>
-      assert.equal(answers.topic!.choice, 'billing', 'Explicit payment failure must classify as billing')
-      assert.ok(Number(answers.problem!.noul) > 0.5, 'Explicit problem must exceed 0.5')
-      assert.ok(Number(answers.urgency!.score) > 1, 'Checkout outage must score above one')
+      const answers = result.outcome.content as Record<string, Json>
+      assert.equal(answers.topic, 'billing', 'Explicit payment failure must classify as billing')
+      assert.ok(Number(answers.problem) > 0.5, 'Explicit problem must exceed 0.5')
+      assert.ok(Number(answers.urgency) > 1, 'Checkout outage must score above one')
       return { outcome: result.outcome, usage: result.usage, path: result.path }
     })
     continue
@@ -343,7 +343,7 @@ for (const descriptor of selected) {
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
   await check(descriptor, 'directory-composition', async () => {
-    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => !('model' in source) || source.questions ? source : {
+    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => !('model' in source) || source.model.select?.operation === 'classification' ? source : {
       ...source, model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
         ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
     })
@@ -434,8 +434,8 @@ for (const descriptor of selected) {
         if (!context.turns.length) return { start: 0 }
         const result = context.turns.at(-1)!.results[0]!.outcome
         assert.equal(result.status, 'completed', 'Summary requires the completed classifier answer')
-        const answers = result.content as { topic: { choice: string } }
-        return { start: context.turns.length, summary: `classify-text has completed. Its recorded topic is ${answers.topic.choice}.` }
+        const answers = result.content as { topic: string }
+        return { start: context.turns.length, summary: `classify-text has completed. Its recorded topic is ${answers.topic}.` }
       } }), text, true)
     assert.equal(requests.length, 3, 'Context editing and reopening must not add or repeat inference')
     const state = result.state as { pending: Json; context: ContextState }

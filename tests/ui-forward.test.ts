@@ -1,8 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {presentationFixture} from './fixtures/presentation.ts'
-import {buildComposition} from '../routines/build.ts'
-import {parseSource} from '../routines/parse.ts'
+import {buildComposition} from '../native/build.ts'
+import {parseSource} from '../native/parse.ts'
 
 const limits=()=>({calls:16,steps:48,concurrency:2,deadline:Date.now()+30000})
 const source=(name:string,body:string,tools:string[],forward=tools)=>({path:name+'.md',content:`---
@@ -11,64 +11,74 @@ description: Explicit presentation connection.
 language: javascript
 input: {}
 output: {}
-tools: ${JSON.stringify(tools)}
-forward: ${JSON.stringify(forward)}
+tools: ${JSON.stringify(tools.map(name=>forward.includes(name)?{[name]:{output:true}}:name))}
 port: {input: false, output: true, limits: {messages: 32, bytes: 65536, pending: 1}}
 ---
 ${body}`})
 
-test('publication, explicit presentation and nested port forwarding retain exact references without mounting or executing handlers',async t=>{
+test('one UI Tool call forwards through nested routines without a publication Tool or handler execution',async t=>{
   const f=await presentationFixture();t.after(f.close)
+  assert.equal(f.machine.targets.some(target=>target.id==='publish_ui'),false)
+  const tools=['show_ui','get_state','set_state']
   const sources=[source('root','export default (x,t)=>t.child(x)',['child']),
-    source('child',`export default async (input,tools)=>{
-      const ref=await tools.publish_ui(input);
-      await tools.present_ui({presentation:[{text:'Before'},ref,{text:'After'}]});
-      return ref;
-    }`,['publish_ui','present_ui','get_state','set_state'],['present_ui'])]
-  // The fixture's loader grants must describe this new external dependency too.
-  const root=await f.machine.install(buildComposition(sources,'root',[],['publish_ui','present_ui','get_state','set_state']),['publish_ui','present_ui','get_state','set_state'])
+    source('child','export default (input,tools)=>tools.show_ui(input)',tools,['show_ui'])]
+  const root=await f.machine.install(buildComposition(sources,'root',[],tools),tools)
   const id=await f.machine.startInstalled(root,'root',f.configuration,limits())
   const outcome=await f.machine.run(id)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))
   const output=(await f.machine.read(id)).records.filter(r=>r.direction==='output')
-  assert.equal(output.length,1)
-  assert.deepEqual(output[0]!.content,{presentation:[{text:'Before'},outcome.content,{text:'After'}]})
-  assert.equal(f.machine.executions.length,2,'Only the parent and child ran; no UI handlers or synthetic presentation execution')
-  const before=f.machine.revision
-  await f.ui.resource.send!({operation:'resolve',source:outcome.content},new AbortController().signal)
-  assert.equal(f.machine.revision,before)
-  const stranger=await f.machine.install(buildComposition([source('other','export default (ref,t)=>t.present_ui({presentation:[ref]})',['present_ui'])],'other',[],['present_ui']),['present_ui'])
-  const denied=await f.machine.startInstalled(stranger,'other',outcome.content,limits())
+  assert.deepEqual(output.map(item=>item.content),[{presentation:[outcome.content]}])
+  assert.equal(f.machine.executions.length,2,'Only parent and child ran')
+  const other=await f.machine.install(buildComposition([source('other','export default (input,t)=>t.show_ui(input)',tools,['show_ui'])],'other',[],tools),tools)
+  const denied=await f.machine.startInstalled(other,'other',{...f.configuration,previous:outcome.content},limits())
   assert.equal((await f.machine.run(denied)).status,'failed')
   assert.equal((await f.machine.read(denied)).records.filter(r=>r.direction==='output').length,0)
 })
 
-test('forward is checked as an explicit port connection; showing an unconnected result publishes nothing',async t=>{
+test('a Tool continuation retains its call-site grants and records publication in the same invocation',async t=>{
+  const f=await presentationFixture();t.after(f.close)
+  const tools=['show_ui','get_state','set_state']
+  const entry=source('entry','export default input=>input',['get_state','set_state'],[])
+  entry.content=entry.content.replace('port:', 'next: {to: show_ui, output: true}\nport:')
+  const root=await f.machine.install(buildComposition([entry],'entry',[],tools),tools)
+  const id=await f.machine.startInstalled(root,'entry',f.configuration,limits())
+  const outcome=await f.machine.run(id)
+  assert.equal(outcome.status,'completed',JSON.stringify(outcome))
+  const output=(await f.machine.read(id)).records.filter(r=>r.direction==='output')
+  assert.deepEqual(output.map(item=>item.content),[{presentation:[outcome.content]}])
+  assert.equal(f.machine.executions.length,1,'Lowering a Tool continuation does not create a child execution')
+  const accepted=await f.ui.surfaces.accept(outcome.content as any,'save','saved through continuation','save-continuation')
+  assert.equal((await f.machine.run(accepted.executionId!)).status,'completed')
+  assert.deepEqual((await f.machine.state!.get('user','ui-notes')).value,['saved through continuation'])
+})
+
+test('forward is explicit; an unconnected UI document cannot publish before output admission',async t=>{
   const f=await presentationFixture();t.after(f.close)
   const invalid=source('invalid','export default ()=>null',['get_state'])
   await assert.rejects(f.machine.install(buildComposition([invalid],'invalid',[],['get_state']),['get_state']),/no output port/)
-  assert.throws(()=>parseSource(invalid.content.replace('forward: ["get_state"]','forward: ["ungranted"]')),/forward/)
-  assert.throws(()=>parseSource(invalid.content.replace('output: true','output: false')),/port|forward/)
-  const root=await f.machine.install(buildComposition([source('silent','export default (_,t)=>t.present_ui({presentation:[{text:"hidden"}]})',['present_ui'],[])],'silent',[],['present_ui']),['present_ui'])
-  const id=await f.machine.startInstalled(root,'silent',null,limits())
+  assert.throws(()=>parseSource(invalid.content.replace('tools: [{"get_state":{"output":true}}]', 'forward: [get_state]')),/forward/)
+  assert.throws(()=>parseSource(invalid.content.replace('output: true','output: false')),/port/)
+  const root=await f.machine.install(buildComposition([source('silent','export default (input,t)=>t.show_ui(input)',['show_ui'],[])],'silent',[],['show_ui']),['show_ui'])
+  const id=await f.machine.startInstalled(root,'silent',{format:'html',document:'<p>Hidden</p>',title:'Hidden',fallback:'Hidden'},limits())
   assert.equal((await f.machine.run(id)).status,'failed')
   assert.equal((await f.machine.read(id)).records.filter(r=>r.direction==='output').length,0)
+  assert.equal((await f.ui.surfaces.list()).length,0)
 })
 
-test('malformed and stale presentations are known refusals and never emit a partial list',async t=>{
+test('the removed reference-only API is refused and stale document revisions cannot emit again',async t=>{
   const f=await presentationFixture();t.after(f.close)
-  const tools=['publish_ui','present_ui','get_state','set_state']
+  const tools=['show_ui','get_state','set_state']
   const root=await f.machine.install(buildComposition([source('reject',`export default async (input,t)=>{
-    const first=await t.publish_ui(input.configuration);
-    if(input.stale) await t.publish_ui({...input.configuration,previous:first});
-    return t.present_ui({presentation:[{text:'Must not appear'},first,...(input.stale ? [] : [{surface:'invalid',revision:1}])]});
-  }`,tools,['present_ui'])],'reject',[],tools),tools)
+    if(!input.stale)return t.show_ui({presentation:[{text:'Removed API'}]});
+    const first=await t.show_ui(input.configuration);
+    await t.show_ui({...input.configuration,previous:first});
+    return t.show_ui({...input.configuration,previous:first});
+  }`,tools,['show_ui'])],'reject',[],tools),tools)
   for(const stale of [false,true]) {
     const id=await f.machine.startInstalled(root,'reject',{configuration:f.configuration,stale},limits())
     const outcome=await f.machine.run(id)
     assert.equal(outcome.status,'failed',JSON.stringify(outcome))
-    assert.match(JSON.stringify(outcome.content),stale ? /current publication/ : /Invalid surface/)
-    assert.equal((await f.machine.read(id)).records.filter(r=>r.direction==='output').length,0)
+    assert.equal((await f.machine.read(id)).records.filter(r=>r.direction==='output').length,stale?2:0)
   }
 })
 
@@ -82,7 +92,7 @@ test('a native model caller forwards a nested code publication next to ordinary 
     for await(const page of f.machine.subscribe(f.executionId,{signal:AbortSignal.timeout(10000)})) {
       for(const record of page.records) {
         const value=record.content as any
-        if(value?.presentation) reference=value.presentation[1]
+        if(value?.presentation) reference=value.presentation[0]
         if(typeof value?.response?.content==='string' && value.response.content.startsWith('The form is ready')) {
           assert.ok(reference)
           const before=f.requests

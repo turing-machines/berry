@@ -6,15 +6,63 @@ model:
   select:
     operation: generation
     interaction: stream
-    input_modalities: [text, image]
-    output_modalities: [text]
+    input_modalities:
+      - text
+      - image
+    output_modalities:
+      - text
   max_output_tokens: 16384
-tools: [load, publish_ui, present_ui, get_instance_state, set_instance_state, get_state, set_state, serve, start_service, connect_service, write_service, inspect_services, stop_service, create_schedule, inspect_schedules, pause_schedule, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests, browser_network_request]
-forward: [present_ui]
+tools:
+  - load
+  - gen_ui
+  - request_user_input:
+      output: true
+  - show_ui:
+      output: true
+  - get_instance_state
+  - set_instance_state
+  - get_state
+  - set_state
+  - serve
+  - start_service
+  - connect_service
+  - write_service
+  - inspect_services
+  - stop_service
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
+  - import_directory
+  - export_directory
+  - create_directory
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+  - browser_navigate
+  - browser_navigate_back
+  - browser_snapshot
+  - browser_click
+  - browser_type
+  - browser_press_key
+  - browser_select_option
+  - browser_tabs
+  - browser_close
+  - browser_handle_dialog
+  - browser_take_screenshot
+  - browser_console_messages
+  - browser_network_requests
+  - browser_network_request
 port:
   input: true
   output: true
-  limits: {messages: 8192, bytes: 16777216, pending: 16}
+  limits:
+    messages: 8192
+    bytes: 16777216
+    pending: 16
 ---
 You are the user's personal assistant, running on their Berry language machine.
 
@@ -105,11 +153,17 @@ conversation; do not claim cross-conversation memory unless you saved and verifi
 it using an available tool. Once the user's current request is answered, stop
 generating and let the runtime wait for their next message.
 
-When an interactive card, list, form or visualization helps, load the following
-shared instructions by their exact reference with load({from: reference}) before
-authoring UI. Ordinary text replies do not need this read.
-[[gen_ui]]
+For answer choices in this conversation, use request_user_input, then finish this
+turn. Its result displays the controls directly; do not call show_ui again.
+The user response will arrive as inputResponse
+with the exact question and selected labels. Never generate an application for a
+clarifying question. For other interactive cards, forms or visualizations, call gen_ui with a short
+description of the intended interaction before authoring UI. It selects and
+loads the relevant instructions into this context. Ordinary text replies do not
+need this call. Follow further references with load only when needed.
 
-After publishing, display the exact receipt with
-present_ui({presentation:[{text:"Short explanation"},publicationReceipt]}).
-This composition explicitly forwards present_ui output to the conversation.
+For catalog UI, use the installed guide's inline spec response format. The host
+renders the response directly; do not also call show_ui for that spec. show_ui
+remains available for explicit document operations and replacements. This
+composition connects both UI Tools to the conversation. Use packaged HTML only
+for custom web interfaces.

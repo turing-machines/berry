@@ -10,7 +10,8 @@ export interface Storage {
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
 type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
-export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json }>
+export type ResponseSource=Readonly<{executionId:string;recordId:string}>
+export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json; source?:ResponseSource }>
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
@@ -29,6 +30,7 @@ export type Snapshot = Readonly<{
   execution?: Execution | undefined
   messages: readonly MessageView[]
   preview: string
+  previewSource?:ResponseSource | undefined
   draft: Draft
   pending?: Pending | undefined
   sending: boolean
@@ -74,6 +76,7 @@ export class Conversation {
   readonly #livePresentations = new Set<string>()
   readonly #openedPresentations = new Set<string>()
   #previewId: string | undefined
+  #previewSource:ResponseSource | undefined
   #writes: Promise<void> = Promise.resolve()
 
   constructor(api: Api, storage: Storage, identity: () => string) {
@@ -159,6 +162,7 @@ export class Conversation {
       lifetime.signal.throwIfAborted()
       this.#cursor = 0
       this.#previewId = undefined
+      this.#previewSource=undefined
       this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
         resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
@@ -174,7 +178,7 @@ export class Conversation {
             const page = await this.#api.read(id, this.#cursor, lifetime.signal)
             lifetime.signal.throwIfAborted()
             if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
-            this.#apply(page)
+            this.#apply(page,execution.id)
             if (!page.more) break
           }
         }
@@ -234,7 +238,15 @@ export class Conversation {
       const info = await this.#api.info(signal)
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
-      if (info.machineId === this.#snapshot.machineId) this.#publish({ agents: info.agents, instances })
+      if (info.machineId === this.#snapshot.machineId) {
+        this.#publish({ agents: info.agents, instances })
+        const selected=instances.find(item=>item.id===this.#snapshot.instanceId)
+        // Another client or a bound UI action may continue the selected instance.
+        // Reopen its retained chain through the same read-only history path;
+        // never resume work, change selection or manufacture a user message.
+        if (selected?.conversation && selected.executionId!==this.#snapshot.executionId
+          && !this.#snapshot.sending && !this.#snapshot.selecting) await this.connect()
+      }
     } catch (error) {
       if (!signal.aborted && (reportError || !retryable(error))) this.#publish({ error: errorText(error) })
     }
@@ -410,7 +422,7 @@ export class Conversation {
         const page = await this.#api.read(id, this.#cursor, signal)
         signal.throwIfAborted()
         if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
-        this.#apply(page, true)
+        this.#apply(page,id,true)
         if (!page.more) break
       }
     }
@@ -418,14 +430,17 @@ export class Conversation {
     this.#retainPreview()
   }
 
-  #retainPreview(): void {
+  #retainPreview(live=false): void {
     if (!this.#snapshot.preview || !this.#previewId) return
+    if(live && this.#snapshot.previewSource)this.#livePresentations.add(this.#previewId)
     this.#publish({ messages: [...this.#snapshot.messages,
-      { id: this.#previewId, role: 'assistant', content: this.#snapshot.preview }], preview: '' })
+      { id: this.#previewId, role: 'assistant', content: this.#snapshot.preview,
+        ...(this.#snapshot.previewSource?{source:this.#snapshot.previewSource}:{}) }], preview: '',previewSource:undefined })
     this.#previewId = undefined
+    this.#previewSource=undefined
   }
 
-  #apply(page: Page, previous = false, live = false): void {
+  #apply(page: Page, executionId:string, previous = false, live = false): void {
     let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
@@ -442,14 +457,16 @@ export class Conversation {
         try { presentation = Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
         if (response || presentation) {
           const message = response ?? {id: record.id, content: record.content}
-          messages.push({ id: message.id, role: 'assistant', content: message.content })
-          if (live && presentation) this.#livePresentations.add(message.id)
+          const inline=typeof message.content==='string' && /(^|\n)```spec\r?\n/.test(message.content)
+          messages.push({ id: message.id, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
+          if (live && (presentation || inline)) this.#livePresentations.add(message.id)
           // A standalone presentation does not complete the in-flight text.
           // A completed model response still consolidates its own fragments,
           // including when that final response is a structured presentation.
-          if (response) { preview = ''; this.#previewId = undefined }
+          if (response) { preview = ''; this.#previewId = undefined;this.#previewSource=undefined }
         } else if (typeof record.content === 'string') {
           this.#previewId ??= record.id
+          this.#previewSource ??= {executionId,recordId:record.id}
           preview += record.content
         }
       }
@@ -467,8 +484,8 @@ export class Conversation {
       } }
       void this.#save().catch(error => this.#publish({ error: errorText(error) }))
     }
-    this.#publish({ messages, preview, pending: this.#saved.pending, draft: this.#saved.draft })
-    if (page.outcome && !page.more) this.#retainPreview()
+    this.#publish({ messages, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
+    if (page.outcome && !page.more) this.#retainPreview(live)
   }
 
   #observe(id: string, lifetime: AbortSignal): void {
@@ -482,7 +499,7 @@ export class Conversation {
           let caughtUp = false
           for await (const page of this.#api.subscribe(id, this.#cursor, signal)) {
             signal.throwIfAborted()
-            this.#apply(page, false, caughtUp)
+            this.#apply(page,id,false,caughtUp)
             if (!page.more) caughtUp = true
             failures = 0
             this.#publish({ status: 'connected', ...(this.#snapshot.status !== 'connected' ? { error: undefined } : {}) })

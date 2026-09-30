@@ -5,9 +5,16 @@ import { Gallery, type MediaPart } from './attachments.tsx'
 import { useTheme } from '../theme.tsx'
 import type { ReactNode } from 'react'
 import { readPresentation, type SurfaceReference } from '../../../../machine/ui/content.ts'
+import {isObject} from '../../../../utils/object.ts'
+import type {Api} from '../api.ts'
+import type {ResponseSource} from '../conversation.ts'
+import {InlineUI} from './inline-ui.tsx'
 
-export function Message({ value, mine, provisional = false, onOpen, renderSurface }: { value: Json; mine: boolean; provisional?: boolean; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
+export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:ResponseSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
   const { color } = useTheme()
+  if(!mine && api && source && renderSurface && typeof value==='string')return <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}
+    renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}
+    fallback={<Message value={value} mine={false} onOpen={onOpen}/>}/>
   let presentation
   try { if (!mine && !provisional && renderSurface) presentation = readPresentation(value) } catch { /* Invalid structured output stays visible. */ }
   if (presentation) return <View style={{width: '100%', gap: 8}}>{presentation.presentation.map((item, index) => 'text' in item
@@ -15,7 +22,10 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
     : <View key={index}>{renderSurface!(item, index)}</View>)}</View>
   let parts
   try { parts = readContent(value)?.parts } catch { /* Structured output is still shown even when it is not media. */ }
-  const text = parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  const answer=mine && isObject(value) && isObject(value.inputResponse) ? value.inputResponse : undefined
+  const answerText=answer && typeof answer.question==='string' && typeof answer.text==='string' && Array.isArray(answer.labels) && answer.labels.every(label=>typeof label==='string')
+    ? `${answer.question}\n${answer.status==='declined' ? 'Declined' : [...answer.labels,answer.text].filter(Boolean).join(' · ')}` : undefined
+  const text = answerText ?? (parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   const media = (parts ?? []).filter((part): part is MediaPart => !('text' in part))
   return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '92%', gap: 6, minWidth: media.length ? 230 : undefined, opacity: mine && provisional ? 0.72 : 1 }}>
     {!!text && <View style={{ borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),

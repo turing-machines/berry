@@ -9,7 +9,10 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Installations, type CompositionLoader } from '../machine/installations.ts'
-import type { BundleLimits } from '../machine/memory/bundle.ts'
+import {exportBundle, bundleLimits, type BundleLimits} from '../machine/memory/bundle.ts'
+import {Memory,references} from '../machine/memory/memory.ts'
+import {closure} from '../machine/memory/closure.ts'
+import {address} from '../machine/memory/value.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type { Store } from '../machine/history/store.ts'
 
@@ -28,6 +31,18 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
     const installations = await Installations.open(history, resources, state)
     const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations, state)
     if (typeof bindings === 'function') resources.prepare(bindings(machine))()
+    // Installed documentation is ordinary retained content. Admit its complete
+    // closure before load can record a value containing references to it.
+    for(const binding of resources.implementations)if('tool' in binding && binding.tool.content){
+      const content=binding.tool.content,memory=new Memory()
+      const values=[...closure(content.root,id=>references(content.get(id)),bundleLimits.values)].map(id=>{
+        const value=content.get(id)
+        if(address(value)!==id)throw Error('Tool documentation does not match its address')
+        return value
+      })
+      memory.prepare(values).publish()
+      await history.admit(exportBundle(memory,content.root))
+    }
     if (options.load) await installations.bind(options.load)
     return machine
   }

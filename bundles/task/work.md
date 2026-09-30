@@ -2,17 +2,32 @@
 name: task_work
 description: Draft, check, and revise a deliverable with at most three attempts.
 language: javascript
-input: {type: string}
+input:
+  type: string
 output:
   type: object
   properties:
-    done: {type: boolean}
-    problems: {type: array, items: {type: string}}
-    candidate: {type: string}
-    attempts: {type: integer, minimum: 1, maximum: 3}
-  required: [done, problems, candidate, attempts]
+    done:
+      type: boolean
+    problems:
+      type: array
+      items:
+        type: string
+    candidate:
+      type: string
+    attempts:
+      type: integer
+      minimum: 1
+      maximum: 3
+  required:
+    - done
+    - problems
+    - candidate
+    - attempts
   additionalProperties: false
-tools: [task_draft, task_check]
+tools:
+  - task_draft
+  - task_check
 ---
 export default async function (input, tools) {
   let candidate = '', problems = []

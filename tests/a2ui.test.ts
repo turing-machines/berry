@@ -97,3 +97,15 @@ test('packaged A2UI uses ordinary grants, retained publication, exact action ret
   assert.equal((await f.ui.surfaces.resolve(offered)).document.format,'a2ui')
   assert.equal(f.machine.executions.length,2,'Opening an offer does not fabricate an agent execution')
 })
+
+test('ChoicePicker validates single and multiple selections against its catalog options',()=>{
+  const choice={id:'root',component:'ChoicePicker',variant:'mutuallyExclusive',options:[{label:'Short',value:'short'},{label:'Detailed',value:'detailed'}],value:{path:'/answer'}}
+  const check=(value:Json,variant='mutuallyExclusive')=>{
+    const p=create();p.apply(components([{...choice,variant}]))
+    p.apply({version:'v0.9.1',updateDataModel:{surfaceId:'notes',value:{answer:value}}})
+    return p.snapshot()
+  }
+  assert.deepEqual(check(['short']).data,{answer:['short']})
+  assert.deepEqual(check(['short','detailed'],'multipleSelection').data,{answer:['short','detailed']})
+  for(const value of [['foreign'],['short','detailed'],['short','short'],'short'])assert.throws(()=>check(value),/choice binding/)
+})

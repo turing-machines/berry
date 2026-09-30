@@ -1,22 +1,23 @@
-import {toolNames} from '../routines/links.ts'
+import {toolNames} from '../native/links.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import { parseSource } from '../routines/parse.ts'
-import { isRoutine } from '../routines/definition.ts'
-import {composeRoutines} from '../routines/compose.ts'
+import { parseSource } from '../native/parse.ts'
+import { isRoutine } from '../native/definition.ts'
+import {composeRoutines} from '../native/compose.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
+import {ClassificationOutput} from '../machine/models/classification-output.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 const sources = ['check','check_sources','check_runtime'].map(name=>{
   const source=parseSource(readFileSync(`bundles/development/${name}.md`,'utf8'))
   assert.ok(isRoutine(source));return source
 })
-const criteria = Object.assign({},...sources.map(source=>'questions' in source ? source.questions : {}))
+const criteria = Object.assign({},...sources.filter(source=>'model' in source).map(source=>new ClassificationOutput(source.definition.output!).questions))
 
 test('independent source and runtime review retains exact evidence and fits when their combined task cannot', async t => {
   const evidence = [
@@ -57,7 +58,7 @@ test('review joins both assessments by recorded call identity and never promotes
   const step=runtime.compile(sources[0].code,{tools:toolNames(sources[0])})
   const base:any={state:null,input:{evidence:[]},calls:[],messages:[],results:[],budget:{calls:5,steps:5,time_ms:1000}}
   const first=await step(base)
-  const success={status:'completed',content:{code_correctness:{choice:'complete'}}}
+  const success={status:'completed',content:{code_correctness:'complete'}}
   const pending:any={id:'source',target:null,args:null,childId:null,dispatched:false,outcome:null}
   const advance=(calls:any[])=>step({...base,state:first.state,calls,
     results:calls.filter(call=>call.outcome).map(call=>({id:call.id,outcome:call.outcome}))})

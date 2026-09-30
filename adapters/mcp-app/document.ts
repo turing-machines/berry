@@ -10,6 +10,7 @@ export function appDocument(bytes:Uint8Array):{resourceUri:string;initial:Json}{
   if(!isObject(value) || !hasKeys(value,['resourceUri',...(value.toolInput===undefined?[]:['toolInput']),...(value.toolResult===undefined?[]:['toolResult'])])
     || typeof value.resourceUri!=='string' || new URL(value.resourceUri).protocol!=='ui:')throw Error('Invalid MCP App document')
   if(value.toolInput!==undefined && (!isObject(value.toolInput) || !hasKeys(value.toolInput,['arguments']) || !isObject(value.toolInput.arguments)))throw Error('Invalid MCP App tool input')
+  if(value.toolResult!==undefined && value.toolInput===undefined)throw Error('MCP App tool result requires its preceding tool input')
   if(value.toolResult!==undefined && !CallToolResultSchema.safeParse(value.toolResult).success)throw Error('Invalid MCP App tool result')
   return {resourceUri:value.resourceUri,initial:immutable({...(value.toolInput===undefined?{}:{toolInput:value.toolInput}),...(value.toolResult===undefined?{}:{toolResult:value.toolResult})}) as Json}
 }

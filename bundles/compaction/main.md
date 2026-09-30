@@ -4,8 +4,10 @@ description: Summarize completed exchanges so a task can continue with less cont
 model:
   select:
     operation: generation
-    input_modalities: [text]
-    output_modalities: [text]
+    input_modalities:
+      - text
+    output_modalities:
+      - text
 ---
 Summarize the supplied completed exchanges together with any previous summary.
 Preserve the original task, constraints, completed actions and observed results,

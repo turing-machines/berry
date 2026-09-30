@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'routines', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
+const roots = ['machine', 'server', 'adapters', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 
 function files(directory: string): string[] {
@@ -18,11 +18,13 @@ function allowed(from: string, to: string): boolean {
     || to.startsWith('adapters/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
+    || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
-    || to === 'utils/yaml.ts' && (from.startsWith('routines/') || from.startsWith('composition/'))
+    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
+    || to === 'utils/json-path.ts' && from.startsWith('native/')
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
@@ -42,16 +44,16 @@ function allowed(from: string, to: string): boolean {
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
-    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/ports/port.ts'].includes(to)
-  if (from.startsWith('routines/')) return from === 'routines/parse.ts' && to === 'acorn' || to.startsWith('routines/')
-    || (to.startsWith('machine/') && !['machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
+    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/ports/port.ts', 'machine/resources.ts'].includes(to)
+  if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
+    || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if ((from.startsWith('adapters/models/') || from.startsWith('adapters/openrouter/')) && to.startsWith('adapters/minimax/')) return false
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
-    || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'routines/code.ts'].includes(to)
+    || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'native/code.ts'].includes(to)
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
-    || from.startsWith('adapters/a2ui/') && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
+    || (from.startsWith('adapters/a2ui/') || from.startsWith('adapters/json-render/')) && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
@@ -92,11 +94,11 @@ try {
         if (text.startsWith('.')) dependencies.push(target)
       }
       if (ts.isIdentifier(node) && ['require', 'eval'].includes(node.text)) throw new Error(`${file}: dynamic loading is not permitted`)
-      if ((file.startsWith('machine/') || file.startsWith('routines/') || file.startsWith('utils/')) && ts.isIdentifier(node)
+      if ((file.startsWith('machine/') || file.startsWith('native/') || file.startsWith('utils/')) && ts.isIdentifier(node)
         && ['process', 'Date', 'fetch', 'setTimeout', 'setInterval', 'globalThis'].includes(node.text)) {
         throw new Error(`${file}: host capability must be injected: ${node.text}`)
       }
-      if ((file.startsWith('machine/') || file.startsWith('routines/') || file.startsWith('utils/')) && ts.isPropertyAccessExpression(node)
+      if ((file.startsWith('machine/') || file.startsWith('native/') || file.startsWith('utils/')) && ts.isPropertyAccessExpression(node)
         && ts.isIdentifier(node.expression) && node.expression.text === 'Math' && node.name.text === 'random') {
         throw new Error(`${file}: randomness must be injected`)
       }

@@ -1,12 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {buildComposition, readComposition} from '../routines/build.ts'
-import {readInterfaces, type InterfaceOffer} from '../routines/interfaces.ts'
+import {buildComposition, readComposition} from '../native/build.ts'
+import {readInterfaces, type InterfaceOffer} from '../native/interfaces.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {presentationFixture, html} from './fixtures/presentation.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {developmentTools} from '../routines/development.ts'
+import {developmentTools} from '../composition/development.ts'
 import {developmentAccess} from '../composition/development.ts'
 
 const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]
@@ -38,7 +38,7 @@ test('interface declarations are exact bundle content and graphics need no synth
 
 test('selected revisions change discovery while retained interface actions stay bound to their original roots', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const original = {...offer, entry: 'save', actions: f.configuration.actions}
+  const original = {...offer, entry: 'save', actions: f.configuration.actions.map(({root,...action})=>action)}
   const bytes = buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, [original])
   await assert.rejects(f.machine.install(bytes, []), /requirement|granted|unavailable/)
   const root = await f.machine.install(bytes, ['get_state', 'set_state'])
@@ -63,7 +63,7 @@ test('selected revisions change discovery while retained interface actions stay 
 
 test('missing assets, duplicate identities and non-public or conversational handlers fail before admission', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const action = f.configuration.actions[0]!
+  const {root: _, ...action} = f.configuration.actions[0]!
   const attempts = [[{...offer, index: 'file:///missing.html'}], [offer, offer], [{...offer, entry: 'absent'}],
     [{...offer, actions: [{...action, entry: 'absent'}]}], [{...offer, actions: [action, action]}], [{...offer, actions: [{...action, uses: 0}]}]]
   for (const declarations of attempts) assert.throws(() => buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, declarations))
@@ -78,15 +78,18 @@ port: {input: true, output: true, limits: {messages: 16, bytes: 65536, pending: 
 Respond.`}
   assert.equal(decode(buildComposition([chat], 'chat', [], [], [], resources, [{...offer, entry: 'chat'}])).definition.interfaces?.[0]!.entry, 'chat')
   assert.throws(() => buildComposition([chat], 'chat', [], [], [], resources, [{...offer, actions: [{...action, entry: 'chat'}]}]), /finite/)
-  assert.throws(() => buildComposition([], null, [], [], [], [...resources,
-    {uri: 'file:///api/hidden', mimeType: 'text/plain', blob: ''}], [offer]), /reserved/)
+  const invalidHTML = buildComposition([], null, [], [], [], [...resources,
+    {uri: 'file:///api/hidden', mimeType: 'text/plain', blob: ''}], [offer])
+  const prepared = await f.machine.install(invalidHTML, [])
+  await assert.rejects(f.ui.launch(prepared, offer.name, 'invalid-html'), /reserved/)
+  assert.equal((await f.ui.surfaces.list()).length, 0, 'Format validation belongs to renderer admission, before publication')
 })
 
 test('receiving a forged interface declaration revalidates it independently of the authoring tool', async t => {
   const f = await presentationFixture(); t.after(f.close)
   const graph = importBundle(buildComposition([], null, [], [], [], resources)), memory = new Memory()
   memory.prepare(Array.from(graph.memory.closure(graph.root), ref => graph.memory.get(ref))).publish()
-  const root = memory.put({...graph.memory.get(graph.root) as object, interfaces: [{...offer, actions: f.configuration.actions}]})
+  const root = memory.put({...graph.memory.get(graph.root) as object, interfaces: [{...offer, actions: f.configuration.actions.map(({root,...action})=>action)}]})
   const before = f.machine.installations.length
   await assert.rejects(f.machine.install(exportBundle(memory, root), ['get_state', 'set_state']), /finite public/)
   assert.equal(f.machine.installations.length, before)

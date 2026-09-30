@@ -2,9 +2,9 @@ import {modelCalls} from './model-calls.ts'
 import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
-import { Presentation } from '../../composition/presentation.ts'
-import { buildComposition } from '../../routines/build.ts'
-import { compositionLoader } from '../../routines/load.ts'
+import { UIHost } from '../../composition/ui-host.ts'
+import { buildComposition } from '../../native/build.ts'
+import { compositionLoader } from '../../native/load.ts'
 import { Agents } from '../../machine/agents.ts'
 import { stateTools } from '../../machine/state.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
@@ -30,10 +30,10 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
       }}]}
     return Response.json({choices: [{finish_reason: last.role === 'tool' ? 'stop' : 'tool_calls', message}], usage: {prompt_tokens: 20, completion_tokens: 10}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'publish_ui', 'retire_ui', 'get_instance_state', 'set_instance_state', 'revise_ui', 'send_instance_input']
-  let ui!: Presentation
+  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input']
+  let ui!: UIHost
   const machine = await compose(store, machine => {
-    ui = new Presentation(machine, clock)
+    ui = new UIHost(machine, clock)
     return [...catalog.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user')]
   }, 2, {load: compositionLoader(catalog, grants, code)})
   const sources = [{path: 'notebook.md', content: `---

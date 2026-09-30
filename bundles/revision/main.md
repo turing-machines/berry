@@ -2,8 +2,12 @@
 name: revise
 description: Draft an answer, classify it, prepare a revision in code, and generate the final answer.
 language: javascript
-input: {type: string}
-tools: [generator, classify, prepare_revision]
+input:
+  type: string
+tools:
+  - generator
+  - classify
+  - prepare_revision
 ---
 export default async function (input, tools) {
   const draft = await tools.generator({request: input, instruction: 'Prepare the first draft.'})

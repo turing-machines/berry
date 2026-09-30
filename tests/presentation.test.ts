@@ -7,7 +7,7 @@ import { readPresentation } from '../machine/ui/content.ts'
 import { address } from '../machine/memory/value.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { FaultStore } from './helpers.ts'
-import { Presentation } from '../composition/presentation.ts'
+import { UIHost } from '../composition/ui-host.ts'
 import type { Clock } from '../machine/control/clock.ts'
 
 test('identical forms have separate identities, pinned grants and isolated mounts without inference', async t => {
@@ -20,7 +20,7 @@ test('identical forms have separate identities, pinned grants and isolated mount
   assert.equal(f.machine.executions.length, 1, 'Publication and rendering do not create handler executions')
   const publication = await f.ui.surfaces.resolve(a)
   const closure = importBundle(await f.machine.export(address(publication)))
-  assert.ok(closure.memory.has(f.root), 'Presentation retains the prepared root and asset closure')
+  assert.ok(closure.memory.has(f.root), 'UIHost retains the prepared root and asset closure')
   assert.equal(publication.actions[0]!.root.$ref, f.root)
   await assert.rejects(f.ui.surfaces.accept(a, 'save', 7, 'invalid'), /schema|input|Expected|type/i)
   await assert.rejects(f.ui.surfaces.accept(a, 'set_state', {}, 'escape'), /not granted/)
@@ -31,7 +31,7 @@ test('identical forms have separate identities, pinned grants and isolated mount
 
 test('a publisher cannot delegate prepared resource grants it does not hold', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const {sources} = await f.publish(1, ['publish_ui'])
+  const {sources} = await f.publish(1, ['show_ui'])
   assert.match(JSON.stringify(sources), /exceeds publisher grants/)
   assert.deepEqual(await f.ui.surfaces.list(), [])
 })
@@ -47,7 +47,7 @@ test('abandoned mounts expire, renewal keeps only a live listener, and expiry ne
     const item = {until: now + ms, finish: () => {waits.delete(item); signal?.removeEventListener('abort', abort); resolve()}}
     waits.add(item); signal?.addEventListener('abort', abort, {once: true})
   })}
-  const ui = new Presentation(f.machine, clock); t.after(() => ui.close())
+  const ui = new UIHost(f.machine, clock); t.after(() => ui.close())
   const advance = async (ms: number) => {now += ms; for (const item of [...waits]) if (item.until <= now) item.finish(); await new Promise(resolve => setImmediate(resolve))}
   const lost = await ui.mount(source, 'lost-ack'), live = await ui.mount(source, 'live')
   const action = await ui.surfaces.accept(source, 'save', 'survives view expiry', 'save')

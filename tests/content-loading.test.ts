@@ -10,15 +10,16 @@ import { Content } from '../machine/content.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
-import { buildComposition, exportedReference, readComposition } from '../routines/build.ts'
-import { compositionLoader, loadComposition } from '../routines/load.ts'
-import { parseSource } from '../routines/parse.ts'
-import { importBundle } from '../machine/memory/bundle.ts'
+import { buildComposition, exportedReference, readComposition } from '../native/build.ts'
+import { compositionLoader, loadComposition } from '../native/load.ts'
+import { parseSource } from '../native/parse.ts'
+import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { setup, limits, FaultStore, flush, tool } from './helpers.ts'
-import { contentToolName } from '../routines/content.ts'
+import { contentToolName } from '../native/content.ts'
 import { targetOf } from '../machine/control/step.ts'
+import { loadSources } from '../composition/load.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
@@ -74,16 +75,20 @@ function directory(t: TestContext) {
 const budget = () => ({ calls: 30, steps: 60, concurrency: 4, deadline: Date.now() + 20000 })
 
 test('shared Gen UI instructions load on demand in independent consumers without invoking a routine or expanding grants', async () => {
-  const shared={path:'gen-ui.md',content:readFileSync('bundles/gen-ui.md','utf8')}
+  const shared={path:'guide.md',content:readFileSync('bundles/ui/guide.md','utf8')}
+  let expected:unknown
   const f=fixture(input=>{
     assert.ok(!input.instructions.includes('berryUI.submit'),'The recipe is not copied into the initial instructions')
     if(!loaded(input).length)return call({name:'load',args:{from:refIn(input)}})
-    assert.deepEqual(loaded(input)[0].value.source,parseSource(shared.content))
+    assert.deepEqual(loaded(input)[0].value.source,expected)
+    assert.ok(!loaded(input)[0].value.source.instructions.includes('createSurface'),'Protocol recipes remain behind additional references')
     assert.deepEqual(input.tools.map(tool=>tool.name),['load'],'Reading common instructions adds no ambient capabilities')
     return answer('Read shared UI instructions')
   })
-  const bytes=buildComposition([main({},'[[gen_ui]]'),source('second','[[gen_ui]]',
-    {model:{select:{operation:'generation'}},tools:['load']}),shared],'main',['second'])
+  const bytes=buildComposition([main({},'[[ui.guide]]'),source('second','[[ui.guide]]',
+    {model:{select:{operation:'generation'}},tools:['load']}),shared,...loadSources('bundles/ui').filter(source=>!source.path.endsWith('guide.md'))],'main',['second'])
+  const graph=importBundle(bytes)
+  expected=[...readComposition(ref=>graph.memory.get(ref),graph.root).sources.values()].find(item=>item.source.definition.name==='ui.guide')!.source
   const b=bound(bytes,f.catalog),{control,history}=await setup(b.bindings)
   try{
     await history.admit(bytes)
@@ -93,7 +98,7 @@ test('shared Gen UI instructions load on demand in independent consumers without
       assert.deepEqual(control.view(id).permissions,entry.permissions)
     }
     assert.equal(f.requests.length,4,'Each independent consumer reads the same content only when requested')
-    assert.ok(!control.executions.some(execution=>execution.target.definition.name==='gen_ui'))
+    assert.ok(!control.executions.some(execution=>execution.target.definition.name==='ui.guide'))
   }finally{await control.close()}
 })
 
@@ -108,6 +113,37 @@ test('load reads exact ordinary graph values and refuses addresses outside its e
   assert.equal((await execute(other)).isError, true)
   assert.equal((await execute('not-an-address')).isError, true)
   assert.deepEqual(content.get(root), [reference(data)])
+})
+
+test('installed Tool documentation uses ordinary load with exact scoped content and no authority expansion',async()=>{
+  const memory=new Memory(),schema=memory.put({type:'object',properties:{label:{type:'string'}}})
+  const root=memory.put({components:{Button:reference(schema)}}),content=new Content(id=>memory.get(id),root)
+  const binding={id:'show',version:root,tool:{definition:{name:'show',description:'Read installed components with load from '+root,input:{},output:{}},content,
+    execute:async()=>({isError:false,content:null})}}
+  const f=fixture((input,index)=>{
+    if(index===0)return call({name:'load',args:{from:root}})
+    if(index===1)return call({name:'load',args:{from:schema}})
+    assert.deepEqual(loaded(input).map(item=>item.value),[content.get(root),content.get(schema)])
+    assert.deepEqual(input.tools.map(tool=>tool.name).sort(),['load','show'])
+    return answer('Catalog read')
+  })
+  const bytes=buildComposition([main({tools:['load','show']},'Read the Tool documentation')],'main',[],['show'])
+  const decoded=importBundle(bytes)
+  const b=loadComposition(id=>decoded.memory.get(id),decoded.root,f.catalog,[binding],['model','show'],javascript)
+  const {control,history}=await setup(b.bindings)
+  try{
+    await history.admit(bytes)
+    await history.admit(exportBundle(memory,root))
+    const entry=b.exports[0]!,id=await control.start(entry.target,'Read catalog',entry.permissions,budget())
+    assert.deepEqual(await control.run(id),{status:'completed',content:'Catalog read'})
+    assert.equal(control.view(id).calls.some(item=>item.target?.definition.name==='show'),false)
+  }finally{await control.close()}
+  const plain=importBundle(buildComposition([main({},'No Tool grant')],'main'))
+  const denied=loadComposition(id=>plain.memory.get(id),plain.root,f.catalog,[binding],['model'],javascript)
+  const reader=denied.bindings.find(item=>'tool' in item && item.tool.definition.name==='load')!
+  assert.ok('tool' in reader)
+  const result=await reader.tool.execute({from:root},{id:'read',signal:new AbortController().signal})
+  assert.equal(result.isError,true)
 })
 
 test('the same routine is readable content and independently callable; retained context survives compaction', async () => {

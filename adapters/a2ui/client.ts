@@ -89,6 +89,28 @@ export function mountA2UI(initial:A2UISnapshot,data:ReturnType<typeof dataModel>
         try{model=data.update(model,path,item.component==='CheckBox' ? (input as HTMLInputElement).checked : input.value);refresh()}catch(value){error(value)}
       })
       element.append(label,input)
+    }else if(item.component==='ChoicePicker'){
+      element=document.createElement('fieldset')
+      const path=(item.value as {path:string}).path, options=item.options as {label:Json;value:string}[]
+      for(const option of options){
+        const label=document.createElement('label'), input=document.createElement('input'), caption=document.createElement('span')
+        input.type=item.variant==='mutuallyExclusive' ? 'radio':'checkbox';input.name=item.id
+        bindings.push(()=>{
+          const value=resolve(item.value) ?? []
+          if(!Array.isArray(value) || value.some(id=>typeof id!=='string' || !options.some(option=>option.value===id))
+            || new Set(value).size!==value.length || item.variant==='mutuallyExclusive' && value.length>1)throw Error('A2UI choice binding is invalid')
+          input.checked=value.includes(option.value);caption.textContent=text(option.label)
+        })
+        input.addEventListener('change',()=>{
+          try{
+            const previous=resolve(item.value) as string[]|undefined ?? []
+            model=data.update(model,path,item.variant==='mutuallyExclusive' ? [option.value]
+              : input.checked ? [...previous.filter(id=>id!==option.value),option.value] : previous.filter(id=>id!==option.value))
+            refresh()
+          }catch(value){error(value)}
+        })
+        label.append(input,caption);element.append(label)
+      }
     }else if(item.component==='Button'){
       const button=document.createElement('button');element=button;button.type='button'
       button.className=String(item.variant??'default');buttons.push(button)

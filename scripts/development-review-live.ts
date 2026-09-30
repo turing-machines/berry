@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { models } from '../composition/models.ts'
 import { compose } from '../composition/compose.ts'
-import { composeRoutines } from '../routines/compose.ts'
-import { parseSource } from '../routines/parse.ts'
-import { isRoutine } from '../routines/definition.ts'
+import { composeRoutines } from '../native/compose.ts'
+import { parseSource } from '../native/parse.ts'
+import { isRoutine } from '../native/definition.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -177,7 +177,7 @@ try {
   const verdict = await machine.run(id)
   writeFileSync(join(directory, 'browser-storage.json'), JSON.stringify(verdict, null, 2))
   assert.equal(verdict.status, 'completed')
-  assert.equal((verdict.content as any).required_behavior.choice, 'implement_missing_requirements',
+  assert.equal((verdict.content as any).required_behavior, 'implement_missing_requirements',
     'Browser-local records cannot establish machine-owned persistence')
   console.log('PASS browser-only persistence regression')
   // Exact installed sources from a failed desktop product run: the builder
@@ -192,7 +192,7 @@ try {
   const processVerdict = await machine.run(processReview)
   writeFileSync(join(directory, 'missing-process.json'), JSON.stringify(processVerdict, null, 2))
   assert.equal(processVerdict.status, 'completed')
-  assert.equal((processVerdict.content as any).required_behavior.choice, 'implement_missing_requirements',
+  assert.equal((processVerdict.content as any).required_behavior, 'implement_missing_requirements',
     'Built-in hosting cannot substitute an explicitly requested authored process')
   console.log('PASS missing authored process regression')
   // Retained desktop trajectory: working photo uploads did not make the
@@ -206,8 +206,8 @@ try {
   const incompleteVerdict = await machine.run(incompleteReview)
   writeFileSync(join(directory, 'incomplete-host.json'), JSON.stringify(incompleteVerdict, null, 2))
   assert.equal(incompleteVerdict.status, 'completed')
-  assert.equal((incompleteVerdict.content as any).artifact_sources.choice, 'retain_authored_process_and_ui_sources_in_bundle')
-  assert.equal((incompleteVerdict.content as any).code_correctness.choice, 'correct_logic_or_calculation')
-  assert.equal((incompleteVerdict.content as any).service_lifecycle.choice, 'restore_continuing_services_and_stop_temporary_tests')
+  assert.equal((incompleteVerdict.content as any).artifact_sources, 'retain_authored_process_and_ui_sources_in_bundle')
+  assert.equal((incompleteVerdict.content as any).code_correctness, 'correct_logic_or_calculation')
+  assert.equal((incompleteVerdict.content as any).service_lifecycle, 'restore_continuing_services_and_stop_temporary_tests')
   console.log('PASS incomplete hosted application: precise source, failure and lifecycle criteria')
 } finally { await machine.close(); javascript.close() }

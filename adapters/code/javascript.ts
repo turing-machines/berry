@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { limits, version } from './limits.ts'
 import { address, encode, immutable } from '../../machine/memory/value.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
-import type { CodeRuntime, CodeOptions } from '../../routines/code.ts'
+import type { CodeRuntime, CodeOptions } from '../../native/code.ts'
 
 const capacity = 32, timeout = 2000, idle = 1000
 

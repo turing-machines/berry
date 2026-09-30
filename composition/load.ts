@@ -2,8 +2,8 @@ import { compare } from '../utils/string.ts'
 import { lstatSync, readdirSync, readFileSync, openSync, fstatSync, readSync, closeSync, constants } from 'node:fs'
 import { join, relative, dirname } from 'node:path'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import type { Source } from '../routines/compile.ts'
-import type { ResourceContent } from '../routines/resources.ts'
+import type { Source } from '../native/compile.ts'
+import type { ResourceContent } from '../machine/resources.ts'
 
 export function loadResources(files: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]): readonly ResourceContent[] {
   let bytes = 0

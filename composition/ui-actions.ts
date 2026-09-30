@@ -1,3 +1,6 @@
+import type {Installation} from '../machine/installations.ts'
+import type {InterfaceAction} from '../native/interfaces.ts'
+import {invoke} from '../machine/control/invoke.ts'
 import type {Machine} from '../machine/machine.ts'
 import {targetOf, type Binding} from '../machine/control/step.ts'
 import type {Target} from '../machine/control/call.ts'
@@ -17,21 +20,20 @@ export class UIActions {
   constructor(machine: Machine) {
     this.#machine = machine
     this.binding = {id:'ui_action',version:'ui-action-v1',definition:{name:'ui_action',description:'Invoke the exact capability retained by a UI publication.',input:{},output:{}},
-      step:({input,state,results})=>{
-        if (state === null) {
-          const {target,value}=input as {target: Target; value: Json}
+      step:input=>{
+        const {target,value}=input.input as {target: Target; value: Json}
+        if (input.state === null) {
           const current=machine.targets.find(item=>item.id===target.id)
           if (!current || address(current)!==address(target) || target.kind!=='tool') {
             return {state:null,consume:[],calls:[],result:{status:'failed',content:'UI action capability is unavailable or changed'}}
           }
-          return {state:true,consume:[],calls:[{target:target.id,args:value}]}
         }
-        const result=results[0]
-        return {state,consume:results.map(item=>item.id),calls:[],...(result ? {result:result.outcome} : {})}
+        return invoke(input,{target:target.id,args:value})
       }}
   }
 
   bind(action: ToolAction, grants: readonly string[], memory: Memory): UIAction {
+    if (action.limits.calls < 1 || action.limits.steps < 2) throw new UIRefusal('A UI Tool action needs at least one call and two steps (dispatch and completion)')
     const runner=this.#machine.targets.find(target=>target.id===this.binding.id)
     if (!runner || address(runner)!==address(targetOf(this.binding))) throw new UIRefusal('UI Tool action execution is not configured')
     const targets=this.#machine.targets.filter(target=>target.kind==='tool' && grants.includes(target.id)
@@ -58,4 +60,15 @@ export class UIActions {
     return this.#machine.start(this.binding.id,{target:target as Json,value:interaction.input},
       interaction.permissions,interaction.limits,interaction.id)
   }
+}
+
+// Resolve only through the exact prepared root; reachability is not authority.
+export function bindInterfaceActions(root: string, installation: Installation, actions: readonly InterfaceAction[], grants: readonly string[]): readonly UIAction[] {
+  return actions.map(item => {
+    const entry = installation.exports.find(entry => entry.name === item.entry)
+    if (!entry || entry.conversation) throw new Error('UI action requires a finite prepared export')
+    if (entry.permissions.some(id => installation.permissions.includes(id) && !grants.includes(id))) throw new Error('UI action exceeds publisher grants')
+    const target = installation.bindings.find(binding => binding.id === entry.target)!
+    return {name: item.name, root: reference(root), target: entry.target, permissions: entry.permissions, definition: target.definition, limits: item.limits, uses: item.uses, ...(item.access ? {access: item.access} : {})}
+  })
 }

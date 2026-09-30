@@ -339,3 +339,19 @@ test('a completed structured response consolidates its streamed fragments into o
   assert.deepEqual(client.snapshot().messages[1]!.content,content)
   await client.cancel()
 })
+
+test('a continuation started by another client follows the selected instance without sending its draft', async t => {
+  const f=await fixture(t),client=f.create()
+  await client.connect()
+  await client.edit({text:'Keep my unsent draft',attachments:[]})
+  await f.machine.cancel(f.id)
+  const receipt=await f.machine.sendInstance(f.id,{id:'external-answer',content:'Selected Detailed'},
+    {calls:4,steps:32,concurrency:2,deadline:Date.now()+60000})
+  await client.refreshAgents()
+  await until(()=>client.snapshot().messages.length===2)
+  assert.equal(client.snapshot().executionId,receipt.executionId)
+  assert.equal(client.snapshot().instanceId,f.id)
+  assert.equal(client.snapshot().draft.text,'Keep my unsent draft')
+  assert.equal(client.snapshot().messages[0]!.content,'Selected Detailed')
+  assert.equal(f.machine.executions.length,2)
+})

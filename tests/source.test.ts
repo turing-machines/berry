@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Compiler, readCompiledSource, type Source } from '../routines/compile.ts'
+import { Compiler, readCompiledSource, type Source } from '../native/compile.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
-import { parseRoutine, parseSource } from '../routines/parse.ts'
-import { isRoutine } from '../routines/definition.ts'
-import { buildComposition, type CompositionDefinition } from '../routines/build.ts'
+import { parseRoutine, parseSource } from '../native/parse.ts'
+import { isRoutine } from '../native/definition.ts'
+import { buildComposition, type CompositionDefinition } from '../native/build.ts'
 import { link } from '../machine/memory/link.ts'
 
 function source(name: string, instructions: string, fields = 'model: {select: {operation: generation}}\n'): Source {

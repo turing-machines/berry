@@ -1,13 +1,13 @@
 import {readFileSync} from 'node:fs'
 import {compose} from '../../composition/compose.ts'
-import {Presentation} from '../../composition/presentation.ts'
+import {UIHost} from '../../composition/ui-host.ts'
 import {a2uiRenderer,htmlRenderer} from '../../composition/ui-renderers.ts'
 import {models} from '../../composition/models.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {JavaScript} from '../../adapters/code/javascript.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
-import {compositionLoader} from '../../routines/load.ts'
-import {buildComposition} from '../../routines/build.ts'
+import {compositionLoader} from '../../native/load.ts'
+import {buildComposition} from '../../native/build.ts'
 import {stateTools} from '../../machine/state.ts'
 import {Agents} from '../../machine/agents.ts'
 import {modelCalls} from './model-calls.ts'
@@ -28,10 +28,10 @@ export async function inlineUIFixture() {
     else message={role:'assistant',content:'Here is an interactive note form.',tool_calls:[{id:'make-form',type:'function',function:{name:'form',arguments:'{}'}}]}
     return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}],usage:{prompt_tokens:30,completion_tokens:15}})
   },['openrouter-haiku'])
-  const grants=['openrouter-haiku','publish_ui','present_ui','get_state','set_state']
-  let ui!:Presentation
+  const grants=['openrouter-haiku','show_ui','get_state','set_state']
+  let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
-    ui=new Presentation(machine,clock,[htmlRenderer,a2uiRenderer])
+    ui=new UIHost(machine,clock,[htmlRenderer,a2uiRenderer])
     return [...catalog.bindings,...ui.bindings,...stateTools(machine.state!,'user')]
   },2,{load:compositionLoader(catalog,grants,code)})
   const document=`<!doctype html><html><head><meta charset="utf-8"><style>
@@ -51,8 +51,7 @@ export async function inlineUIFixture() {
     }catch(error){document.querySelector('#status').textContent=error.message}finally{button.disabled=false;}
   };
   </script></body></html>`
-  const publication={title:'Conversation form',fallback:'Add a note and save it in the machine.',index:'file:///form.html',
-    resources:[{uri:'file:///form.html',mimeType:'text/html',text:document}],
+  const publication={title:'Conversation form',fallback:'Add a note and save it in the machine.',format:'html',document,
     actions:[{name:'load',tool:'get_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
       {name:'save',tool:'set_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
   const sources=[{path:'main.md',content:`---
@@ -61,8 +60,7 @@ description: Inline form conversation.
 conversation: true
 model: {select: {operation: generation}}
 port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 8}}
-tools: [form]
-forward: [form]
+tools: [form: {output: true}]
 ---
 Create a form for the user using form; describe its successful publication.`},
     {path:'form.md',content:`---
@@ -71,16 +69,13 @@ description: Publish an interactive conversation component.
 language: javascript
 input: {type: object}
 output: {type: object}
-tools: [publish_ui, present_ui, get_state, set_state]
-forward: [present_ui]
+tools: [show_ui: {output: true}, get_state, set_state]
 port: {input: false, output: true, limits: {messages: 8, bytes: 65536, pending: 1}}
 ---
 export default async (_, tools) => {
-  const source=await tools.publish_ui(${JSON.stringify(publication)});
-  await tools.present_ui({presentation:[{text:'Before the inline form'},source,{text:'After the inline form'}]});
-  return source;
+  return tools.show_ui(${JSON.stringify(publication)});
 }`}]
-  const chatRoot=await machine.install(buildComposition(sources,'inline',[],['publish_ui','present_ui','get_state','set_state']),grants)
+  const chatRoot=await machine.install(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']),grants)
   const entry=machine.installations.find(item=>item.root===chatRoot)!.installation.exports[0]!
   const limits={calls:40,steps:128,concurrency:2,timeout:180000}
   const agents=new Agents(machine,{entry,limits},clock)

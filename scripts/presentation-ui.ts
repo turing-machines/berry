@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { presentationFixture } from '../tests/fixtures/presentation.ts'
 import { Host } from '../composition/host.ts'
-import {buildComposition} from '../routines/build.ts'
+import {buildComposition} from '../native/build.ts'
 import {html} from '../tests/fixtures/presentation.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-presentation-ui-'))

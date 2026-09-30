@@ -19,9 +19,9 @@ import { Machine } from '../machine/machine.ts'
 import { Agents } from '../machine/agents.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { compose } from '../composition/compose.ts'
-import { buildComposition, readComposition } from '../routines/build.ts'
-import { compositionLoader } from '../routines/load.ts'
-import { developmentTools, developmentNames } from '../routines/development.ts'
+import { buildComposition, readComposition } from '../native/build.ts'
+import { compositionLoader } from '../native/load.ts'
+import { developmentTools, developmentNames } from '../composition/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { checkAssembly, loadAssembly } from '../composition/assembly.ts'
@@ -29,6 +29,7 @@ import { writeFileSync } from 'node:fs'
 import { tool, program, flush } from './helpers.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import {Endpoint} from '../machine/endpoint.ts'
+import {parseDocument} from 'yaml'
 
 const javascript = new JavaScript()
 
@@ -774,11 +775,17 @@ export default function(input) { return 'Actual artifact result' }` }], 'artifac
       // before invoking the semantic checker.
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
       const sources = ['work', 'build', 'check', 'check_sources', 'check_runtime'].map(name => {
-        const text = readFileSync(`bundles/development/${name}.md`, 'utf8').replace(/  (?:max_output_tokens|effort): [^\n]+\n/g, '')
-          .replace('interaction: stream', 'interaction: request')
-          .replace(/^tools: \[[^\n]*build_agent,.*$/m, 'tools: [build_agent, prepare_agent, start_agent, inspect_agent]')
-        return {path:`${name}.md`, content:name === 'work' || name.startsWith('check') ? text
-          : text.slice(0, text.indexOf('\n---\n', 4) + 5) + 'Builder'}
+        const [, frontmatter, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(`bundles/development/${name}.md`, 'utf8'))!
+        const document = parseDocument(frontmatter!)
+        assert.equal(document.errors.length, 0)
+        if (document.has('model')) {
+          document.deleteIn(['model', 'max_output_tokens'])
+          document.deleteIn(['model', 'effort'])
+          if (document.getIn(['model', 'select', 'interaction']) === 'stream') document.setIn(['model', 'select', 'interaction'], 'request')
+        }
+        if (name === 'build') document.set('tools', ['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent'])
+        return {path:`${name}.md`, content:'---\n' + document.toString({collectionStyle:'block'}) + '---\n'
+          + (name === 'work' || name.startsWith('check') ? body : 'Builder')}
       })
       sources.push({path:'evidence.js',content:readFileSync('bundles/development/evidence.js','utf8')})
       const composition = await machine.install(buildComposition(sources, 'developer_work', [], requirements), grants)

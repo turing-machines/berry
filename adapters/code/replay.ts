@@ -1,7 +1,7 @@
 import type { CallRequest, Step, StepInput } from '../../machine/control/step.ts'
 import type { Outcome, callReceipt } from '../../machine/control/call.ts'
 import type { Json } from '../../machine/memory/value.ts'
-import type { CodeOptions } from '../../routines/code.ts'
+import type { CodeOptions } from '../../native/code.ts'
 
 // Evaluated inside the guest. Only the adapter owns replay envelopes; authored
 // functions receive invocation input, scoped tools and explicit interaction IO.

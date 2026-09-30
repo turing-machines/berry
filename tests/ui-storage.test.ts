@@ -5,6 +5,7 @@ import {Surfaces} from '../machine/ui/surfaces.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
+import {address} from '../machine/memory/value.ts'
 
 test('independent UI records pass former global capacities while old receipts keep their exact identity', async t => {
   const f = await presentationFixture();t.after(f.close)
@@ -35,7 +36,7 @@ test('pre-partition records remain immutable and recoverable without resetting t
   const publication = {...original,actions:original.actions.map(action => ({...action,uses:1}))}
   const action = await f.ui.surfaces.accept(source,'save','old','old')
   const history = await History.open(new MemoryStore(),()=> 'legacy-ui');t.after(()=>history.close())
-  await history.admit(await f.machine.export(f.root))
+  await history.admit(await f.machine.export(address(original)))
   const state = new State(history), legacy = {publications:[publication],interactions:[action]}
   await state.set('machine.ui','entries',0,legacy)
   const ui = new Surfaces(state,f.clock,async () => {throw new Error('Must not redispatch')})

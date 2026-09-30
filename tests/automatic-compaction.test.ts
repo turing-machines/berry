@@ -7,8 +7,8 @@ import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {readContent} from '../machine/ports/content.ts'
 import type {Json} from '../machine/memory/value.ts'
-import {composeRoutines} from '../routines/compose.ts'
-import {parseRoutine} from '../routines/parse.ts'
+import {composeRoutines} from '../native/compose.ts'
+import {parseRoutine} from '../native/parse.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, tool, limits, flush} from './helpers.ts'
 
