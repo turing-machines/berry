@@ -116,7 +116,7 @@ export default async function(input, tools) { return tools['build_agent']({sourc
     async () => {throw new Error('No inference required')}, runtime, new Map(),
     {version:workspace.version,maxBytes:workspace.maxBytes,read:workspace.bytes.bind(workspace)})
   t.after(async () => {await machine.close(); await runtime.close(); await workspace.close(); rmSync(directory,{recursive:true,force:true})})
-  const id = await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+  const id = await machine.start(assembly.entry!.target, undefined, assembly.entry!.permissions,
     {calls:4,steps:8,concurrency:1,deadline:Date.now()+10000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status,'completed',JSON.stringify(outcome))

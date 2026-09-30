@@ -118,22 +118,22 @@ output: {type: object}
 tools: [${write ? 'set_state' : 'get_state'}]
 ---
 export default async function(input, tools) { return tools['${write ? 'set_state' : 'get_state'}'](input) }` }], name, [], grants)
-  const writer = await machine.install(source('writer', 'first', true), grants)
-  const reader = await machine.install(source('reader', 'first', false), ['get_state'])
+  const writer = await machine.prepare(source('writer', 'first', true), grants)
+  const reader = await machine.prepare(source('reader', 'first', false), ['get_state'])
   const limits = () => ({calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
-  const write = await machine.startInstalled(writer, 'writer', {key: 'meals', version: 0, value: [{calories: 250}]}, limits())
+  const write = await machine.invoke(writer, 'writer', {key: 'meals', version: 0, value: [{calories: 250}]}, limits())
   assert.equal((await machine.run(write)).status, 'completed', JSON.stringify(machine.inspect(write)))
-  const read = await machine.startInstalled(reader, 'reader', {key: 'meals'}, limits())
+  const read = await machine.invoke(reader, 'reader', {key: 'meals'}, limits())
   const observed = await machine.run(read)
   assert.equal(observed.status, 'completed')
   assert.deepEqual((observed.content as any).value, [{calories: 250}])
   const denied = await machine.start(machine.inspect(write).target.id, {key: 'meals', version: 0, value: []}, [], limits())
   assert.equal((await machine.run(denied)).status, 'failed')
   assert.equal(machine.inspect(denied).calls[0]!.dispatched, false)
-  const newer = await machine.install(source('reader', 'second', false), ['get_state'])
+  const newer = await machine.prepare(source('reader', 'second', false), ['get_state'])
   await machine.close(); machine = await open()
   for (const root of [reader, newer]) {
-    const id = await machine.startInstalled(root, 'reader', {key: 'meals'}, limits())
+    const id = await machine.invoke(root, 'reader', {key: 'meals'}, limits())
     assert.deepEqual((await machine.run(id)).content, observed.content)
   }
 })

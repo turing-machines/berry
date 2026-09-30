@@ -85,7 +85,7 @@ output: {type: object}
 tools: [get_state]
 ---
 export default async function(input, tools) { return tools['get_state']({key:'ui-notes'}) }`}]
-  const root = await machine.install(buildComposition(sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
+  const root = await machine.prepare(buildComposition(sources, 'save', ['read_notes'], ['get_state', 'set_state'], [],
     [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]), ['get_state', 'set_state'])
   const configuration = {title: 'Shared form', fallback: 'Save a note in the machine.', format:'html', document:html,
     actions: ['save', 'load'].map(name => ({name, root, entry: name === 'load' ? 'read_notes' : name, uses: 32, limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}

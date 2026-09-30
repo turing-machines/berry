@@ -67,7 +67,7 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     assert.equal(result.isError, false, JSON.stringify(result))
     return (result.content as {id: string}).id
   }
-  const install = (name = 'receiver', expression = 'input') => machine.install(buildComposition(serviceRoutine(name, expression), name, [], grants), grants)
+  const prepare = (name = 'receiver', expression = 'input') => machine.prepare(buildComposition(serviceRoutine(name, expression), name, [], grants), grants)
   const connections = () => (hosting.connections.observations() as {connections: {connection: string; service: string; executionId: string}[]}).connections
   const connect = async (id: string, recipient: Recipient) => {
     const execution = await machine.start('connector', {id, recipient}, [...grants, ...catalog.bindings.map(item => item.id)], limits())
@@ -76,12 +76,12 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     return result.content as {connection: string}
   }
   const replies = async () => (await readFile(join(directory, 'replies'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
-  return {directory, store, machine, hosting, host, start, install, connections, connect, replies}
+  return {directory, store, machine, hosting, host, start, prepare, connections, connect, replies}
 }
 
 test('service-owned requests survive the creating execution and orderly restart with the same identities and bounded native work', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([{path: 'echo.md', content: `---
+  const root = await f.machine.prepare(buildComposition([{path: 'echo.md', content: `---
 name: echo
 description: Return a process message deterministically.
 language: javascript
@@ -132,14 +132,14 @@ export default function(input) { return input.toUpperCase() }
 
 test('service-owned recipient authority is checked before process effects and cannot restore an execution port as fresh work', async t => {
   const f = await fixture(t)
-  const root = await f.install()
+  const root = await f.prepare()
   const denied = await f.machine.start('launcher', {name:'Denied',command:process.execPath,args:['-e','process.exit(99)'],restore:true,
     recipient:{root,entry:'receiver',limits:{calls:4,steps:8,concurrency:1,timeout:5000}}}, ['start_service'], limits())
   const outcome = await f.machine.run(denied)
   assert.equal(outcome.status, 'failed')
   assert.match(JSON.stringify(outcome), /Recipient exceeds caller resource grants/)
   assert.deepEqual(await f.hosting.services.list(), [])
-  const resident = await f.machine.startInstalled(root, 'receiver', {service:'absent',count:1}, limits())
+  const resident = await f.machine.invoke(root, 'receiver', {service:'absent',count:1}, limits())
   const invalid = await f.machine.start('launcher', {name:'Not a service-owned finite recipient',command:process.execPath,restore:true,
     recipient:{execution:resident}}, grants, limits())
   assert.equal((await f.machine.run(invalid)).status, 'failed')
@@ -148,7 +148,7 @@ test('service-owned recipient authority is checked before process effects and ca
 
 test('configured service authority uses only the export dependencies and is independent of the caller model and unused installation grants', async t => {
   const f = await fixture(t, new MemoryStore(), new ModelCatalog([]), undefined, [])
-  const root = await f.machine.install(buildComposition([{path:'echo.md',content:`---
+  const root = await f.machine.prepare(buildComposition([{path:'echo.md',content:`---
 name: echo
 description: Pure finite endpoint.
 language: javascript
@@ -160,7 +160,7 @@ export default function(input) { return input }
   const id = await f.machine.start('launcher', {name:'Pure application',command:process.execPath,args:['-e','setInterval(()=>{},1000)'],
     recipient:{root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}}}, ['start_service'], limits())
   assert.equal((await f.machine.run(id)).status, 'completed', 'Unused install grants must not prevent a permitted export')
-  const requiresIO = await f.install()
+  const requiresIO = await f.prepare()
   const denied = await f.machine.start('launcher', {name:'Denied application',command:process.execPath,
     recipient:{root:requiresIO,entry:'receiver',limits:{calls:8,steps:16,concurrency:1,timeout:5000}}}, grants, limits())
   assert.equal((await f.machine.run(denied)).status,'failed','Caller grants must not widen the configured service capability')
@@ -178,8 +178,8 @@ test('a web process wakes an installed code composition through its port and rec
     })
     server.listen(0, '127.0.0.1', () => fs.writeFileSync('endpoint', String(server.address().port)))
   `)
-  const root = await f.install('receiver', 'String(input).toUpperCase()')
-  const execution = await f.machine.startInstalled(root, 'receiver', {service, count: 2}, limits(), 'receive')
+  const root = await f.prepare('receiver', 'String(input).toUpperCase()')
+  const execution = await f.machine.invoke(root, 'receiver', {service, count: 2}, limits(), 'receive')
   await until(f.connections, items => items.length === 1)
   const before = f.machine.inspect(execution)
   assert.equal(before.calls.length, 1, 'Listening invokes no computation or polling Tools')
@@ -202,10 +202,10 @@ test('a web process wakes an installed code composition through its port and rec
 test('one output consumer, execution ownership, cancellation and replacement compositions share the same service', async t => {
   const f = await fixture(t)
   const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
-  const root = await f.install()
-  const first = await f.machine.startInstalled(root, 'receiver', {service, count: 10}, limits())
+  const root = await f.prepare()
+  const first = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
   const connection = (await until(f.connections, items => items.length === 1))[0]!
-  const second = await f.machine.startInstalled(root, 'receiver', {service, count: 10}, limits())
+  const second = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
   assert.equal((await f.machine.run(second)).status, 'failed', 'A second consumer cannot steal process output')
   const source = {path: 'other.md', content: `---
 name: other
@@ -215,14 +215,14 @@ output: {type: object}
 tools: [write_service]
 ---
 export default async function(input, tools) { return tools['write_service']({connection: ${JSON.stringify(connection.connection)}, chars: 'unauthorized'}) }`}
-  const otherRoot = await f.machine.install(buildComposition([source], 'other', [], ['write_service']), ['write_service'])
-  const denied = await f.machine.startInstalled(otherRoot, 'other', undefined, limits())
+  const otherRoot = await f.machine.prepare(buildComposition([source], 'other', [], ['write_service']), ['write_service'])
+  const denied = await f.machine.invoke(otherRoot, 'other', undefined, limits())
   assert.equal((await f.machine.run(denied)).status, 'failed')
   await f.machine.cancel(first)
   await until(f.connections, items => !items.length)
   assert.equal((await f.hosting.services.list() as any[])[0].observation.state, 'running')
-  const nextRoot = await f.install('calculator', 'Number(input) * 2')
-  const next = await f.machine.startInstalled(nextRoot, 'calculator', {service, count: 1}, limits())
+  const nextRoot = await f.prepare('calculator', 'Number(input) * 2')
+  const next = await f.machine.invoke(nextRoot, 'calculator', {service, count: 1}, limits())
   await until(f.connections, items => items.length === 1)
   const handle = await f.hosting.services.io(service)
   await handle.io.write('21\n', false, new AbortController().signal)
@@ -232,8 +232,8 @@ export default async function(input, tools) { return tools['write_service']({con
 test('host reopening records disconnection and never replays a process launch or stdin write', async t => {
   const f = await fixture(t)
   const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`, true)
-  const root = await f.install()
-  const execution = await f.machine.startInstalled(root, 'receiver', {service, count: 10}, limits())
+  const root = await f.prepare()
+  const execution = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
   await until(f.connections, items => items.length === 1)
   await until(() => f.machine.inspect(execution), view => view.calls[0]?.outcome?.status === 'completed')
   const crash = await Array.fromAsync(f.store.read())
@@ -287,7 +287,7 @@ const requestProcess = (messages: Json[]) => `
 
 test('invalid process envelopes receive precise rejections without closing the connection or starting work', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const root = await f.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
   const service = await f.start(requestProcess([
     {id:1,content:'READY'}, {id:'',content:'READY'}, {id:'missing'},
     {id:'extra',content:'READY',method:'answer'}, null,
@@ -312,7 +312,7 @@ test('invalid process envelopes receive precise rejections without closing the c
 
 test('a failed recipient is visible beside a running service and a corrected request clears the diagnostic', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([{path: 'worker.md', content: `---
+  const root = await f.machine.prepare(buildComposition([{path: 'worker.md', content: `---
 name: worker
 description: Report an explicit failure or a successful result.
 language: javascript
@@ -349,7 +349,7 @@ export default function(input) { if(input === 'bad') throw new Error('Observed c
 
 test('invalid invocation arguments receive a correlated rejection and the same process can submit corrected work', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([{path:'echo.md',content:`---
+  const root = await f.machine.prepare(buildComposition([{path:'echo.md',content:`---
 name: echo
 description: Echo structured input.
 language: javascript
@@ -380,7 +380,7 @@ export default function(input) { return input }
 test('uncertain finite admission produces neither a rejection nor a receipt and retains the process request bytes', async t => {
   for (const after of [false, true]) {
     const store = new FaultStore(), f = await fixture(t, store)
-    const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+    const root = await f.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
     const service = await f.start(`
       const fs = require('node:fs'), readline = require('node:readline')
       readline.createInterface({input:process.stdin}).on('line', line => {
@@ -418,7 +418,7 @@ model: {provider: openrouter, id: deepseek/deepseek-v4-flash}
 ---
 Return exactly READY.
 `}
-  const root = await f.machine.install(buildComposition([source], 'generate'), ['openrouter-deepseek-flash'])
+  const root = await f.machine.prepare(buildComposition([source], 'generate'), ['openrouter-deepseek-flash'])
   const service = await f.start(requestProcess([{id: 'one', content: 'first 🌍'}, {id: 'two', content: 'second'}, {id: 'one', content: 'first 🌍'}]))
   await f.connect(service, {root, entry: 'generate', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}})
   const replies = await until(f.replies, values => values.filter(value => value.outcome).length === 3)
@@ -434,7 +434,7 @@ Return exactly READY.
   assert.equal(requests.length, 2)
   await f.hosting.services.stop(service)
   const classify = {path: 'classify.md', content: readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8')}
-  const classified = await f.machine.install(buildComposition([classify], 'classify-text'), ['openrouter-jev'])
+  const classified = await f.machine.prepare(buildComposition([classify], 'classify-text'), ['openrouter-jev'])
   const next = await f.start(requestProcess([{id: 'decision', content: 'A duplicate charge needs attention now.'}]))
   await f.connect(next, {root: classified, entry: 'classify-text', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}})
   const decision = (await until(f.replies, values => values.some(value => value.id === 'decision' && value.outcome))).find(value => value.id === 'decision' && value.outcome)
@@ -446,8 +446,8 @@ Return exactly READY.
   await f.hosting.services.stop(next)
 
   const residentSource = {...source, content: source.content.replace('description: Return the requested word.', 'description: Answer while retaining prior exchanges.\nconversation: true\nport: {input: true, output: true, limits: {messages: 128, bytes: 65536, pending: 16}}')}
-  const residentRoot = await f.machine.install(buildComposition([residentSource], 'generate'), ['openrouter-deepseek-flash'])
-  const resident = await f.machine.startInstalled(residentRoot, 'generate', undefined, limits())
+  const residentRoot = await f.machine.prepare(buildComposition([residentSource], 'generate'), ['openrouter-deepseek-flash'])
+  const resident = await f.machine.invoke(residentRoot, 'generate', undefined, limits())
   const live = await f.start(`
     const fs = require('node:fs'), readline = require('node:readline')
     let replied = false
@@ -478,8 +478,8 @@ language: javascript
 port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 16}}
 ---
 export default async function(input, tools, context) { const values=[]; for(;;) {values.push((await context.receive()).content); context.emit(values)} }`}
-  const root = await f.machine.install(buildComposition([source], 'resident'), [])
-  const execution = await f.machine.startInstalled(root, 'resident', undefined, limits())
+  const root = await f.machine.prepare(buildComposition([source], 'resident'), [])
+  const execution = await f.machine.invoke(root, 'resident', undefined, limits())
   await until(() => f.machine.inspect(execution), view => view.waitingInput)
   const media = {parts: [{text: 'Binary input'}, {mediaType: 'application/octet-stream', raw: Buffer.from([0, 255, 128, 10, 13, 42]).toString('base64')}]}
   const service = await f.start(requestProcess([{id: 'one', content: 'first'}, {id: 'two', content: media}]))
@@ -508,7 +508,7 @@ test('unacknowledged port admission never releases source output, including a lo
   for (const after of [false, true]) {
     const store = new FaultStore(), f = await fixture(t, store)
     const service = await f.start(`process.stdin.on('data', data => process.stdout.write(data)); setInterval(() => {}, 1000)`)
-    const root = await f.install(), execution = await f.machine.startInstalled(root, 'receiver', {service, count: 10}, limits())
+    const root = await f.prepare(), execution = await f.machine.invoke(root, 'receiver', {service, count: 10}, limits())
     await until(() => f.machine.inspect(execution), view => view.waitingInput && view.calls[0]?.outcome?.status === 'completed')
     const {io} = await f.hosting.services.io(service)
     store.after = after; store.failAt = f.machine.revision
@@ -524,7 +524,7 @@ test('unacknowledged port admission never releases source output, including a lo
 
 test('fresh input receipts survive machine reopening without repeating completed work', async t => {
   const first = await fixture(t)
-  const root = await first.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const root = await first.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
   const recipient = {root, entry: 'answer', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}
   const input = {id: 'webhook-event', content: 'READY'}
   const endpoint = new Endpoint(first.machine, clock, 'retained-source', recipient)
@@ -545,7 +545,7 @@ test('fresh input receipts survive machine reopening without repeating completed
 
 test('finite endpoint observation releases its listener before yielding a terminal result to a stalled transport', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const root = await f.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
   const endpoint = new Endpoint(f.machine, clock, 'source', {root, entry: 'answer', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}})
   const receipt = await endpoint.accept({id: 'one', content: 'READY'})
   assert.equal((await f.machine.run(receipt.executionId)).status, 'completed')
@@ -558,7 +558,7 @@ test('finite endpoint observation releases its listener before yielding a termin
 
 test('malformed, incomplete and oversized process frames end observation without admitting work or releasing bytes', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const root = await f.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
   for (const [source, reason] of [
     [JSON.stringify('{"id":'), /incomplete/],
     [JSON.stringify('{"id": nope}\n'), /JSON|Unexpected/],
@@ -578,7 +578,7 @@ test('malformed, incomplete and oversized process frames end observation without
 
 test('a media message larger than a read page passes through a process, native routine and stdin with exact bytes', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([serviceRoutine()[1]!], 'answer'), [])
+  const root = await f.machine.prepare(buildComposition([serviceRoutine()[1]!], 'answer'), [])
   const service = await f.start(`
     const fs = require('node:fs'), readline = require('node:readline')
     readline.createInterface({input: process.stdin}).on('line', line => fs.appendFileSync('replies', line + '\\n'))
@@ -603,7 +603,7 @@ test('a photo-sized process input can cross a code composition and model call wi
     return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'READY'}}]})
   })
   const f = await fixture(t, new MemoryStore(), catalog)
-  const root = await f.machine.install(buildComposition([
+  const root = await f.machine.prepare(buildComposition([
     {path:'forward.md',content:`---
 name: forward
 description: Retain input while a child interprets its media.

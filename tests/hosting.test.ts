@@ -73,7 +73,7 @@ test('invalid native URL is a known rejection before any process or service exis
 
 test('static resource-only installations serve normal HTTP with isolated origins and no executions', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([], null, [], [], [], files), [])
+  const root = await f.machine.prepare(buildComposition([], null, [], [], [], files), [])
   const first = await f.serve(root), second = await f.serve(root)
   const declarations = await f.machine.state!.get('machine.services', 'entries')
   const closure = importBundle(await f.machine.export(address(declarations.value)))
@@ -111,7 +111,7 @@ test('development packages parameterized MIME resources and serves exact types a
   assert.equal(result.isError, false, JSON.stringify(result.content))
   const root = (result.content as {root: string}).root
   const bytes = await f.machine.export(root)
-  const installation = await f.machine.install(bytes, [])
+  const installation = await f.machine.prepare(bytes, [])
   const site = await f.serve(installation)
   for (const resource of resources) {
     const response = await fetch(site.url + (resource.uri.endsWith('index.html') ? '' : new URL(resource.uri).pathname.slice(1)))
@@ -141,7 +141,7 @@ output: {type: object}
 tools: [set_state]
 ---
 export default async function(input, tools) { return tools['set_state']({key:'tracker',version:0,value:input}) }`}
-  const root = await f.machine.install(buildComposition([source], 'save', [], ['set_state'], [], files), ['set_state'])
+  const root = await f.machine.prepare(buildComposition([source], 'save', [], ['set_state'], [], files), ['set_state'])
   const first = await f.serve(root), second = await f.serve(root)
   const post = (input: string, requestId = 'one') => fetch(first.url + 'api/calls/save', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({requestId, input})})
   const response = await post('READY'), receipt = await response.json() as {executionId: string}
@@ -231,7 +231,7 @@ test('concurrent HTTP requests cannot race past the site execution limit', async
     }
   }()
   const f = await fixture(t, store)
-  const root = await f.machine.install(buildComposition([{path: 'hold.md', content: `---
+  const root = await f.machine.prepare(buildComposition([{path: 'hold.md', content: `---
 name: hold
 description: Await explicit input.
 language: javascript
@@ -250,7 +250,7 @@ export default async function(input, tools, context) { return (await context.rec
 
 test('the running host delivers finite scheduled work without a conversation and preserves its data on reopen', async t => {
   const f = await fixture(t)
-  const root = await f.machine.install(buildComposition([{path: 'monitor.md', content: `---
+  const root = await f.machine.prepare(buildComposition([{path: 'monitor.md', content: `---
 name: monitor
 description: Count observed background occurrences.
 language: javascript

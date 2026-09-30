@@ -15,7 +15,7 @@ test('schedules skip overlap, bound catch-up, pause independently and recover ac
   const clock = new TestClock(), code = new JavaScript(), store = new MemoryStore()
   const options = {clock, load: compositionLoader(new ModelCatalog([]), [], code)}
   const machine = await compose(store, [], 2, options)
-  const root = await machine.install(buildComposition([{path: 'main.md', content: `---
+  const root = await machine.prepare(buildComposition([{path: 'main.md', content: `---
 name: monitor
 description: Deterministic monitor
 language: javascript
@@ -63,7 +63,7 @@ export default function(input) { return 'READY' }
 test('skip missed intervals and expiry admit no work, including pending claims without a receipt', async t => {
   const clock = new TestClock(), code = new JavaScript(), machine = await compose(new MemoryStore(), [], 1,
     {clock, load: compositionLoader(new ModelCatalog([]), [], code)})
-  const root = await machine.install(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Monitor\nlanguage: javascript\n---\nexport default function(input) { return "READY" }'}], 'main'), [])
+  const root = await machine.prepare(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Monitor\nlanguage: javascript\n---\nexport default function(input) { return "READY" }'}], 'main'), [])
   const schedules = new Schedules(machine, clock)
   t.after(async () => {await schedules.close(); await machine.close(); await code.close()})
   await schedules.create({name: 'Monitor', root, entry: 'main', start: 1000, interval: 1000, until: 10000, maxRuns: 2, missed: 'skip',
@@ -81,7 +81,7 @@ test('lost acknowledgements on occurrence start or settlement recover one receip
       const clock = new TestClock(), store = new FaultStore()
       const options = {clock, load: compositionLoader(new ModelCatalog([]), [], code)}
       const machine = await compose(store, [], 1, options)
-      const root = await machine.install(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Monitor\nlanguage: javascript\n---\nexport default function(input) { return "READY" }'}], 'main'), [])
+      const root = await machine.prepare(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Monitor\nlanguage: javascript\n---\nexport default function(input) { return "READY" }'}], 'main'), [])
       const schedules = new Schedules(machine, clock)
       await schedules.create({name: 'Monitor', root, entry: 'main', start: 1000, interval: 10000, until: 100000, maxRuns: 1, missed: 'latest',
         limits: {calls: 0, steps: 2, concurrency: 1, timeout: 5000}}, 'one')

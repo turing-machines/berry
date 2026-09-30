@@ -64,8 +64,8 @@ export class Machine {
   admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
   get selections() { return this.#installations?.selections ?? [] }
   selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
-  install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().install(bytes, permissions) }
-  startInstalled(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {
+  prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().prepare(bytes, permissions) }
+  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {
     const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId)
   }

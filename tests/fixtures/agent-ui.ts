@@ -30,17 +30,23 @@ ${name}` })
     const previous = await compose(path, [...catalog.bindings, retired], 2,
       { load: compositionLoader(catalog, ['openrouter-haiku', 'retired']) })
     try {
-      const root = await previous.install(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), ['openrouter-haiku', 'retired'])
+      const root = await previous.prepare(buildComposition([source('unavailable', true, ['retired'])], 'unavailable', [], ['retired']), ['openrouter-haiku', 'retired'])
       await previous.selectInstallation('unavailable', 0, root)
     }
     finally { await previous.close() }
   }
   const machine = await compose(path, catalog.bindings, 2, { load: compositionLoader(catalog, ['openrouter-haiku']) })
-  const root = await machine.install(buildComposition([source('assistant', true, ['internal']), source('tutor', true), source('finite'), source('internal')],
-    'assistant', ['tutor', 'finite']), ['openrouter-haiku'])
-  const exports = machine.installations.find(item => item.root === root)!.installation.exports
+  const root = await machine.prepare(buildComposition([source('assistant', true, ['internal']), source('internal')],
+    'assistant'), ['openrouter-haiku'])
+  const exports = [...machine.installations.find(item => item.root === root)!.installation.exports]
   const entry = exports.find(entry => entry.name === 'assistant')!
-  if (!machine.selections.some(item => item.id === 'fixture')) await machine.selectInstallation('fixture', 0, root)
+  // Independent applications declare their own entry. Reusable exports in one
+  // composition must not become installed applications merely by being public.
+  for(const [name,id] of [['finite','finite'],['tutor','fixture']] as const) {
+    const prepared=await machine.prepare(buildComposition([source(name,name==='tutor')],name),['openrouter-haiku'])
+    exports.push(...machine.installations.find(item=>item.root===prepared)!.installation.exports)
+    if(!machine.selections.some(item=>item.id===id))await machine.selectInstallation(id,0,prepared)
+  }
   const agents = new Agents(machine, {entry, limits: {calls: 16, steps: 64, concurrency: 2, timeout: 180000}}, new SystemClock()).list()
   const publicEntry = (name: string) => ({...exports.find(entry => entry.name === name)!, id: agents.find(agent => agent.name === name)!.id})
   // A retained fixture can reopen after its installation was removed. Resolve

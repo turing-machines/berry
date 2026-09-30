@@ -13,7 +13,11 @@ import { validatePort } from './ports/port.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[] }>
-export type CompositionLoader = (read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[]) => BoundComposition
+export type CompositionLoader = ((read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[]) => BoundComposition) & {
+  // Presentation metadata comes from the retained composition, independently of
+  // whether its resources can currently bind. Exports alone imply no launcher.
+  entry?(read: (ref: string) => Json, root: string): string | null
+}
 export type Installation = Readonly<{
   implementation: 'installation-v1'
   composition: Reference
@@ -21,7 +25,15 @@ export type Installation = Readonly<{
   bindings: readonly Target[]
   exports: readonly Entry[]
 }>
-type Installed = Readonly<{ root: string; installation: Installation; available: boolean; reason?: string }>
+type Installed = Readonly<{ root: string; installation: Installation; entry?: string; available: boolean; reason?: string }>
+type Observed = Readonly<{ installation: Installation; entry?: string; reason?: string }>
+
+function declaredEntry(load: CompositionLoader, read: (ref: string) => Json, installation: Installation): {entry?: string} {
+  const name = load.entry?.(read, installation.composition.$ref)
+  if (name === undefined || name === null) return {}
+  if (!installation.exports.some(entry => entry.name === name)) throw new Error('Composition entry is not a prepared export')
+  return {entry: name}
+}
 export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null }>
 
 function readInstallation(value: Json): Installation {
@@ -63,7 +75,7 @@ export class Installations {
   readonly #state: State
   readonly #bindings: Bindings
   #load: CompositionLoader | undefined
-  readonly #installed = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
+  readonly #installed = new Map<string, Observed>()
   #entries: readonly Installed[] | undefined
   readonly #selections = new Map<string, InstallationSelection>()
   #selected: readonly InstallationSelection[] | undefined
@@ -95,10 +107,11 @@ export class Installations {
     await this.#history.transaction(async () => {
       if (this.#load) throw new Error('Composition loader is already configured')
       const candidates = new Bindings(this.#bindings.implementations)
-      const observations = new Map<string, Readonly<{ installation: Installation; reason?: string }>>()
+      const observations = new Map<string, Observed>()
       for (const [root, { installation }] of this.#installed) {
+        const content = await this.#history.load(installation.composition.$ref)
+        const entry = declaredEntry(load, ref => content.get(ref), installation)
         try {
-          const content = await this.#history.load(installation.composition.$ref)
           const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze(candidates.implementations))
           const rebound = new Map(bound.bindings.map(binding => [binding.id, targetOf(binding)]))
           for (const target of installation.bindings) {
@@ -106,10 +119,10 @@ export class Installations {
           }
           if (address(description(installation.composition.$ref, installation.permissions, bound)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
           candidates.prepare(bound.bindings)()
-          observations.set(root, { installation })
+          observations.set(root, { installation, ...entry })
         } catch (error) {
           if (!(error instanceof UnavailableBinding)) throw error
-          observations.set(root, { installation, reason: error.message })
+          observations.set(root, { installation, ...entry, reason: error.message })
         }
       }
       this.#bindings.prepare(candidates.implementations)()
@@ -122,7 +135,8 @@ export class Installations {
   get entries() {
     return this.#entries ??= Object.freeze([...this.#installed].map(([root, observed]) => {
       const reason = this.#load ? observed.reason : 'Composition loader is not configured'
-      return Object.freeze({ root, installation: observed.installation, available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
+      return Object.freeze({ root, installation: observed.installation, ...(observed.entry === undefined ? {} : {entry: observed.entry}),
+        available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
     }))
   }
 
@@ -145,18 +159,19 @@ export class Installations {
     })
   }
 
-  async install(bytes: Uint8Array, permissions: readonly string[]): Promise<string> {
+  async prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> {
     const held = bytes.slice(), grants = immutable(permissions)
     return this.#history.transaction(async transaction => {
       if (!this.#load) throw new Error('No composition loader is configured')
       const { memory, root } = importBundle(held)
       const bound = this.#load(ref => memory.get(ref), root, grants, Object.freeze(this.#bindings.implementations))
       const installed = description(root, grants, bound), id = memory.put(installed)
+      const entry = declaredEntry(this.#load, ref => memory.get(ref), installed)
       const publish = this.#bindings.prepare(bound.bindings)
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         Array.from(memory.closure(id), ref => memory.get(ref)))
       publish()
-      this.#installed.set(id, { installation: installed })
+      this.#installed.set(id, { installation: installed, ...entry })
       this.#entries = undefined
       return id
     })

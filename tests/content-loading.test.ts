@@ -249,19 +249,19 @@ test('imported instruction content pins private code across revision, restart an
   const consumer = (bytes: Uint8Array) => buildComposition([main({}, 'Read these instructions.\n[[imported]]')], 'main', [], [], [{ name: 'imported', bundle: bytes, export: 'guide' }])
   const path = join(directory(t), 'state.sqlite'), options = { load: compositionLoader(f.catalog, ['model'], javascript) }
   const machine = await compose(path, f.catalog.bindings, 4, options)
-  const original = consumer(library('original')), root = await machine.install(original, ['model'])
-  const id = await machine.startInstalled(root, 'main', 'Task', budget())
-  const revision = await machine.install(consumer(library('revised')), ['model'])
+  const original = consumer(library('original')), root = await machine.prepare(original, ['model'])
+  const id = await machine.invoke(root, 'main', 'Task', budget())
+  const revision = await machine.prepare(consumer(library('revised')), ['model'])
   await machine.close()
   const reopened = await compose(path, f.catalog.bindings, 4, options)
   try {
     assert.deepEqual(await reopened.run(id), { status: 'completed', content: 'Task original' })
-    assert.deepEqual(await reopened.run(await reopened.startInstalled(revision, 'main', 'Task', budget())), { status: 'completed', content: 'Task revised' })
+    assert.deepEqual(await reopened.run(await reopened.invoke(revision, 'main', 'Task', budget())), { status: 'completed', content: 'Task revised' })
   } finally { await reopened.close() }
   const receiver = await compose(join(directory(t), 'receiver.sqlite'), f.catalog.bindings, 4, options)
   try {
-    const installed = await receiver.install(original, ['model'])
-    assert.deepEqual(await receiver.run(await receiver.startInstalled(installed, 'main', 'Task', budget())), { status: 'completed', content: 'Task original' })
+    const installed = await receiver.prepare(original, ['model'])
+    assert.deepEqual(await receiver.run(await receiver.invoke(installed, 'main', 'Task', budget())), { status: 'completed', content: 'Task original' })
   } finally { await receiver.close() }
 })
 
@@ -273,7 +273,7 @@ test('superseded fields and denied host dependencies cannot create a usable inst
     { load: compositionLoader(f.catalog, ['model', 'external'], javascript) })
   try {
     const bytes = buildComposition([main(), source('guide', 'External instructions', { tools: ['external'] })], 'main', [], ['external'])
-    await assert.rejects(machine.install(bytes, ['model']), /not granted/)
+    await assert.rejects(machine.prepare(bytes, ['model']), /not granted/)
     assert.equal(machine.installations.length, 0)
     assert.equal(f.requests.length, 0)
   } finally { await machine.close() }

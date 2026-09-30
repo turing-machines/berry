@@ -125,6 +125,13 @@ actual path. A working alternative is not completion of the requested path.
 
 {{environment}}
 
+Design model behavior as a composition of generators, classifiers and native
+connections. Read the composition guide with load using its exact reference below
+for model-based functions, branches, loops, recursion and parallel work. Introduce
+JavaScript only for a concrete supporting computation, not merely to connect models.
+
+[[berry_composition]]
+
 Configured model catalog for this composition:
 {{env.machine.models}}
 

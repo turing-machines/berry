@@ -75,7 +75,7 @@ port: {input: false, output: true, limits: {messages: 8, bytes: 65536, pending: 
 export default async (_, tools) => {
   return tools.show_ui(${JSON.stringify(publication)});
 }`}]
-  const chatRoot=await machine.install(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']),grants)
+  const chatRoot=await machine.prepare(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']),grants)
   const entry=machine.installations.find(item=>item.root===chatRoot)!.installation.exports[0]!
   const limits={calls:40,steps:128,concurrency:2,timeout:180000}
   const agents=new Agents(machine,{entry,limits},clock)

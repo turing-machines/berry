@@ -27,7 +27,7 @@ export async function a2uiFixture(items: readonly Json[]=messages){
   const sources=f.sources.map(source=>({...source,content:source.content.replace('input: {type: string}','input: {type: object}')}))
   const resources=[{uri:'file:///form.jsonl',mimeType:'application/jsonl',blob:documentBytes(items).toString('base64')}]
   const configuration={...f.configuration,title:'Declarative notes',format:'a2ui',document:[...items],actions:[f.configuration.actions[0]!]}
-  const root=await f.machine.install(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
+  const root=await f.machine.prepare(buildComposition(sources,'save',['read_notes'],['get_state','set_state'],[],resources,
     [{name:'notes',title:configuration.title,fallback:configuration.fallback,format:'a2ui',index:'file:///form.jsonl',entry:'save',actions:configuration.actions.map(({root,...action})=>action)}]),['get_state','set_state'])
   configuration.actions=configuration.actions.map(action=>({...action,root}))
   const publish=async()=>{

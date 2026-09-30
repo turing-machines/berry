@@ -20,9 +20,9 @@ test('private state is shared with the bound conversation, isolated from other i
   const f = await instanceUIFixture(); t.after(f.close)
   const sources = f.sources.map(source => ({...source, content:source.content.replaceAll('get_state','get_instance_state').replaceAll('set_state','set_instance_state').replace("'notes:'+instance.instanceId", "'notes'")}))
   const offer = {...f.offer, actions:f.offer.actions.map(action => ({...action, access:{state:'instance' as const}}))}
-  const root = await f.machine.install(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[offer]),f.grants)
-  const a = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-a')
-  const b = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-b')
+  const root = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[offer]),f.grants)
+  const a = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-a')
+  const b = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-b')
   const first = await f.ui.launch(root,'notes','a',undefined,a), second = await f.ui.launch(root,'notes','b',undefined,b)
   const saved = await f.ui.surfaces.accept(first,'save',{note:'private A'},'save')
   assert.equal((await f.machine.run(saved.executionId!)).status,'completed')
@@ -37,8 +37,8 @@ test('private state is shared with the bound conversation, isolated from other i
       if (page.records.some(record => JSON.stringify(record.content).includes('private A'))) break
     }
   } finally {await f.machine.cancel(a);await running}
-  const denied = await f.machine.install(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[f.offer]),f.grants)
-  const c = await f.machine.startInstalled(denied,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-c')
+  const denied = await f.machine.prepare(buildComposition(sources,'notebook',['save','read_notes'],['get_instance_context','get_instance_state','set_instance_state'],[],f.resources,[f.offer]),f.grants)
+  const c = await f.machine.invoke(denied,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'private-c')
   const third = await f.ui.launch(denied,'notes','c',undefined,c)
   const attempt = await f.ui.surfaces.accept(third,'load',{},'denied')
   assert.match(JSON.stringify(await f.machine.run(attempt.executionId!)), /no instance state authority/)
@@ -49,9 +49,9 @@ test('document delegation preserves attachment, recipients and spent allowances;
   const edit = handler('edit_document','update_ui')
   const offer = {...f.offer,actions:[{name:'edit',entry:'edit_document',uses:2,limits,access:{publication:'document' as const}},
     {name:'denied',entry:'edit_document',uses:1,limits}]}
-  const root = await f.machine.install(buildComposition([...f.sources,edit],'notebook',['save','read_notes','edit_document'],
+  const root = await f.machine.prepare(buildComposition([...f.sources,edit],'notebook',['save','read_notes','edit_document'],
     ['get_instance_context','get_state','set_state','update_ui'],[],f.resources,[offer]),f.grants)
-  const instance = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'edit')
+  const instance = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'edit')
   const source = await f.ui.launch(root,'notes','edit',undefined,instance)
   const input = {source,format:'html',document:'<!doctype html><title>Updated</title><p>Updated</p>',title:'Updated',fallback:'Updated document'}
   const denied = await f.ui.surfaces.accept(source,'denied',input,'denied')
@@ -75,10 +75,10 @@ test('explicit UI input goes to its retained instance and reports delivery separ
   const f = await instanceUIFixture();t.after(f.close)
   const forward = handler('forward','send_instance_input')
   const offer = {...f.offer,actions:[{name:'send',entry:'forward',uses:4,limits,access:{input:'instance' as const}}, {name:'denied',entry:'forward',uses:1,limits}]}
-  const root = await f.machine.install(buildComposition([...f.sources,forward],'notebook',['save','read_notes','forward'],
+  const root = await f.machine.prepare(buildComposition([...f.sources,forward],'notebook',['save','read_notes','forward'],
     ['get_instance_context','get_state','set_state','send_instance_input'],[],f.resources,[offer]),f.grants)
-  const a = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-a')
-  const b = await f.machine.startInstalled(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-b')
+  const a = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-a')
+  const b = await f.machine.invoke(root,'notebook',undefined,{...limits,deadline:f.clock.now()+30000},'input-b')
   const source = await f.ui.launch(root,'notes','input',undefined,a)
   await f.machine.cancel(a)
   const action = await f.ui.surfaces.accept(source,'send',{content:'save: directed A'},'send')

@@ -36,7 +36,7 @@ const agents = new Agents(fixture.machine, {entry: fixture.entry,
   limits: {calls: 16, steps: 64, concurrency: 2, timeout: 180000}}, new SystemClock())
 const finite = await agents.start(fixture.finite.id, 'Finish the finite task', 'finite-view')
 assert.equal((await fixture.machine.run(finite)).status, 'completed')
-const root = await fixture.machine.install(buildComposition([], null, [], [], [], [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(`<!doctype html>
+const root = await fixture.machine.prepare(buildComposition([], null, [], [], [], [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(`<!doctype html>
 <html><head><title>Counter</title></head><body><h1>Counter</h1><output id="count"></output><button>Increment</button>
 <script>let count=Number(localStorage.getItem('count')||0); const output=document.querySelector('output'); output.textContent=count;
 document.querySelector('button').onclick=()=>{output.textContent=++count;localStorage.setItem('count',count)};</script></body></html>`).toString('base64')}]), [])

@@ -68,8 +68,8 @@ export function exportedReference(composition: Composition, name: string): strin
     && (composition.definition.exports.some(item => item.$ref === ref) || composition.definition.entry === name))?.[0]
 }
 
-export function readComposition(read: (ref: string) => Json, root: string): Composition {
-  const definition = immutable(read(root)) as CompositionDefinition
+export function readCompositionDefinition(value: Json): CompositionDefinition {
+  const definition = immutable(value) as CompositionDefinition
   if (!definition || !hasKeys(definition, ['entry', 'exports', 'implementation', 'requirements', 'routines',
     ...(definition.imports === undefined ? [] : ['imports']), ...(definition.resources === undefined ? [] : ['resources']), ...(definition.interfaces === undefined ? [] : ['interfaces'])])
     || definition.implementation !== 'composition-v1'
@@ -84,6 +84,11 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     || definition.imports.some(item => !item || !hasKeys(item, ['composition', 'export', 'name'])
       || typeof item.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(item.name)
       || typeof item.export !== 'string' || !item.export || !isReference(item.composition)))) throw new Error('Invalid composition imports')
+  return definition
+}
+
+export function readComposition(read: (ref: string) => Json, root: string): Composition {
+  const definition = readCompositionDefinition(read(root))
   const routines = definition.routines.map(ref => {
     const source = readCompiledSource(read(ref.$ref)).source
     if (!isRoutine(source)) throw new Error('Composition routine is not callable')

@@ -98,8 +98,8 @@ try {
         if (request.method() === 'POST' && request.url().includes('api/calls/calorie_diary')) submissions.push({url: request.url(), body: request.postDataJSON()})
       })
       try {
-        const root = await machine.install(buildComposition([authorSource(item.name === 'tracker' ? 'tracker' : diary ? 'calorie_diary' : '')], 'author'), [connection])
-        const outcome: {status: string; content: Json} = artifact && attempt === 1 ? {status: 'completed', content: JSON.parse(readFileSync(artifact, 'utf8'))} : await machine.run(await machine.startInstalled(root, 'author',
+        const root = await machine.prepare(buildComposition([authorSource(item.name === 'tracker' ? 'tracker' : diary ? 'calorie_diary' : '')], 'author'), [connection])
+        const outcome: {status: string; content: Json} = artifact && attempt === 1 ? {status: 'completed', content: JSON.parse(readFileSync(artifact, 'utf8'))} : await machine.run(await machine.invoke(root, 'author',
           item.goal + (feedback ? `\nPrevious authored artifact: ${JSON.stringify(previous)}\nObserved failure: ${feedback}. Correct the failed fields/behavior and preserve the working parts. Native entry is a routine name, never an HTML file.` : ''),
           {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 480000}))
         assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
@@ -140,7 +140,7 @@ try {
         }
         const attach = async () => {
           if (!processIO) return
-          const wiring = await machine.install(buildComposition([{path: 'connect.md', content: `---
+          const wiring = await machine.prepare(buildComposition([{path: 'connect.md', content: `---
 name: connect
 description: Connect an explicit process to an installed recipient.
 language: javascript
@@ -149,7 +149,7 @@ output: {type: object}
 tools: ${JSON.stringify(grants)}
 ---
 export default async function(input, tools) { return tools['connect_service'](input) }`}], 'connect', [], grants), grants)
-          const id = await machine.startInstalled(wiring, 'connect', {id: serviceId, recipient: {root: installation, entry: authored.entry,
+          const id = await machine.invoke(wiring, 'connect', {id: serviceId, recipient: {root: installation, entry: authored.entry,
             limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}},
             {calls: 128, steps: 384, concurrency: 2, deadline: Date.now() + 600000})
           const outcome = await machine.run(id)

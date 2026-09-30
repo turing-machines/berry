@@ -120,7 +120,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       return response
     })
     machine = (await compose(state, assembly.bindings, 2))
-    const id = await machine.start(assembly.entry.target, input, assembly.entry.permissions,
+    const id = await machine.start(assembly.entry!.target, input, assembly.entry!.permissions,
       { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 120000 })
     const observer = new AbortController()
     const stream = machine.subscribe(id, { signal: observer.signal, limit: 8 })

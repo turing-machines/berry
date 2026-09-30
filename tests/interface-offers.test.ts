@@ -20,7 +20,7 @@ test('interface declarations are exact bundle content and graphics need no synth
   const built = decode(bytes)
   assert.deepEqual(built.definition.interfaces, [offer])
   assert.equal(built.routines.length, 0)
-  const root = await f.machine.install(bytes, [])
+  const root = await f.machine.prepare(bytes, [])
   assert.deepEqual(await f.ui.offers(), [], 'Preparation alone is not launcher membership')
   await f.machine.selectInstallation('notes', 0, root)
   const declared = await f.ui.offers()
@@ -40,12 +40,12 @@ test('selected revisions change discovery while retained interface actions stay 
   const f = await presentationFixture(); t.after(f.close)
   const original = {...offer, entry: 'save', actions: f.configuration.actions.map(({root,...action})=>action)}
   const bytes = buildComposition(f.sources, 'save', ['read_notes'], ['get_state', 'set_state'], [], resources, [original])
-  await assert.rejects(f.machine.install(bytes, []), /requirement|granted|unavailable/)
-  const root = await f.machine.install(bytes, ['get_state', 'set_state'])
+  await assert.rejects(f.machine.prepare(bytes, []), /requirement|granted|unavailable/)
+  const root = await f.machine.prepare(bytes, ['get_state', 'set_state'])
   const selected = await f.machine.selectInstallation('notes', 0, root)
   const source = await f.ui.launch(root, 'notes', 'launcher')
   const exact = await f.ui.surfaces.resolve(source)
-  const changed = await f.machine.install(buildComposition([], null, [], [], [], resources, [{...offer, title: 'New revision'}]), [])
+  const changed = await f.machine.prepare(buildComposition([], null, [], [], [], resources, [{...offer, title: 'New revision'}]), [])
   await f.machine.selectInstallation('notes', selected.version, changed)
   assert.equal((await f.ui.offers())[0]!.root, changed)
   const action = await f.ui.surfaces.accept(source, 'save', 'old target', 'save')
@@ -80,7 +80,7 @@ Respond.`}
   assert.throws(() => buildComposition([chat], 'chat', [], [], [], resources, [{...offer, actions: [{...action, entry: 'chat'}]}]), /finite/)
   const invalidHTML = buildComposition([], null, [], [], [], [...resources,
     {uri: 'file:///api/hidden', mimeType: 'text/plain', blob: ''}], [offer])
-  const prepared = await f.machine.install(invalidHTML, [])
+  const prepared = await f.machine.prepare(invalidHTML, [])
   await assert.rejects(f.ui.launch(prepared, offer.name, 'invalid-html'), /reserved/)
   assert.equal((await f.ui.surfaces.list()).length, 0, 'Format validation belongs to renderer admission, before publication')
 })
@@ -91,7 +91,7 @@ test('receiving a forged interface declaration revalidates it independently of t
   memory.prepare(Array.from(graph.memory.closure(graph.root), ref => graph.memory.get(ref))).publish()
   const root = memory.put({...graph.memory.get(graph.root) as object, interfaces: [{...offer, actions: f.configuration.actions.map(({root,...action})=>action)}]})
   const before = f.machine.installations.length
-  await assert.rejects(f.machine.install(exportBundle(memory, root), ['get_state', 'set_state']), /finite public/)
+  await assert.rejects(f.machine.prepare(exportBundle(memory, root), ['get_state', 'set_state']), /finite public/)
   assert.equal(f.machine.installations.length, before)
 })
 

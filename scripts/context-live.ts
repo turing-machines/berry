@@ -35,9 +35,9 @@ if (mode === 'worker') {
   const machine = new Machine(control)
   try {
     checkAssembly(machine, assembly)
-    const id = executionId ?? (await machine.start(assembly.entry.target,
+    const id = executionId ?? (await machine.start(assembly.entry!.target,
       'Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using edit_file without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.',
-      assembly.entry.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + timeout }))
+      assembly.entry!.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + timeout }))
     if (!executionId) {
       const end = Date.now() + timeout
       while (!machine.inspect(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed')) {

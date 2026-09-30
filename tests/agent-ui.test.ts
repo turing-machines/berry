@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { agentFixture } from './fixtures/agent-ui.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { Api } from '../clients/app/src/api.ts'
+import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 
 const token = 'agent-ui-owner-token-at-least-32-characters'

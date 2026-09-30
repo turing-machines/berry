@@ -1,0 +1,4 @@
+interface:
+  display_name: "Berry agents"
+  short_description: "Build and test compositions on a running Berry machine"
+  default_prompt: "Use $berry-agents to build and test an agent on my Berry machine."

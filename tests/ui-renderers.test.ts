@@ -22,7 +22,7 @@ test('a second format is composed outside the machine, pins its renderer and ret
   const f = await presentationFixture();t.after(f.close)
   const resource = {uri:'file:///panel.txt',mimeType:'text/plain',blob:Buffer.from('A retained <panel>').toString('base64')}
   const offer = {name:'panel',title:'Text panel',fallback:'Text panel is unavailable',format:'text-panel',index:resource.uri,actions:[]}
-  const root = await f.machine.install(buildComposition([],null,[],[],[],[resource],[offer]),[])
+  const root = await f.machine.prepare(buildComposition([],null,[],[],[],[resource],[offer]),[])
   await f.machine.selectInstallation('panel',0,root)
   assert.equal((await f.ui.offers())[0]!.available,false)
   await assert.rejects(f.ui.launch(root,'panel','default'),/renderer.*unavailable/)
@@ -36,7 +36,7 @@ test('a second format is composed outside the machine, pins its renderer and ret
   await assert.rejects(changed.mount(source,'old'),/unavailable or changed/)
   assert.deepEqual(await changed.surfaces.resolve(source),publication)
   const invalid = {...resource,mimeType:'application/json'}
-  const bad = await f.machine.install(buildComposition([],null,[],[],[],[invalid],[offer]),[])
+  const bad = await f.machine.prepare(buildComposition([],null,[],[],[],[invalid],[offer]),[])
   await assert.rejects(ui.launch(bad,'panel','invalid'),/plain text/)
   assert.equal((await ui.surfaces.list()).length,1,'Renderer admission failure never publishes a usable surface')
   assert.throws(()=>new UIHost(f.machine,f.clock,[htmlRenderer,htmlRenderer]),/duplicate/)

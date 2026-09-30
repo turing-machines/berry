@@ -56,7 +56,7 @@ export class Endpoint {
     if ('execution' in target) return {executionId: target.execution,
       sequence: await this.#machine.send(target.execution, {id, content: message.content})}
     const {timeout, ...limits} = target.limits
-    return {executionId: await this.#machine.startInstalled(target.root, target.entry, message.content,
+    return {executionId: await this.#machine.invoke(target.root, target.entry, message.content,
       {...limits, deadline: this.#clock.now() + timeout}, id)}
   }
 

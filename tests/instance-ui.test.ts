@@ -5,6 +5,24 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { buildComposition } from '../native/build.ts'
 import { Surfaces } from '../machine/ui/surfaces.ts'
 
+test('instance discovery includes shared associated interfaces without inventing instance attachment', async t => {
+  const f=await instanceUIFixture();t.after(f.close)
+  const {scope,...shared}=f.offer
+  assert.equal(scope,'instance')
+  const root=await f.machine.prepare(buildComposition(f.sources,'notebook',['save','read_notes'],
+    ['get_instance_context','get_state','set_state'],[],f.resources,[{...shared,actions:[]},
+      {name:'unrelated',title:'Unrelated',fallback:'Standalone content',format:'html',index:'file:///index.html',actions:[]}]),f.grants)
+  const id=await f.machine.invoke(root,'notebook',undefined,{calls:32,steps:96,concurrency:2,deadline:Date.now()+60000})
+  assert.deepEqual(await f.ui.offers(),[],'No installation is needed for instance discovery')
+  const offers=await f.ui.instanceOffers(id)
+  assert.equal(offers.length,1);assert.equal(offers[0]!.root,root)
+  assert.equal('instanceId' in offers[0]!,false);assert.equal('scope' in offers[0]!,false)
+  const publication=await f.ui.launch(root,shared.name,'shared')
+  assert.equal((await f.ui.surfaces.resolve(publication)).instanceId,undefined)
+  await assert.rejects(f.ui.launch(root,shared.name,'wrong-attachment',undefined,id),/instance scope/)
+  assert.equal(f.requests.length,0)
+})
+
 test('two instances share conversation/UI handlers while keeping explicit data keys and exact attachment distinct', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
   const a = await f.agents.start(f.entry.target, undefined, 'a'), b = await f.agents.start(f.entry.target, undefined, 'b')
@@ -37,7 +55,7 @@ test('attachment survives selection replacement/restart without switching handle
   const source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
   const initial = await f.ui.surfaces.resolve(source)
   const selection = await f.machine.selectInstallation('notebook', 0, f.root)
-  const revised = await f.machine.install(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
+  const revised = await f.machine.prepare(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
     [{...f.offer, title: 'Changed instance notes'}]), f.grants)
   await f.machine.selectInstallation('notebook', selection.version, revised)
   assert.equal((await f.ui.offers())[0]!.root, revised)
@@ -72,7 +90,7 @@ test('missing/wrong instance, continuation/child identity and mutable attachment
   await assert.rejects(f.ui.launch(f.root, 'notes', 'continuation', undefined, continuation), /initial root/)
   const {scope: omittedScope, ...unattached} = f.offer
   assert.equal(omittedScope, 'instance')
-  const standalone = await f.machine.install(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources, [unattached]), f.grants)
+  const standalone = await f.machine.prepare(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources, [unattached]), f.grants)
   await assert.rejects(f.ui.launch(standalone, 'notes', 'wrong', undefined, a), /instance scope/)
   const free = await f.ui.launch(standalone, 'notes', 'standalone')
   const action = await f.ui.surfaces.accept(free, 'load', {}, 'load')
@@ -114,10 +132,10 @@ input: {type: object, properties: {surface: {type: string}, revision: {type: int
 tools: [unpublish_ui]
 ---
 export default async function(input, tools) { return tools['unpublish_ui'](input) }`}
-  const root = await f.machine.install(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'retire_attached'],
+  const root = await f.machine.prepare(buildComposition([...f.sources, handler], 'notebook', ['save', 'read_notes', 'retire_attached'],
     ['get_instance_context', 'get_state', 'set_state', 'unpublish_ui'], [], f.resources,
     [{...f.offer, actions: [{name: 'retire', entry: 'retire_attached', uses: 1, limits: {calls: 4, steps: 12, concurrency: 1, timeout: 30000}}]}]), f.grants)
-  const id = await f.machine.startInstalled(root, 'notebook', undefined, {calls: 8, steps: 24, concurrency: 1, deadline: f.clock.now() + 30000}, 'fixture-root')
+  const id = await f.machine.invoke(root, 'notebook', undefined, {calls: 8, steps: 24, concurrency: 1, deadline: f.clock.now() + 30000}, 'fixture-root')
   const source = await f.ui.launch(root, 'notes', 'launcher', undefined, id)
   const action = await f.ui.surfaces.accept(source, 'retire', source, 'retire')
   const outcome = await f.machine.run(action.executionId!)

@@ -1,0 +1,163 @@
+---
+name: berry-agents
+description: Author, compile, run, inspect, and iterate Berry native agents and libraries on a running language machine. Use for testing compositions from Codex, including model/code routines and apps with UI or processes.
+---
+
+# Berry agents
+
+Work from the Berry repository root. The CLI and desktop are clients of the same
+machine. A build produces immutable content; preparation binds resources and
+grants; invocation starts work; installation selects a revision for the launcher.
+Only the host owns the open history file. No development-specific machine,
+execution type, test registry, or direct SQLite editing is needed.
+
+## Choose the machine
+
+Use the user's supplied machine only to deliver the requested verified result.
+Authoring evaluations and UI smoke journeys run in a separate machine with its
+own history, State, workspace and client profile, containing only the resources
+needed by the scenario. Never use or restart the user's existing machine as a
+test fixture. `BERRY_MACHINE_URL` and `BERRY_SERVER_TOKEN` connect the CLI. Never
+print the token or put it in source, command arguments, authored application code,
+or a model prompt.
+
+For an isolated run, choose an empty state path outside a disposable workspace.
+The same ordinary host starts either environment:
+
+```sh
+npm start -- /path/to/state.sqlite /path/to/assembly.yaml /path/to/workspace
+```
+
+Wait for the JSON readiness line. Set the returned URL as `BERRY_MACHINE_URL`.
+`BERRY_SERVER_PORT=0` chooses an available port. Use an existing secret token or
+generate a random one in the host/client environment. Stop this host with SIGTERM;
+reopen with the same state and compatible configuration to retain work.
+
+`assemblies/machine.yaml` starts without an agent or inference and provides code,
+word-count and State operations. For models or process/UI capabilities, select
+needed catalog connections and components in an assembly, with explicit grants.
+`assemblies/development.yaml` shows the available authoring composition and its
+resources. Do not grant its whole list just because an example uses it. Selected
+provider connections need credentials in the host environment.
+
+Inspect `npm run cli -- info` and `npm run cli -- targets` before choosing Tools.
+For supported model descriptors/settings, consult the selected assembly and
+`assemblies/models.yaml`. Preparation is the authoritative compatibility check.
+A retained old preparation keeps its accepted bindings and grants.
+
+## Author and build
+
+Read `native/definition.ts` and `native/links.ts` when the required construct is
+unclear. Detailed machine-independent authoring guidance and actual examples live
+in `bundles/development/build.md`, `bundles/revision/`, `bundles/support/`, and
+`examples/echo/`. `docs/NATIVE_FORMAT.md` is useful if present. Keep model policy
+in compositions; do not modify Control to express a particular workflow.
+
+Use expanded YAML frontmatter with two-space indentation. Each file names its
+callable routine with `name`, not its filename. A model routine declares `model`
+and puts instructions in its body. A code routine declares `language: javascript`
+and puts an ECMAScript module directly in its body, without Markdown fences:
+
+```javascript
+export default async function (input, tools) {
+  const result = await tools.helper(input)
+  return result
+}
+```
+
+Declare `helper` in `tools`. Code returns JSON; it does not construct machine
+Steps. No host filesystem, network, ambient imports, or secrets are available to
+portable code. Use declared Tools. A finite routine usually needs no port.
+Generation can use `conversation: true` and explicit bidirectional `port` limits
+for continued interaction. Instructions without `model` or `language` are content,
+not callable routines.
+
+`tools` declares nested calls; `next` declares a successor receiving the prior
+output. Classification declares an `output` JSON Schema and can select successors
+through `next.select`/`cases`. Selections use singular RFC 9535 JSONPath such as
+`$.output.decision`; content references use `!ref source_name`. `{{name}}` includes
+source instructions, while `{{env.*}}` renders explicitly bound environment
+values. These are separate mechanisms. Read the relevant shipped example before
+using async calls, dynamic loading, or multi-step code.
+
+Write a composition manifest relative to its own directory:
+
+```yaml
+routines:
+  - agent
+entry: main
+exports:
+  - analyze
+requirements:
+  - get_state
+  - set_state
+```
+
+`entry: null` builds a library; `exports` exposes its reusable definitions.
+Selecting a composition adds its declared entry to Agents. Callable exports such
+as UI action handlers stay callable without becoming separate launcher entries.
+`imports` names exact bundle files and their exports. `resources` packages files
+with `uri`, `mimeType`, and `path`; `interfaces` declares optional packaged offers.
+No models, grants or execution budgets belong in this source manifest. Those are
+selected by the receiving machine/preparation. Model connection IDs need not be
+hardcoded into a portable composition.
+
+## Iterate through the common API
+
+Use a fresh output filename for each build. CLI files are published exclusively.
+JSON flags accept inline JSON or `@file` (including scalar strings and null).
+All CLI responses are JSON; use `node clients/cli/main.ts` to omit npm's banner
+when a script parses stdout.
+
+```sh
+npm run cli -- build examples/echo/composition.yaml /tmp/echo-v1.bundle
+npm run cli -- admit /tmp/echo-v1.bundle
+npm run cli -- prepare <content-root> --permissions '[]'
+npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
+npm run cli -- wait <execution-id> --timeout 60000
+npm run cli -- inspect <execution-id>
+npm run cli -- calls <execution-id>
+```
+
+Retain all returned roots and invocation IDs. A receipt proves admission, not
+success. Inspect `outcome`, calls and actual effects. `wait` stops at completion,
+input wait, or its observation timeout; a timeout does not stop machine work.
+After a lost acknowledgement retry the same request ID, prepared root, export
+and JSON input. Use a new ID for genuinely new work. Do not resume or restart a
+completed test to inspect it. `resume` is explicit continuation, not observation.
+
+For input-driven agents, use `read <port>` and
+`send <port> --request-id <message-id> --input <JSON>` under their declared input
+contract. `calls` reports nested work. `value <address>` reads retained evidence.
+`cancel <execution>` explicitly stops attached work. Unknown external outcomes
+remain unknown; only a justified owner reconciliation can release their capacity.
+
+Editing source does not alter a prepared or running revision. Build, admit and
+prepare a new root, then invoke it with a new request ID. Old work stays exact.
+`preparations` lists bound revisions; `instances` observes launched work;
+`installations` lists launcher selections. Testing requires no selection.
+When installation is requested, `select <id> <version> <prepared-root>` updates
+membership. Use version 0 only for a new ID, then use the exact returned version;
+versions are opaque journal positions, not counters to increment. Selecting null
+removes membership without deleting history or stopping work.
+
+## Verify the delivered behavior
+
+Test the requested entry with realistic input, inspect the full recorded call
+trajectory, and assert the actual result. For an application, test the complete
+UI → process/endpoint → routine → result path, including errors, reload and
+persistence. A successful compiler result or browser screenshot alone is not that
+proof. Browser tests must use an isolated agent-owned page without taking user
+focus. Ordinary page rendering does not require inference.
+
+Services and HTTP resources use the same machine capabilities as in-app agents.
+Use prepared exported recipients with explicit IO/authority. Never embed the
+owner bearer token in generated pages/processes to bypass those grants. Mutable
+workspace/server files are not frozen by a routine bundle: use separate revision
+paths or declared snapshots when the service must retain exact code. Separate
+application data from replaceable content. A separate machine state does not
+establish host process/filesystem isolation.
+
+Keep artifacts and reports in the chosen workspace. Stop only resources started
+for this task. Report what ran, which revision, observed outcome, and any remaining
+limits. A scripted/fake model test proves mechanics, not live model task quality.

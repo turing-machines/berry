@@ -44,17 +44,17 @@ test('two agents reuse one installed library identity; revisions, reopening and 
   const path = join(directory(t), 'state.sqlite'), options = { load: compositionLoader(catalog, [], javascript) }
   const machine = await compose(path, [], 4, options)
   t.after(async () => await machine.close())
-  const original = library(' original'), installedLibrary = await machine.install(original, [])
+  const original = library(' original'), installedLibrary = await machine.prepare(original, [])
   const exported = machine.installations.find(item => item.root === installedLibrary)!.installation.exports[0]!
   const firstBytes = agent('first', original), secondBytes = agent('second', original)
-  const first = await machine.install(firstBytes, []), second = await machine.install(secondBytes, [])
-  const before = await machine.startInstalled(first, 'first', 'A', budget())
+  const first = await machine.prepare(firstBytes, []), second = await machine.prepare(secondBytes, [])
+  const before = await machine.invoke(first, 'first', 'A', budget())
   const revised = library(' revised')
-  await machine.install(revised, [])
-  const third = await machine.install(agent('third', revised), [])
+  await machine.prepare(revised, [])
+  const third = await machine.prepare(agent('third', revised), [])
   for (const [root, name, input, expected] of [[first, 'first', 'A', 'A original'], [second, 'second', 'B', 'B original'],
     [third, 'third', 'C', 'C revised']]) {
-    const id = name === 'first' ? before : await machine.startInstalled(root!, name!, input, budget())
+    const id = name === 'first' ? before : await machine.invoke(root!, name!, input, budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: expected })
     if (name !== 'third') assert.equal(machine.inspect(id).calls[0]!.target!.id, exported.target)
   }
@@ -64,14 +64,14 @@ test('two agents reuse one installed library identity; revisions, reopening and 
   const reopened = await compose(path, [], 4, options)
   try {
     assert.deepEqual((await reopened.export()), snapshot)
-    const id = await reopened.startInstalled(first, 'first', 'Reopened', budget())
+    const id = await reopened.invoke(first, 'first', 'Reopened', budget())
     assert.deepEqual(await reopened.run(id), { status: 'completed', content: 'Reopened original' })
   } finally { await reopened.close() }
   const receiver = await compose(join(directory(t), 'receiver.sqlite'), [], 4, options)
   try {
-    const root = await receiver.install(firstBytes, [])
+    const root = await receiver.prepare(firstBytes, [])
     assert.equal(receiver.installations.length, 1, 'content dependency does not import a foreign installation record')
-    const id = await receiver.startInstalled(root, 'first', 'Transferred', budget())
+    const id = await receiver.invoke(root, 'first', 'Transferred', budget())
     assert.deepEqual(await receiver.run(id), { status: 'completed', content: 'Transferred original' })
   } finally { await receiver.close() }
 })
@@ -81,8 +81,8 @@ test('nested imports and a diamond preserve one library binding and parallel chi
   const root = buildComposition([code('both', `export default async function(input, tools) { return (await Promise.all([tools.left(input), tools.right(input)])).join(' | ') }`, ['left', 'right'])], 'both', [], [], [{ name: 'left', bundle: left, export: 'left' }, { name: 'right', bundle: right, export: 'right' }])
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 4, { load: compositionLoader(catalog, [], javascript) })
   try {
-    const installation = await machine.install(root, [])
-    const id = await machine.startInstalled(installation, 'both', 'Input', budget())
+    const installation = await machine.prepare(root, [])
+    const id = await machine.invoke(installation, 'both', 'Input', budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Input shared | Input shared' })
     assert.equal(machine.inspect(id).calls.length, 2)
     assert.equal(machine.targets.filter(target => target.definition.name === 'check').length, 1)
@@ -94,8 +94,8 @@ test('namespaced code calls use the same dependency resolution as their declarat
   const bytes = buildComposition([delegate('library.main', 'echo'), code('library.echo', echo(' local'))], 'library.main')
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 1, { load: compositionLoader(catalog, [], javascript) })
   try {
-    const root = await machine.install(bytes, [])
-    const id = await machine.startInstalled(root, 'library.main', 'Input', budget())
+    const root = await machine.prepare(bytes, [])
+    const id = await machine.invoke(root, 'library.main', 'Input', budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Input local' })
     assert.equal(machine.inspect(id).calls[0]!.target!.definition.name, 'library.echo')
   } finally { await machine.close() }
@@ -110,17 +110,17 @@ test('private exports, collisions, corrupt imports and denied transitive permiss
   const privileged = buildComposition([delegate('check', 'external')], null, ['check'], ['external'])
   const machine = await compose(join(directory(t), 'state.sqlite'), [external], 2, { load: compositionLoader(catalog, ['external'], javascript) })
   try {
-    await machine.install(privileged, ['external'])
+    await machine.prepare(privileged, ['external'])
     const before = machine.revision, targets = machine.targets
-    await assert.rejects(machine.install(agent('consumer', privileged), []), /not granted/)
+    await assert.rejects(machine.prepare(agent('consumer', privileged), []), /not granted/)
     const imported = importBundle(agent('consumer', bytes))
     const bad = imported.memory.put({ ...(imported.memory.get(imported.root) as Record<string, Json>),
       imports: [{ name: 'validate', composition: reference(importBundle(bytes).root), export: 'private' }] })
-    await assert.rejects(machine.install(exportBundle(imported.memory, bad), []), /not a public export/)
+    await assert.rejects(machine.prepare(exportBundle(imported.memory, bad), []), /not a public export/)
     assert.equal(machine.revision, before)
     assert.deepEqual(machine.targets, targets)
-    const installed = await machine.install(agent('consumer', privileged), ['external'])
-    const id = await machine.startInstalled(installed, 'consumer', 'Allowed', budget())
+    const installed = await machine.prepare(agent('consumer', privileged), ['external'])
+    const id = await machine.invoke(installed, 'consumer', 'Allowed', budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Allowed' })
   } finally { await machine.close() }
 })
@@ -128,7 +128,7 @@ test('private exports, collisions, corrupt imports and denied transitive permiss
 test('development build imports an accepted installation without copying its grants or using host source paths', async t => {
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 2, { load: compositionLoader(catalog, [], javascript) })
   try {
-    const root = await machine.install(library(' installed'), [])
+    const root = await machine.prepare(library(' installed'), [])
     const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock())
     async function execute(name: string, args: Json) {
       const binding = tools.find(binding => binding.id === name)!
@@ -161,8 +161,8 @@ test('startup loads the same imported code closure after all original source and
   const machine = await compose(join(path, 'state.sqlite'), assembly.bindings, 2, { load: assembly.load })
   try {
     checkAssembly(machine, assembly)
-    const id = await machine.start(assembly.entry.target, 'Loaded', assembly.entry.permissions, budget())
+    const id = await machine.start(assembly.entry!.target, 'Loaded', assembly.entry!.permissions, budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Loaded startup' })
-    assert.equal(address(machine.inspect(id).target), address(machine.targets.find(target => target.id === assembly.entry.target)))
+    assert.equal(address(machine.inspect(id).target), address(machine.targets.find(target => target.id === assembly.entry!.target)))
   } finally { await machine.close() }
 })

@@ -3,6 +3,24 @@
 Persistent project instructions for coding agents working in
 `/home/costa-al/berry`, the Berry language machine.
 
+## Persistent language rule
+
+User reaffirmed on 2026-09-30: **all authored project content must be in English**,
+including application UI, agent prompts, metadata, errors, comments, examples,
+tests and documentation. A Russian conversation is not a request to localize the
+product. Communicate with the user in Russian when appropriate; keep repository
+and generated application content in English. Check new files for accidental
+Cyrillic before delivering them.
+
+## Test machine isolation
+
+User reaffirmed on 2026-09-30: run authoring evaluations, application tests and
+UI smoke journeys in a separate machine with its own history, State, workspace
+and client profile. Start only the resources needed by that scenario. The user's
+existing machine is a delivery destination, not a test fixture. Do not restart,
+populate or exercise it as part of a test. Install and launch the verified result
+there only as the requested delivery; keep test artifacts and records isolated.
+
 ## Standing direction: an open language machine
 
 User direction consolidated on 2026-09-26: **the user's environment should
@@ -36,6 +54,58 @@ rationale, primary evidence, and decision criteria.
   version changes, or user-state resets.
 
 ## Current development decision: a fresh implementation
+
+Launcher projection correction (2026-09-30): public callable exports are not
+automatically application entries. The composition loader projects the declared
+entry from retained source independently of resource binding. Installations
+validates that it names an accepted export; Agents lists that entry for each
+selection. Native `entry: null` remains a library. Export invocation, UI action
+handlers and retained instances remain available under their existing grants.
+This projection never rewrites installation receipts or binding identities;
+unavailable entries retain their diagnostic. Explicit standalone interface offers
+remain discoverable through the existing UI resource.
+
+Instance presentation correction (2026-09-30): selecting a launched instance
+must resolve its declared interfaces from the exact retained binding, regardless
+of launcher membership or whether it originated in CLI/API, Agents, or
+`start_agent(open:true)`. `WorkArea` owns the common header, right-aligned actions,
+main region and responsive auxiliary dock using the existing splitter and width
+preference. `InstanceView` keeps Conversation in the main region and opens a
+declared interface in that dock; UI-only instances use the main region. Activity,
+Browser and attachments reuse the same dock. Narrow layouts show its contents
+over the main region while retaining the conversation draft. Services and
+standalone interfaces reuse the same frame, with only their applicable actions.
+Declared applications fill the available viewport; the frame owns closing and
+the embedded document owns scrolling. Historical UI retains intrinsic document
+height and explicit opening over the same Surface mount/outbox mechanism.
+Keep DOM iframe hit testing enabled during splitter gestures; pointer capture
+already owns the drag. Native browser guests retain their own visibility rule.
+The isolated Windows Electron instance witness covers wheel input before/after
+repeated dragging and panel switching, without taking user focus.
+The title appears once in the common header, never again above a docked interface.
+Do not restore separate chat/graphical headers or a view-mode button row. Multiple
+offers remain an explicit choice inside the interface region. `OfferView` uses the existing UI launch/mount
+contract for both standalone offers and instance views. Do not add a development
+UI registry, a second execution owner, or an inferred attachment: `scope: instance`
+still exclusively declares instance authority. Historical message publications
+remain inert; opening a declared application view is not replaying chat output.
+
+External authoring (2026-09-30): the running host is the only owner of its history
+and execution. CLI and desktop share `clients/shared/api.ts`; build is local native
+compilation, while admit/prepare/invoke/observe use ordinary owner HTTP operations.
+`Machine.prepare` binds exact resources and grants without selecting installed
+membership; `Machine.invoke` starts an exact prepared export. The superseded
+`install`/`startInstalled` method names and offline CLI execution are removed.
+Durable `installation-v1` records and State namespaces remain unchanged.
+Assemblies may declare `entry: null`; a machine does not require an agent to
+exist. Startup with no entry is rejected. Compilation uses
+`composition/build.ts` for filesystem declarations and the existing native
+compiler. Invocation receipts, nested calls, recovery, UI and processes keep the
+same owners. Retries reuse exact request identity/input; edits create another
+immutable root, never hot-rewrite accepted bindings. Selection versions are
+opaque journal positions. Only explicit selection installs a revision.
+The repository skill [.agents/skills/berry-agents/SKILL.md](.agents/skills/berry-agents/SKILL.md)
+teaches authoring and this common workflow; it grants no additional authority.
 
 Desktop readiness (2026-09-30): startup waits for the owned backend's explicit
 ready/failure/exit signal, with cancellation through explicit stop/quit. Do not

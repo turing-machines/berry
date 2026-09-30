@@ -13,7 +13,7 @@ import {Context} from '../machine/context/context.ts'
 import {compactionPolicy} from '../machine/context/compaction.ts'
 import {Machine} from '../machine/machine.ts'
 import {Host} from '../composition/host.ts'
-import {Api} from '../clients/app/src/api.ts'
+import {Api} from '../clients/shared/api.ts'
 import {Conversation} from '../clients/app/src/conversation.ts'
 import {TestClock} from './helpers.ts'
 

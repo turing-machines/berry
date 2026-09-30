@@ -16,7 +16,7 @@ import { htmlRenderer, type UIRenderer } from './ui-renderers.ts'
 import { Site } from '../server/site.ts'
 import { uiClient, uiContext } from '../server/ui-client.ts'
 import type { Resource } from '../server/resource.ts'
-import { actionSchema, readInterfaces } from '../native/interfaces.ts'
+import { actionSchema, readInterfaces, type InterfaceOffer } from '../native/interfaces.ts'
 import {UIActions, type ToolAction} from './ui-actions.ts'
 import {UIInputs} from './ui-input.ts'
 import {uiCatalogContent} from './ui-catalogs.ts'
@@ -257,13 +257,18 @@ export class UIHost {
     return {found, interfaces: definition.interfaces === undefined ? [] : readInterfaces(definition.interfaces)}
   }
 
+  #offer(found:Machine['installations'][number], offer:InterfaceOffer) {
+    return {root:found.root,name:offer.name,title:offer.title,fallback:offer.fallback,
+      ...(offer.scope?{scope:offer.scope}:{}),
+      ...(offer.entry?{target:found.installation.exports.find(entry=>entry.name===offer.entry)!.target}:{}),
+      available:found.available&&this.#renderers.has(offer.format),
+      ...(!this.#renderers.has(offer.format)?{reason:`UI renderer is unavailable: ${offer.format}`}:found.reason?{reason:found.reason}:{})}
+  }
+
   async offers() {
     const groups = await Promise.all(this.#machine.selections.filter(selection => selection.root !== null).map(async selection => {
       const {found, interfaces} = await this.#declared(selection.root!)
-      return interfaces.map(offer => ({root: found.root, name: offer.name, title: offer.title, fallback: offer.fallback, selection,
-        ...(offer.scope ? {scope: offer.scope} : {}),
-        ...(offer.entry ? {target: found.installation.exports.find(entry => entry.name === offer.entry)!.target} : {}),
-        available: found.available && this.#renderers.has(offer.format), ...(!this.#renderers.has(offer.format) ? {reason: `UI renderer is unavailable: ${offer.format}`} : found.reason ? {reason: found.reason} : {})}))
+      return interfaces.map(offer=>({...this.#offer(found,offer),selection}))
     }))
     return groups.flat()
   }
@@ -279,9 +284,8 @@ export class UIHost {
     const groups = await Promise.all(this.#machine.installations.filter(({installation}) => installation.exports.some(entry => entry.target === initial.target.id)
       && installation.bindings.some(binding => binding.id === initial.target.id && binding.version === initial.target.version)).map(async found => {
       const {interfaces} = await this.#declared(found.root)
-      return interfaces.filter(offer => offer.scope === 'instance' && found.installation.exports.some(entry => entry.name === offer.entry && entry.target === initial.target.id))
-        .map(offer => ({root: found.root, name: offer.name, title: offer.title, fallback: offer.fallback, scope: 'instance' as const, instanceId,
-          target: initial.target.id, available: found.available && this.#renderers.has(offer.format), ...(!this.#renderers.has(offer.format) ? {reason: `UI renderer is unavailable: ${offer.format}`} : found.reason ? {reason: found.reason} : {})}))
+      return interfaces.filter(offer => found.installation.exports.some(entry => entry.name === offer.entry && entry.target === initial.target.id))
+        .map(offer=>({...this.#offer(found,offer),...(offer.scope==='instance'?{instanceId}:{})}))
     }))
     return groups.flat()
   }

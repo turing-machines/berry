@@ -1,7 +1,7 @@
 import { createParser } from 'eventsource-parser'
-import type { Machine } from '../../../machine/machine.ts'
-import type { Agents } from '../../../machine/agents.ts'
-import type { Json } from '../../../machine/memory/value.ts'
+import type { Machine } from '../../machine/machine.ts'
+import type { Agents } from '../../machine/agents.ts'
+import type { Json } from '../../machine/memory/value.ts'
 
 export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
@@ -9,7 +9,8 @@ export type Observation = Awaited<ReturnType<Machine['observe']>>
 export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
 export type Instance = Awaited<ReturnType<Agents['describe']>>
-type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
+type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
+export type Preparation = Machine['installations'][number]
 
 export class ApiError extends Error {
   readonly status: number
@@ -33,9 +34,9 @@ export class Api {
     this.#fetch = request
   }
 
-  async #request(path: string, signal: AbortSignal, body?: Json): Promise<Response> {
-    const text = body === undefined ? undefined : JSON.stringify(body)
-    if (text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
+  async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array): Promise<Response> {
+    const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
+    if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
     const response = await this.#fetch(this.url + path, {
       method: text === undefined ? 'GET' : 'POST', signal, credentials: 'omit', redirect: 'error',
       headers: { authorization: `Bearer ${this.#token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -53,10 +54,60 @@ export class Api {
     return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
   }
 
+  async admit(bundle: Uint8Array, signal: AbortSignal): Promise<string> {
+    const value = await (await this.#request('/bundles', AbortSignal.any([signal, AbortSignal.timeout(30_000)]), undefined, bundle)).json()
+    if (typeof value.root !== 'string') throw new Error('Invalid content receipt')
+    return value.root
+  }
+  async prepare(root: string, permissions: readonly string[], signal: AbortSignal): Promise<Preparation> {
+    return await this.#json('/preparations', signal, {root, permissions}) as Preparation
+  }
+  async preparations(signal: AbortSignal): Promise<readonly Preparation[]> {
+    return (await this.#json('/preparations', signal) as {items: Preparation[]}).items
+  }
+  async targets(signal: AbortSignal): Promise<Machine['targets']> {
+    return (await this.#json('/targets', signal) as {items: Machine['targets']}).items
+  }
+  async installations(signal: AbortSignal): Promise<Machine['selections']> {
+    return (await this.#json('/installations', signal) as {selections: Machine['selections']}).selections
+  }
+  async invoke(root: string, entry: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
+    const value = await this.#json('/executions', signal, {root, entry, requestId, ...(input === undefined ? {} : {input})}) as {executionId?: unknown}
+    if (typeof value.executionId !== 'string') throw new Error('Invalid invocation receipt')
+    return value.executionId
+  }
+  async value(address: string, signal: AbortSignal): Promise<Json> {
+    return await this.#json(`/values/${encodeURIComponent(address)}`, signal) as Json
+  }
+  async unresolved(signal: AbortSignal): Promise<Machine['unresolvedCalls']> {
+    return await this.#json('/calls', signal) as Machine['unresolvedCalls']
+  }
+  async reconcile(id: string, reason: string, signal: AbortSignal): Promise<void> {
+    await this.#json(`/calls/${encodeURIComponent(id)}/reconcile`, signal, {reason})
+  }
+  async start(requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
+    const value = await this.#json('/executions', signal, {requestId, ...(input === undefined ? {} : {input})}) as {executionId: string}
+    if (typeof value.executionId !== 'string') throw new Error('Invalid invocation receipt')
+    return value.executionId
+  }
+  async *export(root: string | undefined, signal: AbortSignal, allowance?: {bytes: number; values: number}): AsyncGenerator<Uint8Array> {
+    const query = allowance ? `?bytes=${allowance.bytes}&values=${allowance.values}` : ''
+    const response = await this.#request(`/bundles${root === undefined ? '' : `/${encodeURIComponent(root)}`}${query}`, signal)
+    if (!response.body) throw new Error('Bundle stream is unavailable')
+    const reader = response.body.getReader()
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) return
+        yield chunk.value
+      }
+    } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+  }
+
   async info(signal: AbortSignal): Promise<MachineInfo> {
     const value = await this.#json('/machine', signal) as MachineInfo
     if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
-    if (typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
+    if (value.entry !== undefined && typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
       || typeof agent.id !== 'string' || typeof agent.target !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
       || agent.title !== undefined && typeof agent.title !== 'string'
       || typeof agent.available !== 'boolean' || agent.reason !== undefined && typeof agent.reason !== 'string'
@@ -95,8 +146,8 @@ export class Api {
     if (typeof value.instanceId !== 'string') throw new Error('Invalid instance receipt')
     return value.instanceId
   }
-  async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<void> {
-    await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root})
+  async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<Machine['selections'][number]> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root}) as Machine['selections'][number]
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

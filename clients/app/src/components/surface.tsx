@@ -2,7 +2,7 @@ import type {Json} from '../../../../machine/memory/value.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
-import type { Api } from '../api.ts'
+import type { Api } from '../../../shared/api.ts'
 import { SiteView } from '../platform/site'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
@@ -18,7 +18,7 @@ type Resolved = SurfaceView & {current: boolean; url?: string; initial?: Json; i
 
 // History is inert. Fresh output may claim one automatic opening from its host.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, autoOpen, conversation=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: (id: string) => void; autoOpen?: () => boolean; conversation?:boolean}) {
+export function Surface({api, source, identity, onInstance, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: (id: string) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -119,9 +119,11 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (opened) void request.finally(release).catch(() => {}) }
   }, [api, source.surface, source.revision, opened, attempt, identity])
   const inline=conversation && (!!value?.inputRequest || value?.format==='json-render' || value?.format==='a2ui')
-  return <View style={{width: '100%', minWidth: 0, gap: 10, ...(inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
-    {!inline && !value?.inputRequest && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
-    {!inline && !value?.inputRequest && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
+  // A workspace owns its viewport and close action; documents in history retain
+  // intrinsic height and explicit opening. Both use the same mount and outbox.
+  return <View style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
+    {!viewport && !inline && !value?.inputRequest && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
+    {!viewport && !inline && !value?.inputRequest && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!value?.inputRequest && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={!opened || !value.current || !outbox || pending.length>0}
@@ -142,8 +144,8 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
       </View>
     </View>)}
     {!!result && !value?.inputRequest && <Text selectable style={{color: color.ink}}>{result}</Text>}
-    {value?.url && <View style={{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={setHeight} inline={inline} /></View>}
-    {value?.current && !value.inputResponse && !(inline && opened) && <Button label={value.inputRequest ? opened ? 'Hide answer controls' : 'Answer question'
+    {value?.url && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
+    {!viewport && value?.current && !value.inputResponse && !(inline && opened) && <Button label={value.inputRequest ? opened ? 'Hide answer controls' : 'Answer question'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
 }

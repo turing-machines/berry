@@ -3,14 +3,31 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { instanceUIFixture } from '../tests/fixtures/instance-ui.ts'
 import { Host } from '../composition/host.ts'
+import {buildComposition} from '../native/build.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-instance-ui-'))
 console.log(`Instance UI witness: ${directory}`)
 const f = await instanceUIFixture()
+const launcher=await f.machine.prepare(buildComposition([{path:'launch.md',content:`---
+name: launch
+description: Launch an application through the ordinary development Tool.
+language: javascript
+tools:
+  - start_agent
+---
+export default async function(input, tools) { return tools.start_agent(input); }`}],'launch',[],['start_agent']),['start_agent'])
 await f.machine.selectInstallation('notebook', 0, f.root)
+const graphical = await f.machine.prepare(buildComposition([{path:'board.md',content:`---
+name: board
+description: An application with only a graphical interface.
+language: javascript
+---
+export default async function () { return null }`}], 'board', [], [], [], [
+  {uri:'file:///board.html',mimeType:'text/html',blob:Buffer.from('<!doctype html><html><body><h1>Graphical workspace</h1></body></html>').toString('base64')},
+], [{name:'board',title:'Board',fallback:'Graphical workspace',format:'html',entry:'board',index:'file:///board.html',actions:[]}]), [])
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = await serveAssets(resolve('clients/app/dist'), 0)
 const token = randomBytes(32).toString('hex')
@@ -21,15 +38,25 @@ const host = new Host(f.machine, {token, entry, clientOrigin: assets.url,
   limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource])
 try {
   const machine = await host.listen(), config = join(directory, 'configuration.json')
-  writeFileSync(config, JSON.stringify({client: assets.url, machine, token, artifacts: directory}), {mode: 0o600})
-  const child = spawn(process.execPath, ['clients/app/scripts/instance-ui.mjs', config], {stdio: 'inherit', timeout: 90000})
+  const executable = process.env.BERRY_DESKTOP_EXECUTABLE
+  const translate = (path:string) => {
+    if (!executable || process.platform==='win32') return path
+    const result=spawnSync('wslpath',['-w',resolve(path)],{encoding:'utf8'})
+    assert.equal(result.status,0)
+    return result.stdout.trim()
+  }
+  const node=executable ? process.env.BERRY_WINDOWS_NODE : process.execPath
+  if (!node) throw new Error('BERRY_WINDOWS_NODE is required for Windows acceptance')
+  writeFileSync(config, JSON.stringify({client: assets.url, machine, token, root:f.root, launcher, graphical, artifacts: translate(directory),
+    ...(executable ? {executable} : {})}), {mode: 0o600})
+  const child = spawn(node, [translate('clients/app/scripts/instance-ui.mjs'), translate(config)], {stdio: 'inherit', timeout: 90000})
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
   assert.equal(status, 0)
   const publications = await f.ui.surfaces.list()
-  assert.equal(publications.length, 2)
-  assert.equal(new Set(publications.map(item => item.instanceId)).size, 2)
-  assert.deepEqual(await Promise.all(publications.map(async p => (await f.machine.state!.get('user', `notes:${p.instanceId}`)).value)),
+  assert.equal(publications.length, 5)
+  assert.equal(new Set(publications.filter(item=>item.instanceId).map(item => item.instanceId)).size, 4)
+  assert.deepEqual(await Promise.all(publications.slice(0,2).map(async p => (await f.machine.state!.get('user', `notes:${p.instanceId}`)).value)),
     [['graphics A'], ['conversation B']])
   assert.equal(f.requests.length, 4, 'Only two explicit chat messages generate, with one tool result each')
-  console.log('PASS: two instances, shared chat/graphical data, explicit attachment, no rendering inference')
+  console.log('PASS: one instance presentation path for launcher, external invocation and start_agent; exact attachment, no rendering inference')
 } finally {await host.close(); await f.close(); await assets.close()}

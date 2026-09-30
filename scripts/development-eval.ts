@@ -9,7 +9,7 @@ import { buildAssembly, openAssembly, startAssembly } from '../composition/assem
 import { components } from '../composition/components.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { Api } from '../clients/app/src/api.ts'
+import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { readComposition } from '../native/build.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
@@ -160,7 +160,7 @@ class Evaluation {
     throw new Error('Conversation evaluation deadline')
   }
   async run(name: string, input: Json) {
-    const id = await this.machine.startInstalled(this.installed(name).root, name, input,
+    const id = await this.machine.invoke(this.installed(name).root, name, input,
       { calls: 64, steps: 192, concurrency: 2, deadline: this.deadline })
     const outcome = await this.machine.run(id)
     assert.equal(outcome.status, 'completed', JSON.stringify(outcome))

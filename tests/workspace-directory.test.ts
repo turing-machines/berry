@@ -149,7 +149,7 @@ export default async function(input, tools) { return tools[input.tool](input.arg
   let { machine, assembly } = await open()
   f.own(machine)
   const invoke = async (tool: string, args: Json) => {
-    const id = await machine.start(assembly.entry.target, { tool, args }, assembly.entry.permissions,
+    const id = await machine.start(assembly.entry!.target, { tool, args }, assembly.entry!.permissions,
       { calls: 2, steps: 4, concurrency: 1, deadline: Date.now() + 10000 })
     const result = await machine.run(id)
     assert.equal(result.status, 'completed', JSON.stringify(result))

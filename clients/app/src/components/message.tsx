@@ -6,7 +6,7 @@ import { useTheme } from '../theme.tsx'
 import type { ReactNode } from 'react'
 import { readPresentation, type SurfaceReference } from '../../../../machine/ui/content.ts'
 import {isObject} from '../../../../utils/object.ts'
-import type {Api} from '../api.ts'
+import type {Api} from '../../../shared/api.ts'
 import type {ResponseSource} from '../conversation.ts'
 import {InlineUI} from './inline-ui.tsx'
 

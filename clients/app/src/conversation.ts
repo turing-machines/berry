@@ -1,4 +1,4 @@
-import { Api, ApiError, type Agent, type Instance, type Execution, type Page } from './api.ts'
+import { Api, ApiError, type Agent, type Instance, type Execution, type Page } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
@@ -24,7 +24,7 @@ export type Snapshot = Readonly<{
   instanceId?: string | undefined
   launching?: boolean
   selecting?: boolean
-  entry?: string
+  entry?: string | undefined
   agentId?: string | undefined
   executionId?: string | undefined
   execution?: Execution | undefined
@@ -127,7 +127,18 @@ export class Conversation {
       instance ??= instances.find(item => item.id === listed?.instanceId)
       const agent: Agent | undefined = instance ? {...instance, id: listed?.id ?? instance.target,
         ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
-      if (!agent) throw new Error('Machine has no available entry')
+      if (!agent) {
+        this.#selected = undefined
+        this.#startup = info.entry
+        this.#key = undefined
+        this.#saved = {draft: empty}
+        this.#publish({status: 'connected', machineId: info.machineId, generation: info.generation, resettable: info.resettable,
+          resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: undefined,
+          agentId: undefined, executionId: undefined, execution: undefined, messages: [], preview: '',
+          draft: empty, pending: undefined, sending: false, selecting: false})
+        void this.#observeAgents(lifetime.signal)
+        return
+      }
       this.#selected = instance?.id ?? agent.id
       this.#startup = info.entry
       // Before launch a draft belongs to the launcher entry. Once launched,

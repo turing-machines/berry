@@ -12,16 +12,21 @@ export function object(value: unknown, keys: readonly string[]): Record<string, 
   return value as Record<string, Json>
 }
 
-export async function body(request: IncomingMessage): Promise<unknown> {
+export async function bodyBytes(request: IncomingMessage, maximum = 8_388_608): Promise<Uint8Array> {
   if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json'
     || request.headers['content-encoding'] !== undefined) throw new HTTPError(415, 'Expected uncompressed application/json')
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += (chunk as Buffer).length
-    if (bytes > 8_388_608) throw new HTTPError(413, 'Request body exceeds 8 MiB')
+    if (bytes > maximum) throw new HTTPError(413, `Request body exceeds ${maximum} bytes`)
     chunks.push(chunk as Buffer)
   }
-  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))) }
+  return Buffer.concat(chunks)
+}
+
+export async function body(request: IncomingMessage): Promise<unknown> {
+  const bytes = await bodyBytes(request)
+  try { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
   catch { throw new HTTPError(400, 'Invalid UTF-8 JSON') }
 }

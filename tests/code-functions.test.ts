@@ -82,8 +82,8 @@ test('caught failures are ordinary errors; uncaught dependency outcomes survive 
       ['export default async (_,t)=>{try {await t.bad(null)} catch(error) {return error.outcome.content}}',{status:'completed',content:'Rejected purchase'}],
       ['export default async (_,t)=>{try {await t.bad(null)} catch(error) {error.outcome.status="completed";throw error}}',{status:'failed',content:'Rejected purchase'}],
     ] as const) {
-      const root=await m.install(buildComposition([source(body,['bad','good'])],'main',[],['bad','good']),['bad','good'])
-      const id=await m.startInstalled(root,'main',null,budget())
+      const root=await m.prepare(buildComposition([source(body,['bad','good'])],'main',[],['bad','good']),['bad','good'])
+      const id=await m.invoke(root,'main',null,budget())
       assert.deepEqual(await m.run(id),expected)
       assert.equal(m.inspect(id).calls.filter(c=>c.target?.definition.name==='bad').length,1)
     }
@@ -95,7 +95,7 @@ test('recorded awaited work survives machine reopen without repeating a complete
   const bindings=[tool(async args=>{effects++;return {isError:false,content:args as Json}},'echo')]
   const store=new MemoryStore(), first=await machine(bindings,store)
   const bundle=buildComposition([source('export default async (x,t)=>{const a=await t.echo(x);return t.echo(a+"!")}', ['echo'])],'main',[],['echo'])
-  const root=await first.install(bundle,['echo']), id=await first.startInstalled(root,'main','hello',budget())
+  const root=await first.prepare(bundle,['echo']), id=await first.invoke(root,'main','hello',budget())
   let records:string[]=[]
   try {
     const ready=Promise.withResolvers<void>()
@@ -131,10 +131,10 @@ export default async (input, tools) => tools.echo(total(input)+suffix);`,['echo'
   assert.deepEqual(Object.keys(code.modules!).sort(),['format.js','lib/multiply.mjs','lib/prices.js'])
   const m=await machine([binding('echo',async args=>({isError:false,content:args as Json}))])
   try {
-    const root=await m.install(bundle,['echo'])
-    const id=await m.startInstalled(root,'main',[{price:2,quantity:3},{price:5,quantity:1}],budget())
+    const root=await m.prepare(bundle,['echo'])
+    const id=await m.invoke(root,'main',[{price:2,quantity:3},{price:5,quantity:1}],budget())
     assert.deepEqual(await m.run(id),{status:'completed',content:'11 USD'})
-    await assert.rejects(m.install(bundle,[]),/grant/)
+    await assert.rejects(m.prepare(bundle,[]),/grant/)
   }finally{await m.close()}
   assert.throws(()=>buildComposition(sources.filter(s=>s.path!=='lib/multiply.mjs'),'main',[],['echo']),/not supplied/)
   for(const module of ['node:fs','https://example.com/lib.js','../../outside.js']) {
@@ -147,12 +147,12 @@ test('ordinary functions cannot bypass schemas or invoke undeclared machine tool
   let effects=0
   const m=await machine([binding('secret',async()=>{effects++;return {isError:false,content:'secret'}})])
   try {
-    const root=await m.install(buildComposition([source('export default async (x,t)=>t.secret(x)')],'main'),[])
-    const id=await m.startInstalled(root,'main','hello',budget())
+    const root=await m.prepare(buildComposition([source('export default async (x,t)=>t.secret(x)')],'main'),[])
+    const id=await m.invoke(root,'main','hello',budget())
     assert.equal((await m.run(id)).status,'failed');assert.equal(effects,0)
-    const invalid=await m.install(buildComposition([source('export default x=>x',[],'input: {type: string}\noutput: {type: number}')],'main'),[])
-    await assert.rejects(m.startInstalled(invalid,'main',42,budget()))
-    const bad=await m.startInstalled(invalid,'main','wrong type',budget())
+    const invalid=await m.prepare(buildComposition([source('export default x=>x',[],'input: {type: string}\noutput: {type: number}')],'main'),[])
+    await assert.rejects(m.invoke(invalid,'main',42,budget()))
+    const bad=await m.invoke(invalid,'main','wrong type',budget())
     assert.equal((await m.run(bad)).status,'failed')
   }finally{await m.close()}
 })
@@ -166,8 +166,8 @@ test('a real installed ESM library can be captured without host module access at
   ],'main')
   const m=await machine()
   try {
-    const root=await m.install(bundle,[])
-    const id=await m.startInstalled(root,'main','const x=1; const y=2;',budget())
+    const root=await m.prepare(bundle,[])
+    const id=await m.invoke(root,'main','const x=1; const y=2;',budget())
     assert.deepEqual(await m.run(id),{status:'completed',content:2})
   }finally{await m.close()}
 })
@@ -177,8 +177,8 @@ test('unknown effects after reopen are retained as unknown, never automatically 
   const release=Promise.withResolvers<void>(), dispatched=Promise.withResolvers<void>()
   const bindings=[binding('effect',async()=>{effects++;dispatched.resolve();await release.promise;return {isError:false,content:'late'}})]
   const store=new MemoryStore(), first=await machine(bindings,store)
-  const root=await first.install(buildComposition([source('export default async (input,tools)=>tools.effect(input)',['effect'])],'main',[],['effect']),['effect'])
-  const id=await first.startInstalled(root,'main','original',budget())
+  const root=await first.prepare(buildComposition([source('export default async (input,tools)=>tools.effect(input)',['effect'])],'main',[],['effect']),['effect'])
+  const id=await first.invoke(root,'main','original',budget())
   const running=first.run(id).catch(()=>null)
   await dispatched.promise
   const records=await Array.fromAsync(store.read())
@@ -197,8 +197,8 @@ test('ordinary modules can call scoped native functions without exposing undecla
   child.path='child.md';child.content=child.content.replace('name: main','name: suite.child')
   const m=await machine()
   try {
-    const root=await m.install(buildComposition([parent,child],'suite.main'),[])
-    const id=await m.startInstalled(root,'suite.main','scoped',budget())
+    const root=await m.prepare(buildComposition([parent,child],'suite.main'),[])
+    const id=await m.invoke(root,'suite.main','scoped',budget())
     assert.deepEqual(await m.run(id),{status:'completed',content:'scoped!'})
     assert.ok(m.inspect(id).calls[0]?.childId)
   }finally{await m.close()}
@@ -209,11 +209,11 @@ test('omitted schemas preserve JSON values and entry may live in a captured modu
   const bundle=buildComposition([header,{path:'entry.mjs',content:'export default value => value ?? "no input"'}],'main')
   const m=await machine()
   try {
-    const root=await m.install(bundle,[])
-    const empty=await m.startInstalled(root,'main',undefined,budget())
+    const root=await m.prepare(bundle,[])
+    const empty=await m.invoke(root,'main',undefined,budget())
     assert.deepEqual(await m.run(empty),{status:'completed',content:'no input'})
     for (const value of [{nested:[1,true,null]}, [], 42, false, '']) {
-      const id=await m.startInstalled(root,'main',value,budget())
+      const id=await m.invoke(root,'main',value,budget())
       assert.deepEqual(await m.run(id),{status:'completed',content:value})
     }
   }finally{await m.close()}

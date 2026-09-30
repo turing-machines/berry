@@ -41,7 +41,7 @@ test('ordinary callers receive page errors, HTTP evidence and retained results f
   let machine = await open()
   t.after(async () => { await machine.close(); await code.close(); await browser.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, {recursive: true, force: true}) })
   // No developer role, model prompt, or special review execution is involved.
-  const install = (name: string) => machine.install(buildComposition([{path: `${name}.md`, content: `---
+  const install = (name: string) => machine.prepare(buildComposition([{path: `${name}.md`, content: `---
 name: ${name}
 description: Use the supplied ordinary browser operation and retain its result.
 language: javascript
@@ -52,7 +52,7 @@ tools: [${grants.join(', ')}]
 export default async function(input, tools) { return tools[input.target](input.args) }`}], name, [], grants), grants)
   const publisher = await install('publisher'), auditor = await install('auditor')
   const call = async (root: string, entry: string, target: string, args: Json) => {
-    const id = await machine.startInstalled(root, entry, {target, args}, {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 30000})
+    const id = await machine.invoke(root, entry, {target, args}, {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 30000})
     const outcome = await machine.run(id)
     assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
     return {id, content: outcome.content, text: text(outcome.content)}

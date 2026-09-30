@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { AppState } from 'react-native'
 import type { Environment } from './environment.ts'
-import type { Connection } from '../api.ts'
+import type { Connection } from '../../../shared/api.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 
 export const environment: Environment = {

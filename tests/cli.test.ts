@@ -1,33 +1,12 @@
 import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { machineClient } from './fixtures/cli.ts'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { classification } from './fixtures/classification.ts'
-
-test('CLI runs a real tool and a new process inspects and resumes the same machine', t => {
-  const directory = mkdtempSync(join(tmpdir(), 'berry-cli-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const path = join(directory, 'machine.sqlite')
-  function run(...args: string[]) {
-    const result = spawnSync(process.execPath, ['clients/cli/main.ts', ...args], { encoding: 'utf8', timeout: 5_000 })
-    assert.equal(result.status, 0, result.stderr)
-    return JSON.parse(result.stdout)
-  }
-  const first = run('run', path, 'Language machines run programs')
-  assert.deepEqual(first.outcome, { status: 'completed', content: 'Words: 4' })
-  const inspect = run('inspect', path)
-  assert.equal(inspect.machineId, first.machineId)
-  assert.equal(inspect.executions.length, 1)
-  assert.deepEqual(run('resume', path, first.executionId), first)
-  const second = run('run', path, 'Language machines run programs')
-  assert.equal(second.machineId, first.machineId)
-  assert.notEqual(second.executionId, first.executionId)
-  assert.equal(run('inspect', path).executions.length, 2)
-})
 
 test('CLI loads a directory composition, calls both child routines and reopens without more provider requests', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-cli-composition-'))
@@ -77,31 +56,17 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   t.after(async () => { server.closeAllConnections(); await server.close() })
   const endpoint = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const path = join(directory, 'machine.sqlite')
-  type Result = { machineId: string; executionId: string; outcome: { status: string; content: string };
-    executions: { target: { id: string }; permissions: string[] }[] }
-  const run = (...args: string[]) => new Promise<Result>((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', './tests/fixtures/provider-fetch.ts', 'clients/cli/main.ts', ...args],
-      { env: { ...process.env, OPENROUTER_API_KEY: 'fixture-key', ANTHROPIC_API_KEY: '', BERRY_TEST_ENDPOINT: endpoint },
-        stdio: ['ignore', 'pipe', 'pipe'] })
-    let output = '', errors = ''
-    child.stdout.on('data', chunk => { output += chunk })
-    child.stderr.on('data', chunk => { errors += chunk })
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('CLI composition timed out')) }, 10_000)
-    child.once('error', error => { clearTimeout(timer); reject(error) })
-    child.once('exit', code => {
-      clearTimeout(timer)
-      if (code !== 0) reject(new Error(errors + output + failures.map(error => String(error)).join("\n")))
-      else { try { resolve(JSON.parse(output)) } catch (error) { reject(error) } }
-    })
-  })
-  const options = ['--assembly', 'assemblies/support.yaml']
-  const first = await run('run', path, 'My payment failed.', ...options)
+  const host = await machineClient(t, path, 'assemblies/support.yaml', (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init), {openrouter: 'fixture-key'})
+  const receipt = await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.'))
+  const first = await host.run('wait', receipt.executionId)
   assert.deepEqual(first.outcome, { status: 'completed', content: 'Topic: billing' })
-  const inspected = await run('inspect', path)
-  assert.equal(inspected.executions.length, 3)
-  assert.deepEqual(inspected.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
-  assert.deepEqual(inspected.executions.find(e => e.target.id === 'answer')!.permissions, ['openrouter-haiku'])
-  assert.deepEqual(await run('resume', path, first.executionId, ...options), first)
+  assert.equal(host.machine.executions.length, 3)
+  assert.deepEqual(host.machine.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
+  assert.deepEqual(host.machine.executions.find(e => e.target.id === 'answer')!.permissions, ['openrouter-haiku'])
+  assert.deepEqual(await host.run('start', '--request-id', 'support', '--input', JSON.stringify('My payment failed.')), receipt)
+  await host.close()
+  const reopened = await machineClient(t, path, 'assemblies/support.yaml', async () => { throw new Error('Completed work must not repeat inference') }, {openrouter: 'fixture-key'})
+  assert.deepEqual((await reopened.run('inspect', first.id)).outcome, first.outcome)
   assert.equal(decisions, 4)
   assert.deepEqual(failures, [])
 })

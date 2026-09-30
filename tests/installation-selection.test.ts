@@ -8,7 +8,7 @@ import {State} from '../machine/history/state.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {Control} from '../machine/control/control.ts'
-import {Bindings} from '../machine/control/bindings.ts'
+import {Bindings, UnavailableBinding} from '../machine/control/bindings.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
 import {parseSource} from '../native/parse.ts'
@@ -32,10 +32,39 @@ const load: CompositionLoader = (read, root) => {
     resume: ({state}) => state,
   }], exports: [{name: 'entry', target: id, permissions: [], conversation: true}]}
 }
+load.entry = () => 'entry'
+
+test('launcher entry is distinct from callable exports, survives unavailable bindings and never rewrites retained content', async t => {
+  const interpreter: CompositionLoader = (read, root, permissions, resources) => {
+    const bound = load(read, root, permissions, resources)
+    const helper = {...bound.bindings[0]!, id: root + '/helper', definition: {name: 'helper', description: 'Callable handler'}}
+    return {bindings: [...bound.bindings, helper], exports: [...bound.exports,
+      {name: 'helper', target: helper.id, permissions: [], conversation: true}]}
+  }
+  interpreter.entry = (read, root) => (read(root) as {revision:string}).revision === 'library' ? null : 'entry'
+  const machine = await compose(new MemoryStore(), [], 2, {load: interpreter, clock})
+  t.after(() => machine.close())
+  const root = await machine.prepare(bytes('application'), [])
+  const library = await machine.prepare(bytes('library'), [])
+  const exact = await machine.export(root)
+  await machine.selectInstallation('application', 0, root)
+  await machine.selectInstallation('library', 0, library)
+  const agents = new Agents(machine, {limits}, clock)
+  assert.deepEqual(agents.list().map(entry => entry.name), ['entry'], 'Even conversational exports are not implicit launcher entries')
+  const helper = await machine.invoke(root, 'helper', undefined, {...limits, deadline: clock.now() + 60000}, 'helper-test')
+  assert.equal(machine.inspect(helper).target.definition.name, 'helper', 'Export invocation remains available')
+  const unavailable: CompositionLoader = () => {throw new UnavailableBinding('Component removed')}
+  unavailable.entry = interpreter.entry
+  const restored = await compose(new MemoryStore(), [], 2, {bundle: await machine.export(), load: unavailable, clock})
+  t.after(() => restored.close())
+  const listed = new Agents(restored, {limits}, clock).list()
+  assert.deepEqual(listed.map(entry => [entry.name, entry.available, entry.reason]), [['entry', false, 'Component removed']])
+  assert.deepEqual(await restored.export(root), exact, 'Presentation metadata does not change accepted identities or bytes')
+})
 
 test('a bare machine admits arbitrary bundle data; installation-shaped bytes carry no authority after transfer', async t => {
   const source = await compose(new MemoryStore(), [], 1, {load, clock})
-  const root = await source.install(bytes('first'), [])
+  const root = await source.prepare(bytes('first'), [])
   const artifact = await source.export(root)
   const history = await History.open(new MemoryStore(), () => 'plain-content')
   const machine = new Machine(await Control.open(history, new Bindings([]), clock, 1))
@@ -49,14 +78,14 @@ test('a bare machine admits arbitrary bundle data; installation-shaped bytes car
   assert.deepEqual(restored.installations, [])
   assert.deepEqual(await restored.export(root), artifact)
   await assert.rejects(restored.selectInstallation('forged', 0, root), /Unknown installation/)
-  assert.throws(() => restored.startInstalled(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
+  assert.throws(() => restored.invoke(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
 })
 
 test('selection replacement, copies, removal and rollback preserve exact instances and survive reopening', async t => {
   let machine = await compose(new MemoryStore(), [], 2, {load, clock})
   t.after(() => machine.close())
-  const first = await machine.install(bytes('first'), [])
-  const second = await machine.install(bytes('second'), [])
+  const first = await machine.prepare(bytes('first'), [])
+  const second = await machine.prepare(bytes('second'), [])
   const configuration = {entry: {target: 'absent-startup', permissions: []}, limits}
   let agents = new Agents(machine, configuration, clock)
   assert.deepEqual(agents.list(), [], 'Test candidates do not enter the launcher')
@@ -100,7 +129,7 @@ test('competing and failed selection commits never silently replace a chosen rev
   for (const after of [false, true]) {
     const store = new FaultStore(), machine = await compose(store, [], 1, {load, clock})
     t.after(() => machine.close())
-    const first = await machine.install(bytes('first'), []), second = await machine.install(bytes('second'), [])
+    const first = await machine.prepare(bytes('first'), []), second = await machine.prepare(bytes('second'), [])
     const selected = await machine.selectInstallation('diary', 0, first)
     const outcomes = await Promise.allSettled([
       machine.selectInstallation('diary', selected.version, second),

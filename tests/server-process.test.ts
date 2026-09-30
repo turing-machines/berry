@@ -151,7 +151,7 @@ test('server startup refuses changed active grants before listening or advancing
   const installed = await components()
   const assembly = loadAssembly('assemblies/text.yaml', installed.bindings, {}, fetch)
   const machine = await compose(w.state, assembly.bindings, 2)
-  await machine.start(assembly.entry.target, 'pending', assembly.entry.permissions,
+  await machine.start(assembly.entry!.target, 'pending', assembly.entry!.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
   await machine.close()
   await installed.close()

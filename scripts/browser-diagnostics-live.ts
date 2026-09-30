@@ -69,14 +69,14 @@ try {
     page.on('pageerror', value => errors.push(value.message))
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
     try {
-      const root = await machine.install(buildComposition([{path: 'maintainer.md', content: `---
+      const root = await machine.prepare(buildComposition([{path: 'maintainer.md', content: `---
 name: maintainer
 description: Repair a requested site using ordinary granted tools.
 model: {select: {operation: generation}, max_output_tokens: 4096, effort: none}
 tools: [${tools.map(tool => tool.definition.name).join(', ')}]
 ---
 Complete the user's requested site repair. Observe the broken behavior in the browser before editing files. Browser tools are sequential and their results identify the selected page and console errors. Use the offered schemas. Read current file versions before editing. Errors are evidence, not permission to repeat a successful action. Verify the changed page and console before reporting success. Do not change unrelated behavior.`}], 'maintainer', [], grants), grants)
-      id = await machine.startInstalled(root, 'maintainer', `${item.goal}\nSite: ${url}`, {calls: 64, steps: 192, concurrency: 1, deadline: Date.now() + 240000})
+      id = await machine.invoke(root, 'maintainer', `${item.goal}\nSite: ${url}`, {calls: 64, steps: 192, concurrency: 1, deadline: Date.now() + 240000})
       outcome = await machine.run(id)
       assert.equal((outcome as {status: string}).status, 'completed', JSON.stringify(outcome))
       const calls = machine.inspect(id).calls

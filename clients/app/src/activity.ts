@@ -1,4 +1,4 @@
-import type { Observation } from './api.ts'
+import type { Observation } from '../../shared/api.ts'
 import { isObject } from '../../../utils/object.ts'
 
 // Observation lists calls in journal order, with parents before descendants.

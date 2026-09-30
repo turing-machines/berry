@@ -47,8 +47,8 @@ test('an accepted module with an unsupported entry profile is unavailable withou
       step:()=>{throw new Error('Historical fixture must never execute')}}],
     exports:[{name:'obsolete',target:'obsolete',permissions:[]}],
   }:native(read,root,permissions,resources)})
-  const old=await first.install(exportBundle(memory,oldRoot),[])
-  const good=await first.install(buildComposition([{path:'main.md',content:'---\nname: healthy\ndescription: Current profile\nlanguage: javascript\n---\nexport default ()=>"OK"'}],'healthy'),[])
+  const old=await first.prepare(exportBundle(memory,oldRoot),[])
+  const good=await first.prepare(buildComposition([{path:'main.md',content:'---\nname: healthy\ndescription: Current profile\nlanguage: javascript\n---\nexport default ()=>"OK"'}],'healthy'),[])
   const snapshot=await first.export(), records=await Array.fromAsync(store.read())
   await first.close()
   const reopened=await compose(new MemoryStore(records),[],1,{load:native})
@@ -57,9 +57,9 @@ test('an accepted module with an unsupported entry profile is unavailable withou
     assert.equal(reopened.installations.find(i=>i.root===old)!.available,false)
     assert.match(reopened.installations.find(i=>i.root===old)!.reason!,/default function/)
     assert.equal(reopened.installations.find(i=>i.root===good)!.available,true)
-    const id=await reopened.startInstalled(good,'healthy',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
+    const id=await reopened.invoke(good,'healthy',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
     assert.deepEqual(await reopened.run(id),{status:'completed',content:'OK'})
-    await assert.rejects(async()=>reopened.startInstalled(old,'obsolete',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000}),/default function/)
+    await assert.rejects(async()=>reopened.invoke(old,'obsolete',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000}),/default function/)
   }finally{await reopened.close()}
 })
 const directories: string[] = []
@@ -163,7 +163,7 @@ export default async function(input, tools) { return tools['private_child'](inpu
   const refusedChild = await denied.tool.execute({target: childId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusedChild.isError, true)
   assert.match(JSON.stringify(refusedChild.content), /outside the development grant/)
-  const direct = await machine.startInstalled(receipt.root, 'agent', 'Direct input', limits, 'arbitrary-transport-receipt')
+  const direct = await machine.invoke(receipt.root, 'agent', 'Direct input', limits, 'arbitrary-transport-receipt')
   await machine.run(direct)
   assert.equal((await execute('inspect_agent', {target: direct})).isError, false,
     'Inspection depends on exact prepared exports and grants, not the request ID spelling')
@@ -195,7 +195,7 @@ output: {type: object}
 tools: [echo]
 ---
 export default async function(input, tools) { return tools['echo'](input) }`}
-  const root = await machine.install(buildComposition([source, wrapper], 'entry'), [])
+  const root = await machine.prepare(buildComposition([source, wrapper], 'entry'), [])
   const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
   const tools = developmentTools(developmentAccess(machine), [], allowance, clock)
   const inspect = tools.find(binding => binding.id === 'inspect_agent')!
@@ -229,15 +229,15 @@ test('missing or changed resources isolate an installation, preserve history, an
     const options = { load: compositionLoader(m.catalog, ['model'], javascript) }
     const machine = await compose(path, m.catalog.bindings, 1, options)
     t.after(() => machine.close())
-    const old = await machine.install(buildComposition([source()], 'agent'), ['model'])
-    const healthy = await machine.install(buildComposition([{ path: 'healthy.md', content: `---
+    const old = await machine.prepare(buildComposition([source()], 'agent'), ['model'])
+    const healthy = await machine.prepare(buildComposition([{ path: 'healthy.md', content: `---
 name: healthy
 description: Independent deterministic routine
 language: javascript
 ---
 export default function(input) { return 'Healthy' }
 ` }], 'healthy'), [])
-    const unfinished = await machine.startInstalled(old, 'agent', 'Retained input', liveLimits())
+    const unfinished = await machine.invoke(old, 'agent', 'Retained input', liveLimits())
     const snapshot = (await machine.export()), accepted = machine.inspect(unfinished)
     await machine.close()
     const catalog = scenario === 'missing' ? new ModelCatalog([]) : scenario === 'changed'
@@ -253,7 +253,7 @@ export default function(input) { return 'Healthy' }
     assert.ok('tool' in prepare)
     const refused = await prepare.tool.execute({root: old}, {id: 'unavailable-prepare', signal: new AbortController().signal})
     assert.equal(refused.isError, true, 'preparation cannot present an unavailable retained binding as ready')
-    await assert.rejects(async () => await reopened.startInstalled(old, 'agent', undefined, liveLimits()), /unavailable|grant/)
+    await assert.rejects(async () => await reopened.invoke(old, 'agent', undefined, liveLimits()), /unavailable|grant/)
     assert.deepEqual((await reopened.export()), snapshot)
     assert.ok(!reopened.targets.some(target => target.id === accepted.target.id))
     // Real startup preflight still verifies the current assembly, while the
@@ -268,7 +268,7 @@ export default function(input) { return 'Healthy' }
       { load: compositionLoader(catalog, scenario === 'revoked' ? [] : ['model'], javascript) })
     t.after(() => host.close())
     assert.doesNotThrow(() => checkAssembly(host, assembly))
-    const next = await host.startInstalled(healthy, 'healthy', undefined, liveLimits())
+    const next = await host.invoke(healthy, 'healthy', undefined, liveLimits())
     assert.deepEqual(await host.run(next), { status: 'completed', content: 'Healthy' })
     assert.equal(host.inspect(unfinished).outcome!.status, 'failed')
     assert.equal(host.inspect(unfinished).calls.length, 0, 'unavailable work cannot dispatch under replacement resources')
@@ -279,7 +279,7 @@ export default function(input) { return 'Healthy' }
     t.after(() => restored.close())
     assert.ok(restored.installations.every(item => item.available))
     assert.deepEqual((await restored.export()), after)
-    const fresh = await restored.startInstalled(old, 'agent', 'Fresh explicit work', liveLimits())
+    const fresh = await restored.invoke(old, 'agent', 'Fresh explicit work', liveLimits())
     assert.equal((await restored.run(fresh)).status, 'completed')
     assert.equal(m.requests.length, 1)
     await restored.close()
@@ -298,7 +298,7 @@ tools: [echo]
 ---
 export default async function(input, tools) { return tools['echo']('Hello') }
 ` }], 'code', [], ['echo'])
-  const root = await machine.install(bytes, ['echo']), snapshot = (await machine.export())
+  const root = await machine.prepare(bytes, ['echo']), snapshot = (await machine.export())
   await machine.close()
   for (const [bindings, runtime, pattern] of [[[ { ...echo, version: '2' } ], javascript, /echo/], [[echo], undefined, /JavaScript/]] as const) {
     const reopened = await compose(path, bindings, 1, { load: compositionLoader(catalog, ['echo'], runtime) })
@@ -306,7 +306,7 @@ export default async function(input, tools) { return tools['echo']('Hello') }
     assert.equal(reopened.installations[0]!.available, false)
     assert.match(reopened.installations[0]!.reason!, pattern)
     assert.deepEqual((await reopened.export()), snapshot)
-    await assert.rejects(async () => await reopened.startInstalled(root, 'code', '', liveLimits()), pattern)
+    await assert.rejects(async () => await reopened.invoke(root, 'code', '', liveLimits()), pattern)
     await reopened.close()
   }
   await assert.rejects(compose(path, [echo], 1, { load: () => { throw new Error('Broken loader') } }), /Broken loader/)
@@ -325,7 +325,7 @@ test('a revoked installation cannot dispatch a previously planned Tool even when
   t.after(() => machine.close())
   const held = await machine.start('main', undefined, ['hold'], limits)
   await control.pump()
-  const root = await machine.install(buildComposition([{ path: 'agent.md', content: `---
+  const root = await machine.prepare(buildComposition([{ path: 'agent.md', content: `---
 name: agent
 description: Deferred effect
 language: javascript
@@ -333,7 +333,7 @@ tools: [echo]
 ---
 export default async function(input, tools) { return tools['echo']('work') }
 ` }], 'agent', [], ['echo']), ['echo'])
-  const id = await machine.startInstalled(root, 'agent', undefined, limits)
+  const id = await machine.invoke(root, 'agent', undefined, limits)
   for (let pass = 0; pass < 200 && !machine.inspect(id).calls.length; pass++) {
     await control.pump()
     await new Promise(resolve => setTimeout(resolve, 10))
@@ -374,10 +374,10 @@ test('installation retains the complete graph, is idempotent, survives reopening
   const options = { load: compositionLoader(m.catalog, ['model']) }
   const machine = await compose(path, m.catalog.bindings, 1, options)
   const bytes = buildComposition([source('agent', 'Read [[guide]].'), { path: 'guide.md', content: '---\nname: guide\ndescription: Shared guide\n---\nRetained guidance.' }], 'agent')
-  const original = importBundle(bytes), root = await machine.install(bytes, ['model'])
+  const original = importBundle(bytes), root = await machine.prepare(bytes, ['model'])
   for (const ref of original.memory.closure(original.root)) assert.deepEqual((await machine.value(ref)), original.memory.get(ref))
   const revision = machine.revision
-  assert.equal(await machine.install(bytes, ['model']), root)
+  assert.equal(await machine.prepare(bytes, ['model']), root)
   assert.equal(machine.revision, revision)
   assert.deepEqual((await machine.export(original.root)), bytes)
   assert.equal(m.requests.length, 0, 'installation performs no inference')
@@ -385,7 +385,7 @@ test('installation retains the complete graph, is idempotent, survives reopening
   const reopened = await compose(path, m.catalog.bindings, 1, options)
   t.after(async () => await reopened.close())
   assert.equal(reopened.installations[0]!.root, root)
-  const id = await reopened.startInstalled(root, 'agent', 'Input', liveLimits())
+  const id = await reopened.invoke(root, 'agent', 'Input', liveLimits())
   assert.equal((await reopened.run(id)).status, 'completed')
   assert.match(m.requests[0]!.instructions, /Retained|Shared guide/)
   assert.deepEqual((await reopened.value(original.root)), original.memory.get(original.root))
@@ -397,17 +397,17 @@ test('revised compositions preserve accepted executions and keep recursive call 
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
   t.after(async () => await machine.close())
   const build = (body: string) => buildComposition([source('main', 'Main', 'tools: [child]\n'), source('child', body)], 'main')
-  const first = await machine.install(build('First'), ['model'])
-  const earlier = await machine.startInstalled(first, 'main', 'input', liveLimits())
-  const second = await machine.install(build('Second'), ['model'])
-  const later = await machine.startInstalled(second, 'main', 'input', liveLimits())
+  const first = await machine.prepare(build('First'), ['model'])
+  const earlier = await machine.invoke(first, 'main', 'input', liveLimits())
+  const second = await machine.prepare(build('Second'), ['model'])
+  const later = await machine.invoke(second, 'main', 'input', liveLimits())
   assert.notEqual(machine.inspect(earlier).target.id, machine.inspect(later).target.id)
   assert.deepEqual(await machine.run(earlier), { status: 'completed', content: 'First' })
   assert.deepEqual(await machine.run(later), { status: 'completed', content: 'Second' })
   const child = machine.executions.find(execution => execution.rootId === earlier && execution.parentCallId)!
   assert.ok(child.target.id.startsWith(machine.inspect(earlier).target.version + '/'))
   const recursive = buildComposition([source('loop', 'Self recursion is representable.', 'tools: [loop]\n')], 'loop')
-  const installed = await machine.install(recursive, ['model'])
+  const installed = await machine.prepare(recursive, ['model'])
   const entry = machine.installations.find(item => item.root === installed)!.installation.exports[0]!
   assert.ok(entry.permissions.includes(entry.target))
 })
@@ -418,15 +418,15 @@ test('denied requirements and invalid exports fail before content or installed b
   t.after(async () => await machine.close())
   const bytes = buildComposition([source()], 'agent'), root = importBundle(bytes).root
   const revision = machine.revision, targets = machine.targets
-  await assert.rejects(async () => await machine.install(bytes, []), /outside the supplied permissions/)
-  await assert.rejects(async () => await machine.install(bytes, ['model', 'secret-tool']), /exceed/)
+  await assert.rejects(async () => await machine.prepare(bytes, []), /outside the supplied permissions/)
+  await assert.rejects(async () => await machine.prepare(bytes, ['model', 'secret-tool']), /exceed/)
   await assert.rejects(async () => (await machine.value(root)), /Unknown value/)
   assert.equal(machine.revision, revision)
   assert.deepEqual(machine.targets, targets)
   assert.deepEqual(machine.installations, [])
   const broken = importBundle(bytes)
   const invalid = broken.memory.put({ ...(broken.memory.get(root) as Record<string, Json>), entry: 'missing' })
-  await assert.rejects(async () => await machine.install(exportBundle(broken.memory, invalid), ['model']), /entry/)
+  await assert.rejects(async () => await machine.prepare(exportBundle(broken.memory, invalid), ['model']), /entry/)
   assert.equal(machine.revision, revision)
 })
 
@@ -438,7 +438,7 @@ test('failed and uncertain installation commits cannot publish live bindings; re
     const control = (await Control.open(history, resources, new TestClock(), 1)), machine = new Machine(control, installed)
     store.failAt = history.revision
     store.after = after
-    await assert.rejects(async () => await machine.install(buildComposition([source()], 'agent'), ['model']), /Injected/)
+    await assert.rejects(async () => await machine.prepare(buildComposition([source()], 'agent'), ['model']), /Injected/)
     assert.equal(machine.available, false)
     assert.deepEqual(machine.installations, [])
     assert.equal(resources.targets.length, 1)
@@ -457,7 +457,7 @@ test('a new preferred model does not escape an existing installation grant or pr
   const path = join(directory(), 'state.sqlite'), old = model(() => answer('OLD'))
   const bytes = buildComposition([source()], 'agent')
   const machine = await compose(path, old.catalog.bindings, 1, {load: compositionLoader(old.catalog, ['model'])})
-  const root = await machine.install(bytes, ['model']), snapshot = await machine.export()
+  const root = await machine.prepare(bytes, ['model']), snapshot = await machine.export()
   await machine.close()
   const newer = model(() => answer('NEW'), {...descriptor, connection: 'new-model', id: 'new-generation'})
   const needs = {operation: 'generation' as const, tools: false, structured_output: false}
@@ -468,13 +468,13 @@ test('a new preferred model does not escape an existing installation grant or pr
   t.after(() => reopened.close())
   assert.deepEqual(await reopened.export(), snapshot, 'Catalog extension does not rewrite accepted installation or history')
   assert.equal(reopened.installations.find(item => item.root === root)!.available, true)
-  const id = await reopened.startInstalled(root, 'agent', undefined, liveLimits())
+  const id = await reopened.invoke(root, 'agent', undefined, liveLimits())
   assert.deepEqual(await reopened.run(id), {status: 'completed', content: 'OLD'})
   assert.deepEqual(reopened.inspect(id).permissions, ['model'])
   assert.equal(newer.requests.length, 0)
-  const next = await reopened.install(bytes, grants)
+  const next = await reopened.prepare(bytes, grants)
   assert.notEqual(next, root)
-  const fresh = await reopened.startInstalled(next, 'agent', undefined, liveLimits())
+  const fresh = await reopened.invoke(next, 'agent', undefined, liveLimits())
   assert.deepEqual(await reopened.run(fresh), {status: 'completed', content: 'NEW'})
 })
 
@@ -484,10 +484,10 @@ test('one portable composition binds independently to two catalogs and never imp
     const m = model(() => answer(name), { ...descriptor, connection: name, provider: name, id: name })
     const machine = await compose(join(dir, `${index}.sqlite`), m.catalog.bindings, 1, { load: compositionLoader(m.catalog, [name]) })
     try {
-      const root = await machine.install(bytes, [name])
+      const root = await machine.prepare(bytes, [name])
       installations.push(root)
       assert.deepEqual((await machine.export(importBundle(bytes).root)), bytes)
-      const id = await machine.startInstalled(root, 'agent', undefined, liveLimits())
+      const id = await machine.invoke(root, 'agent', undefined, liveLimits())
       assert.deepEqual(await machine.run(id), { status: 'completed', content: name })
       assert.deepEqual(machine.inspect(id).permissions, [name])
     } finally { await machine.close() }
@@ -525,8 +525,8 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const machine = await compose(path, bindings, 1, options)
   t.after(() => machine.close())
   const sources = [source('builder', 'Build, install, start and inspect the requested agent.', `tools: [${developmentNames.join(', ')}]\n`)]
-  const developer = await machine.install(buildComposition(sources, 'builder', [], developmentNames), ['model', ...developmentNames])
-  const id = await machine.startInstalled(developer, 'builder', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
+  const developer = await machine.prepare(buildComposition(sources, 'builder', [], developmentNames), ['model', ...developmentNames])
+  const id = await machine.invoke(developer, 'builder', 'Create a simple agent and test it.', { ...liveLimits(), calls: 60, steps: 60 })
   // Use the same clock domain as the host for independently started work.
   clock.time = Date.now()
   const outcome = await machine.run(id)
@@ -570,7 +570,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(removed.isError, false)
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
   assert.equal(reopenedAgents.instance(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled instance and outcome')
-  const next = await reopened.startInstalled(created.root, 'created', 'Again', liveLimits())
+  const next = await reopened.invoke(created.root, 'created', 'Again', liveLimits())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Created agent result.' })
 })
 
@@ -588,7 +588,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2,
     { load: compositionLoader(m.catalog, ['model']), clock })
   t.after(() => machine.close())
-  const root = await machine.install(buildComposition([source()], 'agent'), ['model'])
+  const root = await machine.prepare(buildComposition([source()], 'agent'), ['model'])
   const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
   const execute = (name: string, args: Json, signal = new AbortController().signal) => {
     const binding = tools.find(binding => binding.id === name)!
@@ -654,7 +654,7 @@ export default function(input) { return input*2 }
   const invalid = await execute('build_agent', {sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'})
   assert.equal(invalid.isError, true)
   assert.match(JSON.stringify(invalid.content), /main.md: Invalid native source YAML:.*line 2, column/)
-  const root = await machine.install(buildComposition(sources, 'main'), [])
+  const root = await machine.prepare(buildComposition(sources, 'main'), [])
   const before = machine.executions.length
   const rejected = await execute('start_agent', {root,entry:'main',input:{count:'wrong'}})
   assert.equal(rejected.isError, true)
@@ -687,7 +687,7 @@ language: javascript
 tools: [first, second]
 ---
 export default async function(input, tools) { await Promise.all([tools.first(),tools.second()]); return 'Both finished' }` }]
-  const root = await machine.install(buildComposition(sources, 'parallel'), ['model'])
+  const root = await machine.prepare(buildComposition(sources, 'parallel'), ['model'])
   const clock = new TestClock()
   clock.time = Date.now()
   clock.wait = async () => { assert.fail('Queued sibling needs the observation slot') }
@@ -758,7 +758,7 @@ test('development composition independently inspects artifacts, routes review cr
       ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
       { load: compositionLoader(catalog, grants, javascript) })
     try {
-      const root = await machine.install(buildComposition([{ path: 'artifact.md', content: `---
+      const root = await machine.prepare(buildComposition([{ path: 'artifact.md', content: `---
 name: artifact
 description: Actual installed evidence.
 language: javascript
@@ -791,8 +791,8 @@ export default function(input) { return 'Actual artifact result' }` }], 'artifac
           + (name === 'work' || name.startsWith('check') ? body : 'Builder')}
       })
       sources.push({path:'evidence.js',content:readFileSync('bundles/development/evidence.js','utf8')})
-      const composition = await machine.install(buildComposition(sources, 'developer_work', [], requirements), grants)
-      const id = await machine.startInstalled(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
+      const composition = await machine.prepare(buildComposition(sources, 'developer_work', [], requirements), grants)
+      const id = await machine.invoke(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
       const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
       const accepted = !wrongIdentity && acceptAt <= 3
       assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
@@ -824,8 +824,8 @@ test('task code uses typed verdicts, carries feedback and never promotes a faile
     const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
       { load: compositionLoader(m.catalog, ['model'], javascript) })
     t.after(() => machine.close())
-    const root = await machine.install(buildComposition(sources, 'task_work'), ['model'])
-    const id = await machine.startInstalled(root, 'task_work', 'Deliver READY.', { ...liveLimits(), calls: 32, steps: 32 })
+    const root = await machine.prepare(buildComposition(sources, 'task_work'), ['model'])
+    const id = await machine.invoke(root, 'task_work', 'Deliver READY.', { ...liveLimits(), calls: 32, steps: 32 })
     const outcome = await machine.run(id)
     assert.equal(outcome.status, mode === 'invalid' ? 'failed' : 'completed')
     assert.equal(checks, mode === 'accept' ? 2 : 3)
@@ -848,7 +848,7 @@ test('data admission and history exchange preserve content without treating a ro
   t.after(async () => await restored.close())
   assert.deepEqual((await restored.export(root)), bytes)
   assert.equal((await restored.value(leaf)) && address((await restored.value(leaf))), leaf)
-  await assert.rejects(async () => await restored.startInstalled(root, 'anything', undefined, liveLimits()), /loader/)
+  await assert.rejects(async () => await restored.invoke(root, 'anything', undefined, liveLimits()), /loader/)
   const empty = buildComposition([], null, [])
   assert.equal(readComposition(ref => importBundle(empty).memory.get(ref), importBundle(empty).root).definition.entry, null)
 })
@@ -870,13 +870,13 @@ test('model calls import aliases in one batch, and portable code calls the same 
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 4,
     { load: compositionLoader(m.catalog, ['model'], javascript) })
   try {
-    const installed = await machine.install(library, ['model'])
+    const installed = await machine.prepare(library, ['model'])
     const imports = [{ name: 'validate', bundle: library, export: 'review' }]
-    const modelAgent = await machine.install(buildComposition([source('agent', 'Caller', 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
-    const codeAgent = await machine.install(buildComposition([code('agent', `export default async function(input, tools) { return tools['validate'](input) }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
-    const first = await machine.startInstalled(modelAgent, 'agent', 'Run both', {...liveLimits(),calls:64,steps:128})
+    const modelAgent = await machine.prepare(buildComposition([source('agent', 'Caller', 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
+    const codeAgent = await machine.prepare(buildComposition([code('agent', `export default async function(input, tools) { return tools['validate'](input) }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
+    const first = await machine.invoke(modelAgent, 'agent', 'Run both', {...liveLimits(),calls:64,steps:128})
     assert.deepEqual(await machine.run(first), { status: 'completed', content: 'FIRST | SECOND' })
-    const second = await machine.startInstalled(codeAgent, 'agent', 'third', liveLimits())
+    const second = await machine.invoke(codeAgent, 'agent', 'third', liveLimits())
     assert.deepEqual(await machine.run(second), { status: 'completed', content: 'THIRD' })
     const target = machine.installations.find(item => item.root === installed)!.installation.exports[0]!.target
     assert.equal(machine.inspect(first).calls.filter(call => call.target?.id === target).length, 2)

@@ -1,0 +1,28 @@
+routines:
+  - agent
+entry: calorie_tracker
+exports:
+  - diary
+requirements:
+  - get_state
+  - set_state
+resources:
+  - uri: file:///index.html
+    mimeType: text/html
+    path: web/index.html
+interfaces:
+  - name: diary
+    title: Plate · Food diary
+    fallback: Photograph meals, save nutrition estimates and keep your food diary.
+    format: html
+    index: file:///index.html
+    entry: calorie_tracker
+    actions:
+      - name: diary
+        entry: diary
+        uses: 128
+        limits:
+          calls: 32
+          steps: 128
+          concurrency: 2
+          timeout: 300000

@@ -13,6 +13,7 @@ import { JavaScript } from '../../adapters/code/javascript.ts'
 import type { Store } from '../../machine/history/store.ts'
 import { html } from './presentation.ts'
 import { isObject } from '../../utils/object.ts'
+import {developmentTools, developmentAccess} from '../../composition/development.ts'
 
 // Actual native conversation + code handlers. Only provider replies are
 // controlled; both interfaces reach the same retained domain state through Tools.
@@ -30,11 +31,12 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
       }}]}
     return Response.json({choices: [{finish_reason: last.role === 'tool' ? 'stop' : 'tool_calls', message}], usage: {prompt_tokens: 20, completion_tokens: 10}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input']
+  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input', 'start_agent']
   let ui!: UIHost
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock)
-    return [...catalog.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user')]
+    return [...catalog.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user'),
+      ...developmentTools(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock)]
   }, 2, {load: compositionLoader(catalog, grants, code)})
   const sources = [{path: 'notebook.md', content: `---
 name: notebook
@@ -56,11 +58,12 @@ export default async function(input, tools) { const instance=await tools.get_ins
   const result=await tools.get_state({key});
   ${write ? `return tools.set_state({key,version:result.version,value:[...(result.value || []),input.note]});` : 'return result;'} }` } ))]
   const document = html.replace("deliver('save', document.querySelector('#note').value)", "deliver('save', {note: document.querySelector('#note').value})").replace("deliver('load', null)", "deliver('load', {})")
+    .replace('</body>', `${Array.from({length:40},(_,i)=>`<p>Saved note ${i+1}</p>`).join('')}</body>`)
   const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(document).toString('base64')}]
   const offer = {name: 'notes', title: 'Instance notes', fallback: 'Notes shared with this agent instance.', format: 'html' as const, scope: 'instance' as const,
     entry: 'notebook', index: 'file:///index.html', actions: ['save', 'load'].map(name => ({name, entry: name === 'save' ? 'save' : 'read_notes', uses: 32,
       limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
-  const root = await machine.install(buildComposition(sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], resources, [offer]), grants)
+  const root = await machine.prepare(buildComposition(sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], resources, [offer]), grants)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports.find(item => item.name === 'notebook')!
   const agents = new Agents(machine, {entry, limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, clock)
   const chat = async (instanceId: string, content: string, id: string) => {

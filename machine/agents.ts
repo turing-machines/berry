@@ -8,7 +8,7 @@ import { isObject } from '../utils/object.ts'
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
 type ListedEntry = PublicEntry & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string; selection?: Machine['selections'][number] }>
 export type Configuration = Readonly<{
-  entry: PublicEntry
+  entry?: PublicEntry | undefined
   exports?: readonly PublicEntry[]
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   executionId?: string
@@ -27,21 +27,21 @@ export class Agents {
   readonly #previews = new Map<string, Promise<string>>()
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
-    if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry.target) {
+    if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry?.target) {
       throw new Error('Startup execution does not match the configured entry')
     }
     this.#machine = machine
     this.#configuration = immutable(configuration)
     this.#clock = clock
   }
-  get entry(): string { return this.#configuration.entry.target }
+  get entry(): string | undefined { return this.#configuration.entry?.target }
 
   #public() {
     const configured = this.#machine.targets, installed = this.#machine.installations, selections = this.#machine.selections
     if (this.#targets === configured && this.#installations === installed && this.#selections === selections) return this.#entries
     const targets = new Map(configured.map(target => [target.id, target]))
     const entries = new Map<string, ListedEntry>()
-    for (const entry of [this.#configuration.entry, ...(this.#configuration.exports ?? [])]) {
+    for (const entry of [...(this.#configuration.entry ? [this.#configuration.entry] : []), ...(this.#configuration.exports ?? [])]) {
       const target = targets.get(entry.target)
       if (target) entries.set(target.id, { ...entry, definition: target.definition, available: true })
     }
@@ -49,7 +49,8 @@ export class Agents {
       const selected = installed.find(item => item.root === selection.root)
       if (!selected) continue
       const {installation, available, reason} = selected
-      for (const entry of installation.exports) if (!entries.has(entry.target)) entries.set(`installation:${address([selection.id, entry.name]).slice(7)}`, {...entry, selection,
+      const entry = installation.exports.find(entry => entry.name === selected.entry)
+      if (entry && !entries.has(entry.target)) entries.set(`installation:${address([selection.id, entry.name]).slice(7)}`, {...entry, selection,
         definition: installation.bindings.find(target => target.id === entry.target)!.definition, available,
         ...(reason === undefined ? {} : { reason })})
     }
@@ -84,7 +85,7 @@ export class Agents {
   }
 
   #retained(target: string) {
-    const configured = [this.#configuration.entry, ...(this.#configuration.exports ?? [])].find(entry => entry.target === target)
+    const configured = [this.#configuration.entry, ...(this.#configuration.exports ?? [])].find(entry => entry?.target === target)
     if (configured) return {...configured, available: this.#machine.targets.some(item => item.id === target)}
     for (const {installation, available, reason} of this.#machine.installations) {
       const entry = installation.exports.find(entry => entry.target === target)
@@ -178,6 +179,7 @@ export class Agents {
     return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), request)
   }
   startEntry(input: Json | undefined, requestId: string): Promise<string> {
+    if (!this.entry) throw new Error('No default entry is configured; invoke an explicit prepared export')
     return this.start(this.entry, input, requestId)
   }
   resume(id: string): Promise<string> {

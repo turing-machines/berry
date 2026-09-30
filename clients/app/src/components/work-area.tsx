@@ -1,0 +1,59 @@
+import {useEffect, useState, type ReactNode} from 'react'
+import {Text, View} from 'react-native'
+import type {Storage} from '../conversation.ts'
+import {Splitter} from '../platform/splitter'
+import {useTheme} from '../theme.tsx'
+import {Button} from './button.tsx'
+
+// The frame owns presentation geometry only. Closing a view, stopping work and
+// selecting an auxiliary panel remain explicit actions of its caller.
+export function WorkArea({title, status, problem = false, actions, close, auxiliary, wide = false, storage, children}: {
+  title: string; status?: string | undefined; problem?: boolean; actions?: ReactNode; close?: (() => void) | undefined;
+  auxiliary?: ((resizing: boolean) => ReactNode) | undefined; wide?: boolean; storage?: Storage; children: ReactNode
+}) {
+  const {color} = useTheme()
+  const [width, setWidth] = useState(0)
+  const [dockWidth, setDockWidth] = useState<number>()
+  const [resizing, setResizing] = useState(false)
+  const maximum = Math.max(280, width - 8 - 320)
+  const size = Math.max(280, Math.min(maximum, dockWidth ?? (wide ? width * 0.55 : 420)))
+  const docked = width >= 832
+  useEffect(() => {
+    let active = true
+    void storage?.read('dock-width').then(value => {
+      if (active && value !== null && Number.isFinite(Number(value)) && Number(value) >= 280) setDockWidth(Number(value))
+    }).catch(() => {})
+    return () => {active = false}
+  }, [storage])
+  useEffect(() => {
+    if (dockWidth === undefined || resizing) return
+    const timer = setTimeout(() => {void storage?.write('dock-width', String(dockWidth)).catch(() => {})}, 250)
+    return () => clearTimeout(timer)
+  }, [dockWidth, resizing, storage])
+  return <View style={{flex: 1, minWidth: 0, minHeight: 0, backgroundColor: color.ground}}>
+    <View nativeID="workspace-header" style={{minHeight: 64, paddingHorizontal: 18, paddingVertical: 10,
+      flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border}}>
+      <View style={{flex: 1, minWidth: 0}}>
+        <Text numberOfLines={1} style={{fontSize: 17, fontWeight: '600', color: color.ink}}>{title}</Text>
+        {!!status && <Text numberOfLines={1} style={{fontSize: 10, color: problem ? color.danger : color.muted}}>{status}</Text>}
+      </View>
+      <View style={{flexDirection: 'row', gap: 4, alignItems: 'center'}}>
+        {actions}
+        {close && <Button label="Close view" icon="close-outline" compact onPress={close} />}
+      </View>
+    </View>
+    <View style={{flex: 1, minHeight: 0, flexDirection: 'row'}} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      <View nativeID="workspace-main" style={{flex: 1, minWidth: 0, minHeight: 0}}>{children}</View>
+      {auxiliary && <>
+        {docked && <Splitter value={size} min={280} max={maximum} onChange={setDockWidth} onDrag={setResizing} />}
+        {/* Pointer capture owns DOM dragging. Toggling iframe hit testing here
+            can strand a Windows wheel gesture outside the embedded document.
+            Native browser guests manage their own visibility via resizing. */}
+        <View nativeID="workspace-dock" style={[{minHeight: 0, backgroundColor: color.surface},
+          docked ? {width: size, borderLeftWidth: 1, borderColor: color.border} : {position: 'absolute', inset: 0}]}>
+          {auxiliary(resizing)}
+        </View>
+      </>}
+    </View>
+  </View>
+}

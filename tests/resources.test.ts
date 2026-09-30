@@ -48,9 +48,9 @@ test('shared bytes have one address; installed resources survive revisions, rest
   assert.deepEqual(bytes, build([resource('file:///copy.bin'), resource()]), 'source order does not affect identity')
   const path = join(directory(t), 'machine.sqlite'), machine = await compose(path, [], 4, options)
   t.after(() => machine.close())
-  const root = await machine.install(bytes, [])
-  const pending = await machine.startInstalled(root, 'reader', { uri: 'file:///data.bin' }, budget())
-  const revised = await machine.install(build([resource(undefined, 'AQID')]), [])
+  const root = await machine.prepare(bytes, [])
+  const pending = await machine.invoke(root, 'reader', { uri: 'file:///data.bin' }, budget())
+  const revised = await machine.prepare(build([resource(undefined, 'AQID')]), [])
   const snapshot = await machine.export()
   await machine.close()
   const reopened = await compose(path, [], 4, options)
@@ -59,31 +59,31 @@ test('shared bytes have one address; installed resources survive revisions, rest
   assert.deepEqual(await reopened.export(), snapshot, 'rebinding has no journal effects')
   const expected = { status: 'completed', content: { parts: [{ mediaType: 'application/octet-stream', raw: resource().blob }] } }
   assert.deepEqual(await reopened.run(pending), expected)
-  const next = await reopened.startInstalled(revised, 'reader', { uri: 'file:///data.bin' }, budget())
+  const next = await reopened.invoke(revised, 'reader', { uri: 'file:///data.bin' }, budget())
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: { parts: [{ mediaType: 'application/octet-stream', raw: 'AQID' }] } })
   assert.notEqual(reopened.inspect(pending).calls[0]!.target!.id, reopened.inspect(next).calls[0]!.target!.id)
   const receiver = await compose(join(directory(t), 'receiver.sqlite'), [], 4, options)
   t.after(() => receiver.close())
   const transferredBytes = await reopened.export(decoded.root)
   assert.deepEqual(transferredBytes, bytes)
-  const transferred = await receiver.install(transferredBytes, [])
-  const run = await receiver.startInstalled(transferred, 'reader', { uri: 'file:///copy.bin' }, budget())
+  const transferred = await receiver.prepare(transferredBytes, [])
+  const run = await receiver.invoke(transferred, 'reader', { uri: 'file:///copy.bin' }, budget())
   assert.deepEqual(await receiver.run(run), expected)
 })
 
 test('resource URI grants are local; invalid UTF-8 fails and empty files retain exact content', async t => {
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 4, options)
   t.after(() => machine.close())
-  const first = await machine.install(build([resource(), resource('file:///empty.txt', '')]), [])
-  await machine.install(build([resource('file:///private.txt', 'c2VjcmV0')]), [])
+  const first = await machine.prepare(build([resource(), resource('file:///empty.txt', '')]), [])
+  await machine.prepare(build([resource('file:///private.txt', 'c2VjcmV0')]), [])
   for (const uri of ['file:///etc/passwd', 'https://example.com/data.bin', 'file:///private.txt']) {
-    const id = await machine.startInstalled(first, 'reader', { uri }, budget())
+    const id = await machine.invoke(first, 'reader', { uri }, budget())
     assert.equal((await machine.run(id)).status, 'failed', uri)
   }
-  const invalid = await machine.startInstalled(first, 'reader', { uri: 'file:///data.bin', encoding: 'utf8' }, budget())
+  const invalid = await machine.invoke(first, 'reader', { uri: 'file:///data.bin', encoding: 'utf8' }, budget())
   assert.equal((await machine.run(invalid)).status, 'failed')
   for (const encoding of ['utf8', 'base64']) {
-    const id = await machine.startInstalled(first, 'reader', { uri: 'file:///empty.txt', encoding }, budget())
+    const id = await machine.invoke(first, 'reader', { uri: 'file:///empty.txt', encoding }, budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: { parts: [encoding === 'utf8' ? { text: '' } : { mediaType: 'application/octet-stream', raw: '' }] } })
   }
 })
@@ -101,13 +101,13 @@ test('invalid descriptors, collisions and corrupt resource content fail before p
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 4, options)
   t.after(() => machine.close())
   const before = machine.revision, targets = machine.targets
-  await assert.rejects(machine.install(exportBundle(decoded.memory, corrupt), []), /base64/)
+  await assert.rejects(machine.prepare(exportBundle(decoded.memory, corrupt), []), /base64/)
   assert.equal(machine.revision, before)
   assert.deepEqual(machine.targets, targets)
   const archive = JSON.parse(Buffer.from(bytes).toString())
   const ref = definition.resources![0]!.blob.$ref
   archive.values[archive.values.findIndex((value: Json) => address(value) === ref)] = 'AQID'
-  await assert.rejects(machine.install(Buffer.from(JSON.stringify(archive)), []))
+  await assert.rejects(machine.prepare(Buffer.from(JSON.stringify(archive)), []))
   assert.equal(machine.revision, before)
 })
 
@@ -115,13 +115,13 @@ test('an imported resource library is self-contained and shared by two callers a
   const library = buildComposition([reader], null, ['reader'], [], [], [resource()])
   const delegate = (name: string) => buildComposition([code(name, `export default async function(input, tools) { return tools['library'](input) }`, ['library'])], name, [], [], [{ name: 'library', bundle: library, export: 'reader' }])
   const path = join(directory(t), 'state.sqlite'), machine = await compose(path, [], 4, options)
-  const first = await machine.install(delegate('first'), []), second = await machine.install(delegate('second'), [])
+  const first = await machine.prepare(delegate('first'), []), second = await machine.prepare(delegate('second'), [])
   await machine.close()
   const reopened = await compose(path, [], 4, options)
   t.after(() => reopened.close())
   assert.equal(reopened.targets.filter(target => target.definition.name === 'read_resource').length, 1)
   for (const [root, name] of [[first, 'first'], [second, 'second']] as const) {
-    const id = await reopened.startInstalled(root, name, { uri: 'file:///data.bin' }, budget())
+    const id = await reopened.invoke(root, name, { uri: 'file:///data.bin' }, budget())
     assert.deepEqual(await reopened.run(id), { status: 'completed', content: { parts: [{ mediaType: 'application/octet-stream', raw: resource().blob }] } })
   }
 })
@@ -142,7 +142,7 @@ test('source and built startup use identical resources after source removal, wit
   const machine = await compose(join(path, 'state.sqlite'), assembly.bindings, 1, { load: assembly.load })
   t.after(() => machine.close())
   checkAssembly(machine, assembly)
-  const id = await machine.start(assembly.entry.target, undefined, assembly.entry.permissions, budget())
+  const id = await machine.start(assembly.entry!.target, undefined, assembly.entry!.permissions, budget())
   assert.deepEqual(await machine.run(id), { status: 'completed', content: { items: 2, total: 15 } })
 })
 
@@ -192,8 +192,8 @@ test('a prompt entry reads packaged image bytes as a Tool result through both pr
     const source = { path: 'vision.md', content: '---\nname: vision\ndescription: Read a packaged image\nmodel: {select: {operation: generation, input_modalities: [image]}}\ntools: [read_resource]\n---\nRead file:///image.png and describe it.' }
     const machine = await compose(join(directory(t), 'state.sqlite'), catalog.bindings, 4, { load: compositionLoader(catalog, [connection]) })
     t.after(() => machine.close())
-    const root = await machine.install(buildComposition([source], 'vision', [], [], [], [{ uri: 'file:///image.png', mimeType: 'image/png', blob: png }]), [connection])
-    const id = await machine.startInstalled(root, 'vision', 'Describe the packaged image.', budget())
+    const root = await machine.prepare(buildComposition([source], 'vision', [], [], [], [{ uri: 'file:///image.png', mimeType: 'image/png', blob: png }]), [connection])
+    const id = await machine.invoke(root, 'vision', 'Describe the packaged image.', budget())
     assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Observed' })
     assert.equal(requests.length, 2)
     const message = requests[1].messages.at(-2)

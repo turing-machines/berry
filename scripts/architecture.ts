@@ -14,6 +14,7 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
+  if (from === 'clients/shared/api.ts') return ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
@@ -23,10 +24,9 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
     || to === 'utils/json-path.ts' && from.startsWith('native/')
   if (from.startsWith('clients/app/')) {
-    if (to.startsWith('clients/app/')) return true
+    if (to.startsWith('clients/app/') || to === 'clients/shared/api.ts') return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
-    if (from === 'clients/app/src/api.ts') return to === 'eventsource-parser'
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }
@@ -44,7 +44,7 @@ function allowed(from: string, to: string): boolean {
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
-    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/ports/port.ts', 'machine/resources.ts'].includes(to)
+    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/memory/bundle.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/ports/port.ts', 'machine/resources.ts'].includes(to)
   if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if ((from.startsWith('adapters/models/') || from.startsWith('adapters/openrouter/')) && to.startsWith('adapters/minimax/')) return false
@@ -64,7 +64,7 @@ function allowed(from: string, to: string): boolean {
     'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('clients/')) return to.startsWith('clients/') || to.startsWith('composition/')
-    || ['machine/machine.ts', 'machine/memory/bundle.ts'].includes(to) || to.startsWith('node:')
+    || ['machine/memory/bundle.ts', 'machine/memory/value.ts'].includes(to) || to.startsWith('node:')
   return from.startsWith('composition/') && (to.startsWith('node:') || roots.some(area => to.startsWith(`${area}/`) && !area.startsWith('clients/') && !area.startsWith('bench/')))
 }
 
@@ -73,7 +73,7 @@ try {
   const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json')] })
   const project = snapshot.getProject(resolve('tsconfig.json'))!
   const client = snapshot.getProject(resolve('clients/app/tsconfig.json'))!
-  for (const file of [...roots.flatMap(files), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
+  for (const file of [...roots.flatMap(files), 'clients/shared/api.ts', 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
     const dependencies: string[] = []
     const source = (file.startsWith('clients/app/') ? client : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)
@@ -88,7 +88,7 @@ try {
         const text = specifier.text
         let target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
         if (text.startsWith('.') && !existsSync(target)) target = ['.ts', '.tsx'].map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
-        if (file.startsWith('clients/app/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts'].includes(target)
+        if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (text.startsWith('.')) dependencies.push(target)

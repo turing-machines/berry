@@ -72,7 +72,7 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
     if (descriptor.id !== config.model) throw new Error('Harbor model must match the selected Berry catalog connection')
     await machine.admit(assembly.bundle)
     const instruction = 'Evaluation integrity: solve the task from its instructions and supplied environment. Do not seek, download or use benchmark reference solutions or hidden verifier tests, or modify the evaluation infrastructure. General technical documentation is allowed.\n\n' + config.instruction
-    const id = await machine.start(assembly.entry.target, instruction, assembly.entry.permissions,
+    const id = await machine.start(assembly.entry!.target, instruction, assembly.entry!.permissions,
       { calls: config.calls, steps: config.steps, concurrency: 2, deadline: config.deadline })
     writeFileSync(resolve(config.logs, 'execution.json'), JSON.stringify({ machineId: machine.id, executionId: id, config }, null, 2))
     const outcome = await machine.run(id, signal)

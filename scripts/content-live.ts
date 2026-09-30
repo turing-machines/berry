@@ -34,7 +34,7 @@ try {
       { path: 'calculate.md', content: readFileSync('bundles/resources/main.md', 'utf8') },
     ], null, ['guide'], [], [], [{ uri: 'file:///table.json', mimeType: 'application/json',
       blob: readFileSync('bundles/resources/table.json').toString('base64') }])
-    const installedLibrary = await machine.install(library, grants)
+    const installedLibrary = await machine.prepare(library, grants)
     const tools = developmentTools(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 }, new SystemClock())
     const build = tools.find(tool => tool.id === 'build_agent')!
     assert.ok('tool' in build)
@@ -43,9 +43,9 @@ try {
     { id: 'build-live-content', signal: new AbortController().signal })
     assert.equal(built.isError, false, JSON.stringify(built.content))
     const consumer = await machine.export((built.content as { root: string }).root)
-    const installed = await machine.install(consumer, grants)
+    const installed = await machine.prepare(consumer, grants)
     assert.equal(requests.length, 0)
-    const id = await machine.startInstalled(installed, 'report_assistant',
+    const id = await machine.invoke(installed, 'report_assistant',
       'After loading the instructions, calculate the report twice in one tool-call batch. Return one object if both results agree.',
       { calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 60000 })
     const outcome = await machine.run(id)

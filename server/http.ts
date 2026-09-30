@@ -3,13 +3,17 @@ import { once } from 'node:events'
 import { timingSafeEqual } from 'node:crypto'
 import type { Machine } from '../machine/machine.ts'
 import type { Agents } from '../machine/agents.ts'
-import { immutable, type Json } from '../machine/memory/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
 import type { Resource } from './resource.ts'
-import { HTTPError, object, body } from './request.ts'
+import { HTTPError, object, body, bodyBytes } from './request.ts'
+import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
+import { validateLimits, type Limits } from '../machine/control/limits.ts'
+import type { Clock } from '../machine/control/clock.ts'
 
 export type Configuration = Readonly<{
   token: string
+  limits: Omit<Limits, 'deadline'> & Readonly<{timeout: number}>
   clientOrigin?: string
 }>
 
@@ -23,6 +27,7 @@ export class Server {
   readonly closed: Promise<void>
   readonly #machine: Machine
   readonly #agents: Agents
+  readonly #clock: Clock
   readonly #configuration: Configuration
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
@@ -34,7 +39,7 @@ export class Server {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, resources: readonly Resource[] = [], reset?: () => void) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
     this.#reset = reset
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
       || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
@@ -48,6 +53,8 @@ export class Server {
       }
     }
     this.#machine = machine
+    this.#clock = clock
+    validateLimits({...configuration.limits, deadline: configuration.limits.timeout}, 0)
     this.#agents = agents
     this.#configuration = immutable(configuration)
     let settle!: (error?: unknown) => void
@@ -149,22 +156,55 @@ export class Server {
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
       const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
-      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isCallRead) || !['after', 'limit'].includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isCallRead || isExport)
+        || !(isExport ? ['bytes', 'values'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
-        const executionId = this.#agents.current(this.#agents.entry)
+        const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
           revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(),
           ...(executionId === undefined ? {} : { executionId }) })
+      } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
+        json({items: this.#machine.targets})
+      } else if (resource === 'bundles' && path.length === 1 && request.method === 'POST') {
+        const bytes = await bodyBytes(request, bundleLimits.bytes)
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        json({root: await this.#operation(() => this.#machine.admit(bytes))})
+      } else if (isExport) {
+        const allowance = {bytes: integer(url.searchParams.get('bytes'), bundleLimits.bytes), values: integer(url.searchParams.get('values'), bundleLimits.values)}
+        const stream = await this.#operation(async () => { validateBundleLimits(allowance); return this.#machine.exportStream(id, allowance) })
+        const first = await this.#operation(() => stream.next())
+        clearTimeout(timeout)
+        timeout = undefined
+        response.writeHead(200, {'content-type': 'application/json'})
+        try {
+          const write = async (chunk: Uint8Array) => {
+            if (!response.write(chunk)) await once(response, 'drain', {signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10000)])})
+          }
+          if (!first.done) await write(first.value)
+          for await (const chunk of stream) { lifetime.signal.throwIfAborted(); await write(chunk) }
+          response.end()
+        } finally { await stream.return?.(undefined) }
+      } else if (resource === 'preparations' && path.length === 1 && request.method === 'POST') {
+        const data = object(await body(request), ['root', 'permissions'])
+        if (typeof data.root !== 'string' || !Array.isArray(data.permissions) || data.permissions.some(id => typeof id !== 'string')) throw new HTTPError(400, 'Preparation requires root and permissions')
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        const root = await this.#operation(async () => this.#machine.prepare(await this.#machine.export(data.root as string), data.permissions as string[]))
+        json(this.#machine.installations.find(item => item.root === root))
+      } else if (resource === 'preparations' && path.length === 1 && request.method === 'GET') {
+        json({items: this.#machine.installations})
       } else if (resource === 'installations' && path.length === 1 && request.method === 'GET') {
-        json({items: this.#machine.installations, selections: this.#machine.selections})
+        json({selections: this.#machine.selections})
       } else if (resource === 'installations' && id && path.length === 2 && request.method === 'POST') {
         const data = object(await body(request), ['version', 'root'])
         if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string') throw new HTTPError(400, 'Selection requires version and root or null')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        json(await this.#machine.selectInstallation(id, data.version as number, data.root as string | null))
+        json(await this.#operation(() => this.#machine.selectInstallation(id, data.version as number, data.root as string | null)))
       } else if (resource === 'calls' && path.length === 1 && request.method === 'GET') {
         json(this.#machine.unresolvedCalls)
       } else if (resource === 'calls' && id && action === 'reconcile' && request.method === 'POST') {
@@ -172,7 +212,7 @@ export class Server {
         if (typeof data['reason'] !== 'string') throw new HTTPError(400, 'Reconciliation requires a reason')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        await this.#machine.reconcile(id, data['reason'])
+        await this.#operation(() => this.#machine.reconcile(id, data['reason'] as string))
         json({ unresolvedCalls: this.#machine.unresolvedCalls })
       } else if (resource === 'agents' && id && action === 'open' && request.method === 'POST') {
         object(await body(request), [])
@@ -234,11 +274,17 @@ export class Server {
           } finally { await iterator.return?.() }
         } else throw new HTTPError(404, 'Unknown resource endpoint')
       } else if (resource === 'executions' && path.length === 1 && request.method === 'POST') {
-        const value = object(await body(request), ['requestId', 'input'])
+        const value = object(await body(request), ['requestId', 'input', 'root', 'entry'])
         if (typeof value.requestId !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(value.requestId)) throw new HTTPError(400, 'Invalid requestId')
+        const explicit = value.root !== undefined || value.entry !== undefined
+        if (explicit && (typeof value.root !== 'string' || typeof value.entry !== 'string')) throw new HTTPError(400, 'Invocation requires a prepared root and export entry')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const executionId = await this.#agents.startEntry(value.input, value.requestId)
+        const {timeout, ...limits} = this.#configuration.limits
+        const executionId = await this.#operation(() => explicit
+          ? this.#machine.invoke(value.root as string, value.entry as string, value.input, {...limits, deadline: this.#clock.now() + timeout},
+            `instance:${address(['invoke', value.root!, value.entry!, value.requestId!]).slice(7)}`)
+          : this.#agents.startEntry(value.input, value.requestId as string))
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'executions' && id && request.method === 'POST' && action === 'resume') {
         object(await body(request), [])
@@ -302,6 +348,14 @@ export class Server {
       clearTimeout(timeout)
       lifetime.abort()
       response.removeListener('close', closed)
+    }
+  }
+
+  async #operation<T>(action: () => Promise<T>): Promise<T> {
+    try { return await action() }
+    catch (error) {
+      if (!this.#machine.available) throw error
+      throw new HTTPError(409, error instanceof Error ? error.message : 'Machine rejected the operation')
     }
   }
 }

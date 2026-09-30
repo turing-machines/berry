@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { developmentFixture } from './fixtures/development.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { Api } from '../clients/app/src/api.ts'
+import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { developmentNames } from '../composition/development.ts'
 
@@ -36,7 +36,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   }
   await client.connect()
   assert.deepEqual(client.snapshot().agents!.map(agent => agent.name), ['assistant', 'developer'])
-  assert.ok(!fixture.assembly.entry.permissions.includes('developer_work'), 'Assistant does not implicitly own the developer composition')
+  assert.ok(!fixture.assembly.entry!.permissions.includes('developer_work'), 'Assistant does not implicitly own the developer composition')
   await client.edit({ text: 'Assistant draft', attachments: [] })
   const developer = client.snapshot().agents!.find(agent => agent.name === 'developer')!
   await client.select(developer.id)
@@ -120,7 +120,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.ok(client.snapshot().instances!.every(instance => !fixture.machine.inspect(instance.id).requestId?.startsWith('agent:')),
     'Reopening must not promote retained test executions into user instances')
   assert.ok(fixture.machine.inspect(trial.id), 'Test evidence remains inspectable in history')
-  await client.select(fixture.assembly.entry.target)
+  await client.select(fixture.assembly.entry!.target)
   assert.equal(client.snapshot().draft.text, 'Assistant draft')
   assert.equal(fixture.requests.length, 0)
 })

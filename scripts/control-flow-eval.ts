@@ -97,8 +97,8 @@ for(const scenario of selected){
   const result:any={name:scenario.name,status:'failed',input:scenario.input,entry:scenario.entry,path}
   try{
     machine=await compose(path,catalog.bindings,4,{load:compositionLoader(catalog,connections)})
-    const prepared=await machine.install(bytes,connections)
-    const id=await machine.startInstalled(prepared,scenario.entry,scenario.input,{calls:48,steps:120,concurrency:4,deadline:Date.now()+600000})
+    const prepared=await machine.prepare(bytes,connections)
+    const id=await machine.invoke(prepared,scenario.entry,scenario.input,{calls:48,steps:120,concurrency:4,deadline:Date.now()+600000})
     const outcome=await machine.run(id)
     result.outcome=outcome;result.id=id;result.prepared=prepared
     // Read the same accepted events used by recovery, not inferred model prose.

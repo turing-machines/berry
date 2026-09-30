@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, unlinkSync, rmSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { machineClient, cli } from './fixtures/cli.ts'
 import { readdir } from 'node:fs/promises'
 import { writeBundle } from '../clients/cli/export.ts'
 import { stringify } from 'yaml'
@@ -210,38 +210,27 @@ test('two bundle roots select different startup entries on the same machine impl
   }
 })
 
-test('CLI builds, runs, exports and restores without access to the assembly source', t => {
-  const dir = directory(t), source = join(dir, 'assembly.yaml'), bundle = join(dir, 'startup.bundle')
-  const state = join(dir, 'state.sqlite'), exported = join(dir, 'history.bundle'), restored = join(dir, 'restored.sqlite')
-  writeFileSync(source, readFileSync('assemblies/text.yaml'))
-  const run = (...args: string[]) => {
-    const result = spawnSync(process.execPath, ['clients/cli/main.ts', ...args], { encoding: 'utf8', timeout: 10_000 })
-    assert.equal(result.status, 0, result.stderr)
-    return result.stdout
-  }
-  run('build', source, bundle)
-  unlinkSync(source)
-  const completed = JSON.parse(run('run', state, 'One two three', '--bundle', bundle))
-  assert.deepEqual(completed.outcome, { status: 'completed', content: 'Words: 3' })
-  run('export', state, exported)
+test('CLI archive export is atomic and bounded; restore requires empty offline storage', async t => {
+  const dir = directory(t), state = join(dir, 'state.sqlite'), exported = join(dir, 'history.bundle'), restored = join(dir, 'restored.sqlite')
+  const host = await machineClient(t, state, 'assemblies/text.yaml')
+  const receipt = await host.run('start', '--request-id', 'archive', '--input', JSON.stringify('One two three'))
+  const completed = await host.run('wait', receipt.executionId)
+  assert.deepEqual(completed.outcome, {status: 'completed', content: 'Words: 3'})
+  await host.run('export', exported)
   const refused = join(dir, 'refused.bundle')
-  const limited = spawnSync(process.execPath, ['clients/cli/main.ts', 'export', state, refused, '--max-bytes', '1'], { encoding: 'utf8', timeout: 10_000 })
-  assert.equal(limited.status, 1, limited.stderr)
-  assert.match(limited.stderr, /byte limit/)
+  await assert.rejects(host.run('export', refused, '--max-bytes', '1'), /byte limit/)
   assert.equal(existsSync(refused), false)
   const denied = join(dir, 'denied.sqlite')
-  const restoreLimit = spawnSync(process.execPath, ['clients/cli/main.ts', 'restore', exported, denied, '--max-values', '1'], { encoding: 'utf8', timeout: 10_000 })
-  assert.equal(restoreLimit.status, 1, restoreLimit.stderr)
+  await cli(['restore', exported, denied, '--max-values', '1'], {}, false)
   assert.equal(existsSync(denied), false)
-  run('restore', exported, restored)
-  assert.equal(run('inspect', state), run('inspect', restored))
-  const rejection = spawnSync(process.execPath, ['clients/cli/main.ts', 'restore', exported, restored], { encoding: 'utf8', timeout: 10_000 })
-  assert.equal(rejection.status, 1)
-  assert.match(rejection.stderr, /empty storage/)
-  const before = readFileSync(bundle)
-  const repeated = spawnSync(process.execPath, ['clients/cli/main.ts', 'export', state, bundle], { encoding: 'utf8', timeout: 10_000 })
-  assert.equal(repeated.status, 1)
-  assert.deepEqual(readFileSync(bundle), before)
+  await cli(['restore', exported, restored])
+  const copy = await machineClient(t, restored, 'assemblies/text.yaml')
+  assert.deepEqual((await copy.run('inspect', receipt.executionId)).outcome, completed.outcome)
+  await copy.close()
+  assert.match(await cli(['restore', exported, restored], {}, false), /empty storage/)
+  const before = readFileSync(exported)
+  await assert.rejects(host.run('export', exported), /EEXIST/)
+  assert.deepEqual(readFileSync(exported), before)
 })
 
 test('valid bytes with an unsupported root or invalid native definition cannot become an assembly', async () => {

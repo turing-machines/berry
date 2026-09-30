@@ -43,8 +43,8 @@ test('an installed code agent creates a project, interacts with its command and 
     while(value.state !== 'exited' || value.more) {value = await tools.write_stdin({session_id:value.session_id,after:value.cursor}); output += value.stdout;}
     if(value.exitCode !== 0 || value.truncated || value.timedOut || output !== 'Exact 🌍 input') throw new Error('Command evidence did not match');
     return tools.read_media_file({path:'project/result.bin',mediaType:'application/octet-stream'}); }`
-  const installed = await machine.install(buildComposition([{ path: 'main.md', content: source }], 'computer_work', [], permissions), permissions)
-  const id = await machine.startInstalled(installed, 'computer_work', undefined,
+  const installed = await machine.prepare(buildComposition([{ path: 'main.md', content: source }], 'computer_work', [], permissions), permissions)
+  const id = await machine.invoke(installed, 'computer_work', undefined,
     { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 15000 })
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))

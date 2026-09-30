@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
-import type { Api, Observation } from '../api.ts'
+import type { Api, Observation } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { activityRows, activityUsage, activityWait } from '../activity.ts'

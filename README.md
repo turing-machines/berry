@@ -169,9 +169,10 @@ operates. It supports addresses, tabs, clicks, keyboard input and scrolling.
 Hiding the dock retains its pages. `npm run test:browser:ui` checks the shared
 view against real Chromium; [Browser](docs/BROWSER.md) records its boundaries.
 
-## Run a finite code agent
+## Build and run compositions from an external editor
 
 Use Node 24 or later. TypeScript runs through Node's native type stripping.
+Install dependencies and Chromium once:
 
 ```sh
 npm ci
@@ -179,155 +180,136 @@ npm --prefix clients/ui-kit ci
 npm --prefix clients/app ci
 npm run browser:install
 npm run check
-npm run cli -- run /tmp/berry-machine.sqlite "A language machine runs programs"
-npm run cli -- inspect /tmp/berry-machine.sqlite
 ```
 
-The supplied code agent calls a real word-count Tool and returns its report.
-Its resources, permissions, entry and limits come from
-[assemblies/text.yaml](assemblies/text.yaml), the CLI's default assembly.
-`run` creates a new root execution. `inspect` prints the recorded machine identity
-and execution state. To resume an existing execution or cancel its attached tree:
+Start one ordinary machine. Set `BERRY_SERVER_TOKEN` to a random 32–256 character
+visible-ASCII secret in the host and client environment. Keep state outside the
+workspace. `/tmp` below is disposable, not a durable storage recommendation.
 
 ```sh
-npm run cli -- resume /tmp/berry-machine.sqlite <execution-id>
-npm run cli -- cancel /tmp/berry-machine.sqlite <execution-id>
+mkdir -p /tmp/berry-workspace
+npm start -- /tmp/berry-machine.sqlite assemblies/machine.yaml /tmp/berry-workspace
 ```
 
-One process owns a storage file at a time, so close the running process before
-opening that file in another CLI. SQLite may retain a `-journal` companion while
-open or after a crash; preserve it for recovery. Put runtime data outside tracked
-source. `/tmp` is only a disposable example, not a durable storage recommendation.
-
-## Build and load a bundle
+This assembly has no entry and starts no inference. It supplies portable code,
+word-count and State capabilities. Other assemblies select models, tools and
+optional startup agents. `BERRY_SERVER_PORT=0` chooses an available port; the host
+prints a readiness JSON containing its URL. In another terminal:
 
 ```sh
-npm run cli -- build assemblies/text.yaml /tmp/text.bundle
-npm run cli -- run /tmp/bundled-machine.sqlite "One two three" --bundle /tmp/text.bundle
-npm run cli -- export /tmp/bundled-machine.sqlite /tmp/history.bundle
-npm run cli -- restore /tmp/history.bundle /tmp/restored-machine.sqlite
-npm run cli -- inspect /tmp/restored-machine.sqlite
+export BERRY_MACHINE_URL=http://127.0.0.1:8080
+npm run cli -- info
+npm run cli -- targets
+npm run cli -- build examples/echo/composition.yaml /tmp/echo-v1.bundle
+npm run cli -- admit /tmp/echo-v1.bundle
+npm run cli -- prepare <content-root> --permissions '[]'
+npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
+npm run cli -- wait <execution-id> --timeout 60000
+npm run cli -- calls <execution-id>
 ```
 
-Built startup loads without its source files. Native definitions and selected
-model declarations travel in the artifact; credentials and installed code come
-from the receiver. `--assembly` uses build then the same bundle loader. The HTTP
-host also accepts `npm start -- <state-file> --bundle <bundle>`.
+Use each returned root/ID in the next command. `wait` returns the execution view;
+this example completes with `{"message":"Hello, Ada!"}`. For scripting, invoke
+`node clients/cli/main.ts` directly to omit npm's banner. JSON flags also accept
+`@file`. The [Berry agents skill](.agents/skills/berry-agents/SKILL.md) guides Codex
+through this workflow and native composition authoring.
 
-History uses the same closure encoding, with the latest commit as root.
-Restoration preserves identities and results into empty storage and starts no
-work. Stop the former owner before resuming the restored machine; bindings and
-external resources remain host requirements. CLI output files are created
-exclusively, so an existing bundle is not overwritten. The journal envelope has
-been replaced during v1 development: earlier files are rejected without automatic
-conversion or reset. Existing user histories are not rewritten by this change.
+The same machine operations serve external clients and its own development
+composition. CLI execution and observation never reopen the server's database.
+The graph, grants, journal and scheduler retain one owner.
 
-Export streams to a staged file and publishes the complete result exclusively.
-The default bundle budget is 64 MiB and 100,000 values. For a larger history,
-specify an explicit budget on both commands, for example
-`cli export <history> <bundle> --max-bytes 134217728` and
-`cli restore <bundle> <empty-history> --max-bytes 134217728`.
-`--max-values` sets the value budget. Stored payloads load asynchronously on demand
-with an 8 MiB / 1,024-entry cache. Commit/graph metadata and execution projections
-still grow with history; restoration still materializes archives. Run
-`npm run test:history:stress` for the bounded growth/round-trip witness.
+| Operation | Effect |
+| --- | --- |
+| `build` | Compile sources/resources into an immutable composition bundle locally. |
+| `admit` | Retain verified content; no binding or execution. |
+| `prepare` | Bind exact dependencies under explicit grants; no launcher membership. |
+| `invoke` | Start a prepared export and immediately return its durable execution ID. |
+| `inspect`, `calls`, `read`, `value` | Observe execution, nested calls, port records and retained values. |
+| `select` | Version-checked installation selection for continued use in the launcher. |
+
+A source manifest names `routines`, `entry` (or null for a library), optional
+`exports`, external `requirements`, `imports`, `resources` and `interfaces`.
+Paths are relative to that manifest. Credentials, machine models, grants and
+execution budgets belong to the receiving environment.
+
+Edit, build to a new filename, admit and prepare another root to iterate. Both
+revisions coexist; accepted work keeps its exact original bindings. No desktop
+rebuild is needed for agent source changes. To retry a lost acknowledgement,
+reuse the request ID, root, export and input; a new intended invocation uses a new
+ID. Observation timeouts and client disconnects do not cancel accepted work.
+`resume` explicitly continues supported instances; it is not a command to read
+old results. `cancel` explicitly stops attached work.
+
+`preparations` lists bound revisions. `instances` observes launched work even
+when uninstalled. `installations` lists current selections. Install only when
+wanted: `select <id> 0 <prepared-root>` creates a selection. Updates must use the
+exact returned version; it is a journal position, not an incrementing counter.
+Selecting null removes membership without erasing history or stopping work.
+
+## Bundles and retained history
+
+`build` compiles portable native compositions. `build-assembly` compiles host
+configuration, including its selected catalog and optional initial agent:
+
+```sh
+npm run cli -- build-assembly assemblies/text.yaml /tmp/text.bundle
+npm start -- /tmp/bundled-machine.sqlite --bundle /tmp/text.bundle
+```
+
+The built assembly loads without its source files. Credentials and configured
+host code come from the receiver. With the owner client connected to that host:
+
+```sh
+npm run cli -- start --request-id words-1 --input '"One two three"'
+npm run cli -- export /tmp/history.bundle
+npm run cli -- export /tmp/composition.bundle <content-root>
+```
+
+An export without an explicit root is a pinned history prefix. It streams to a
+staged file and publishes only the complete result, without overwriting a file.
+The default budget is 64 MiB and 100,000 values; `--max-bytes` and `--max-values`
+set explicit export/restore budgets without increasing preparation grants.
+
+`restore <archive> <empty-state>` is an offline import, not another executor.
+It preserves identities/results and refuses existing history. Stop the former
+owner before resuming restored work. Bindings and external resource recovery
+remain host requirements. SQLite may retain a `-journal` companion; preserve it.
+No command rewrites or resets retained history to accept an incompatible binding.
 
 ## Create an agent inside the machine
 
-In the running Berry client, open **Agents → developer**. Ask it to create,
-install, and test an agent. Open the new agent from **Agents** and use it through
-the shared Conversation UI. Return to the developer to request another revision.
+In the running Berry client, open **Agents → developer** and describe the desired
+agent or application. It uses the same compiler, preparation, invocation,
+inspection and explicit installation mechanisms. Created agents use the machine's
+catalog and granted Tools. They can expose conversations, UI, or background work.
+The external CLI adds no alternate execution semantics.
 
-The bundled developer uses the same native compiler, linker, and bundle encoder
-as startup. It receives explicit build/install/start/inspect Tools; created agents
-use the host's model catalog and granted Tools. These operations use the current
-Machine and server, without launching a CLI or opening another state file.
-Revisions have immutable installation roots and exported entries. They coexist, survive restart, and
-travel with whole-history export. A standalone composition export leaves the
-receiver's grants and bindings behind.
+## Run model compositions
 
-The assembly bounds each execution. `start_agent` launches independent work and returns
-its execution receipt; ordinary native calls still create attached children.
-The shared client's Agents view opens startup and installed exports that declare
-`conversation: true` with bidirectional ports,
-preserving each agent's draft and conversation independently. Native routines
-can [load addressed content](docs/CONTENT.md) and use its pregranted interfaces.
-Standard skill-directory ingestion and custom graphical interface hosting remain later work; development
-has no special chat mechanism. See
-[Development](docs/DEVELOPMENT.md) for contracts and verified limits.
-
-## Run a language routine
-
-Set `OPENROUTER_API_KEY` in the process environment or the
-root `.env`. `npm run cli` loads that optional file without overriding existing
-environment variables. Then run:
+Select an assembly such as [report](assemblies/report.yaml),
+[classify](assemblies/classify.yaml), [support](assemblies/support.yaml), or
+[stream](assemblies/stream.yaml), then invoke its configured entry:
 
 ```sh
-npm run cli -- run /tmp/berry-language.sqlite "A language machine runs programs" --assembly assemblies/report.yaml
-npm run cli -- inspect /tmp/berry-language.sqlite
-npm run cli -- resume /tmp/berry-language.sqlite <execution-id> --assembly assemblies/report.yaml
+npm start -- /tmp/berry-support.sqlite assemblies/support.yaml /tmp/berry-workspace
+# In the client shell, connected to that host:
+npm run cli -- start --request-id support-1 --input '"My payment failed today"'
+npm run cli -- wait <execution-id>
 ```
 
-The supplied routine chooses a configured text model, requests the word-count
-Tool, and uses its result. [assemblies/models.yaml](assemblies/models.yaml) declares
-the configured connections, supported settings, dated prices, and selection
-preference. An assembly selects exact connection IDs from that catalog; every
-selected connection requires credentials. Additional environment keys do not
-expand the selection. To use Anthropic, select its connection in your assembly
-and supply `ANTHROPIC_API_KEY`. Pass `--assembly <yaml-path>` to use another
-assembly; catalog and routine paths resolve relative to that file. Explicit provider/model
-selection in the routine takes precedence over capability-based selection.
-Model requests are billable. Assembly limits bound calls, steps, concurrency and
-time; model settings bound output tokens. Monetary spend is not capped. No
-automatic provider retries occur.
-Use the same routine and connection declaration to resume unfinished work;
-changing them cannot silently rebind a recorded execution.
+Set required provider credentials in the host environment or untracked `.env`.
+[assemblies/models.yaml](assemblies/models.yaml) declares supported connections,
+settings and selection preference. An assembly selects exact connection IDs;
+additional environment keys do not expand the selection. Requests are billable.
+Execution limits bound calls, steps, concurrency and time; settings bound output.
+Those limits do not establish a monetary spending cap.
 
-The classification example declares an output JSON Schema. Berry derives Jev
-questions and returns the declared values; full model answers remain in History:
-
-```sh
-npm run cli -- run /tmp/berry-classification.sqlite "My payment failed today" --assembly assemblies/classify.yaml
-```
-
-The support assembly loads a routine directory and selects its entry by name:
-
-```sh
-npm run cli -- run /tmp/berry-support.sqlite "My payment failed today" --assembly assemblies/support.yaml
-npm run cli -- resume /tmp/berry-support.sqlite <execution-id> --assembly assemblies/support.yaml
-```
-
-The loader recursively reads Markdown files from selected directories. Each file
-defines a routine or reusable instructions;
-`tools` names the routines or host Tools it may call. The supplied support agent
-is instructed to call a classifier, then a response routine with an explicit structured argument.
-Each child receives only the permissions its dependencies require. Missing names,
-ambiguous tools, and denied dependencies fail before runtime storage is opened.
-Code Tools are installed by the host; files in the directory cannot import code.
-
-Self and mutual calls are supported under the same shared budgets. A complete
-composition snapshot pins sources, resolved models, settings, and dependencies.
-Use the same files and connection declaration to resume; editing any selected
-routine changes the composition version. File paths and enumeration order do not.
-The assembly always declares its startup entry explicitly.
-
-The [assembly contract](docs/ASSEMBLY.md) separates installation, permissions and
-startup. Code components are supplied by the host; YAML selects them without
-importing code. Ports remain part of each selected component's contract. The
-streaming report assembly selects the same routine with a streaming connection:
-
-```sh
-npm run cli -- run /tmp/berry-stream.sqlite "One two three four" --assembly assemblies/stream.yaml
-```
-
-The CLI still prints the final result. Streamed fragments remain accessible
-through the model call's common port. Active assembly binding or permission
-mismatches refuse execution before reconciliation and leave history unchanged.
-An incompatible installed composition remains listed as unavailable; other
-installations can run. Its unfinished work fails before dispatch.
-`inspect`, `cancel`, and `reconcile` use only the state file, with no assembly
-or provider credentials.
-New runs use current assembly limits; resumed runs retain their recorded limits.
+The support composition calls classification and generation routines with typed
+inputs. Classification's declared output schema maps to Jev questions; full
+answers remain recorded. `tools` declares nested calls and `next` declares
+successors. All share the same machine call and control guarantees. Native source
+linking, models and tools stay outside Control. Incompatible prepared revisions
+are reported unavailable; they cannot silently rebind accepted work.
 
 ## Serve a machine locally
 
@@ -341,7 +323,7 @@ npm start -- /tmp/berry-server.sqlite assemblies/text.yaml
 The listener binds to `127.0.0.1:8080`; `BERRY_SERVER_PORT` selects another port
 (zero chooses an available one). An optional third argument supplies the workspace
 for an assembly that selects file/command Tools. The state file needs one owner;
-stop the server before opening it through the CLI.
+the CLI connects through HTTP while the server remains its owner.
 
 With the same token exported in the client shell:
 
@@ -369,7 +351,10 @@ it retains reports in a fresh temporary directory and does not retry failed task
 Supply an existing directory separately from the machine state:
 
 ```sh
-npm run cli -- run /tmp/berry-project.sqlite "Inspect the project, fix the failing test and verify it" --assembly assemblies/workspace.yaml --workspace /path/to/project
+npm start -- /tmp/berry-project.sqlite assemblies/workspace.yaml /path/to/project
+# In the client shell connected to this machine:
+npm run cli -- start --request-id project-1 --input '"Inspect the project, fix the failing test and verify it"'
+npm run cli -- wait <execution-id> --timeout 180000
 ```
 
 This assembly provides `create_directory`, `list_directory`, `read_text_file`,
@@ -379,8 +364,7 @@ native content parts. Finite commands close stdin and allow at most 30 seconds
 and 64 KiB of output. Their stdout/stderr fragments use the common call port.
 Explicit `yield_time_ms` returns a process session for later input and observation.
 Sessions have a fixed timeout (default two minutes, maximum fifteen), bounded
-output and explicit termination; host close joins cleanup. The CLI prints the
-agent's final answer.
+output and explicit termination; host close joins cleanup. The CLI can observe execution, nested calls and port output independently.
 
 Commands execute with the host account's authority; the workspace is not an OS
 sandbox. State must be outside it. Pipes use POSIX process groups or the Windows
@@ -462,11 +446,11 @@ machine cannot preempt arbitrary synchronous host code or prove that a remote
 action stopped. Unresolved attempts after a process crash retain capacity until
 the owner explicitly reconciles them. This releases accounting without changing
 accepted outcomes or retrying effects. Stop the old host and check the external
-operation before using the offline CLI:
+operation before recording an owner decision through the connected CLI:
 
 ```sh
-npm run cli -- inspect /path/to/state.sqlite
-npm run cli -- reconcile /path/to/state.sqlite '<call-id>' 'Checked external operation; previous worker stopped.'
+npm run cli -- unresolved
+npm run cli -- reconcile '<call-id>' 'Checked external operation; previous worker stopped.'
 ```
 
 For a running server, use the authenticated [owner HTTP API](docs/SERVER.md).

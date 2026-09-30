@@ -74,9 +74,9 @@ test('body code composes generation, classification, a reusable JS routine and g
     const machine = await compose(join(directory(t), 'state.sqlite'), m.catalog.bindings, 2,
       { load: compositionLoader(m.catalog, grants, javascript) })
     try {
-      const root = await machine.install(buildComposition(sources, 'revise', ['prepare_revision']), grants)
+      const root = await machine.prepare(buildComposition(sources, 'revise', ['prepare_revision']), grants)
       assert.equal(m.requests.length, 0)
-      const id = await machine.startInstalled(root, 'revise', 'Explain weekly menu planning.', budget())
+      const id = await machine.invoke(root, 'revise', 'Explain weekly menu planning.', budget())
       const instruction = choice === 'revise' ? 'Fix omissions and inconsistencies; fulfill the original request.'
         : 'Polish wording while preserving the facts and meaning.'
       assert.deepEqual(await machine.run(id), { status: 'completed', content: instruction })
@@ -88,7 +88,7 @@ test('body code composes generation, classification, a reusable JS routine and g
       ])
       const child = machine.executions.find(execution => execution.rootId === id && execution.target.definition.name === 'prepare_revision')!
       const argument = { request: 'Another request.', draft: 'Another draft.', quality: choice }
-      const standalone = await machine.startInstalled(root, 'prepare_revision', argument, budget())
+      const standalone = await machine.invoke(root, 'prepare_revision', argument, budget())
       assert.equal(machine.inspect(standalone).target.id, child.target.id)
       assert.equal(machine.inspect(standalone).parentCallId, null)
       assert.deepEqual(await machine.run(standalone), { status: 'completed', content: {
@@ -109,17 +109,17 @@ test('code input is checked before computation and an invalid output cannot beco
     { load: compositionLoader(new ModelCatalog([]), [], runtime) })
   try {
     const source = sources.find(source => source.path === 'prepare_revision.md')!
-    const root = await machine.install(buildComposition([source], 'prepare_revision'), [])
+    const root = await machine.prepare(buildComposition([source], 'prepare_revision'), [])
     assert.equal(computations, 0, 'build and installation never execute the body')
     for (const input of ['text', { request: 'Request', draft: 'Draft', quality: 'unknown' },
       { request: 'Request', draft: 1, quality: 'ready' }, { request: 'Request', draft: 'Draft' }]) {
-      await assert.rejects(machine.startInstalled(root, 'prepare_revision', input, budget()))
+      await assert.rejects(machine.invoke(root, 'prepare_revision', input, budget()))
     }
     assert.equal(computations, 0)
     const invalid = { ...source, content: source.content.replace(
       'return { request: input.request, draft: input.draft, instruction }', 'return instruction') }
-    const broken = await machine.install(buildComposition([invalid], 'prepare_revision'), [])
-    const id = await machine.startInstalled(broken, 'prepare_revision', { request: 'Request', draft: 'Draft', quality: 'ready' }, budget())
+    const broken = await machine.prepare(buildComposition([invalid], 'prepare_revision'), [])
+    const id = await machine.invoke(broken, 'prepare_revision', { request: 'Request', draft: 'Draft', quality: 'ready' }, budget())
     assert.equal((await machine.run(id)).status, 'failed')
     assert.equal(computations, 1)
   } finally { await machine.close() }
@@ -165,7 +165,7 @@ test('developer fan-in example joins incremental results in request order, inclu
     const machine = await compose(join(directory(t), 'state.sqlite'), bindings, 2,
       { load: compositionLoader(new ModelCatalog([]), ['impact', 'action'], runtime) })
     try {
-      const root = await machine.install(buildComposition([{ path: 'join.md', content: `---
+      const root = await machine.prepare(buildComposition([{ path: 'join.md', content: `---
 name: join_results
 description: Join two independent branches.
 language: javascript
@@ -173,7 +173,7 @@ tools: [impact: async, action: async]
 output: {type: object}
 ---
 ${body}` }], 'join_results', [], ['impact', 'action']), ['impact', 'action'])
-      const id = await machine.startInstalled(root, 'join_results', 'Incident', budget())
+      const id = await machine.invoke(root, 'join_results', 'Incident', budget())
       const running = machine.run(id)
       await observed.promise
       release.resolve()
@@ -197,14 +197,14 @@ test('guest exceptions and output schema diagnostics survive worker transport an
       ['export default function(){ return 42 }', /string/],
       ['export default function(){ throw new Error("x".repeat(10000)) }', /xxx/],
     ] as const) {
-      const root = await machine.install(buildComposition([{ path: 'broken.md', content: `---
+      const root = await machine.prepare(buildComposition([{ path: 'broken.md', content: `---
 name: broken
 description: Diagnostic witness.
 language: javascript
 output: {type: string}
 ---
 ${body}` }], 'broken'), [])
-      const id = await machine.startInstalled(root, 'broken', undefined, budget())
+      const id = await machine.invoke(root, 'broken', undefined, budget())
       const outcome = await machine.run(id)
       assert.equal(outcome.status, 'failed')
       assert.match(String(outcome.content), diagnostic)

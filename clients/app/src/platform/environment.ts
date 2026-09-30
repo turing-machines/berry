@@ -1,4 +1,4 @@
-import type { Connection } from '../api.ts'
+import type { Connection } from '../../../shared/api.ts'
 import type { Storage } from '../conversation.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import { MediaType } from '../../../../utils/media-type.ts'

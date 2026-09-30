@@ -24,7 +24,7 @@ export type BuildFiles = Readonly<{
   read(path: string, signal: AbortSignal): Promise<Readonly<{content: Uint8Array; version: string}>>
 }>
 
-export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'install' | 'export' | 'startInstalled' | 'inspect'> & {
+export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect'> & {
   observe: Machine['queries']['observe']
   atCall: Machine['queries']['atCall']
 }>
@@ -57,7 +57,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     }
     const requested = permissions ?? defaultGrants
     if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
-    return machine.install(await machine.export(root), requested)
+    return machine.prepare(await machine.export(root), requested)
   }
   function binding(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
     execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
@@ -182,7 +182,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     }, ['root', 'entry'], async (args, call) => {
       const root = await prepare(args.root as string, args.permissions as readonly string[] | undefined)
       const { timeout, ...budget } = limits
-      const executionId = await machine.startInstalled(root, args.entry as string, args.input,
+      const executionId = await machine.invoke(root, args.entry as string, args.input,
         { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`)
       return { root, compositionRoot: authorized(root).composition.$ref, executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
@@ -258,8 +258,8 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     get installations() { return machine.installations },
     get selections() { return machine.selections },
     selectInstallation: machine.selectInstallation.bind(machine),
-    admit: machine.admit.bind(machine), install: machine.install.bind(machine),
-    export: machine.export.bind(machine), startInstalled: machine.startInstalled.bind(machine),
+    admit: machine.admit.bind(machine), prepare: machine.prepare.bind(machine),
+    export: machine.export.bind(machine), invoke: machine.invoke.bind(machine),
     inspect: machine.inspect.bind(machine), observe: machine.queries.observe, atCall: machine.queries.atCall,
   })
 }

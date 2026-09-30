@@ -1,107 +1,140 @@
+import { readFileSync, statSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Api } from '../shared/api.ts'
+import { buildFile } from '../../composition/build.ts'
+import { buildAssembly } from '../../composition/assembly.ts'
 import { compose } from '../../composition/compose.ts'
-import { buildAssembly, openAssembly, checkAssembly } from '../../composition/assembly.ts'
-import { components } from '../../composition/components.ts'
-import { fileURLToPath } from 'node:url'
-import { readFileSync, writeFileSync, statSync } from 'node:fs'
-import { bundleLimits, validateBundleLimits } from '../../machine/memory/bundle.ts'
+import { bundleLimits, importBundle, validateBundleLimits } from '../../machine/memory/bundle.ts'
+import type { Json } from '../../machine/memory/value.ts'
 import { writeBundle } from './export.ts'
 
-const raw = process.argv.slice(2)
-let installed: Awaited<ReturnType<typeof components>> | undefined
-async function main(): Promise<void> {
-  function option(name: string): string | undefined {
-    const index = raw.indexOf(name)
-    if (index < 0) return undefined
-    const value = raw[index + 1]
-    if (!value || value.startsWith('--')) throw new Error(`Missing value for ${name}`)
-    raw.splice(index, 2)
-    if (raw.includes(name)) throw new Error(`Duplicate option: ${name}`)
-    return value
-  }
-  const assemblyPath = option('--assembly'), bundlePath = option('--bundle'), workspace = option('--workspace')
-  const maxBytes = option('--max-bytes'), maxValues = option('--max-values')
-  const allowance = { bytes: maxBytes === undefined ? bundleLimits.bytes : Number(maxBytes),
-    values: maxValues === undefined ? bundleLimits.values : Number(maxValues) }
-  validateBundleLimits(allowance)
-  if (assemblyPath && bundlePath) throw new Error('Select an assembly source or a built bundle')
-  if (raw.some(value => value.startsWith('--'))) throw new Error('Unknown CLI option')
-  const [command, path, ...args] = raw
-  if ((maxBytes !== undefined || maxValues !== undefined) && !['export', 'restore'].includes(command ?? '')) throw new Error('Bundle limits require export or restore')
-  if (!path || !['build', 'export', 'restore', 'run', 'run-installed', 'inspect', 'resume', 'cancel', 'reconcile'].includes(command ?? '')) {
-    throw new Error('Usage: cli build <assembly.yaml> <bundle> | export <history> <bundle> | restore <bundle> <empty-history> | run <history> [text] | run-installed <history> <installation> <entry> [text] | inspect <history> | resume <history> <execution-id> | cancel <history> <execution-id> | reconcile <history> <call-id> <reason> [--assembly <yaml> | --bundle <bundle>] [--workspace <directory>]')
-  }
-  if (!['run', 'run-installed'].includes(command!) && args.length !== (command === 'inspect' ? 0 : command === 'reconcile' ? 2 : 1)) throw new Error('Unexpected or missing command argument')
-  if (command === 'run-installed' && args.length < 2) throw new Error('run-installed requires an installation root and exported entry')
-  const executes = ['run', 'resume', 'run-installed'].includes(command!)
-  if ((assemblyPath || bundlePath || workspace) && !executes) throw new Error('Assembly, bundle and workspace options require run or resume')
-  if (command === 'build') {
-    const bytes = buildAssembly(path)
-    writeFileSync(args[0]!, bytes, { flag: 'wx', mode: 0o600 })
-    return
-  }
-  if (command === 'restore') {
-    if (statSync(path).size > allowance.bytes) throw new Error('Bundle byte limit exceeded')
-    const machine = await compose(args[0]!, [], 1, { bundle: readFileSync(path), bundleLimits: allowance })
-    try { console.log(JSON.stringify({ machineId: machine.id, revision: machine.revision })) }
-    finally { await machine.close() }
-    return
-  }
-  if (executes) installed = await components(workspace ? { workspace, state: path,
-    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } } : undefined)
-  const keys = {
-    ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
-    ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
-  }
-  const opened = executes ? await openAssembly(path, bundlePath ? readFileSync(bundlePath)
-    : buildAssembly(assemblyPath ?? fileURLToPath(new URL(command === 'run-installed'
-      ? '../../assemblies/development.yaml' : '../../assemblies/text.yaml', import.meta.url))), installed!.bind, keys, fetch, installed!.code, installed!.environment, installed!.files) : undefined
-  const assembly = opened?.assembly
-  if (command === 'export' || command === 'reconcile') statSync(path)
-  const machine = opened?.machine ?? await compose(path, [], 1)
-  const abort = new AbortController()
-  const interrupt = () => abort.abort()
-  process.once('SIGINT', interrupt)
-  process.once('SIGTERM', interrupt)
-  try {
-    if (assembly) {
-      checkAssembly(machine, assembly)
-      if (command === 'run') await machine.admit(assembly.bundle)
+const usage = `Usage: cli <command> [arguments]
+  build <composition.yaml> <bundle>        Compile native content locally
+  build-assembly <assembly.yaml> <bundle>  Compile machine configuration locally
+  restore <archive> <empty-state>          Restore offline into empty storage
+  info | targets | preparations | installations | instances | unresolved
+  admit <bundle>                          Retain content without execution
+  prepare <root> --permissions <JSON>      Bind exact resources and grants
+  invoke <prepared-root> <export> --request-id <id> [--input <JSON>]
+  start --request-id <id> [--input <JSON>]  Invoke the configured machine entry
+  inspect <execution> | calls <execution> | wait <execution> [--timeout <ms>]
+  read <port> [--after <cursor>] | send <port> --request-id <id> --input <JSON>
+  resource <name> [--input <JSON>]         Observe or operate a host resource
+  value <address> | resume <execution> | cancel <execution>
+  select <id> <version> <prepared-root|null>
+  reconcile <call> <reason>                Record an explicit owner decision
+  export <file> [root] [--max-bytes <n>] [--max-values <n>]
+
+Remote commands use BERRY_MACHINE_URL and BERRY_SERVER_TOKEN (or --url).
+JSON arguments may be @file. Invocations return a durable receipt immediately.
+Reuse request IDs after lost acknowledgements. Waiting never cancels machine work.`
+
+const abort = new AbortController()
+const interrupt = () => abort.abort(new Error('Client interrupted; accepted machine work continues'))
+process.once('SIGINT', interrupt)
+process.once('SIGTERM', interrupt)
+try {
+  const args = process.argv.slice(2)
+  if (args.length === 1 && args[0] === '--help') console.log(usage)
+  else {
+    const options = new Map<string, string>()
+    for (let index = 0; index < args.length;) {
+      const key = args[index]!
+      if (!key.startsWith('--')) { index++; continue }
+      const value = args[index + 1]
+      if (!value || value.startsWith('--') || options.has(key)) throw new Error(`Missing or duplicate option: ${key}`)
+      options.set(key, value)
+      args.splice(index, 2)
     }
-    if (command === 'export') await writeBundle(args[0]!, machine.exportStream(undefined, allowance), abort.signal)
-    else if (command === 'inspect') console.log(JSON.stringify({ machineId: machine.id, executions: machine.executions,
-      unresolvedCalls: machine.unresolvedCalls, installations: machine.installations }, null, 2))
-    else if (command === 'reconcile') {
-      await machine.reconcile(args[0]!, args[1]!)
-      console.log(JSON.stringify({ machineId: machine.id, unresolvedCalls: machine.unresolvedCalls }, null, 2))
+    const command = args.shift() ?? ''
+    const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], restore: [2], info: [0], targets: [0],
+      preparations: [0], installations: [0], instances: [0], unresolved: [0], admit: [1], prepare: [1], invoke: [2], start: [0],
+      inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], resume: [1], cancel: [1], select: [3], reconcile: [2], export: [1, 2]}
+    if (!arity[command]?.includes(args.length)) throw new Error(usage)
+    const offline = ['build', 'build-assembly', 'restore'].includes(command)
+    const allowed = [...(!offline ? ['--url'] : []),
+      ...(['export', 'restore'].includes(command) ? ['--max-bytes', '--max-values'] : []),
+      ...(['invoke', 'start', 'send'].includes(command) ? ['--request-id', '--input'] : []),
+      ...(command === 'resource' ? ['--input'] : []), ...(command === 'read' ? ['--after'] : []),
+      ...(command === 'prepare' ? ['--permissions'] : []), ...(command === 'wait' ? ['--timeout'] : [])]
+    for (const key of options.keys()) if (!allowed.includes(key)) throw new Error(`Unsupported option for ${command}: ${key}`)
+    const allowance = {bytes: Number(options.get('--max-bytes') ?? bundleLimits.bytes), values: Number(options.get('--max-values') ?? bundleLimits.values)}
+    validateBundleLimits(allowance)
+    const json = (name: string): Json | undefined => {
+      const text = options.get(name)
+      return text === undefined ? undefined : JSON.parse(text.startsWith('@') ? readFileSync(text.slice(1), 'utf8') : text) as Json
     }
-    else if (command === 'cancel') {
-      await machine.cancel(args[0]!)
-      console.log(JSON.stringify(machine.inspect(args[0]!), null, 2))
+    const requestId = () => {
+      const value = options.get('--request-id')
+      if (!value) throw new Error('An explicit --request-id is required; retain it for retries')
+      return value
+    }
+    let result: unknown
+    if (command === 'build' || command === 'build-assembly') {
+      const bytes = command === 'build' ? buildFile(args[0]!) : buildAssembly(args[0]!)
+      await writeBundle(args[1]!, [bytes], abort.signal)
+      result = {root: importBundle(bytes).root, file: args[1]}
+    } else if (command === 'restore') {
+      if (statSync(args[0]!).size > allowance.bytes) throw new Error('Bundle byte limit exceeded')
+      const machine = await compose(args[1]!, [], 1, {bundle: readFileSync(args[0]!), bundleLimits: allowance})
+      try { result = {machineId: machine.id, revision: machine.revision} } finally { await machine.close() }
     } else {
-      const { entry, limits } = assembly!
-      const { timeout, ...allowance } = limits
-      const budget = { ...allowance, deadline: Date.now() + timeout }
-      const id = command === 'run-installed' ? (await machine.startInstalled(args[0]!, args[1]!, args.length > 2 ? args.slice(2).join(' ') : undefined, budget))
-        : command === 'run' ? (await machine.start(entry.target, args.length ? args.join(' ') : undefined, entry.permissions, budget)) : args[0]!
-      const outcome = await machine.run(id, abort.signal)
-      console.log(JSON.stringify({ machineId: machine.id, executionId: id, outcome,
-        ...(command === 'run-installed' ? { installations: machine.installations.map(item => ({ root: item.root, exports: item.installation.exports })) } : {}) }, null, 2))
-      if (outcome.status !== 'completed') process.exitCode = 1
+      const url = options.get('--url') ?? process.env.BERRY_MACHINE_URL
+      const token = process.env.BERRY_SERVER_TOKEN
+      if (!url || !token) throw new Error('Set BERRY_MACHINE_URL and BERRY_SERVER_TOKEN to connect to a running machine')
+      const api = new Api({url, token}, fetch), signal = abort.signal, id = args[0]!
+      switch (command) {
+        case 'info': result = await api.info(signal); break
+        case 'targets': result = await api.targets(signal); break
+        case 'preparations': result = await api.preparations(signal); break
+        case 'installations': result = await api.installations(signal); break
+        case 'instances': result = await api.instances(signal); break
+        case 'unresolved': result = await api.unresolved(signal); break
+        case 'admit':
+          if (statSync(id).size > bundleLimits.bytes) throw new Error('Bundle byte limit exceeded')
+          result = {root: await api.admit(readFileSync(id), signal)}; break
+        case 'prepare': {
+          const permissions = json('--permissions')
+          if (!Array.isArray(permissions) || permissions.some(value => typeof value !== 'string')) throw new Error('Specify --permissions as a JSON string array')
+          result = await api.prepare(id, permissions as string[], signal); break
+        }
+        case 'invoke': result = {executionId: await api.invoke(id, args[1]!, requestId(), signal, json('--input'))}; break
+        case 'start': result = {executionId: await api.start(requestId(), signal, json('--input'))}; break
+        case 'inspect': result = await api.inspect(id, signal); break
+        case 'calls': result = await api.calls(id, signal); break
+        case 'read': result = await api.read(id, Number(options.get('--after') ?? 0), signal); break
+        case 'resource': result = await api.resource(id, signal, json('--input')); break
+        case 'value': result = await api.value(id, signal); break
+        case 'resume': result = {executionId: await api.resume(id, signal)}; break
+        case 'cancel': result = await api.cancel(id, signal); break
+        case 'reconcile': await api.reconcile(id, args[1]!, signal); result = await api.unresolved(signal); break
+        case 'send': {
+          const content = json('--input')
+          if (content === undefined) throw new Error('send requires --input')
+          const messageId = requestId()
+          await api.send(id, {id: messageId, content}, signal); result = {port: id, messageId}; break
+        }
+        case 'select': result = await api.selectInstallation(id, Number(args[1]), args[2] === 'null' ? null : args[2]!, signal); break
+        case 'export': await writeBundle(id, api.export(args[1], signal, allowance), signal); result = {file: id}; break
+        case 'wait': {
+          const timeout = Number(options.get('--timeout') ?? 60_000)
+          if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 3_600_000) throw new Error('Wait timeout must be 1–3600000 ms')
+          const deadline = Date.now() + timeout
+          for (;;) {
+            const view = await api.inspect(id, signal)
+            if (view.outcome || view.waitingInput || Date.now() >= deadline) { result = view; break }
+            await delay(Math.max(1, Math.min(250, deadline - Date.now())), undefined, {signal})
+          }
+          break
+        }
+      }
     }
-  } finally {
-    process.removeListener('SIGINT', interrupt)
-    process.removeListener('SIGTERM', interrupt)
-    await machine.close()
+    console.log(JSON.stringify(result, null, 2))
   }
-}
-try { await main() }
-catch (error) {
-  console.error(error instanceof Error ? error.message : 'Machine failed')
+} catch (error) {
+  console.error(error instanceof Error ? error.message : 'Machine request failed')
   process.exitCode = 1
 } finally {
-  try { await installed?.close() }
-  catch (error) {
-    console.error(error instanceof Error ? error.message : 'Component cleanup failed')
-    process.exitCode = 1
-  }
+  process.removeListener('SIGINT', interrupt)
+  process.removeListener('SIGTERM', interrupt)
 }

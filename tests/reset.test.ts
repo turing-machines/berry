@@ -13,7 +13,7 @@ import { Bindings } from '../machine/control/bindings.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Host } from '../composition/host.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
-import { Api } from '../clients/app/src/api.ts'
+import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { address } from '../machine/memory/value.ts'
 

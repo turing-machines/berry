@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import type {Json} from '../../../../machine/memory/value.ts'
-import type {Api} from '../api.ts'
+import type {Api} from '../../../shared/api.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 
 // Opaque origin, no action bridge. A preview cannot read storage or execute an

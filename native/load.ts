@@ -1,4 +1,4 @@
-import { readComposition, exportedReference } from './build.ts'
+import { readComposition, readCompositionDefinition, exportedReference } from './build.ts'
 import { composeRoutines, type ImportedBinding } from './compose.ts'
 import { Content } from '../machine/content.ts'
 import {reference, references} from '../machine/memory/memory.ts'
@@ -18,7 +18,7 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
   environment: ReadonlyMap<string, string> = new Map()): CompositionLoader {
   const granted = Object.freeze([...ceiling])
   const snapshot = new Map(environment)
-  return (read, root, permissions, resources) => {
+  const load: CompositionLoader = (read, root, permissions, resources) => {
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
@@ -26,6 +26,8 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
     return loadComposition(read, root, catalog, tools, permissions, code, true, snapshot)
   }
+  load.entry = (read, root) => readCompositionDefinition(read(root)).entry
+  return load
 }
 
 // Imports pin content, not another installation's authority. Each dependency

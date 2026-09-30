@@ -80,7 +80,7 @@ export class Hosting {
             if (active + admitting >= 8 && !machine.queries.request(receipt)) throw new Error('Site execution capacity reached')
             admitting++
             try {
-              const executionId = await machine.startInstalled(root, name, input,
+              const executionId = await machine.invoke(root, name, input,
                 {calls: 64, steps: 192, concurrency: 2, deadline: clock.now() + 300000}, receipt)
               return {executionId}
             } finally { admitting-- }

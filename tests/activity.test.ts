@@ -4,7 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {setup, program, tool, TestClock} from './helpers.ts'
 import {Machine} from '../machine/machine.ts'
 import {Host} from '../composition/host.ts'
-import {Api} from '../clients/app/src/api.ts'
+import {Api} from '../clients/shared/api.ts'
 import {activityRows} from '../clients/app/src/activity.ts'
 
 test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {

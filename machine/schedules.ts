@@ -152,7 +152,7 @@ export class Schedules {
         const {pending: _, ...settled} = item
         return this.#save({...settled, skipped: item.skipped + 1})
       }
-      const executionId = receipt ?? await this.#machine.startInstalled(config.root.$ref, config.entry, config.input,
+      const executionId = receipt ?? await this.#machine.invoke(config.root.$ref, config.entry, config.input,
         {...limits, deadline: at + timeout}, requestId)
       const {pending: _, ...settled} = item
       return await this.#save({...settled, runs: item.runs + 1, executionId})

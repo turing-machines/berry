@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
-import { Api, type Connection } from './src/api.ts'
+import { Api, type Connection } from '../shared/api.ts'
 import { Conversation } from './src/conversation.ts'
 import { environment, type Startup as StartupState } from './src/platform/environment'
 import { ThemeProvider, useTheme } from './src/theme.tsx'

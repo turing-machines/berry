@@ -88,8 +88,8 @@ test('receivers bind the same portable content to explicit snapshots; only used 
   environment.set('host.platform', 'unexpected')
   let machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2, { load })
   try {
-    const installed = await machine.install(sourceBytes(), grants)
-    const id = await machine.startInstalled(installed, 'main', '{{env.user_text}}', allowance())
+    const installed = await machine.prepare(sourceBytes(), grants)
+    const id = await machine.invoke(installed, 'main', '{{env.user_text}}', allowance())
     assert.equal((await machine.run(id)).status, 'completed')
     const system = requests[0].messages.find((message: any) => message.role === 'system').content
     assert.match(system, /^win32\n/)
@@ -121,8 +121,8 @@ test('classification receives rendered instructions through the same native bind
   const machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2,
     { load: compositionLoader(catalog, ['openrouter-jev'], undefined, new Map([['machine.policy', 'Explicit policy.']])) })
   try {
-    const root = await machine.install(buildComposition([{path: 'classify.md', content: source}], name), ['openrouter-jev'])
-    const id = await machine.startInstalled(root, name, 'Classify this.', allowance())
+    const root = await machine.prepare(buildComposition([{path: 'classify.md', content: source}], name), ['openrouter-jev'])
+    const id = await machine.invoke(root, name, 'Classify this.', allowance())
     assert.equal((await machine.run(id)).status, 'completed')
     assert.match(requests[0].state.instructions, /Explicit policy\.$/)
     assert.equal(requests[0].model, 'typesafe/jev-1.13')
@@ -153,8 +153,8 @@ test('catalog environment is rendered before inference, scoped by preparation gr
   const options = {load: compositionLoader(catalog, grants)}
   let machine = await compose(join(directory, 'state.sqlite'), catalog.bindings, 2, options)
   try {
-    const installed = await machine.install(bytes, grants)
-    const id = await machine.startInstalled(installed, 'main', '{{env.machine.models}}', allowance())
+    const installed = await machine.prepare(bytes, grants)
+    const id = await machine.invoke(installed, 'main', '{{env.machine.models}}', allowance())
     assert.equal((await machine.run(id)).status, 'completed')
     const system = requests[0].messages.find((message: any) => message.role === 'system').content
     const description = JSON.parse(system)
@@ -178,13 +178,13 @@ test('JavaScript bodies remain literal and do not request environment values', a
   const runtime = new JavaScript(), path = mkdtempSync(join(tmpdir(), 'berry-template-code-'))
   const machine = await compose(join(path, 'state.sqlite'), [], 2, { load: compositionLoader(new ModelCatalog([]), [], runtime) })
   try {
-    const root = await machine.install(buildComposition([{path:'code.md', content:`---
+    const root = await machine.prepare(buildComposition([{path:'code.md', content:`---
 name: literal
 description: Literal text in code.
 language: javascript
 ---
 export default function(input) { return '{{env.missing}} [[missing]] {{missing}}' }`}], 'literal'), [])
-    const id = await machine.startInstalled(root, 'literal', undefined, allowance())
+    const id = await machine.invoke(root, 'literal', undefined, allowance())
     assert.deepEqual(await machine.run(id), {status:'completed', content:'{{env.missing}} [[missing]] {{missing}}'})
   } finally { await machine.close(); await runtime.close(); rmSync(path, {recursive:true, force:true}) }
 })

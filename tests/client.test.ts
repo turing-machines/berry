@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Api } from '../clients/app/src/api.ts'
+import { Api } from '../clients/shared/api.ts'
 import { Conversation, type Storage } from '../clients/app/src/conversation.ts'
 import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'

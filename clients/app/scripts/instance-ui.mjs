@@ -1,34 +1,112 @@
-import {chromium, expect} from '@playwright/test'
+import {chromium, _electron, expect} from '@playwright/test'
 import assert from 'node:assert/strict'
-import {readFileSync, writeFileSync} from 'node:fs'
+import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {instanceWindow} from '../../../tests/fixtures/instance-window.mjs'
 
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
-const browser = await chromium.launch({headless: true, channel: 'chromium'})
-const page = await browser.newPage({viewport: {width: 1140, height: 900}})
+console.log('Instance UI: starting isolated renderer')
+const application = config.executable ? await _electron.launch({executablePath:instanceWindow(config.executable),timeout:60000,
+  args:[`--user-data-dir=${mkdtempSync(join(tmpdir(),'berry-instance-profile-'))}`,'--client-port=0']}) : undefined
+const browser = application ? undefined : await chromium.launch({headless: true, channel: 'chromium'})
+const page = application ? await application.firstWindow() : await browser.newPage({viewport: {width: 1140, height: 900}})
+console.log('Instance UI: renderer ready')
+await page.setViewportSize({width:1140,height:900})
 const errors = []
 page.on('pageerror', error => errors.push(error.message))
 page.setDefaultTimeout(15000)
 try {
   await page.goto(config.client)
+  console.log('Instance UI: client loaded')
   await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
   await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
   await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  console.log('Instance UI: connected to isolated machine')
   await page.getByRole('button', {name: 'Agents', exact: true}).click()
-  await expect(page.getByText('Open an agent instance to use Instance notes.', {exact: true})).toBeVisible()
+  await expect(page.getByRole('button', {name:'Remove read_notes',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name:'Remove save',exact:true})).toHaveCount(0)
   await page.getByRole('button', {name: 'Open notebook', exact: true}).click()
   const open = async () => {
-    await page.getByRole('button', {name: 'Open graphical interface: Instance notes', exact: true}).click()
-    await expect(page.locator('iframe')).toHaveCount(0)
-    await page.getByRole('button', {name: 'Open interface: Instance notes', exact: true}).click()
+    await expect(page.locator('iframe[title="Instance notes"]')).toBeVisible()
     return page.frameLocator('iframe[title="Instance notes"]')
   }
   let form = await open()
+  const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+  const header = page.locator('#workspace-header')
+  const main = page.locator('#workspace-main')
+  const dock = page.locator('#workspace-dock')
+  const splitter = page.getByRole('separator', {name:'Resize dock',exact:true})
+  const close = page.getByRole('button', {name:'Close view',exact:true})
+  const activity = page.getByRole('button', {name:'Activity',exact:true})
+  await expect(composer).toBeVisible()
+  await expect(dock.locator('iframe')).toBeVisible()
+  await expect(splitter).toBeVisible()
+  await expect(header.getByRole('button', {name:'Close view',exact:true})).toHaveCount(1)
+  await expect(header.getByRole('button', {name:'Activity',exact:true})).toHaveCount(1)
+  await expect(dock.getByText('Instance notes',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Close interface',exact:true})).toHaveCount(0)
+  const dockBounds = await dock.boundingBox(), interfaceBounds = await dock.locator('iframe').boundingBox()
+  assert.equal(interfaceBounds.y,dockBounds.y,'The graphical viewport has no duplicate header')
+  assert.equal(interfaceBounds.height,dockBounds.height,'The graphical viewport fills its dock')
+  const wheel = async label => {
+    const frame = await (await dock.locator('iframe').elementHandle()).contentFrame()
+    await frame.waitForFunction(()=>document.scrollingElement.scrollHeight>innerHeight)
+    const bounds = await dock.locator('iframe').boundingBox()
+    await page.mouse.move(bounds.x+bounds.width/2,bounds.y+Math.min(160,bounds.height/2))
+    for(let i=0;i<12;i++)await page.mouse.wheel(0,8)
+    try {await expect.poll(()=>frame.evaluate(()=>scrollY),{message:label}).toBeGreaterThan(20)} catch(error) {
+      const details=await page.evaluate(({x,y})=>({active:document.activeElement?.outerHTML.slice(0,300),
+        hit:document.elementsFromPoint(x,y).map(element=>({tag:element.tagName,id:element.id,pointer:getComputedStyle(element).pointerEvents})),
+        dockPointer:getComputedStyle(document.querySelector('#workspace-dock')).pointerEvents}),{x:bounds.x+bounds.width/2,y:bounds.y+Math.min(160,bounds.height/2)})
+      console.log('Wheel state:',JSON.stringify(details))
+      throw error
+    }
+    await page.mouse.wheel(0,-10000)
+    await expect.poll(()=>frame.evaluate(()=>scrollY)).toBe(0)
+  }
+  await composer.focus()
+  await wheel('Wheel reaches the iframe while conversation has focus')
+  const headerBounds = await header.boundingBox()
+  const closeBounds = await close.boundingBox()
+  const activityBounds = await activity.boundingBox()
+  assert.ok(closeBounds.x + closeBounds.width > headerBounds.x + headerBounds.width - 30)
+  assert.ok(activityBounds.x < closeBounds.x)
+  const before = Number(await splitter.getAttribute('aria-valuenow'))
+  const separatorBounds = await splitter.boundingBox()
+  await page.mouse.move(separatorBounds.x+4,separatorBounds.y+80)
+  await page.mouse.down()
+  await page.mouse.move(separatorBounds.x-50,separatorBounds.y+80,{steps:6})
+  await page.mouse.up()
+  await expect.poll(async()=>Number(await splitter.getAttribute('aria-valuenow'))).toBeGreaterThan(before+35)
+  await wheel('Wheel reaches the iframe after resizing')
+  for(const delta of [40,-40]) {
+    const bounds=await splitter.boundingBox()
+    await page.mouse.move(bounds.x+4,bounds.y+80)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x+delta,bounds.y+80,{steps:6})
+    await page.mouse.up()
+    await wheel('Wheel remains available across repeated drags')
+  }
+  await splitter.focus(); await page.keyboard.press('Home'); await page.keyboard.press('ArrowLeft')
+  await expect(splitter).toHaveAttribute('aria-valuenow','304')
+  await composer.fill('Unsent draft')
+  await activity.click()
+  await expect(dock.getByLabel('Activity history',{exact:true})).toBeVisible()
+  await expect(composer).toHaveValue('Unsent draft')
+  assert.deepEqual(await close.boundingBox(),closeBounds,'Auxiliary content must not move the common Close control')
+  assert.deepEqual(await activity.boundingBox(),activityBounds,'Activity stays in the common header')
+  await page.getByRole('button',{name:'Close activity',exact:true}).click()
+  await expect(splitter).toHaveCount(0)
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  await expect(splitter).toHaveAttribute('aria-valuenow','304')
+  await splitter.focus(); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft')
+  await expect(splitter).toHaveAttribute('aria-valuenow','376')
+  form = await open()
+  await wheel('Wheel reaches the iframe after switching panels')
   await form.getByLabel('Note').fill('graphics A')
   await form.getByRole('button', {name: 'Save', exact: true}).click()
   await expect(form.locator('#result')).toContainText('graphics A')
-  await page.getByRole('button', {name: 'Open attached agent instance', exact: true}).click()
-  const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await composer.fill('load'); await composer.press('Enter')
   await expect(page.getByText(/"value":\["graphics A"\]/)).toBeVisible()
   await page.screenshot({path: join(config.artifacts, 'conversation-a.png')})
@@ -48,12 +126,80 @@ try {
   await expect(form.locator('#result')).toContainText('graphics A')
   await expect(form.locator('#result')).not.toContainText('conversation B')
   await page.reload()
-  await expect(page.locator('iframe')).toHaveCount(0)
-  await expect(page.getByRole('button', {name: 'Open graphical interface: Instance notes', exact: true})).toBeVisible()
+  form = await open()
+  await expect(splitter).toHaveAttribute('aria-valuenow','376')
+  await form.getByRole('button', {name: 'Load saved', exact: true}).click()
+  await expect(form.locator('#result')).toContainText('graphics A')
+  await page.setViewportSize({width:390,height:844})
+  await expect(splitter).toHaveCount(0)
+  await expect(dock.locator('iframe')).toBeVisible()
+  await expect(close).toBeVisible()
+  assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  await expect(composer).toBeVisible()
+  await composer.fill('Retained narrow draft')
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  await expect(dock.locator('iframe')).toBeVisible()
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  await expect(composer).toHaveValue('Retained narrow draft')
+  await page.setViewportSize({width:1140,height:900})
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  assert.ok((await main.boundingBox()).width>=320)
+  const api = async (path,body) => {
+    const response=await fetch(config.machine+path,{headers:{authorization:'Bearer '+config.token,'content-type':'application/json'},
+      ...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})})
+    assert.ok(response.ok,await response.clone().text())
+    return response.json()
+  }
+  // Removing launcher membership must not change presentation for retained or
+  // externally created work. Both starts below use this isolated test machine.
+  const selections=(await api('/installations')).selections
+  await api('/installations/notebook',{version:selections.find(s=>s.id==='notebook').version,root:null})
+  await api('/executions',{root:config.root,entry:'notebook',requestId:'external-instance'})
+  await page.getByRole('button',{name:'Switch to notebook 3',exact:true}).click()
+  form=await open()
+  await form.getByRole('button',{name:'Load saved',exact:true}).click()
+  await expect(form.locator('#result')).toContainText('"value":null')
+  const launch=await api('/executions',{root:config.launcher,entry:'launch',requestId:'developer-instance',
+    input:{root:config.root,entry:'notebook',open:true}})
+  let outcome
+  for(let i=0;i<100;i++){
+    outcome=(await api('/executions/'+encodeURIComponent(launch.executionId))).outcome
+    if(outcome)break
+    await new Promise(resolve=>setTimeout(resolve,50))
+  }
+  assert.equal(outcome?.status,'completed',JSON.stringify(outcome))
+  await page.getByRole('button',{name:'Switch to notebook 4',exact:true}).click()
+  form=await open()
+  await form.getByRole('button',{name:'Load saved',exact:true}).click()
+  await expect(form.locator('#result')).toContainText('"value":null')
+  await page.screenshot({path:join(config.artifacts,'developer-open.png')})
+  await api('/executions',{root:config.graphical,entry:'board',requestId:'graphical-only'})
+  await page.getByRole('button',{name:'Resources',exact:true}).click()
+  await page.getByRole('button',{name:'Open instance of board',exact:true}).click()
+  await expect(main.locator('iframe[title="Board"]')).toBeVisible()
+  await expect(page.frameLocator('iframe[title="Board"]').getByRole('heading',{name:'Graphical workspace',exact:true})).toBeVisible()
+  await expect(composer).toHaveCount(0)
+  await expect(dock).toHaveCount(0)
+  await expect(splitter).toHaveCount(0)
+  assert.equal((await main.boundingBox()).width,(await header.boundingBox()).width,'UI-only instances occupy the whole workspace')
+  const mainBounds=await main.boundingBox(),frameBounds=await main.locator('iframe').boundingBox()
+  assert.equal(frameBounds.width,mainBounds.width,'Application viewport fills available width')
+  assert.equal(frameBounds.height,mainBounds.height,'Application viewport fills available height')
+  assert.deepEqual(await close.boundingBox(),closeBounds,'UI-only instances retain the same Close control position')
+  await activity.click()
+  await expect(dock.getByLabel('Activity history',{exact:true})).toBeVisible()
+  await expect(main.locator('iframe[title="Board"]')).toBeVisible()
+  await page.getByRole('button',{name:'Close activity',exact:true}).click()
+  await expect(dock).toHaveCount(0)
+  await page.screenshot({path:join(config.artifacts,'graphical-only.png')})
   assert.deepEqual(errors, [])
+  if(application)assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().some(window=>window.isFocused())),false,'The test window never takes user focus')
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({status: 'passed', errors,
-    scenarios: ['explicit instance offer opening', 'graphics to conversation A', 'conversation to graphics B', 'two instance data keys', 'return to exact attached instance', 'inert reload']}, null, 2))
+    renderer:application?'Windows Electron in an isolated window':'Chromium',
+    scenarios: ['entry without callable export duplicates', 'conversation and interface together', 'one fixed right-hand header', 'no duplicate graphical header', 'wheel while conversation is focused', 'wheel after resizing', 'wheel after switching panels', 'shared dock for interface and activity', 'pointer and keyboard resize', 'retained dock width', 'narrow overlay with retained conversation draft', 'graphics to conversation A', 'conversation to graphics B', 'distinct instance data', 'restore declared interface', 'uninstalled external invocation', 'uninstalled start_agent open:true', 'UI-only instance fills workspace with optional activity dock', 'no inference for opening']}, null, 2))
 } catch (error) {
-  await page.screenshot({path: join(config.artifacts, 'failure.png')}).catch(() => {})
+  console.error(error)
+  await page.screenshot({path: join(config.artifacts, 'failure.png'),timeout:5000}).catch(() => {})
   throw error
-} finally {await browser.close()}
+} finally {await application?.close();await browser?.close()}

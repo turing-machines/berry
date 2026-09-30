@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
-import type { Api } from '../api.ts'
+import type { Api } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { BrowserSurface, type Frame } from '../platform/browser-surface'

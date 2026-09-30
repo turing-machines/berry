@@ -80,7 +80,7 @@ try {
       const started = Date.now(), before = requests
       let installation = '', serviceId = '', invokeRoot = '', url = ''
       const call = async (target: string, args: Json): Promise<any> => {
-        const result = await machine.run(await machine.startInstalled(invokeRoot, 'invoke', {target, args}, limits()))
+        const result = await machine.run(await machine.invoke(invokeRoot, 'invoke', {target, args}, limits()))
         assert.equal(result.status, 'completed', JSON.stringify(result))
         return result.content
       }
@@ -105,8 +105,8 @@ try {
         return read()
       }, ready)
       try {
-        const author = await machine.install(buildComposition([authorSource(item.entry)], 'author'), [connection])
-        const result: {status: string; content: Json} = artifact && attempt === 1 ? {status: 'completed', content: JSON.parse(readFileSync(artifact, 'utf8'))} : await machine.run(await machine.startInstalled(author, 'author',
+        const author = await machine.prepare(buildComposition([authorSource(item.entry)], 'author'), [connection])
+        const result: {status: string; content: Json} = artifact && attempt === 1 ? {status: 'completed', content: JSON.parse(readFileSync(artifact, 'utf8'))} : await machine.run(await machine.invoke(author, 'author',
           item.goal + (feedback ? `\nPrevious artifact: ${JSON.stringify(previous)}\nObserved failure: ${feedback}\nCorrect the failure and preserve working behavior.` : ''), limits()))
         assert.equal(result.status, 'completed', JSON.stringify(result))
         const authored = result.content as {files: {path: string; mimeType: string; text: string}[]; sources: {path: string; content: string}[]; entry: string; requirements: string[]}
@@ -116,7 +116,7 @@ try {
         assert.ok(authored.sources.length)
         for (const source of authored.sources) assert.ok('code' in parseSource(source.content), 'Exact computation must be JavaScript, not a model prompt')
         assert.deepEqual([...authored.requirements].sort(), item.name === 'scheduled' ? ['get_state', 'set_state'] : [])
-        invokeRoot = await machine.install(buildComposition([{path: 'invoke.md', content: `---
+        invokeRoot = await machine.prepare(buildComposition([{path: 'invoke.md', content: `---
 name: invoke
 description: Invoke an explicitly granted tool in a recorded evaluation execution.
 language: javascript
@@ -186,7 +186,7 @@ export default async function(input, tools) { return tools[input.target](input.a
           await call('stop_service', {id: serviceId})
           await assert.rejects(fetch(url + 'health'))
         } else if (item.name === 'listener') {
-          const resident = await machine.startInstalled(installation, item.entry, {}, limits())
+          const resident = await machine.invoke(installation, item.entry, {}, limits())
           await attach({execution: resident})
           const readReplies = async () => (await readFile(join(path, 'replies.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
           const updates = async () => (await readReplies()).filter(value => value.kind === 'message').map(value => value.content)
@@ -205,7 +205,7 @@ export default async function(input, tools) { return tools[input.target](input.a
           await machine.send(resident, {id: 'direct-input', content: {value: 5}})
           await observe(updates, value => value.at(-1)?.count === 4)
           assert.deepEqual((await updates()).at(-1), {total: 16, count: 4})
-          const other = await machine.startInstalled(installation, item.entry, {}, limits())
+          const other = await machine.invoke(installation, item.entry, {}, limits())
           await machine.send(other, {id: 'other', content: {value: 2}})
           const second = await observe(() => machine.read(other), value => value.records.some(record => record.direction === 'output'))
           assert.deepEqual(second.records.find(record => record.direction === 'output')!.content, {total: 2, count: 1})

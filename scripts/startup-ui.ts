@@ -71,8 +71,29 @@ try {
     assert.deepEqual(errors, [])
     await page.close()
   }
+  const empty = await compose(new MemoryStore(), [], 1)
+  const bare = new Host(empty, {limits, token, clientOrigin: assets.url}, new SystemClock())
+  const page = await browser.newPage()
+  const bareErrors: string[] = []
+  page.on('pageerror', error => bareErrors.push(error.message))
+  try {
+    const connection = {url: await bare.listen(), token}
+    await page.addInitScript(connection => sessionStorage.setItem('berry:connection', JSON.stringify(connection)), connection)
+    await page.goto(assets.url)
+    await page.getByText('Your machine is ready. Open an agent to begin.', {exact: true}).waitFor()
+    assert.equal(await page.getByRole('textbox', {name: 'Message', exact: true}).count(), 0)
+    await page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await page.getByRole('button', {name: 'Resources', exact: true}).click()
+    assert.equal(empty.executions.length, 0)
+    await page.screenshot({path: join(directory, 'machine-without-entry.png')})
+  } catch (error) {
+    await page.screenshot({path: join(directory, 'machine-without-entry-error.png')})
+    writeFileSync(join(directory, 'machine-without-entry-error.txt'), JSON.stringify({errors: bareErrors, text: await page.locator('body').innerText()}, null, 2))
+    console.error(`Machine without entry evidence: ${directory}`)
+    throw error
+  } finally {await page.close(); await bare.close()}
   writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed',
-    scenarios: ['retained setup', 'new setup', 'phase updates', 'long wait', 'failure details', 'explicit retry', 'ready workspace'],
+    scenarios: ['retained setup', 'new setup', 'phase updates', 'long wait', 'failure details', 'explicit retry', 'ready workspace', 'machine without an entry'],
     note: 'Controlled desktop bridge with real exported renderer and local backend; no inference.'}, null, 2))
   console.log(`PASS startup UI: ${directory}`)
 } finally {await browser.close(); await host.close(); await assets.close()}

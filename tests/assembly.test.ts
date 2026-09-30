@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { loadAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
@@ -43,7 +42,7 @@ test('two declarations use the same machine with different entries, permissions 
   const first = f.load()
   const machine = await compose(f.state, first.bindings, first.limits.concurrency)
   checkAssembly(machine, first)
-  const id = await machine.start(first.entry.target, 'One two three', first.entry.permissions,
+  const id = await machine.start(first.entry!.target, 'One two three', first.entry!.permissions,
     { calls: first.limits.calls, steps: first.limits.steps, concurrency: first.limits.concurrency, deadline: Date.now() + first.limits.timeout })
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Words: 3' })
   const identity = machine.id
@@ -58,7 +57,7 @@ test('two declarations use the same machine with different entries, permissions 
   checkAssembly(reopened, second)
   assert.equal(reopened.id, identity)
   assert.deepEqual(reopened.inspect(id).outcome, { status: 'completed', content: 'Words: 3' })
-  const next = await reopened.start(second.entry.target, 'Separate application', second.entry.permissions,
+  const next = await reopened.start(second.entry!.target, 'Separate application', second.entry!.permissions,
     { calls: second.limits.calls, steps: second.limits.steps, concurrency: second.limits.concurrency, deadline: Date.now() + second.limits.timeout })
   assert.deepEqual(await reopened.run(next), { status: 'completed', content: 'Separate application' })
   assert.equal(reopened.inspect(next).limits.calls, 0)
@@ -77,12 +76,12 @@ test('assembly reopen retains bound content and resource readers without grantin
   for(const name of ['load','read_resource']){
     const reader=assembly.bindings.find(binding=>('tool' in binding?binding.tool.definition:binding.definition).name===name)!
     assert.ok(reader)
-    assert.ok(assembly.entry.permissions.includes(reader.id))
+    assert.ok(assembly.entry!.permissions.includes(reader.id))
     assert.ok(assembly.permissions.includes(reader.id))
   }
   assert.ok(!assembly.permissions.includes('word-count'))
   const first=await compose(f.state,assembly.bindings,1)
-  const id=await first.start(assembly.entry.target,'Retained work',assembly.entry.permissions,
+  const id=await first.start(assembly.entry!.target,'Retained work',assembly.entry!.permissions,
     {calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
   await first.close()
   const restored=load(),second=await compose(f.state,restored.bindings,1);t.after(()=>second.close())
@@ -90,7 +89,7 @@ test('assembly reopen retains bound content and resource readers without grantin
   assert.deepEqual(await second.run(id),{status:'completed',content:'Retained work'})
 })
 
-test('invalid assembly declarations fail in the CLI before creating a history file', async t => {
+test('invalid assembly declarations fail before creating a history file', async t => {
   const f = fixture(t)
   const cases = [
     { ...base, components: ['not-installed'] },
@@ -111,9 +110,7 @@ test('invalid assembly declarations fail in the CLI before creating a history fi
   ]
   for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, () => {
     f.write(data)
-    const child = spawnSync(process.execPath, ['clients/cli/main.ts', 'run', f.state, 'Input', '--assembly', f.path],
-      { encoding: 'utf8', timeout: 5000 })
-    assert.equal(child.status, 1, `${child.stderr}\n${child.error?.message ?? ''}\nSignal: ${child.signal ?? 'none'}`)
+    assert.throws(() => f.load())
     assert.equal(existsSync(f.state), false)
   })
   writeFileSync(f.path, stringify(base) + 'entry: text-report\n')
@@ -160,14 +157,14 @@ test('assembly paths are relative to their file; selected connections retain por
   assert.deepEqual(assembly.bindings.map(binding => binding.id), ['word-count', 'openrouter-haiku-stream', 'language-report'])
   const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
-  assert.deepEqual(assembly.entry.permissions, ['openrouter-haiku-stream', 'word-count'])
+  assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream', 'word-count'])
   assert.throws(() => f.load(), /no credentials/)
   f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
     exports: ['language-report'],
     permissions: [...data.permissions, 'text-report', 'language-report'] })
   const mixed = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork)
-  assert.equal(mixed.entry.target, 'text-report')
-  assert.ok(mixed.entry.permissions.includes('text-report'))
+  assert.equal(mixed.entry!.target, 'text-report')
+  assert.ok(mixed.entry!.permissions.includes('text-report'))
   assert.ok(mixed.bindings.some(binding => binding.id === 'language-report'))
   f.write({ ...data, models: { catalog: 'models.yaml', connections: ['missing'] } })
   assert.throws(() => f.load(), /Unknown or duplicate selected/)
@@ -187,7 +184,7 @@ test('changed active targets and revoked grants refuse continuation without rewr
   f.write(base)
   const assembly = f.load()
   const machine = await compose(f.state, assembly.bindings, assembly.limits.concurrency)
-  const id = await machine.start(assembly.entry.target, 'Preserved argument', assembly.entry.permissions,
+  const id = await machine.start(assembly.entry!.target, 'Preserved argument', assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   const original = machine.inspect(id)
   await machine.close()
@@ -299,7 +296,7 @@ test('preflight compares outstanding Tool targets and their ports before recover
   })
   const assembly = f.load(installed)
   const control = (await Control.open((await History.open(new FileStore(f.state), () => 'assembly-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
-  const id = await control.start(assembly.entry.target, 'Input', assembly.entry.permissions,
+  const id = await control.start(assembly.entry!.target, 'Input', assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   await control.pump()
   assert.equal(invoked, 1)
@@ -329,7 +326,7 @@ test('selected code ports remain usable through the public machine API', async t
   const machine = new Machine(control)
   t.after(async () => await machine.close())
   checkAssembly(machine, assembly)
-  const id = await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
+  const id = await machine.start(assembly.entry!.target, undefined, assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   await control.pump()
   assert.equal((await machine.read(id)).records[0]!.content, 'Which format?')

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Api } from './api.ts'
+import type { Api } from '../../shared/api.ts'
 
 // Resource reconnection only observes; it never repeats a mutation.
 export function useResource<T>(api: Api, name: string, enabled: boolean) {

@@ -1,0 +1,14 @@
+entry: null
+components:
+  - word-count
+  - get_state
+  - set_state
+permissions:
+  - word-count
+  - get_state
+  - set_state
+limits:
+  calls: 128
+  steps: 512
+  concurrency: 4
+  timeout: 300000

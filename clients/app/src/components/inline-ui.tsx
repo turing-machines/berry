@@ -3,7 +3,7 @@ import {Text,View} from 'react-native'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import type {ResponseSource} from '../conversation.ts'
-import type {Api} from '../api.ts'
+import type {Api} from '../../../shared/api.ts'
 import {Preview} from '../platform/preview'
 import {useTheme} from '../theme.tsx'
 

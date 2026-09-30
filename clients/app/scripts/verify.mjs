@@ -122,7 +122,7 @@ try {
   const info = await (await fetch(config.machine + '/machine', { headers })).json()
   await fetch(config.machine + '/executions/' + encodeURIComponent(info.executionId) + '/cancel', { method: 'POST', headers, body: '{}' })
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
-  await expect(page.getByText('Response stopped', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Activity history', {exact: true}).getByText('cancelled', {exact: true})).toBeVisible()
   await page.getByRole('button', { name: 'Close activity', exact: true }).click()
   await expect(page.getByText('Response stopped. You can continue here.', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Response stopped', { exact: true })).toHaveCount(0)

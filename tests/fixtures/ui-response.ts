@@ -45,10 +45,10 @@ tools: ${options.granted===false?'[set_state]':'[show_ui, set_state]'}
 port: ${JSON.stringify(port)}
 ---
 Return the requested inline spec under the installed UI contract.`})
-  const root=await machine.install(buildComposition([source('first'),source('second')],'first',['second'],options.granted===false?['set_state']:['show_ui','set_state']),grants)
+  const root=await machine.prepare(buildComposition([source('first'),source('second')],'first',['second'],options.granted===false?['set_state']:['show_ui','set_state']),grants)
   const entry=machine.installations.find(item=>item.root===root)!.installation.exports[0]!
   const limits={calls:8,steps:24,concurrency:1,timeout:30000}
-  const start=(name='first')=>machine.startInstalled(root,name,'Create a note',{...limits,deadline:clock.now()+limits.timeout})
+  const start=(name='first')=>machine.invoke(root,name,'Create a note',{...limits,deadline:clock.now()+limits.timeout})
   return {machine,ui,clock,entry,limits,start,ready:ready.promise,resume:()=>resume.resolve(),
     close:async()=>{resume.resolve();await ui.close();await machine.close()}}
 }

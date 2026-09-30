@@ -38,8 +38,8 @@ output:
 ---
 ${writer ? 'Read key counter with get_state. It must be absent. Create its value {"count":1} with set_state using the observed version. Return the accepted value.'
   : 'Read key counter with get_state. Return the observed value exactly. Do not guess or write.'}` }], name, [], grants)
-    const root = await machine.install(bytes, writer ? grants : grants.filter(id => id !== 'set_state'))
-    const id = await machine.startInstalled(root, name, 'Perform the shared-state task.', {calls: 8, steps: 24, concurrency: 2, deadline: Date.now() + 180000})
+    const root = await machine.prepare(bytes, writer ? grants : grants.filter(id => id !== 'set_state'))
+    const id = await machine.invoke(root, name, 'Perform the shared-state task.', {calls: 8, steps: 24, concurrency: 2, deadline: Date.now() + 180000})
     const outcome = await machine.run(id)
     assert.deepEqual(outcome, {status: 'completed', content: {count: 1}})
     const calls = machine.inspect(id).calls
