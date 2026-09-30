@@ -9,6 +9,7 @@ import { Compiler, readCompiledSource, type Source, type CompiledSource } from '
 import { isRoutine, type RoutineDefinition, type SourceDefinition } from './definition.ts'
 import { buildResources, readResources, type Resource, type ResourceContent } from '../machine/resources.ts'
 import { readInterfaces, type InterfaceOffer } from './interfaces.ts'
+import {packageContent} from '../machine/package.ts'
 
 export type CompositionImport = Readonly<{ name: string; composition: Reference; export: string }>
 export type BuildImport = Readonly<{ name: string; bundle: Uint8Array; export: string }>
@@ -35,12 +36,13 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
   const dependencies = imports.map(item => {
     if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(item.name) || requirements.includes(item.name)) throw new Error('Invalid or conflicting import name')
     const imported = importBundle(item.bundle)
-    const composition = readComposition(ref => imported.memory.get(ref), imported.root)
+    const content = packageContent(ref => imported.memory.get(ref), imported.root)
+    const composition = readComposition(ref => imported.memory.get(ref), content.root)
     const ref = exportedReference(composition, item.export)
     if (!ref) throw new Error(`Import is not a public export: ${item.export}`)
     importedSources.set(item.name, { ref, source: composition.sources.get(ref)!.source })
     memory.prepare(Array.from(imported.memory.closure(imported.root), ref => imported.memory.get(ref))).publish()
-    return { name: item.name, composition: reference(imported.root), export: item.export }
+    return { name: item.name, composition: reference(content.root), export: item.export }
   }).sort((a, b) => compare(a.name, b.name))
   if (new Set(dependencies.map(item => item.name)).size !== dependencies.length) throw new Error('Duplicate import name')
   const names = new Set(dependencies.map(item => item.name))

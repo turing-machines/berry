@@ -55,6 +55,22 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Package delivery (2026-09-30): `machine/package.ts` owns optional immutable
+`package-v1` distribution metadata over an ordinary content reference. Bundle
+encoding, native composition, exact preparation, selected installation and
+running work remain separate. `Installations` retains the package reference in
+the accepted preparation; a selected package update keeps its distribution name.
+Release labels never resolve dependencies or imply publisher authentication.
+Native imports capture exact content closures, including packaged libraries.
+`composition/package.ts` converts native bundles and bounded skill ZIP inputs
+through one decoder used by CLI pack/admit and the granted import_package Tool.
+Foreign instructions remain opaque resources behind ordinary native library
+exports/load/read_resource. Import does not execute scripts, download dependencies,
+grant permissions or select an installation. Agent Plugins 1.0.0 supports a
+skills-only import profile; MCP manifests and client extensions fail explicitly
+until their runtime adapters exist. Archives reuse portable workspace path limits
+and are never extracted during import. See [Packages](docs/PACKAGES.md).
+
 Launcher projection correction (2026-09-30): public callable exports are not
 automatically application entries. The composition loader projects the declared
 entry from retained source independently of resource binding. Installations

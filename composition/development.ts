@@ -13,8 +13,10 @@ import { readResources } from '../machine/resources.ts'
 import { interfacesSchema, type InterfaceOffer } from '../native/interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { MediaType } from '../utils/media-type.ts'
+import { packageBundle, packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
+import { decodePackage, packageFormats } from './package.ts'
 
-export const developmentNames = Object.freeze(['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
+export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
 
 // Optional scoped file input. Compilation still receives only captured content;
 // paths never become executable imports or authority in the resulting bundle.
@@ -44,6 +46,10 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     if (!installed || installed.permissions.some(id => !grants.includes(id))) throw new Error('Installation is outside the development grant')
     return installed
   }
+  const packageInfo = (root: string) => {
+    const item = machine.installations.find(item => item.root === root)!
+    return item.package ? {package: {root: item.installation.package!.$ref, ...item.package}} : {}
+  }
   const permissionSchema: Schema = {...strings, description: 'Optional complete grant set, including model connection IDs. Omit to use host defaults. Supplying only ordinary Tool names excludes model access. A prepared root keeps its exact grants.'}
   const prepare = async (root: string, permissions?: readonly string[]) => {
     const existing = machine.installations.find(item => item.root === root)
@@ -51,7 +57,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const accepted = authorized(root)
       if (!existing.available) throw new Error(existing.reason ?? 'Prepared resources are unavailable')
       if (permissions !== undefined && address([...permissions].sort()) !== address([...accepted.permissions].sort())) {
-        throw new Error(`A prepared root keeps its accepted permissions; prepare the composition root to change grants. Composition root: ${accepted.composition.$ref}. Accepted permissions: ${JSON.stringify(accepted.permissions)}. Omit permissions to use this prepared root unchanged.`)
+        throw new Error(`A prepared root keeps its accepted permissions; prepare the content root to change grants. Content root: ${accepted.package?.$ref ?? accepted.composition.$ref}. Accepted permissions: ${JSON.stringify(accepted.permissions)}. Omit permissions to use this prepared root unchanged.`)
       }
       return root
     }
@@ -74,11 +80,11 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     }
     // Reads/content admission are repeatable. start_agent also reuses its
     // original call-derived start receipt, including the accepted deadline.
-    return {id: name, version: name === 'build_agent' && files ? address({version, files: files.version}) : version,
+    return {id: name, version: ['build_agent', 'import_package'].includes(name) && files ? address({version, files: files.version}) : version,
       tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
   }
   return [
-    binding('build_agent', 'Build and retain a native agent or routine library. Returns a composition root; does not install or run it.'
+    binding('build_agent', 'Build and retain a native agent or routine library. Returns a content root; optional package metadata gives it a distribution identity. Does not install or run it.'
       + (files ? ` Existing workspace files can be captured directly: omit source content or supply a resource path. Each file is limited to ${files.maxBytes} bytes. No model copying is needed; the bundle retains exact bytes.` : ''), {
       sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', description: files
         ? 'Source label; when content is omitted, read this file inside the configured workspace.' : 'Source label only; supply content.' },
@@ -86,6 +92,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         ...(files ? {version: {type: 'string' as const, description: 'Optional expected file version when reading path. A mismatch refuses the build.'}} : {}) },
         required: files ? ['path'] : ['path', 'content'], additionalProperties: false } },
       entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
+      package: packageMetadataSchema,
       interfaces: interfacesSchema,
       exports: strings, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
       resources: { type: 'array', items: { type: 'object', properties: {
@@ -143,12 +150,27 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         contents.push({uri: resource.uri, mimeType: resource.mimeType, blob})
       }
       call.signal.throwIfAborted()
-      return { root: await machine.admit(buildComposition(loaded,
+      const built = buildComposition(loaded,
       args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
       args.requirements as readonly string[] | undefined ?? [],
       await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
         name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
-      }))), contents, args.interfaces as readonly InterfaceOffer[] | undefined ?? [])) }
+      }))), contents, args.interfaces as readonly InterfaceOffer[] | undefined ?? [])
+      return {root: await machine.admit(args.package === undefined ? built : packageBundle(built, readPackageMetadata(args.package)))}
+    }),
+    binding('import_package', 'Capture a package file from the configured workspace and retain its validated closure. Requires workspace file access. Supports native bundles, Agent Skills ZIP files and the skills-only Agent Plugins profile. No execution, installation, dependency download or permission grant occurs.', {
+      path: {type: 'string'}, version: {type: 'string', description: 'Optional expected workspace file version.'},
+      format: {type: 'string', enum: packageFormats}, package: packageMetadataSchema,
+      integrity: {type: 'string', description: 'Optional SHA-256 of the exact file bytes, as sha256:<64 lowercase hex digits>.'},
+    }, ['path', 'format'], async (args, call) => {
+      if (!files) throw new Error('Workspace file input is unavailable')
+      const file = await files.read(args.path as string, call.signal)
+      if (file.content.byteLength > files.maxBytes) throw new Error('Package file exceeds workspace capture limit')
+      if (args.version !== undefined && file.version !== args.version) throw new Error('Package file version changed; read the current version before importing')
+      const bytes = await decodePackage(file.content, {format: args.format as typeof packageFormats[number],
+        ...(args.package === undefined ? {} : {package: readPackageMetadata(args.package)}),
+        ...(args.integrity === undefined ? {} : {integrity: args.integrity as string})}, call.signal)
+      return {root: await machine.admit(bytes)}
     }),
     binding('prepare_agent', 'Bind a retained composition to permitted machine resources. Returns an exact prepared root for invocation, imports or hosting. Does not install it in Agents or start work.', {
       root: { type: 'string' }, permissions: permissionSchema,
@@ -160,11 +182,11 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const exports = [...source.exports, ...source.routines.filter(value => value.definition.name === source.definition.entry)]
       const values = [...new Map(exports.map(value => [value.definition.name, value])).values()]
         .map(value => ({ address: exportedReference(source, value.definition.name)!, ...value.definition }))
-      return { root, compositionRoot: authorized(root).composition.$ref, permissions: authorized(root).permissions,
+      return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), permissions: authorized(root).permissions,
         exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
     }),
-    binding('install_agent', 'Install a prepared composition in the user environment, replace an explicitly identified installation, or remove it with root:null. Agents lists its callable exports. New installations use version:0. Does not start, stop or modify instances or data.', {
+    binding('install_agent', 'Select a prepared revision in the user environment, replace an explicitly identified installation, or remove it with root:null. Agents lists its declared launcher entry. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
       id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},
       version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
       root: {description: 'Accepted installation root, or null to remove the selection.'},
@@ -184,7 +206,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const { timeout, ...budget } = limits
       const executionId = await machine.invoke(root, args.entry as string, args.input,
         { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`)
-      return { root, compositionRoot: authorized(root).composition.$ref, executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
+      return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
       target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. IDs are opaque: never construct an execution ID from a call ID, cursor or sequence. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
@@ -199,7 +221,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         authorized(installation.root)
         const graph = importBundle(await machine.export(installation.installation.composition.$ref))
         const source = readComposition(ref => graph.memory.get(ref), graph.root)
-        return { root: installation.root, compositionRoot: installation.installation.composition.$ref,
+        return { root: installation.root, compositionRoot: installation.installation.composition.$ref, ...packageInfo(installation.root),
           permissions: installation.installation.permissions, available: installation.available,
           selections: machine.selections.filter(item => item.root === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),

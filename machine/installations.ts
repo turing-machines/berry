@@ -10,6 +10,7 @@ import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
+import {packageContent, readPackage, type PackageDefinition} from './package.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[] }>
@@ -24,9 +25,10 @@ export type Installation = Readonly<{
   permissions: readonly string[]
   bindings: readonly Target[]
   exports: readonly Entry[]
+  package?: Reference
 }>
-type Installed = Readonly<{ root: string; installation: Installation; entry?: string; available: boolean; reason?: string }>
-type Observed = Readonly<{ installation: Installation; entry?: string; reason?: string }>
+type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; entry?: string; available: boolean; reason?: string }>
+type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; entry?: string; reason?: string }>
 
 function declaredEntry(load: CompositionLoader, read: (ref: string) => Json, installation: Installation): {entry?: string} {
   const name = load.entry?.(read, installation.composition.$ref)
@@ -40,8 +42,9 @@ function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
   const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
     && value.every(id => typeof id === 'string' && id.length > 0) && new Set(value).size === value.length
-  if (!data || !hasKeys(data, ['bindings', 'composition', 'exports', 'implementation', 'permissions'])
+  if (!data || !hasKeys(data, ['bindings', 'composition', 'exports', 'implementation', 'permissions', ...(data.package === undefined ? [] : ['package'])])
     || data.implementation !== 'installation-v1' || !isReference(data.composition)
+    || data.package !== undefined && !isReference(data.package)
     || !strings(data.permissions) || !Array.isArray(data.bindings) || !Array.isArray(data.exports)) throw new Error('Invalid installation')
   const targets = new Map<string, Target>()
   for (const target of data.bindings) {
@@ -62,10 +65,10 @@ function readInstallation(value: Json): Installation {
   return data
 }
 
-function description(root: string, permissions: readonly string[], bound: BoundComposition): Installation {
+function description(root: string, permissions: readonly string[], bound: BoundComposition, packaged?: string): Installation {
   return readInstallation({ implementation: 'installation-v1', composition: reference(root),
     permissions: [...permissions].sort(), bindings: bound.bindings.map(targetOf).sort((a, b) => compare(a.id, b.id)),
-    exports: [...bound.exports].sort((a, b) => compare(a.name, b.name)) } as Json)
+    exports: [...bound.exports].sort((a, b) => compare(a.name, b.name)), ...(packaged === undefined ? {} : {package: reference(packaged)}) } as Json)
 }
 
 // Installation acceptance and current selection are recorded through State.
@@ -94,7 +97,10 @@ export class Installations {
       const value = await history.value(change.value.$ref)
       if (change.namespace === 'installations') {
         if (change.previous !== 0 || !isReference(value) || change.key !== value.$ref) throw new Error('Invalid installation acceptance')
-        installations.#installed.set(value.$ref, {installation: readInstallation(await history.value(value.$ref))})
+        const installation = readInstallation(await history.value(value.$ref))
+        const packaged = installation.package ? readPackage(await history.value(installation.package.$ref)) : undefined
+        if (packaged && packaged.content.$ref !== installation.composition.$ref) throw new Error('Prepared package content does not match its composition')
+        installations.#installed.set(value.$ref, {installation, ...(packaged ? {package: packaged} : {})})
       } else {
         if (value !== null && (!isReference(value) || !installations.#installed.has(value.$ref))) throw new Error('Invalid selected installation')
         installations.#selections.set(change.key, immutable({id: change.key, version: sequence, root: value === null ? null : value.$ref}))
@@ -108,7 +114,8 @@ export class Installations {
       if (this.#load) throw new Error('Composition loader is already configured')
       const candidates = new Bindings(this.#bindings.implementations)
       const observations = new Map<string, Observed>()
-      for (const [root, { installation }] of this.#installed) {
+      for (const [root, observed] of this.#installed) {
+        const {installation} = observed
         const content = await this.#history.load(installation.composition.$ref)
         const entry = declaredEntry(load, ref => content.get(ref), installation)
         try {
@@ -117,12 +124,12 @@ export class Installations {
           for (const target of installation.bindings) {
             if (!rebound.has(target.id) || address(rebound.get(target.id)) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
           }
-          if (address(description(installation.composition.$ref, installation.permissions, bound)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
+          if (address(description(installation.composition.$ref, installation.permissions, bound, installation.package?.$ref)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
           candidates.prepare(bound.bindings)()
-          observations.set(root, { installation, ...entry })
+          observations.set(root, { installation, ...(observed.package ? {package: observed.package} : {}), ...entry })
         } catch (error) {
           if (!(error instanceof UnavailableBinding)) throw error
-          observations.set(root, { installation, ...entry, reason: error.message })
+          observations.set(root, { installation, ...(observed.package ? {package: observed.package} : {}), ...entry, reason: error.message })
         }
       }
       this.#bindings.prepare(candidates.implementations)()
@@ -135,7 +142,7 @@ export class Installations {
   get entries() {
     return this.#entries ??= Object.freeze([...this.#installed].map(([root, observed]) => {
       const reason = this.#load ? observed.reason : 'Composition loader is not configured'
-      return Object.freeze({ root, installation: observed.installation, ...(observed.entry === undefined ? {} : {entry: observed.entry}),
+      return Object.freeze({ root, installation: observed.installation, ...(observed.package ? {package: observed.package} : {}), ...(observed.entry === undefined ? {} : {entry: observed.entry}),
         available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
     }))
   }
@@ -150,6 +157,10 @@ export class Installations {
         if (!this.#load || installed.reason !== undefined) throw new UnavailableBinding(installed.reason ?? 'Composition loader is not configured')
       }
       const current = this.#selections.get(id)
+      if (root !== null && current?.root) {
+        const previous = this.#installed.get(current.root)?.package
+        if (previous && this.#installed.get(root)?.package?.name !== previous.name) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
+      }
       if (current?.version === version && current.root === root) return current
       const selected = await this.#state.commit(transaction, 'selected.installations', id, version, root === null ? null : reference(root))
       const result = immutable({id, version: selected.version, root})
@@ -164,14 +175,15 @@ export class Installations {
     return this.#history.transaction(async transaction => {
       if (!this.#load) throw new Error('No composition loader is configured')
       const { memory, root } = importBundle(held)
-      const bound = this.#load(ref => memory.get(ref), root, grants, Object.freeze(this.#bindings.implementations))
-      const installed = description(root, grants, bound), id = memory.put(installed)
+      const content = packageContent(ref => memory.get(ref), root)
+      const bound = this.#load(ref => memory.get(ref), content.root, grants, Object.freeze(this.#bindings.implementations))
+      const installed = description(content.root, grants, bound, content.package ? root : undefined), id = memory.put(installed)
       const entry = declaredEntry(this.#load, ref => memory.get(ref), installed)
       const publish = this.#bindings.prepare(bound.bindings)
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         Array.from(memory.closure(id), ref => memory.get(ref)))
       publish()
-      this.#installed.set(id, { installation: installed, ...entry })
+      this.#installed.set(id, { installation: installed, ...(content.package ? {package: content.package} : {}), ...entry })
       this.#entries = undefined
       return id
     })

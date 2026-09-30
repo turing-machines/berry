@@ -12,6 +12,7 @@ tools:
   - get_state
   - set_state
   - build_agent
+  - import_package
   - prepare_agent
   - start_agent
   - inspect_agent
@@ -298,6 +299,22 @@ working code to package it. An optional version pins the last observed file vers
 Inline `{path, content}` still works; its path is a source label, not a file read.
 Only the host's scoped workspace reader may resolve a file input. The returned
 root identifies retained composition content, not an installed executable.
+
+For a distributable release, pass optional `package` metadata to build_agent:
+`name` is a stable distribution identity and `version` is a release label.
+Neither replaces the callable entry, interface title or exact content address.
+Use import_package to capture a workspace bundle or .skill ZIP through the same
+content admission path. Skill imports require explicit package name/version;
+Agent Plugins with only skills may use their manifest metadata. Imported skills
+are content libraries with no automatic execution or grants. Scripts remain
+packaged resources; host runtime and dependency setup require ordinary authorized
+host operations. The current plugin profile refuses MCP servers and client
+extensions instead of reporting a partial installation as complete.
+Prepare and test the returned root normally. For updates, retain the existing
+selection ID and observed version; select a new prepared root. Rollback selects
+an earlier prepared root with the current selection version. Both preserve
+already accepted work and mutable data. Re-preparing a package under different
+grants starts from its package root, not only the underlying composition root.
 
 For mutable data that must survive executions or agent revisions, the host offers
 get_state and set_state in a shared user scope. Declare them as external tools

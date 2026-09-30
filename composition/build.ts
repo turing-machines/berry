@@ -6,6 +6,7 @@ import { immutable } from '../machine/memory/value.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import { loadResources, loadSources } from './load.ts'
+import {packageBundle, readPackageMetadata, type PackageMetadata} from '../machine/package.ts'
 
 export type CompositionSource = Readonly<{
   routines?: readonly string[]
@@ -15,6 +16,7 @@ export type CompositionSource = Readonly<{
   imports?: readonly Readonly<{ name: string; bundle: string; export: string }>[]
   resources?: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]
   interfaces?: readonly InterfaceOffer[]
+  package?: PackageMetadata
 }>
 
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
@@ -22,7 +24,7 @@ const strings = (value: unknown): value is readonly string[] => Array.isArray(va
 
 // Local source paths belong to assembly, never to the compiler or machine.
 export function buildSource(data: CompositionSource, base: string): Uint8Array {
-  if (!isObject(data) || Object.keys(data).some(key => !['routines', 'entry', 'exports', 'requirements', 'imports', 'resources', 'interfaces'].includes(key))
+  if (!isObject(data) || Object.keys(data).some(key => !['routines', 'entry', 'exports', 'requirements', 'imports', 'resources', 'interfaces', 'package'].includes(key))
     || data.entry !== null && (typeof data.entry !== 'string' || !data.entry.trim())
     || (['routines', 'exports', 'requirements'] as const).some(key => data[key] !== undefined && !strings(data[key]))) throw new Error('Invalid composition declaration')
   for (const [key, fields] of [['resources', ['uri', 'mimeType', 'path']], ['imports', ['name', 'bundle', 'export']]] as const) {
@@ -30,10 +32,12 @@ export function buildSource(data: CompositionSource, base: string): Uint8Array {
     if (items !== undefined && (!Array.isArray(items) || items.some(item => !isObject(item) || !hasKeys(item, fields)
       || fields.some(field => typeof item[field] !== 'string' || !item[field].trim())))) throw new Error(`Invalid composition ${key}`)
   }
-  return buildComposition((data.routines ?? []).flatMap(path => loadSources(resolve(base, path))), data.entry,
+  if (data.package !== undefined) readPackageMetadata(data.package)
+  const bytes = buildComposition((data.routines ?? []).flatMap(path => loadSources(resolve(base, path))), data.entry,
     data.exports ?? [], data.requirements ?? [],
     (data.imports ?? []).map(item => ({ ...item, bundle: readFileSync(resolve(base, item.bundle)) })),
     loadResources((data.resources ?? []).map(item => ({ ...item, path: resolve(base, item.path) }))), data.interfaces ?? [])
+  return data.package === undefined ? bytes : packageBundle(bytes, data.package)
 }
 
 export function buildFile(path: string): Uint8Array {

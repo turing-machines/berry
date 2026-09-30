@@ -7,13 +7,15 @@ import { compose } from '../../composition/compose.ts'
 import { bundleLimits, importBundle, validateBundleLimits } from '../../machine/memory/bundle.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import { writeBundle } from './export.ts'
+import {acquirePackage, type PackageInput} from '../../composition/package.ts'
 
 const usage = `Usage: cli <command> [arguments]
   build <composition.yaml> <bundle>        Compile native content locally
   build-assembly <assembly.yaml> <bundle>  Compile machine configuration locally
+  pack <file-or-https-url> <bundle>        Capture content into a portable package
   restore <archive> <empty-state>          Restore offline into empty storage
   info | targets | preparations | installations | instances | unresolved
-  admit <bundle>                          Retain content without execution
+  admit <file-or-https-url>                Retain content without execution
   prepare <root> --permissions <JSON>      Bind exact resources and grants
   invoke <prepared-root> <export> --request-id <id> [--input <JSON>]
   start --request-id <id> [--input <JSON>]  Invoke the configured machine entry
@@ -26,6 +28,8 @@ const usage = `Usage: cli <command> [arguments]
   export <file> [root] [--max-bytes <n>] [--max-values <n>]
 
 Remote commands use BERRY_MACHINE_URL and BERRY_SERVER_TOKEN (or --url).
+pack/admit accept --format bundle|skill|agent-plugin, --package <JSON>,
+and --integrity sha256:<hex>. Skill releases require package name and version.
 JSON arguments may be @file. Invocations return a durable receipt immediately.
 Reuse request IDs after lost acknowledgements. Waiting never cancels machine work.`
 
@@ -47,12 +51,13 @@ try {
       args.splice(index, 2)
     }
     const command = args.shift() ?? ''
-    const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], restore: [2], info: [0], targets: [0],
+    const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], pack: [2], restore: [2], info: [0], targets: [0],
       preparations: [0], installations: [0], instances: [0], unresolved: [0], admit: [1], prepare: [1], invoke: [2], start: [0],
       inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], resume: [1], cancel: [1], select: [3], reconcile: [2], export: [1, 2]}
     if (!arity[command]?.includes(args.length)) throw new Error(usage)
-    const offline = ['build', 'build-assembly', 'restore'].includes(command)
+    const offline = ['build', 'build-assembly', 'pack', 'restore'].includes(command)
     const allowed = [...(!offline ? ['--url'] : []),
+      ...(['pack', 'admit'].includes(command) ? ['--format', '--package', '--integrity'] : []),
       ...(['export', 'restore'].includes(command) ? ['--max-bytes', '--max-values'] : []),
       ...(['invoke', 'start', 'send'].includes(command) ? ['--request-id', '--input'] : []),
       ...(command === 'resource' ? ['--input'] : []), ...(command === 'read' ? ['--after'] : []),
@@ -69,9 +74,21 @@ try {
       if (!value) throw new Error('An explicit --request-id is required; retain it for retries')
       return value
     }
+    const acquire = async () => {
+      const metadata = json('--package'), integrity = options.get('--integrity')
+      return acquirePackage(args[0]!, {
+        format: (options.get('--format') ?? 'bundle') as PackageInput['format'],
+        ...(metadata === undefined ? {} : {package: metadata as unknown as NonNullable<PackageInput['package']>}),
+        ...(integrity === undefined ? {} : {integrity}),
+      }, abort.signal)
+    }
     let result: unknown
     if (command === 'build' || command === 'build-assembly') {
       const bytes = command === 'build' ? buildFile(args[0]!) : buildAssembly(args[0]!)
+      await writeBundle(args[1]!, [bytes], abort.signal)
+      result = {root: importBundle(bytes).root, file: args[1]}
+    } else if (command === 'pack') {
+      const bytes = await acquire()
       await writeBundle(args[1]!, [bytes], abort.signal)
       result = {root: importBundle(bytes).root, file: args[1]}
     } else if (command === 'restore') {
@@ -91,8 +108,7 @@ try {
         case 'instances': result = await api.instances(signal); break
         case 'unresolved': result = await api.unresolved(signal); break
         case 'admit':
-          if (statSync(id).size > bundleLimits.bytes) throw new Error('Bundle byte limit exceeded')
-          result = {root: await api.admit(readFileSync(id), signal)}; break
+          result = {root: await api.admit(await acquire(), signal)}; break
         case 'prepare': {
           const permissions = json('--permissions')
           if (!Array.isArray(permissions) || permissions.some(value => typeof value !== 'string')) throw new Error('Specify --permissions as a JSON string array')

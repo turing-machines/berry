@@ -102,6 +102,28 @@ No models, grants or execution budgets belong in this source manifest. Those are
 selected by the receiving machine/preparation. Model connection IDs need not be
 hardcoded into a portable composition.
 
+For a named release, add optional `package` metadata to the manifest:
+
+```yaml
+package:
+  name: example/food-diary
+  version: 1.0.0
+```
+
+Package identity describes distribution; `entry` still identifies behavior.
+Imports may reference a packaged library. The built closure captures its exact
+content; preparation never resolves version labels or downloads dependencies.
+`pack <file-or-https-url> <bundle> --format skill --package <JSON>` captures a
+.skill ZIP as a native content library. `agent-plugin` accepts the Agent Plugins
+1.0.0 skills-only profile and refuses MCP servers/client extensions explicitly.
+`admit` accepts the same source flags; optional `--integrity sha256:<hex>` checks
+the source bytes. The in-machine `import_package` Tool uses the same decoder
+under its existing workspace read grant. No package hooks run on import.
+Skill text and supporting files are opaque resources read through the imported
+library's existing load/read_resource interface. Importing scripts does not
+provide their interpreter, materialize a host workspace or install dependencies.
+Use explicitly granted host operations for that work.
+
 ## Iterate through the common API
 
 Use a fresh output filename for each build. CLI files are published exclusively.

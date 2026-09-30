@@ -65,6 +65,7 @@
   "devDependencies": {
     "@ag-ui/client": "1.0.1",
     "@types/node": "24.13.6",
+    "@types/yauzl": "3.4.0",
     "typescript": "7.0.2"
   },
   "dependencies": {
@@ -81,6 +82,7 @@
     "openai": "7.23.0",
     "playwright-core": "1.64.0-alpha-1789764292000",
     "quickjs-emscripten": "0.32.0",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "yauzl": "3.4.0"
   }
 }

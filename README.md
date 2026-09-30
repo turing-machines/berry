@@ -221,6 +221,7 @@ The graph, grants, journal and scheduler retain one owner.
 | Operation | Effect |
 | --- | --- |
 | `build` | Compile sources/resources into an immutable composition bundle locally. |
+| `pack` | Convert a native bundle, .skill ZIP or supported Agent Plugins archive into a portable package. |
 | `admit` | Retain verified content; no binding or execution. |
 | `prepare` | Bind exact dependencies under explicit grants; no launcher membership. |
 | `invoke` | Start a prepared export and immediately return its durable execution ID. |
@@ -228,9 +229,21 @@ The graph, grants, journal and scheduler retain one owner.
 | `select` | Version-checked installation selection for continued use in the launcher. |
 
 A source manifest names `routines`, `entry` (or null for a library), optional
-`exports`, external `requirements`, `imports`, `resources` and `interfaces`.
+`exports`, external `requirements`, `imports`, `resources`, `interfaces` and
+distribution `package` metadata (`name`, `version`, optional `description`).
 Paths are relative to that manifest. Credentials, machine models, grants and
 execution budgets belong to the receiving environment.
+
+`pack` and `admit` accept a local file or HTTPS URL, `--format
+bundle|skill|agent-plugin`, optional `--package <JSON>` and `--integrity
+sha256:<hex>` of the source bytes. Native package names and release labels do not
+replace exact content addresses. Preparation retains those addresses and grants;
+selecting an update or an older revision leaves accepted work and user data intact.
+Agent Skills imports retain instructions and supporting files as ordinary library
+resources. The Agent Plugins 1.0.0 import profile supports skills; MCP servers and
+client extensions are explicitly refused until their runtime adapters exist.
+Import never runs scripts or installs host dependencies. See
+[Packages](docs/PACKAGES.md) for boundaries and examples.
 
 Edit, build to a new filename, admit and prepare another root to iterate. Both
 revisions coexist; accepted work keeps its exact original bindings. No desktop
