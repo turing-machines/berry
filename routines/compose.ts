@@ -153,6 +153,9 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
   for (const source of sources) targets.set(source.definition.name, immutable({ id: identity(source.definition.name),
     version, kind: 'step', definition: source.definition,
     ...(source.port === undefined ? {} : { port: source.port }) } satisfies Target))
+  for (const source of sources) for (const name of source.forward ?? []) {
+    if (!targets.get(name)?.port?.output) throw new UnavailableBinding('Forwarded dependency has no output port: ' + name)
+  }
   const interfaces = new Map(content?.interfaces)
   for (const [ref, value] of content?.sources ?? []) {
     const tools = (value.source.tools ?? []).map(id => {
@@ -177,7 +180,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
           }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
           const name = resolveName(call.target, new Set(source.tools), source.definition.name)
-          return { ...call, target: targets.get(name)!.id, permissions: granted(name) }
+          return { ...call, target: targets.get(name)!.id, permissions: granted(name), ...(source.forward?.includes(name) ? {output: true} : {}) }
         }) }
       },
     }) })

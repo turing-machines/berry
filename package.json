@@ -16,6 +16,7 @@
     "test:scroll:ui": "node scripts/scroll-ui.ts",
     "test:observations:live": "node --env-file-if-exists=.env scripts/observations-live.ts",
     "test:web:ui": "node scripts/web-ui.ts",
+    "test:inline:ui": "node scripts/inline-ui.ts",
     "test:presentation:ui": "node scripts/presentation-ui.ts",
     "test:mcp-app:ui": "node scripts/mcp-app-ui.ts",
     "test:a2ui:ui": "node scripts/a2ui-ui.ts",

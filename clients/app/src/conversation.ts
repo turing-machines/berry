@@ -1,5 +1,6 @@
 import { Api, ApiError, type Agent, type Instance, type Execution, type Page } from './api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
+import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 
 export interface Storage {
@@ -70,11 +71,21 @@ export class Conversation {
   #saved: Saved = { draft: empty }
   #snapshot: Snapshot = { status: 'connecting', messages: [], preview: '', draft: empty, sending: false }
   #cursor = 0
+  readonly #livePresentations = new Set<string>()
+  readonly #openedPresentations = new Set<string>()
   #previewId: string | undefined
   #writes: Promise<void> = Promise.resolve()
 
   constructor(api: Api, storage: Storage, identity: () => string) {
     this.#api = api; this.#storage = storage; this.#identity = identity
+  }
+  // Presentation freshness is a disposable client fact, never an authored flag.
+  // Claim once so switching views or closing a component cannot auto-open it again.
+  claimPresentation(messageId: string, index: number): boolean {
+    const key = `${messageId}/${index}`
+    if (!this.#livePresentations.has(messageId) || this.#openedPresentations.has(key)) return false
+    this.#openedPresentations.add(key)
+    return true
   }
   snapshot = (): Snapshot => this.#snapshot
   subscribe = (listener: () => void): (() => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
@@ -93,6 +104,7 @@ export class Conversation {
   }
 
   async connect(open = false): Promise<void> {
+    this.#livePresentations.clear()
     this.#lifetime.abort()
     this.#stream?.abort()
     this.#stream = undefined
@@ -413,7 +425,7 @@ export class Conversation {
     this.#previewId = undefined
   }
 
-  #apply(page: Page, previous = false): void {
+  #apply(page: Page, previous = false, live = false): void {
     let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
@@ -426,10 +438,16 @@ export class Conversation {
         }
       } else if (record.kind === 'message') {
         const response = completed(record.content)
-        if (response) {
-          messages.push({ id: response.id, role: 'assistant', content: response.content })
-          preview = ''
-          this.#previewId = undefined
+        let presentation = false
+        try { presentation = Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
+        if (response || presentation) {
+          const message = response ?? {id: record.id, content: record.content}
+          messages.push({ id: message.id, role: 'assistant', content: message.content })
+          if (live && presentation) this.#livePresentations.add(message.id)
+          // A standalone presentation does not complete the in-flight text.
+          // A completed model response still consolidates its own fragments,
+          // including when that final response is a structured presentation.
+          if (response) { preview = ''; this.#previewId = undefined }
         } else if (typeof record.content === 'string') {
           this.#previewId ??= record.id
           preview += record.content
@@ -461,9 +479,11 @@ export class Conversation {
       let failures = 0, inspected = 0
       while (!signal.aborted) {
         try {
+          let caughtUp = false
           for await (const page of this.#api.subscribe(id, this.#cursor, signal)) {
             signal.throwIfAborted()
-            this.#apply(page)
+            this.#apply(page, false, caughtUp)
+            if (!page.more) caughtUp = true
             failures = 0
             this.#publish({ status: 'connected', ...(this.#snapshot.status !== 'connected' ? { error: undefined } : {}) })
             if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'output' && completed(r.content))) {

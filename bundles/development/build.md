@@ -24,6 +24,16 @@ output:
     tests:
       type: array
       items: {type: string, description: "Exact executionId returned by start_agent or a recorded endpoint invocation, including process IO. Never a service ID, call ID or URL. Put service receipts and test descriptions in summary."}
+    surfaces:
+      type: array
+      description: Exact publish_ui receipts to display inline after acceptance. Omit when no interface should be shown.
+      items:
+        type: object
+        properties:
+          surface: {type: string}
+          revision: {type: integer, minimum: 1}
+        required: [surface, revision]
+        additionalProperties: false
     selections:
       type: array
       description: Proposed publication after independent acceptance. Empty for inspection-only work. Updates retain the selection ID and inspected version.
@@ -565,7 +575,9 @@ No action is routed to the currently selected conversation. Use `previous:
 {surface,revision}` for an explicit revision replacement. `retire_ui` with that
 reference refuses new actions without cancelling accepted work or deleting data.
 
-`publish_ui` returns `{surface,revision}`; keep this exact reference. The shared
+`publish_ui` returns `{surface,revision}`; keep this exact reference in the report’s
+optional `surfaces` array. After independent acceptance, the development
+composition presents these references inside the conversation automatically. The shared
 client lists publications in Resources. A code coordinator can present one in a
 completed response using `content:{presentation:[{text:"Description"}, reference]}`
 inside the ordinary `response.completed` message. A string containing that JSON,
@@ -809,3 +821,14 @@ unchanged; updating does not create another launcher card. Keep titles stable
 unless the user requested a rename.
 Return the installation root and exported entry so the user
 can run that exact result again. Build and test only what the user requested.
+
+For a request for an interactive card, form or list in the conversation, deliver a
+compact publication and include its receipt in surfaces. Prefer A2UI for its
+supported component catalog, or isolated HTML for richer interactions. A separate
+website/service is appropriate when the user requests a standalone application.
+Created conversation agents can declare tools:[present_ui], forward:[present_ui]
+and both input/output ports to show existing owned publications alongside normal
+text. forward explicitly connects a declared dependency's output port; it never
+parses model prose or expands permissions. It also works for code routines and
+nested compositions. Use present_ui({presentation:[{text:"..."},receipt]}); do not
+ask a model to reproduce the interface's bytes or encode its normal answer as JSON.

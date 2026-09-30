@@ -1,3 +1,4 @@
+import {unusedPresentation} from './fixtures/presentation-sink.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -47,9 +48,9 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
     assert.ok(isCallable(source))
     return source
   })
-  const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction']
-  const {routines} = composeRoutines(sources, catalog, [worker, context], grants, new Map(), false, new Map(), code)
-  const bindings = new Bindings([...catalog.bindings, worker, context, ...routines.map(item => item.binding)])
+  const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui']
+  const {routines} = composeRoutines(sources, catalog, [worker, context, unusedPresentation], grants, new Map(), false, new Map(), code)
+  const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])
   const open = async (store = new MemoryStore()) => Control.open(await History.open(store, () => 'context-witness'), bindings, new SystemClock(), 2)
   control = await open()
   t.after(async () => { await control.close(); await code.close() })

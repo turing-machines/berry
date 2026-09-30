@@ -36,7 +36,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   }
   await client.connect()
   assert.deepEqual(client.snapshot().agents!.map(agent => agent.name), ['assistant', 'developer'])
-  assert.ok(fixture.assembly.entry.permissions.every(id => !developmentNames.includes(id)))
+  assert.ok(!fixture.assembly.entry.permissions.includes('developer_work'), 'Assistant does not implicitly own the developer composition')
   await client.edit({ text: 'Assistant draft', attachments: [] })
   const developer = client.snapshot().agents!.find(agent => agent.name === 'developer')!
   await client.select(developer.id)

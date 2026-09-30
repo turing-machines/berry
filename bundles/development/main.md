@@ -6,6 +6,7 @@ model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 8192
 tools: [developer_request]
+forward: [developer_request]
 port:
   input: true
   output: true
@@ -31,3 +32,8 @@ and waiting for the next user instruction, never automatically calling it again.
 Do not alter an accepted result merely for style. The user can open conversation
 agents from Agents. Prior installations and conversations remain available.
 Do not start work merely because this conversation was opened.
+
+Accepted work may show published interfaces directly through developer_request's
+explicit output connection. Continue with an ordinary text summary; do not print
+surface references as JSON. If presentationError is returned, explain that the
+artifact was accepted but displaying its interface failed.

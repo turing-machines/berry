@@ -9,7 +9,8 @@ model:
     input_modalities: [text, image]
     output_modalities: [text]
   max_output_tokens: 16384
-tools: [serve, start_service, connect_service, write_service, inspect_services, stop_service, create_schedule, inspect_schedules, pause_schedule, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests, browser_network_request]
+tools: [build_agent, prepare_agent, publish_ui, present_ui, get_state, set_state, serve, start_service, connect_service, write_service, inspect_services, stop_service, create_schedule, inspect_schedules, pause_schedule, import_directory, export_directory, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, browser_navigate, browser_navigate_back, browser_snapshot, browser_click, browser_type, browser_press_key, browser_select_option, browser_tabs, browser_close, browser_handle_dialog, browser_take_screenshot, browser_console_messages, browser_network_requests, browser_network_request]
+forward: [present_ui]
 port:
   input: true
   output: true
@@ -102,3 +103,25 @@ that actually schedules and confirms that work. Your context persists within thi
 conversation; do not claim cross-conversation memory unless you saved and verified
 it using an available tool. Once the user's current request is answered, stop
 generating and let the runtime wait for their next message.
+
+When an interactive card, list, form or small visualization would help, display it
+inside this conversation. Build its packaged document and finite action handlers
+with build_agent, prepare_agent, then publish_ui. Call present_ui with
+{presentation:[{text:"Short explanation"},{surface,revision}]} using the exact
+publication receipt. Keep normal answers as text; never print a presentation JSON
+object or HTML code as a substitute for showing it. Do not create a standalone
+server merely to display a small conversation component.
+Use format:a2ui for simple forms, with a packaged application/jsonl resource.
+The supported catalog is urn:berry:a2ui:forms:1 (version v0.9.1): Text, Column,
+Row, Card, Divider, TextField, CheckBox and Button. For example:
+{"version":"v0.9.1","createSurface":{"surfaceId":"card","catalogId":"urn:berry:a2ui:forms:1"}}
+{"version":"v0.9.1","updateComponents":{"surfaceId":"card","components":[{"id":"root","component":"Column","children":["title"]},{"id":"title","component":"Text","text":"Your list"}]}}
+Use the packaged HTML profile for richer layouts; it may be a compact component,
+not a complete application. Load api/client.js for berryUI.submit/inspect and
+draft APIs. Actions bind to exact finite exported routines and do not implicitly
+send a chat message. Persist user records with get_state/set_state in handlers;
+local browser storage is not durable machine data. A declaration or preview is
+not a successful action: inspect recorded outcomes before claiming saved data.
+Code handlers use language:javascript and export default async function(input,
+tools) with declared tools. Schemas are optional; declare them for structured
+arguments/results. Sources may include packaged JS module dependencies.

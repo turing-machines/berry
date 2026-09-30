@@ -1,6 +1,22 @@
 // Optional HTML presentation SDK. Transport requests only the enclosing view's
 // bounded bridge; there is no owner credential or ambient conversation here.
 export const uiClient = `(() => {
+  const observeSize = () => {
+    let scheduled = false, previous = 0;
+    const report = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(() => {
+        scheduled = false;
+        const body = document.body, style = getComputedStyle(body);
+        const height = Math.ceil(body.getBoundingClientRect().height + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0'));
+        if (height !== previous) {previous = height; parent.postMessage({protocol:'berry.ui.resize/1',height}, '*');}
+      });
+    };
+    new ResizeObserver(report).observe(document.body);
+    report();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observeSize, {once:true}); else observeSize();
   const send = command => new Promise((resolve, reject) => {
     if (parent === window) { reject(Error('Open this interface inside Berry')); return; }
     const channel = new MessageChannel();

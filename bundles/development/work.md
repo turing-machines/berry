@@ -19,6 +19,16 @@ input:
         summary: {type: string}
         installations: {type: array, items: {type: string}}
         tests: {type: array, items: {type: string}}
+        surfaces:
+          type: array
+          description: Exact publish_ui receipts to display inline after acceptance. Omit when no interface should be shown.
+          items:
+            type: object
+            properties:
+              surface: {type: string}
+              revision: {type: integer, minimum: 1}
+            required: [surface, revision]
+            additionalProperties: false
         selections:
           type: array
           items:

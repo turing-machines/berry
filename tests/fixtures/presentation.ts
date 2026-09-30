@@ -63,7 +63,7 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
   const machine = await compose(store, machine => {
     ui = new Presentation(machine, clock, renderers)
     return [publisher, ...ui.bindings, ...stateTools(machine.state!, 'user')]
-  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'publish_ui', 'retire_ui', 'get_instance_context'], code)})
+  }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'publish_ui', 'present_ui', 'retire_ui', 'get_instance_context'], code)})
   const sources = [{path: 'save.md', content: `---
 name: save
 description: Save a note in durable machine state.

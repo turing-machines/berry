@@ -1030,3 +1030,16 @@ of unchanged installation files through WSL. Verify changed artifacts and keep
 ordinary deployment distinct from an explicit integrity audit.
 
 Never print or commit `.env` or provider keys.
+
+Inline UI clarification (2026-09-29): publication and delivery are independent.
+`present_ui` validates current owned references and emits an ordered presentation
+through its own output port. Native `forward` explicitly connects selected
+already-declared dependency output ports using existing Control forwarding;
+never infer it from a Tool name, model prose or the currently selected chat.
+The developer shows optional report `surfaces` only after `done:true`, preserving
+accepted artifacts on presentation refusal. Fresh subscribed presentations may
+open once in the active client; replay/reconnect catch-up stays inert. UI size
+reports are bounded host layout hints, not application state or authority.
+[UI publication](docs/UI_PRESENTATION.md#inline-conversation-delivery-2026-09-29)
+owns this boundary and the controlled browser witness; it does not replace the
+installed desktop product gate or claim live component-tree streaming.

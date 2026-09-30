@@ -4,7 +4,12 @@ description: Carry out the current development request using the original messag
 language: javascript
 input: {type: object, properties: {}, additionalProperties: false}
 output: {type: object}
-tools: [get_context, developer_work]
+tools: [get_context, developer_work, present_ui]
+forward: [present_ui]
+port:
+  input: false
+  output: true
+  limits: {messages: 64, bytes: 1048576, pending: 1}
 ---
 export default async function (_, tools) {
   const {input, turns, pending, calls, callId, messages: current} = await tools.get_context({})
@@ -28,5 +33,13 @@ export default async function (_, tools) {
       .map(message => ({role: 'user', content: message.content})),
     ...(turn.response.text ? [{role: 'assistant', content: turn.response.text}] : []),
   ])
-  return tools.developer_work({goal, context, previous: prior?.outcome.content.report ?? {}})
+  const result = await tools.developer_work({goal, context, previous: prior?.outcome.content.report ?? {}})
+  if (result.done && result.report.surfaces?.length) {
+    try { await tools.present_ui({presentation: result.report.surfaces}) }
+    catch (error) {
+      if (error.outcome?.status !== 'failed') throw error
+      return {...result, presentationError: error.outcome.content}
+    }
+  }
+  return result
 }

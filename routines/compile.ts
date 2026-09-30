@@ -160,9 +160,9 @@ export class Compiler {
       const dependencies = references.filter(name => !imports.has(name))
       for (const dependency of dependencies) selected.add(dependency)
       const normalized = 'model' in definition ? readRoutine({ ...definition,
-        tools: definition.tools.map(tool),
+        tools: definition.tools.map(tool), ...(definition.forward === undefined ? {} : {forward: definition.forward.map(tool)}),
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
-      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(tool) })
+      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(tool), ...(definition.forward === undefined ? {} : {forward: definition.forward.map(tool)}) })
         : readInstructions({ ...definition, ...(definition.tools ? { tools: definition.tools.map(tool) } : {}) })
       values.set(name, { dependencies, value: addresses => {
         let size = 0

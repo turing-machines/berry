@@ -15,6 +15,7 @@ export type RoutineDefinition = Readonly<{
   definition: ToolDefinition
   model: ModelSelection
   tools: readonly string[]
+  forward?: readonly string[]
   instructions: string
   questions?: Questions
   compaction?: CompactionOptions
@@ -28,6 +29,7 @@ export type CodeDefinition = Readonly<{
   language: 'javascript'
   code: string
   tools: readonly string[]
+  forward?: readonly string[]
   port?: PortDefinition
   module?: string
   modules?: Readonly<Record<string, string>>
@@ -42,13 +44,14 @@ export function isCallable(source: SourceDefinition): source is CallableDefiniti
 export function readCode(value: Json): CodeDefinition {
   const raw = immutable(value) as CodeDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'module', 'modules'].includes(key))
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'forward', 'port', 'module', 'modules'].includes(key))
     || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()
     || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
     || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
   validateDefinition(raw.definition)
   validateName(raw.definition.name)
   if (raw.port !== undefined) validatePort(raw.port)
+  validateForward(raw)
   if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
   if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
     throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
@@ -118,19 +121,19 @@ export function parseSource(source: string): SourceDefinition {
   if (!match) throw new Error('Routine requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
   const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
   if (!isObject(raw)) throw new Error('Routine frontmatter must be an object')
-  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'questions', 'compaction', 'port', 'conversation', 'language']
+  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'forward', 'questions', 'compaction', 'port', 'conversation', 'language']
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
   if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported routine field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {
-    const { language, tools = [], port, ...definition } = raw
-    return readCode({ definition, language: language!, tools, code: match[2]!, ...(port === undefined ? {} : { port }) })
+    const { language, tools = [], forward, port, ...definition } = raw
+    return readCode({ definition, language: language!, tools, code: match[2]!, ...(forward === undefined ? {} : {forward}), ...(port === undefined ? {} : { port }) })
   }
   if (!Object.hasOwn(raw, 'model')) {
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], questions, compaction, port, conversation, ...definition } = raw
-  return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!,
+  const { model, tools = [], forward, questions, compaction, port, conversation, ...definition } = raw
+  return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(forward === undefined ? {} : {forward}),
     ...(questions === undefined ? {} : { questions }), ...(compaction === undefined ? {} : { compaction }),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
@@ -152,10 +155,10 @@ export function readInstructions(value: Json): Instructions {
 export function readRoutine(value: Json): RoutineDefinition {
   const raw = immutable(value) as RoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'questions', 'compaction', 'port', 'conversation'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'forward', 'instructions', 'questions', 'compaction', 'port', 'conversation'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
-  const { definition, model, tools, instructions, questions, compaction, port, conversation } = raw
+  const { definition, model, tools, forward, instructions, questions, compaction, port, conversation } = raw
   validateDefinition(definition as ToolDefinition)
   validateName((definition as ToolDefinition).name)
   validateSelection(model as ModelSelection)
@@ -171,17 +174,26 @@ export function readRoutine(value: Json): RoutineDefinition {
     validatePort(port as PortDefinition)
     if (parsed) throw new Error('Native routine ports require generation')
   }
+  validateForward(raw)
   if (conversation !== undefined && (conversation !== true || parsed || !(port as PortDefinition | undefined)?.input
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   const operation = (model as ModelSelection).select?.operation
   if (parsed && operation === 'generation') throw new Error('questions declare classification and cannot be combined with model.select.operation: generation. For generated structured data, remove questions and declare output; for classification, select operation: classification.')
   if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object'
     : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
-  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions,
+  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions, ...(forward === undefined ? {} : {forward}),
     ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { compaction: window }),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }
 
 function validateName(name: string): void {
   if (name.startsWith('env.')) throw new Error('Native source names cannot use the reserved env. namespace')
+}
+
+// Forwarding is an explicit port connection, independent of UI or result schemas.
+function validateForward(source: {forward?: readonly string[]; tools: readonly string[]; port?: PortDefinition}): void {
+  if (source.forward === undefined) return
+  if (!Array.isArray(source.forward) || new Set(source.forward).size !== source.forward.length
+    || source.forward.some(name => typeof name !== 'string' || !source.tools.includes(name))
+    || !source.port?.output) throw new Error('forward requires an output port and distinct names declared in tools')
 }

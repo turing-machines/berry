@@ -421,6 +421,7 @@ export class Routine {
       return { state: next, consume, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target.id, permissions: binding.permissions,
+          ...(this.#source.forward?.includes(call.name) ? {output: true} : {}),
           ...(call.args === undefined ? {} : { args: call.args }) }
       }), ...(updates.length ? { updates } : {}) }
     }

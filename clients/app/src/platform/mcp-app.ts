@@ -29,13 +29,14 @@ class FrameTransport implements Transport {
   async close(){this.#closed=true;window.removeEventListener('message',this.#receive);this.onclose?.()}
 }
 
-export async function connectMcpApp(target:Window,url:string,send:(value:unknown)=>Promise<Json>,initial?:Json,report?:(error:Error)=>void){
+export async function connectMcpApp(target:Window,url:string,send:(value:unknown)=>Promise<Json>,initial?:Json,report?:(error:Error)=>void,resize?:(height:number)=>void){
   const lifetime=new AbortController(),session=crypto.randomUUID()
   const transport=new FrameTransport(target,new URL(url).origin)
   const bridge=new AppBridge(null,{name:'Berry',version:'0.1.0'},
     {serverTools:{},sandbox:{permissions:{},csp:{connectDomains:[],resourceDomains:[],frameDomains:[],baseUriDomains:[]}}},
     {hostContext:{platform:'web',displayMode:'inline',availableDisplayModes:['inline'],locale:navigator.language}})
   bridge.onerror=error=>report?.(error)
+  bridge.addEventListener('sizechange', ({height})=>{if(height!==undefined)resize?.(height)})
   let initialized=false,pending=0
   bridge.oninitialized=()=>{
     initialized=true

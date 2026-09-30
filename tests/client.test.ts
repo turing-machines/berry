@@ -11,6 +11,7 @@ import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
+import type { Json } from '../machine/memory/value.ts'
 
 const token = 'client-test-token-at-least-32-characters'
 const chat: Binding = {
@@ -296,4 +297,45 @@ test('authentication and malformed streams require attention instead of endless 
     assert.equal(attempts, 1)
     client.close()
   }
+})
+
+test('only newly observed presentations can open once; history, reconnect and view remount remain inert', async t => {
+  const source={surface:'surface:'+'a'.repeat(64),revision:1}
+  const program:Binding={...chat,step:({messages})=>({state:null,consume:[],calls:[],wait:true,consumeMessages:messages.map(m=>m.id),
+    updates:messages.flatMap(()=>[
+      {kind:'message' as const,content:'Visible unfinished answer'},
+      {kind:'message' as const,content:{presentation:[source]}},
+    ])})}
+  const f=await fixture(t,fetch,program), client=f.create()
+  await client.connect()
+  // Wait for the initial subscription page, which is replay rather than fresh work.
+  await delay(30)
+  await client.edit({text:'Show a form',attachments:[]});await client.send()
+  const isPresentation=(m:{content:Json})=>typeof m.content==='object' && m.content!==null && 'presentation' in m.content
+  await until(()=>client.snapshot().messages.some(isPresentation))
+  const id=client.snapshot().messages.find(isPresentation)!.id
+  assert.equal(client.snapshot().preview,'Visible unfinished answer')
+  assert.equal(client.claimPresentation(id,0),true)
+  assert.equal(client.claimPresentation(id,0),false,'Closing or remounting does not reopen the view')
+  client.close()
+  const reopened=f.create();await reopened.connect()
+  assert.equal(reopened.claimPresentation(id,0),false)
+  assert.deepEqual(reopened.snapshot().messages.find(m=>m.id===id)?.content,{presentation:[source]})
+  await reopened.cancel()
+})
+
+test('a completed structured response consolidates its streamed fragments into one presentation', async t => {
+  const content={presentation:[{surface:'surface:'+'b'.repeat(64),revision:1}]}
+  const program:Binding={...chat,step:({messages})=>({state:null,consume:[],calls:[],wait:true,consumeMessages:messages.map(m=>m.id),
+    updates:messages.flatMap(message=>[
+      {kind:'message' as const,content:'A streamed structured answer'},
+      {kind:'message' as const,content:{type:'response.completed',response:{id:'response:'+message.id,content}}},
+    ])})}
+  const f=await fixture(t,fetch,program),client=f.create()
+  await client.connect()
+  await client.edit({text:'Show a form',attachments:[]});await client.send()
+  await until(()=>client.snapshot().messages.length===2)
+  assert.equal(client.snapshot().preview,'')
+  assert.deepEqual(client.snapshot().messages[1]!.content,content)
+  await client.cancel()
 })

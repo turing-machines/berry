@@ -1,3 +1,4 @@
+import {unusedPresentation} from '../tests/fixtures/presentation-sink.ts'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -43,8 +44,8 @@ const {routines} = composeRoutines(['main', 'request', '../compaction/main'].map
   const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
   assert.ok(isCallable(source))
   return source
-}), catalog, [worker, context], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction'], new Map(), false, new Map(), code)
-const bindings = new Bindings([...catalog.bindings, worker, context, ...routines.map(item => item.binding)])
+}), catalog, [worker, context, unusedPresentation], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui'], new Map(), false, new Map(), code)
+const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])
 const path = join(directory, 'machine.sqlite')
 const open = async () => Control.open(await History.open(new FileStore(path), () => 'routing-live'), bindings, new SystemClock(), 2)
 control = await open()

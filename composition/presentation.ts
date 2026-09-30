@@ -7,7 +7,7 @@ import { address, type Json } from '../machine/memory/value.ts'
 import { reference, isReference } from '../machine/memory/memory.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
-import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
+import { readPresentation, readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { readComposition } from '../routines/build.ts'
 import { readResources } from '../routines/resources.ts'
@@ -18,9 +18,12 @@ import type { Resource } from '../server/resource.ts'
 import { actionSchema, bindInterfaceActions, readInterfaces } from '../routines/interfaces.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
-const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish packaged HTML as a retained UI surface, usable in conversation or independently. Bind named actions to finite exports of this exact prepared root, within caller grants. Opening a view is separate from publication. Return references only through an explicit presentation output.',
+const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish a packaged HTML, A2UI or MCP App document as a retained UI surface, usable in conversation or independently. Bind named actions to finite exports of this exact prepared root, within caller grants. Opening a view is separate from publication. Return references only through an explicit presentation output.',
   input: {type: 'object', properties: {title: {type: 'string'}, fallback: {type: 'string'}, root: {type: 'string'}, index: {type: 'string'}, format: {type: 'string'}, previous: sourceSchema,
     actions: {type: 'array', items: actionSchema}}, required: ['title', 'fallback', 'root', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
+const present: ToolDefinition = {name:'present_ui', description:'Show an ordered presentation of text and exact published surface references through this call’s output port. Each item is either {text:string} or {surface,revision}. Only current active publications owned by this instance may be shown. The caller must explicitly forward this tool output. Does not create, mount or execute an interface.',
+  input:{type:'object',properties:{presentation:{type:'array',items:{type:'object'}}},required:['presentation'],additionalProperties:false},output:{type:'object'}}
+const presentationPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
 const retire: ToolDefinition = {name: 'retire_ui', description: 'Retire an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
 const instanceContext: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
@@ -65,8 +68,8 @@ export class Presentation {
       return {...definition, name: definition.name.replace('_state', '_instance_state'),
         description: definition.description.replace('shared persistent state', 'persistent state isolated to this call’s stable instance') + ' No namespace or instance ID is accepted from input. An attached UI action requires explicit access.state: instance.'}
     })
-    this.bindings = [publish, retire, instanceContext, revise, sendInstance, ...instanceState].map(definition => ({id: definition.name,
-      version: address({implementation: 'ui-publication-v1', definition}), tool: {definition, execute: async (input, call) => {
+    this.bindings = [publish, present, retire, instanceContext, revise, sendInstance, ...instanceState].map(definition => ({id: definition.name,
+      version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === present.name ? {port:presentationPort} : {}), tool: {definition, execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
         try {
@@ -74,6 +77,18 @@ export class Presentation {
           const receipt = caller.calls.find(item => item.id === call.id)
           if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name) throw new UIRefusal('UI publication requires an active admitted call')
           const owner = machine.queries.first(caller.rootId)
+          if (definition.name === present.name) {
+            let presentation
+            try { presentation = readPresentation(input as Json) }
+            catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid presentation') }
+            if (!presentation || !call.port || !receipt.output) throw new UIRefusal('Presentation requires an explicitly connected output port')
+            for (const item of presentation.presentation) if (!('text' in item)) {
+              const publication = await this.surfaces.resolve(item), head = await this.surfaces.head(item)
+              if (publication.owner !== owner || !head?.active || head.revision !== item.revision) throw new UIRefusal('Presentation requires a current publication owned by this instance')
+            }
+            await call.port.emit({id:call.id,kind:'message',content:presentation})
+            return {isError:false,content:{shown:true}}
+          }
           if (definition.name === instanceContext.name || definition.name.endsWith('_instance_state') || definition.name === revise.name || definition.name === sendInstance.name) {
             const root = machine.inspect(owner)
             const context = root.requestId?.startsWith('ui:') ? await this.surfaces.context(root.requestId) : undefined
