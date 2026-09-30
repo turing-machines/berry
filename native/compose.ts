@@ -18,6 +18,7 @@ import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
 import { parseTemplate, renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import { compactionPolicy } from '../machine/context/compaction.ts'
+import {GenerationConfiguration} from '../machine/models/configuration.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
@@ -67,6 +68,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     return [...dependencies]
   }
   const dependencies = (source: RoutineDefinition) => [...new Set([...toolNames(source), ...nextNames(source.next), ...readable(source),
+    ...('configure' in source && source.configure ? [source.configure.routine] : []),
     ...('compaction' in source && source.compaction?.summary ? [source.compaction.summary] : [])])]
   for (const [name, policy] of policies) {
     if (!names.has(name) || typeof policy.version !== 'string' || !policy.version.trim() || typeof policy.select !== 'function') {
@@ -100,6 +102,11 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     const model = catalog.resolve(source.model, {tools: source.tools.length > 0, structured_output: source.definition.output !== undefined}, grants)
+    if (source.configure && (!('generation' in model) || !names.has(source.configure.routine) && !imports.get(source.configure.routine)?.source)) {
+      throw new Error('Generation configuration requires a bound routine')
+    }
+    const configuration = source.configure && 'generation' in model
+      ? new GenerationConfiguration(catalog, source.model, model, source.configure.fields, grants) : undefined
     if ('classification' in model) {
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
       if (source.tools.length || source.port || source.conversation || source.compaction || source.definition.output === undefined) {
@@ -114,7 +121,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     try { instructions = renderTemplate(parts, snapshot, bundleLimits.bytes) }
     catch (error) { throw new UnavailableBinding(`${source.definition.name}: ${error instanceof Error ? error.message : 'Invalid environment'}`) }
     const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' ? [] : [[part.key, snapshot.get(part.key)!]]))
-    return { source, model, instructions, environment: used }
+    return { source, model, instructions, environment: used, configuration }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
   const required = new Map<string, readonly string[]>()
@@ -131,6 +138,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
       visited.add(name)
       const current = byName.get(name)!
       if (current.model) needed.add(current.model.descriptor.connection)
+      for (const id of current.configuration?.connections ?? []) needed.add(id)
       for (const target of transferred.get(name)!) operations.add(name + ':' + target)
       for (const id of dependencies(current.source)) {
         const imported = imports.get(id)
@@ -143,13 +151,15 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
     requiredOperations.set(node.source.definition.name, [...operations].sort())
   }
-  const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))
+  const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []),
+    ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
     compaction: compactionPolicy,
     retry: modelRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+    routines: nodes.map(({ source, model, environment, configuration }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+      ...(configuration ? {configuration: configuration.snapshot} : {}),
       ...(environment && Object.keys(environment).length ? { environment } : {}),
       permissions: required.get(source.definition.name)!,
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
@@ -220,7 +230,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     return {target: adapter?.id ?? target.id, args: route.args,
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
-  const routines = nodes.map(({ source, model, compiled, instructions }) => {
+  const routines = nodes.map(({ source, model, compiled, instructions, configuration }) => {
     if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
       id: identity(source.definition.name), version, definition: source.definition,
       ...(source.port ? { port: source.port } : {}),
@@ -243,7 +253,9 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
     toolNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,
-    identity(source.definition.name), presentation, source.next ? transfer(source) : undefined)
+    identity(source.definition.name), presentation, source.next ? transfer(source) : undefined,
+    configuration && source.configure ? {policy: configuration, dependency: {target: targets.get(source.configure.routine)!,
+      permissions: granted(source.configure.routine)}} : undefined)
   })
   return Object.freeze({ routines: Object.freeze(routines), bindings: Object.freeze([...routines.map(routine => routine.binding), ...operations.values()]), interfaces, readers })
 }

@@ -280,6 +280,20 @@ Use `model.select` for capability requirements, such as
 belongs in composition requirements, not in `select`. An explicit model instead
 uses sibling `model.provider` and `model.id`, without `select`.
 
+Routine Tool arguments are exactly the declared business input, such as
+`{"goal":"Review this project"}`. Do not introduce an `input`/`with` envelope.
+Optional generation `configure` declares `routine` and a `fields` sequence such
+as `effort`, `max_output_tokens`, `model` or `tools`. It connects an internal
+ordinary routine before each generation decision, without exposing it as a Tool
+to the task model. That routine receives `{request, configuration}` and returns
+only enabled fields. Unspecified settings retain defaults. Tool selection masks
+calls while preserving the full definitions, order, connection flags and permissions.
+Current OpenRouter Chat and Anthropic Messages adapters support all/none masks
+and reject proper subsets. Never remove tool schemas to work around that refusal.
+Ports, next, schemas and instructions remain
+fixed. Use the classifier example in [[berry_composition]] when this behavior is
+requested; leave it absent for ordinary default execution.
+
 A standalone `{{name}}` in an instruction body includes another definition's
 body. `[[name]]` renders its name, description, and immutable content address.
 Included instructions do not inherit a model, tools, or grants. Code examples

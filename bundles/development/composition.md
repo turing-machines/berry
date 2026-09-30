@@ -45,6 +45,67 @@ These are mappings onto the existing language. There are no separate frontmatter
 keywords named if, while, for, parallel or recursive. The program is the graph of
 routines, their contracts, model instructions and connections.
 
+## Internal request configuration
+
+A routine's public arguments describe its task. Internal request preparation can
+choose model settings or the offered tool subset before each generation decision.
+It does not rewrite the callable contract. A missing `configure` uses declared
+defaults without an extra call. Enabling effort alone never changes declared tools.
+
+```yaml
+name: answer
+description: Answer the supplied question.
+model:
+  select:
+    operation: generation
+    supported_parameters:
+      - effort
+  effort: low
+  max_output_tokens: 2048
+configure:
+  routine: choose_request
+  fields:
+    - effort
+    - max_output_tokens
+```
+
+Its body contains the answering instructions. The configuration routine is a
+separate ordinary classifier, supplied in the same composition:
+
+```yaml
+name: choose_request
+description: Choose effort and response allowance for the next generation.
+model:
+  select:
+    operation: classification
+output:
+  oneOf:
+    - const:
+        effort: low
+        max_output_tokens: 512
+      description: A short factual answer or routine next action is sufficient.
+    - const:
+        effort: high
+      description: The current step requires substantial reasoning.
+```
+
+Classifier body: `Read request.input and the current request turns and messages.
+Choose the configuration for the next step. Do not answer the task itself.`
+The second choice leaves the declared 2048-token allowance intact. Classifier
+output is recorded under the same call budget as the generation it prepares.
+
+To select models, enable `model` and return a selection object with provider/id
+or select requirements. Settings remain separate enabled fields. To select
+tools, enable `tools` and return a subset of names from `request.tools`, including
+currently loaded interfaces. An empty list disables calls; an omitted list allows
+all currently available tools. Every definition, schema and its order stays in
+the request. Selection becomes a separate response mask, checked again before
+execution. Current OpenRouter Chat and Anthropic Messages adapters support
+all/none and reject proper subsets; do not trim definitions or substitute prompt
+guidance. Their declared async/output connections remain intact. No choice changes ports, input/output schemas, next,
+instructions, permissions or deadlines. Unsupported choices fail before inference.
+Each new decision starts from defaults; retries retain their accepted choice.
+
 ## Decompose the program by model responsibility
 
 Give each model routine a clear job and an observable result. Separate producing

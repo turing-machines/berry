@@ -1,10 +1,12 @@
 import {presentInput} from '../models/input.ts'
+import {portableExchange} from '../models/replay.ts'
 import OpenAI from 'openai'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import {readToolChoice} from '../../machine/models/tool-choice.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
@@ -62,6 +64,8 @@ export class OpenRouterGeneration implements Generation {
     if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    const toolChoice = readToolChoice(input.toolChoice, input.tools)
+    if (typeof toolChoice !== 'string') throw new Error('OpenRouter Chat does not support the requested allowed_tools mask in this adapter; tool definitions cannot be removed')
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
     // The output contract describes the final answer, not intermediate tool use.
@@ -77,6 +81,10 @@ export class OpenRouterGeneration implements Generation {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
+      if (turn.replay === 'portable') {
+        messages.push({role: 'user', content: content(portableExchange(turn))})
+        continue
+      }
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
       // Plain reasoning text is replayable data. Encrypted, signed or unknown
@@ -117,7 +125,8 @@ export class OpenRouterGeneration implements Generation {
       ...(wireSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
         name: 'routine_output', strict: true, schema: wireSchema,
       } } }),
-      ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }) }
+      ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }),
+      ...(toolChoice === 'none' && input.tools.length ? {tool_choice: 'none'} : {}) }
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }),
       ...(retry ? { retry } : {}), ...(timeout ? {stream_timeout: timeout} : {}) })

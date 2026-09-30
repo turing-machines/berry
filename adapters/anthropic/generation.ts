@@ -1,4 +1,5 @@
 import {presentInput} from '../models/input.ts'
+import {portableExchange} from '../models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../models/transport.ts'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
@@ -6,6 +7,7 @@ import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import {readToolChoice} from '../../machine/models/tool-choice.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
@@ -50,6 +52,8 @@ export class AnthropicGeneration implements Generation {
       throw new Error('Invalid temperature')
     }
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    const toolChoice = readToolChoice(input.toolChoice, input.tools)
+    if (typeof toolChoice !== 'string') throw new Error('Anthropic Messages does not support the requested allowed_tools mask in this adapter; tool definitions cannot be removed')
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const messages: Json[] = []
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
@@ -58,6 +62,10 @@ export class AnthropicGeneration implements Generation {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
+      if (turn.replay === 'portable') {
+        messages.push({role: 'user', content: content(portableExchange(turn))})
+        continue
+      }
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
@@ -82,6 +90,7 @@ export class AnthropicGeneration implements Generation {
     const body = { model: this.#descriptor.id, ...(instructionsOnly ? {} : { system: input.instructions }), messages, max_tokens: max,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(Object.keys(output_config).length ? { output_config } : {}),
+      ...(toolChoice === 'none' && input.tools.length ? {tool_choice: {type: 'none'}} : {}),
       tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) throw new Error('Tool name is not supported by Anthropic')
         return { name: tool.name, description: tool.description, input_schema: toolSchema(tool) }

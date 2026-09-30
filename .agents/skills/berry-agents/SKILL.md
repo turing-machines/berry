@@ -80,6 +80,36 @@ source instructions, while `{{env.*}}` renders explicitly bound environment
 values. These are separate mechanisms. Read the relevant shipped example before
 using async calls, dynamic loading, or multi-step code.
 
+Routine Tools expose their declared business arguments directly. Do not wrap
+arguments in `input`/`with` or pass configuration as a second code argument.
+For optional internal request preparation, a generation routine may declare:
+
+```yaml
+configure:
+  routine: choose_request
+  fields:
+    - effort
+    - max_output_tokens
+```
+
+The named ordinary routine receives `{request, configuration}`. `request` has
+the exact task input, instructions, current public exchanges, messages, offered
+Tools and execution observations; `configuration` has enabled fields and fixed
+catalog/default declarations. It returns an object of enabled fields only.
+Use a classifier with finite output alternatives for model-directed choices.
+Settings omitted from that object keep the declaration defaults on each new
+decision. Enable `model` separately to select provider/id or capability requirements,
+and `tools` separately to mask callable names without removing their definitions.
+Omission allows all; an empty list disables calls. Current OpenRouter Chat and
+Anthropic Messages adapters reject proper subsets before inference; do not work
+around this by trimming schemas or substituting a prompt instruction.
+Model identity selection cannot
+smuggle settings: enable each setting separately. Existing async/output flags,
+ports, schemas, instructions, next and execution limits stay fixed. Unsupported
+choices fail before inference. Configuration calls share the normal budget and
+recovery; accepted retries keep their decision. Without `configure`, execution
+uses the ordinary defaults with no configuration call.
+
 Write a composition manifest relative to its own directory:
 
 ```yaml

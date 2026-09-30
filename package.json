@@ -7,6 +7,8 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "test:configuration:live": "node --env-file-if-exists=.env scripts/configuration-live.ts",
+    "test:tool-choice:live": "node --env-file-if-exists=.env scripts/tool-choice-live.ts",
     "start": "node --env-file-if-exists=.env composition/serve.ts",
     "cli": "node --env-file-if-exists=.env clients/cli/main.ts",
     "client": "npm --prefix clients/app run web",

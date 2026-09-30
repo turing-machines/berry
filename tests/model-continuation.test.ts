@@ -7,6 +7,7 @@ import {parseRoutine} from '../native/parse.ts'
 import {setup,limits} from './helpers.ts'
 import {replayContinuation} from '../adapters/openrouter/continuation.ts'
 import type {GenerationTurn} from '../machine/models/generation.ts'
+import {portableExchange} from '../adapters/models/replay.ts'
 
 // The first proposal never reaches the tool. Its next representation must pass
 // a provider JSON check so the ordinary native feedback loop can correct it.
@@ -37,4 +38,26 @@ test('rejected JSON arguments cannot poison the next provider request or execute
   assert.equal(original.continuation.tool_calls[0].function.arguments,invalid,'Native received representation remains exact')
   const turn={response:original,results:[{id:'proposal-1',outcome:{status:'completed',content:'not a rejection'}}]} as GenerationTurn
   assert.throws(()=>replayContinuation(turn),/recorded rejection/)
+})
+
+test('explicit portable replay preserves public exchanges across providers without forwarding opaque continuation', () => {
+  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture', anthropic: 'fixture'},
+    async () => {throw new Error('Preparation must not perform IO')}, ['openrouter-deepseek-v4.1-flash', 'anthropic-haiku'])
+  const turn: GenerationTurn = {replay: 'portable', response: {status: 'tool_calls', text: 'Recorded action',
+    calls: [{id: 'call-1', name: 'record', args: ['exact', {value: 7}]}], continuation: {opaque: 'private-provider-state'}, usage: {}, metadata: null},
+    results: [{id: 'call-1', outcome: {status: 'completed', content: {saved: true}}}]}
+  const original = JSON.stringify(turn)
+  for (const provider of ['openrouter', 'anthropic']) {
+    const model = catalog.resolve({provider, id: provider === 'openrouter' ? 'deepseek/deepseek-v4.1-flash' : 'claude-haiku-4-5-20251001'},
+      {operation: 'generation', tools: false, structured_output: false})
+    const request = model.generation.prepare({instructions: 'Continue from completed work.', input: 'task', tools: [], turns: [turn]}, model.settings, true)
+    assert.ok(JSON.stringify(request).includes('recorded_exchange'))
+    assert.ok(!JSON.stringify(request).includes('private-provider-state'))
+    assert.deepEqual(portableExchange(turn), {type: 'recorded_exchange',
+      notice: 'Historical completed exchange. These calls have already been handled; do not repeat them.',
+      response: {text: 'Recorded action', calls: turn.response.calls}, results: turn.results})
+    const {replay, ...native} = turn
+    assert.throws(() => model.generation.prepare({instructions: 'Continue.', tools: [], turns: [native]}, model.settings), /continuation/)
+  }
+  assert.equal(JSON.stringify(turn), original)
 })

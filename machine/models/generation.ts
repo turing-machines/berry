@@ -7,10 +7,11 @@ import type { Retry } from './error.ts'
 import type { Budget } from '../control/limits.ts'
 import type { StepInput } from '../control/step.ts'
 import type { tokenUsage } from './usage.ts'
+import type { ToolChoice } from './tool-choice.ts'
 
 export type GenerationObservation = Readonly<{
   execution?: NonNullable<StepInput['observation']>
-  model: Readonly<{connection: string; context_tokens: number; max_output_tokens: number}>
+  model: Readonly<{connection: string; context_tokens: number; max_output_tokens: number; configuration?: string}>
   context: Readonly<{completed_turns: number; omitted_turns: number; has_summary: boolean;
     last_reported_usage?: NonNullable<ReturnType<typeof tokenUsage>>}>
   previous_cycle_ms?: number
@@ -31,6 +32,9 @@ export type GenerationResult = Readonly<{
 }>
 
 export type GenerationTurn = Readonly<{
+  // Explicit derived replay after changing model resources. Settings and tool
+  // choice alone never request a rewrite of earlier provider continuation.
+  replay?: 'portable'
   callModes?: Readonly<Record<string, 'sync' | 'async'>>
   budget?: Budget
   observation?: GenerationObservation
@@ -51,6 +55,7 @@ export type GenerationInput = Readonly<{
   inputSchema?: Schema
   callModes?: Readonly<Record<string, 'sync' | 'async'>>
   tools: readonly ToolDefinition[]
+  toolChoice?: ToolChoice
   output?: Schema
   summary?: string
   messages?: readonly Message[]

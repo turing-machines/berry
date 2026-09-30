@@ -96,7 +96,7 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
   references?.push(...frontmatter.references)
   const raw = frontmatter.value as Record<string, Json>
   if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
-  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'compaction', 'port', 'conversation', 'language', 'next']
+  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'configure', 'tools', 'compaction', 'port', 'conversation', 'language', 'next']
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
   if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {
@@ -107,9 +107,9 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], next, compaction, port, conversation, ...definition } = raw
+  const { model, tools = [], next, compaction, port, conversation, configure, ...definition } = raw
   return readModelRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(next === undefined ? {} : {next}),
-    ...(compaction === undefined ? {} : { compaction }),
+    ...(compaction === undefined ? {} : { compaction }), ...(configure === undefined ? {} : {configure}),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
 
@@ -129,10 +129,10 @@ export function readInstructions(value: Json): Instructions {
 export function readModelRoutine(value: Json): ModelRoutineDefinition {
   const raw = immutable(value) as ModelRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'compaction', 'port', 'conversation', 'next'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'instructions', 'compaction', 'port', 'conversation', 'next', 'configure'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
-  const { definition, model, tools, next, instructions, compaction, port, conversation } = raw
+  const { definition, model, tools, next, instructions, compaction, port, conversation, configure } = raw
   validateDefinition(definition as ToolDefinition)
   validateName((definition as ToolDefinition).name)
   validateSelection(model as ModelSelection)
@@ -141,6 +141,10 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
   parseTemplate(instructions, 'env', bundleLimits.bytes)
   const classification = model.select?.operation === 'classification'
+  if (configure !== undefined && (!isObject(configure) || !hasKeys(configure, ['routine', 'fields'])
+    || typeof configure.routine !== 'string' || !configure.routine.trim() || !Array.isArray(configure.fields) || !configure.fields.length
+    || configure.fields.some(field => typeof field !== 'string' || !field.trim())
+    || new Set(configure.fields).size !== configure.fields.length || classification)) throw new Error('Generation configure requires a routine and distinct enabled fields')
   const window = compaction === undefined ? undefined : readCompactionOptions(compaction)
   if (window && classification) throw new Error('Generation compaction options cannot be used for classification')
   if (port !== undefined) {
@@ -152,7 +156,7 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   if (classification && (tools.length > 0 || definition.output === undefined)) throw new Error('Classification routines require an output schema and no model-directed tools')
   return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}),
-    ...(window === undefined ? {} : { compaction: window }),
+    ...(window === undefined ? {} : { compaction: window }), ...(configure === undefined ? {} : {configure}),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }
 

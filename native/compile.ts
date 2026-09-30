@@ -175,6 +175,7 @@ export class Compiler {
         ...(next === undefined ? {} : {next}),
       }
       const normalized = 'model' in definition ? readModelRoutine({ ...definition, ...links,
+        ...(definition.configure ? {configure: {...definition.configure, routine: link(definition.configure.routine, 'configure.routine')}} : {}),
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
       }) : 'code' in definition ? readCodeRoutine({ ...definition, ...links }) : readInstructions({ ...definition, ...links })
       values.set(name, { dependencies, value: addresses => {
@@ -211,6 +212,7 @@ export class Compiler {
     for (const name of selected) {
       const definition = compile(name)
       for (const dependency of [...toolNames(definition), ...nextNames('next' in definition ? definition.next : undefined),
+        ...('configure' in definition && definition.configure ? [definition.configure.routine] : []),
         ...('compaction' in definition && definition.compaction?.summary ? [definition.compaction.summary] : [])]) {
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }
         if (!isRoutine(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)

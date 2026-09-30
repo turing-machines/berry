@@ -55,6 +55,31 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Request configuration (2026-09-30): routine Tools retain their original business
+argument schemas. Optional native `configure: {routine, fields}` connects internal
+recorded preparation before each generation decision. The policy receives the
+current request and declared defaults/catalog; it may return only enabled fields:
+`model` selects a permitted generation model, `tools` selects available offered
+names, and other fields must be supported model settings such as `effort`.
+Omitted fields keep declared defaults, independently on each decision. Tool
+selection is a response mask: definitions, schemas and order remain unchanged.
+Adapters encode supported masks or refuse before inference; never trim definitions
+or silently replace a mask with a prompt instruction. The current OpenRouter Chat
+and Anthropic Messages profiles support all/none and reject proper subsets.
+Native execution checks the accepted mask before dispatching any proposed tools.
+Selection preserves dependencies and async/output connections; it never changes
+ports, instructions, input/output contracts, next, authority or execution limits.
+Control retains its existing calls and Steps; no binding-reconfiguration protocol,
+public `{input, with}` envelope, code configuration argument or `next.with` exists.
+Retries and recovery retain accepted configuration; new decisions can choose
+again. Only a changed model resource requests portable public-exchange replay;
+changing effort, other settings or the mask preserves earlier native continuation.
+Original opaque continuations remain exact in History. Stable Berry encoding does
+not guarantee a provider cache hit; tool choice and effort can invalidate parts
+of provider caches. Observe reported usage for each concrete route.
+The mechanism is optional; shipped agents keep defaults until explicitly wired.
+See [Compositions](docs/COMPOSITIONS.md#request-configuration).
+
 Streaming API retry correction (2026-09-30): OpenRouter may send an API error as
 the first SSE event after HTTP 200. Its SDK APIError has name `Error` and carries
 the API code separately from HTTP status. Normalize its typed evidence before

@@ -14,6 +14,7 @@ type RoutineContract = Readonly<{
 
 export type ModelRoutineDefinition = RoutineContract & Readonly<{
   model: ModelSelection
+  configure?: Readonly<{routine: string; fields: readonly string[]}>
   instructions: string
   compaction?: CompactionOptions
   conversation?: true
