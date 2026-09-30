@@ -190,7 +190,9 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
     load: compositionLoader(catalog, data.permissions, runtime, environment), bindings: Object.freeze(bindings), exports: native.exports,
     entry: immutable({ target: data.entry, permissions: exported?.permissions ?? data.permissions,
       ...(exported?.conversation ? { conversation: true as const } : {}) }),
-    permissions: [...new Set([...data.permissions, ...native.bindings.filter(binding => !('tool' in binding)).map(binding => binding.id)])],
+    // Native binding already checked external grants. Its own content/resource
+    // readers are composition capabilities too, and must survive host reopen.
+    permissions: [...new Set([...data.permissions, ...native.bindings.map(binding => binding.id)])],
     limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 

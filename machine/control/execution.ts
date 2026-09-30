@@ -21,6 +21,7 @@ export type ExecutionView = Readonly<{
   outcome: Outcome | null
   ports: Readonly<Record<string, PortState>>
   waitingInput: boolean
+  again?: boolean
   requestId?: string
   previousExecutionId?: string
 }>
@@ -28,7 +29,7 @@ export type ExecutionView = Readonly<{
 // Waiting is idle only after all accepted work and input have been consumed.
 // The recorded wait flag can coexist with outgoing calls or queued messages.
 export function executionStatus(view: ExecutionView) {
-  return view.outcome?.status ?? (view.waitingInput && !view.inbox.length
+  return view.outcome?.status ?? (view.waitingInput && !view.again && !view.inbox.length
     && !view.calls.some(call => !call.outcome) && !(view.ports[view.id]?.pending.length)
     ? 'idle' as const : 'running' as const)
 }
@@ -49,7 +50,7 @@ export class Execution {
   }
 
   get view(): ExecutionView { return this.#view }
-  get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.inbox.length > 0
+  get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.again || this.#view.inbox.length > 0
     || this.#view.waitingInput && (this.#view.ports[this.#view.id]?.pending.length ?? 0) > 0) }
 
   async apply(event: Event, value: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<void> {
@@ -91,6 +92,7 @@ export class Execution {
       const ids = new Set(current.calls.map(call => call.id))
       const ports = { ...current.ports }
       if (event.wait !== undefined && typeof event.wait !== 'boolean') throw new Error('Invalid input wait')
+      if (event.again !== undefined && typeof event.again !== 'boolean') throw new Error('Invalid step continuation')
       if (event.wait && !current.target.port?.input) throw new Error('Execution has no input port')
       if (event.consumeMessages !== undefined) {
         const port = ports[current.id]
@@ -99,6 +101,7 @@ export class Execution {
       }
       for (const call of event.calls) {
         if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined) throw new Error('Invalid new call')
+        if (call.rejected !== undefined && (call.rejected !== true || call.childId !== null || call.output)) throw new Error('Invalid rejected call')
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
         }
@@ -111,7 +114,7 @@ export class Execution {
       }
       this.#view = immutable({ ...current, state: event.state, calls: [...current.calls, ...event.calls],
         inbox: current.inbox.filter(id => !event.consume.includes(id)), steps: current.steps + 1,
-        ports, waitingInput: event.wait ?? false })
+        ports, waitingInput: event.wait ?? false, ...(event.again || current.again ? {again: event.again ?? false} : {}) })
     } else if (event.type === 'execution.completed') {
       if (current.outcome || current.calls.some(call => !call.outcome)) throw new Error('Execution cannot complete with open calls')
       this.#view = immutable({ ...current, outcome: event.outcome, waitingInput: false })
@@ -119,7 +122,7 @@ export class Execution {
       const index = current.calls.findIndex(call => call.id === event.callId)
       const call = current.calls[index]
       if (!call || call.outcome) throw new Error('Call is not open')
-      if (event.type === 'call.dispatched' && (call.dispatched || call.childId)) throw new Error('Call cannot be dispatched')
+      if (event.type === 'call.dispatched' && (call.dispatched || call.childId || call.rejected)) throw new Error('Call cannot be dispatched')
       const calls = [...current.calls]
       calls[index] = event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome }
       this.#view = immutable({ ...current, calls, inbox: event.type === 'call.completed' ? [...current.inbox, call.id] : current.inbox })

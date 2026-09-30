@@ -6,7 +6,7 @@ import {htmlFiles} from '../routines/html.ts'
 import type {ResourceContent} from '../routines/resources.ts'
 
 // Host-installed rendering code consumes packaged bytes. It cannot select an
-// agent, grant an action or acknowledge work. Native publication owns those.
+// agent, grant an action or acknowledge work. UI publication owns those.
 // Additional formats pin their renderer contract version in retained content.
 type RenderedUI = ReturnType<typeof htmlFiles> & {policy?: 'embedded'; initial?: Json}
 export interface UIRenderer {

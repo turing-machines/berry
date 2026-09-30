@@ -26,7 +26,7 @@ export default async function (_, tools) {
   }
   // The developer exposes one work interface. Read its last report as data,
   // including reports retained from earlier versions of that conversation.
-  const prior = turns.flatMap(turn => turn.results).findLast(result =>
+  const prior = turns.flatMap(turn => [...(turn.notifications ?? []), ...turn.results]).findLast(result =>
     result.outcome.status === 'completed' && result.outcome.content?.report)
   const context = turns.flatMap(turn => [
     ...(turn.messages ?? []).filter(message => !current.some(item => item.id === message.id))

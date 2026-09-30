@@ -6,7 +6,7 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification } from '../models/format.ts'
 import { userContent } from './content.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
@@ -52,6 +52,7 @@ export class AnthropicGeneration implements Generation {
     if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
+      for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
@@ -61,10 +62,11 @@ export class AnthropicGeneration implements Generation {
       }
       messages.push({ role: 'assistant', content: turn.response.continuation })
       if (turn.results.length) messages.push({ role: 'user', content: turn.results.map(result => ({ type: 'tool_result', tool_use_id: result.id,
-        is_error: result.outcome.status !== 'completed', content: result.outcome.status === 'completed'
+        is_error: !['completed', 'accepted'].includes(result.outcome.status), content: result.outcome.status === 'completed'
           ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
           : encode(result.outcome) })) })
     }
+    for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
     if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
     // An instruction-only invocation still needs an initial user turn in this

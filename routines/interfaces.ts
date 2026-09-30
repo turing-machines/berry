@@ -1,7 +1,7 @@
 import { immutable } from '../machine/memory/value.ts'
 import { validateInput, type Schema } from '../machine/control/tool-definition.ts'
 import { validateLimits } from '../machine/control/limits.ts'
-import type { UIAction } from '../machine/ui/surfaces.ts'
+import { actionUsesSchema, type UIAction } from '../machine/ui/surfaces.ts'
 import type { Installation } from '../machine/installations.ts'
 import { reference } from '../machine/memory/memory.ts'
 
@@ -9,7 +9,7 @@ export type InterfaceAction = Readonly<{name: string; entry: string; uses: numbe
 export type InterfaceOffer = Readonly<{name: string; title: string; fallback: string; format: string; index: string; entry?: string; scope?: 'instance'; actions: readonly InterfaceAction[]}>
 export const actionSchema: Schema = {type: 'object', properties: {
   access: {type: 'object', properties: {state: {type: 'string', enum: ['instance']}, input: {type: 'string', enum: ['instance']}, publication: {type: 'string', enum: ['document']}}, additionalProperties: false},
-  name: {type: 'string'}, entry: {type: 'string'}, uses: {type: 'integer'},
+  name: {type: 'string'}, entry: {type: 'string'}, uses: actionUsesSchema,
   limits: {type: 'object', properties: {calls: {type: 'integer'}, steps: {type: 'integer'}, concurrency: {type: 'integer'}, timeout: {type: 'integer'}},
     required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false}}, required: ['name', 'entry', 'uses', 'limits'], additionalProperties: false}
 export const interfacesSchema: Schema = {type: 'array', items: {type: 'object', properties: {
@@ -28,8 +28,7 @@ export function readInterfaces(value: unknown): readonly InterfaceOffer[] {
       || new Set(item.actions.map(action => action.name)).size !== item.actions.length) throw new Error('Invalid interface declaration')
     for (const action of item.actions) {
       if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(action.name) || !action.entry
-        || action.access !== undefined && (!Object.keys(action.access).length || (action.access.state === 'instance' || action.access.input === 'instance') && item.scope !== 'instance')
-        || !Number.isSafeInteger(action.uses) || action.uses < 1 || action.uses > 128) throw new Error('Invalid interface action')
+        || action.access !== undefined && (!Object.keys(action.access).length || (action.access.state === 'instance' || action.access.input === 'instance') && item.scope !== 'instance')) throw new Error('Invalid interface action')
       validateLimits({...action.limits, deadline: action.limits.timeout}, 0)
     }
   }

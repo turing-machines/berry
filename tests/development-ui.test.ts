@@ -44,7 +44,7 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   const developerExecution = client.snapshot().executionId!
   await send('Create a notebook agent.', 'Verified notebook first revision.')
   assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
-    ['Checking the requested agent.', 'Verified notebook first revision.'])
+    ['Checking the requested agent.', 'Waiting for accepted work.', 'Verified notebook first revision.'])
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'developer_work')!
   assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['developer_build', 'developer_check'])
   assert.equal((work.outcome?.content as { attempts: number }).attempts, 1, 'Acceptance does not trigger another build')

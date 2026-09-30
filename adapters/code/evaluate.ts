@@ -3,6 +3,7 @@ import { encode, immutable, digest } from '../../machine/memory/value.ts'
 import { moduleName, type CodeRuntime, type CodeOptions } from '../../routines/code.ts'
 import { limits, version, microtasks, arena } from './limits.ts'
 import { replay } from './replay.ts'
+import { callReceipt } from '../../machine/control/call.ts'
 
 // quickjs-emscripten 0.32 caches the job context pointer in a typed-array view.
 // Growing WASM memory during a job detaches that view and leaks a second context.
@@ -35,11 +36,12 @@ export const evaluator = Object.freeze({
         // Pure identity callback only; no guest-selected host operation or IO.
         const hash = scope.manage(vm.newFunction('digest', value => vm.newString(digest(vm.getString(value)))))
         const factory = scope.manage(vm.unwrapResult(vm.evalCode(`(${replay.toString()})`)))
+        const receipt = scope.manage(vm.unwrapResult(vm.evalCode(`(${callReceipt.toString()})`)))
         const names = scope.manage(vm.unwrapResult(vm.evalCode('(' + JSON.stringify({tools: options.tools ?? [], port: options.port}) + ')')))
         const module = scope.manage(vm.unwrapResult(vm.evalCode(source, options.module ?? 'routine.js', { type: 'module' })))
         const main = scope.manage(vm.getProp(module, 'default'))
         if (vm.typeof(main) !== 'function') throw new Error('JavaScript module must export a default function')
-        const session = scope.manage(vm.unwrapResult(vm.callFunction(factory, vm.undefined, argument, names, serializer, hash)))
+        const session = scope.manage(vm.unwrapResult(vm.callFunction(factory, vm.undefined, argument, names, serializer, hash, receipt)))
         const invoke = (name: string, ...args: Parameters<typeof vm.callFunction>[2][]) => {
           const fn = scope.manage(vm.getProp(session, name))
           return scope.manage(vm.unwrapResult(vm.callFunction(fn, vm.undefined, ...args)))

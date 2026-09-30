@@ -26,7 +26,7 @@ const binding = (name: string, execute: (args: unknown) => Promise<{isError:bool
 async function machine(bindings: Binding[] = [], store = new MemoryStore()) {
   return compose(store,bindings,4,{load:compositionLoader(new ModelCatalog([]),bindings.map(b=>b.id),runtime)})
 }
-const call = (id: string, content: Json, args: Json = 'hello'): Call => ({id,args:address(args),target:null,childId:null,dispatched:true,
+const call = (id: string, content: Json, args: Json = 'hello'): Call => ({id,args:address(args),target:{id:'save',version:'1',kind:'tool',definition:{name:'save',description:'save'}},childId:null,dispatched:true,
   outcome:{status:'completed',content}})
 
 test('ordinary functions receive the argument directly and return checked JSON, synchronously or asynchronously', async () => {
@@ -222,7 +222,7 @@ test('ports replay received messages and publications once, interleaved with too
     context.emit(first.content, 'progress');
     const pending = tools.save(first.content);
     const saved = await pending;
-    const receipt = context.receipt(pending);
+    const receipt = await context.receipt(pending);
     const second = await context.receive();
     context.emit({saved, next: second.content, receipt});
     return second.content;
@@ -236,7 +236,7 @@ test('ports replay received messages and publications once, interleaved with too
   const completed={...call('saved','stored','A'),childId:'child'}
   const second=execute({...base,state:first.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome!}],messages:[{id:'two',content:'B'}]})
   assert.deepEqual(second.consumeMessages,['two'])
-  assert.deepEqual(second.updates,[{kind:'message',content:{saved:'stored',next:'B',receipt:{id:'saved',childId:'child'}}}])
+  assert.deepEqual(second.updates,[{kind:'message',content:{saved:'stored',next:'B',receipt:{callId:'saved',executionId:'child'}}}])
   assert.deepEqual(second.result,{status:'completed',content:'B'})
   assert.deepEqual(second.calls,[])
   const reopened=execute({...base,state:second.state,calls:[completed]})
@@ -250,11 +250,35 @@ test('ports replay received messages and publications once, interleaved with too
     assert.throws(()=>evaluator.compile(code)(base),/no .* port/)
 })
 
-test('a call receipt is available only after its own recorded settlement is replayed', () => {
-  const code='export default (_,t,c)=>{const p=t.save(null);try{return c.receipt(p)}catch{return p.then(()=>c.receipt(p))}}'
-  const execute=evaluator.compile(code,{tools:['save']})
-  const first=execute(base), saved={...call('saved','OK',null),childId:'child'}
-  const second=execute({...base,state:first.state,calls:[saved],results:[{id:saved.id,outcome:saved.outcome!}]})
-  assert.deepEqual(second.result,{status:'completed',content:{id:'saved',childId:'child'}})
-  assert.deepEqual(second.calls,[])
+test('a call receipt arrives before completion and replay does not repeat publication or the call', () => {
+  const code = `export default async (_,t,c) => {
+    const work=t.save(null);
+    const receipt=await c.receipt(work);
+    c.emit(receipt);
+    return await work;
+  }`
+  const execute=evaluator.compile(code,{tools:['save'],port:{input:false,output:true}})
+  const first=execute(base), open={...call('saved','OK',null),childId:'child',outcome:null}
+  assert.equal(first.again,true)
+  const admitted=execute({...base,state:first.state,calls:[open]})
+  assert.deepEqual(admitted.updates,[{kind:'message',content:{callId:'saved',executionId:'child'}}])
+  assert.equal(admitted.result,undefined)
+  assert.deepEqual(admitted.calls,[])
+  const completed={...open,outcome:{status:'completed' as const,content:'OK'}}
+  const done=execute({...base,state:admitted.state,calls:[completed],results:[{id:completed.id,outcome:completed.outcome}]})
+  assert.deepEqual(done.result,{status:'completed',content:'OK'})
+  assert.deepEqual(done.updates,[])
+})
+
+test('rejected call admission never produces an acceptance receipt, even when the target exists', () => {
+  const execute=evaluator.compile(`export default async (_,t,c)=>{
+    const work=t.save(null);
+    work.catch(()=>{});
+    try {return await c.receipt(work)} catch(error) {return error.message}
+  }`,{tools:['save']})
+  const first=execute(base)
+  const rejected={...call('rejected','unused',null),dispatched:false,rejected:true as const,
+    outcome:{status:'failed' as const,content:'Input does not satisfy the schema'}}
+  const done=execute({...base,state:first.state,calls:[rejected],results:[{id:rejected.id,outcome:rejected.outcome}]})
+  assert.deepEqual(done.result,{status:'completed',content:'A rejected call has no acceptance receipt'})
 })

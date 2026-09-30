@@ -10,6 +10,7 @@ import { readCompactionOptions, type CompactionOptions } from '../machine/contex
 import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
 import { parseTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
+import {UnavailableBinding} from '../machine/control/bindings.ts'
 
 export type RoutineDefinition = Readonly<{
   definition: ToolDefinition
@@ -57,7 +58,7 @@ export function readCode(value: Json): CodeDefinition {
     throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
   }
   const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
-  if (!program.body.some(defaultExport)) throw new Error('JavaScript module must export a default function')
+  if (!program.body.some(defaultExport)) throw new UnavailableBinding('JavaScript module must export a default function')
   moduleImports(raw.code)
   if (raw.module !== undefined || raw.modules !== undefined) {
     if (typeof raw.module !== 'string' || moduleName(raw.module) !== raw.module || !isObject(raw.modules)) throw new Error('Invalid packaged code modules')

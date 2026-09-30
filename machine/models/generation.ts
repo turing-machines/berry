@@ -1,5 +1,5 @@
 import type { Json } from '../memory/value.ts'
-import type { Outcome } from '../control/call.ts'
+import type { Outcome, CallReceipt } from '../control/call.ts'
 import type { Tool } from '../control/tool.ts'
 import type { Schema, ToolDefinition } from '../control/tool-definition.ts'
 import type { Message } from '../ports/port.ts'
@@ -35,8 +35,11 @@ export type GenerationTurn = Readonly<{
   observation?: GenerationObservation
   messages?: readonly Message[]
   response: GenerationResult
-  results: readonly Readonly<{ id: string; outcome: Outcome }>[]
+  results: readonly Readonly<{ id: string; outcome: Outcome | CallReceipt }>[]
+  notifications?: readonly CallNotification[]
 }>
+
+export type CallNotification = Readonly<{ id: string; outcome: Outcome }>
 
 export type GenerationInput = Readonly<{
   budget?: Budget
@@ -48,6 +51,7 @@ export type GenerationInput = Readonly<{
   output?: Schema
   summary?: string
   messages?: readonly Message[]
+  notifications?: readonly CallNotification[]
   turns: readonly GenerationTurn[]
 }>
 

@@ -88,7 +88,7 @@ test('a bounded code coordinator inspects media work without copying binary data
       : {state, consume: results.map(result => result.id), calls: [],
         ...(calls.every(call => call.outcome) ? {result: {status: 'completed', content: 'built'}} : {})}},
     {id: 'coordinator', version: runtime.version, definition: definition('coordinator'), step: runtime.compile(`
-      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: context.receipt(call).childId}) }`, {tools:['builder','inspect_agent']})},
+      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: (await context.receipt(call)).executionId}) }`, {tools:['builder','inspect_agent']})},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
     ...developmentTools(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock())], 4)

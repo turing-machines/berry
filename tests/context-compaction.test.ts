@@ -94,7 +94,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
   } finally { await control.close() }
 })
 
-test('compaction waits for all tool results before starting its child', async () => {
+test('compaction may summarize admission while late tool results remain separately available', async () => {
   let finish!: (result: { isError: boolean; content: string }) => void
   let tools = 0
   const f = fixture(undefined, tool(async () => ++tools === 1 ? { isError: false, content: 'first' }
@@ -109,7 +109,9 @@ test('compaction waits for all tool results before starting its child', async ()
     finish({ isError: false, content: 'second' })
     assert.equal((await control.run(id)).status, 'completed')
     const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'compaction')!.input))
-    assert.deepEqual(summary.exchanges[0].results.map((result: any) => result.outcome.content), ['first', 'second'])
+    assert.equal(summary.exchanges[0].results[0].outcome.content, 'first')
+    assert.equal(summary.exchanges[0].results[1].outcome.status, 'accepted')
+    assert.ok(f.model.inputs.some(input => input.notifications?.some(item => item.outcome.content === 'second')))
   } finally { await control.close() }
 })
 

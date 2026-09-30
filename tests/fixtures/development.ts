@@ -1,3 +1,4 @@
+import {modelCalls} from './model-calls.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -37,7 +38,8 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       assert.equal(request.model, 'deepseek/deepseek-v4.1-flash')
       requests.push(request)
       assert.ok(requests.length <= 70, 'Controlled journey exceeded its inference allowance')
-      const messages = request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
+      const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+      if (pending.size) return answer('Waiting for accepted work.')
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
       if (request.tools?.some(tool => tool.function.name === 'developer_request')) {

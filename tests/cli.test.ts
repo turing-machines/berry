@@ -1,3 +1,4 @@
+import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
@@ -32,6 +33,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   const directory = mkdtempSync(join(tmpdir(), 'berry-cli-composition-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const requests: string[] = []
+  let decisions=0
   const failures: unknown[] = []
   const server = createServer(async (request, response) => {
     try {
@@ -42,24 +44,28 @@ test('CLI loads a directory composition, calls both child routines and reopens w
       requests.push(request.url!)
       response.setHeader('content-type', 'application/json')
       if (request.url === '/api/v1/systemone') {
-        assert.equal(requests.length, 2)
+        assert.equal(decisions, 1)
         assert.equal(body.state.input, 'My payment failed.')
         response.end(JSON.stringify({ ...classification, answers: { topic: classification.answers.topic } }))
         return
       }
       assert.equal(request.url, '/api/v1/chat/completions')
+      const interpretation=modelCalls(body.messages)
+      if(interpretation.pending.size){response.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for accepted work.'}}]}));return}
+      body.messages=interpretation.messages
+      decisions++
       let call: { id: string; name: string; arguments: string } | undefined
-      if (requests.length === 1) {
+      if (decisions === 1) {
         assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['classify', 'answer'])
         call = { id: 'classify-call', name: 'classify', arguments: '{"input":"My payment failed."}' }
-      } else if (requests.length === 3) {
+      } else if (decisions === 2) {
         assert.deepEqual(JSON.parse(body.messages.at(-2).content), { topic: classification.answers.topic })
         call = { id: 'answer-call', name: 'answer', arguments: '{"message":"My payment failed.","topic":"billing"}' }
-      } else if (requests.length === 4) {
+      } else if (decisions === 3) {
         assert.equal(body.tools, undefined)
         assert.deepEqual(JSON.parse(body.messages[1].content), { message: 'My payment failed.', topic: 'billing' })
       } else {
-        assert.equal(requests.length, 5)
+        assert.equal(decisions, 4)
         assert.equal(body.messages.at(-2).tool_call_id, 'answer-call')
       }
       response.end(JSON.stringify({ choices: [{ finish_reason: call ? 'tool_calls' : 'stop', message: call
@@ -84,7 +90,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
     child.once('error', error => { clearTimeout(timer); reject(error) })
     child.once('exit', code => {
       clearTimeout(timer)
-      if (code !== 0) reject(new Error(errors))
+      if (code !== 0) reject(new Error(errors + output + failures.map(error => String(error)).join("\n")))
       else { try { resolve(JSON.parse(output)) } catch (error) { reject(error) } }
     })
   })
@@ -96,6 +102,6 @@ test('CLI loads a directory composition, calls both child routines and reopens w
   assert.deepEqual(inspected.executions.find(e => e.target.id === 'classify')!.permissions, ['openrouter-jev'])
   assert.deepEqual(inspected.executions.find(e => e.target.id === 'answer')!.permissions, ['openrouter-haiku'])
   assert.deepEqual(await run('resume', path, first.executionId, ...options), first)
-  assert.equal(requests.length, 5)
+  assert.equal(decisions, 4)
   assert.deepEqual(failures, [])
 })

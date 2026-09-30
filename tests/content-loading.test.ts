@@ -1,6 +1,6 @@
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
@@ -72,6 +72,30 @@ function directory(t: TestContext) {
   return path
 }
 const budget = () => ({ calls: 30, steps: 60, concurrency: 4, deadline: Date.now() + 20000 })
+
+test('shared Gen UI instructions load on demand in independent consumers without invoking a routine or expanding grants', async () => {
+  const shared={path:'gen-ui.md',content:readFileSync('bundles/gen-ui.md','utf8')}
+  const f=fixture(input=>{
+    assert.ok(!input.instructions.includes('berryUI.submit'),'The recipe is not copied into the initial instructions')
+    if(!loaded(input).length)return call({name:'load',args:{from:refIn(input)}})
+    assert.deepEqual(loaded(input)[0].value.source,parseSource(shared.content))
+    assert.deepEqual(input.tools.map(tool=>tool.name),['load'],'Reading common instructions adds no ambient capabilities')
+    return answer('Read shared UI instructions')
+  })
+  const bytes=buildComposition([main({},'[[gen_ui]]'),source('second','[[gen_ui]]',
+    {model:{select:{operation:'generation'}},tools:['load']}),shared],'main',['second'])
+  const b=bound(bytes,f.catalog),{control,history}=await setup(b.bindings)
+  try{
+    await history.admit(bytes)
+    for(const entry of b.exports){
+      const id=await control.start(entry.target,'Create UI',entry.permissions,budget())
+      assert.deepEqual(await control.run(id),{status:'completed',content:'Read shared UI instructions'})
+      assert.deepEqual(control.view(id).permissions,entry.permissions)
+    }
+    assert.equal(f.requests.length,4,'Each independent consumer reads the same content only when requested')
+    assert.ok(!control.executions.some(execution=>execution.target.definition.name==='gen_ui'))
+  }finally{await control.close()}
+})
 
 test('load reads exact ordinary graph values and refuses addresses outside its explicit root', async () => {
   const memory = new Memory(), data = memory.put({ count: 7 }), root = memory.put([reference(data)])
@@ -183,7 +207,7 @@ test('imported instruction content pins private code across revision, restart an
     if (!loaded(input).length) return call({ name: 'load', args: { from: refIn(input) } })
     const name = offered(input)
     if (!input.turns.some(turn => turn.response.calls.some(call => call.name === name))) return call({ name, args: 'Task' })
-    return answer(String(input.turns.at(-1)!.results[0]!.outcome.content))
+    return answer(String(input.notifications?.at(-1)?.outcome.content ?? input.turns.findLast(turn => turn.results.length)?.results[0]?.outcome.content))
   })
   const library = (suffix: string) => buildComposition([source('guide', 'Load the checking interface.', { tools: ['check'] }), check(suffix)], null, ['guide'])
   const consumer = (bytes: Uint8Array) => buildComposition([main({}, 'Read these instructions.\n[[imported]]')], 'main', [], [], [{ name: 'imported', bundle: bytes, export: 'guide' }])

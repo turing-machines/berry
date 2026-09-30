@@ -38,8 +38,16 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'controlled-context-witness'}, async (_url, init) => {
     const request = JSON.parse(String(init?.body))
     requests.push(request)
-    const message = respond({...request, messages: request.messages.filter((message: any) =>
-      !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))})
+    const messages = request.messages.filter((message: any) =>
+      !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
+    const last = messages.at(-1)
+    let event
+    try {event = JSON.parse(last.content)} catch {}
+    // The scripted model understands acceptance and the later machine event.
+    // Keep the actual wire request above for assertions about its representation.
+    if (event?.type === 'call.completed') messages[messages.length - 1] = {role: 'tool',
+      content: JSON.stringify(event.outcome.status === 'completed' ? event.outcome.content : event.outcome)}
+    const message = event?.status === 'accepted' ? answer('Work accepted.') : respond({...request, messages})
     return Response.json({choices: [{message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop'}],
       usage: {prompt_tokens: 32, completion_tokens: 16}})
   }, ['openrouter-deepseek-flash'])
@@ -64,7 +72,7 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
       await control.pump()
       const view = control.view(id)
       assert.equal(view.outcome, null, JSON.stringify({outcome: view.outcome, messages: requests.at(-1)?.messages.slice(0, 9)}))
-      if (view.waitingInput && !view.ports[id]!.pending.length && view.calls.length > before) return
+      if (view.waitingInput && !view.inbox.length && !view.calls.some(call => !call.outcome) && !view.ports[id]!.pending.length && view.calls.length > before) return
       await delay(5)
     }
     assert.fail('Context witness did not complete')

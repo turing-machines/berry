@@ -71,9 +71,10 @@ adapter detail; historical content is not rewritten.
 The optional third argument is `context`. With declared ports,
 `await context.receive()` yields the next `{id, content}` message and
 `context.emit(value, kind = 'message')` publishes output. Retained deliveries and
-publications replay in order without publishing twice. `context.receipt(promise)`
-returns the exact `{id, childId}` after awaiting a tool Promise, for inspecting
-that execution's own accepted work. No ambient execution or grant is exposed.
+publications replay in order without publishing twice. `await context.receipt(promise)`
+returns the exact `{callId, executionId}` after durable admission, before the call
+finishes. `await promise` separately waits for its result. Both use the same
+recorded call; receipt delivery cannot redispatch it. No ambient execution or grant is exposed.
 The replay transcript, including consumed messages, shares the 4 MiB envelope
 bound; this is bounded resident execution, not an unlimited process heap.
 

@@ -3,6 +3,7 @@ import { isReference, type Reference } from '../memory/memory.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
 import { tokenUsage } from '../models/usage.ts'
+import { hasKeys, isObject } from '../../utils/object.ts'
 
 export type ContextSelection = Readonly<{ start: number; summary?: string }>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
@@ -17,13 +18,28 @@ export class Context {
     const saved = immutable(state)
     const ids = new Set<string>()
     const messages = new Set<string>()
+    const receipts = new Set<string>(), delivered = new Set<string>()
     for (const turn of saved.turns) {
       if (typeof turn.id !== 'string' || !turn.id || ids.has(turn.id)) throw new Error('Invalid context turn identity')
       ids.add(turn.id)
+      for (const notification of turn.notifications ?? []) {
+        if (!receipts.has(notification.id) || delivered.has(notification.id)
+          || !['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(notification.outcome.status)) {
+          throw new Error('Context notification requires one outstanding accepted call')
+        }
+        delivered.add(notification.id)
+      }
       const response = readGeneration(turn.response)
       if (!['tool_calls', 'completed'].includes(response.status) || response.error !== undefined || turn.results.length !== response.calls.length
         || turn.results.some((result, index) => result.id !== response.calls[index]!.id)) {
         throw new Error('Context requires complete, ordered tool exchanges')
+      }
+      for (const result of turn.results) if (result.outcome.status === 'accepted') {
+        const receipt = result.outcome.content
+        if (!isObject(receipt) || !hasKeys(receipt, ['callId', 'executionId']) || typeof receipt.callId !== 'string' || !receipt.callId
+          || receipt.executionId !== null && (typeof receipt.executionId !== 'string' || !receipt.executionId)
+          || receipts.has(receipt.callId)) throw new Error('Invalid context call receipt')
+        receipts.add(receipt.callId)
       }
       for (const message of turn.messages ?? []) {
         validateMessage(message, false)
@@ -70,7 +86,8 @@ export class Context {
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation }) => ({ response, results,
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation, notifications }) => ({ response, results,
+      ...(notifications?.length ? {notifications} : {}),
       ...(budget === undefined ? {} : { budget }),
       ...(observation === undefined ? {} : { observation }),
       ...(messages === undefined ? {} : { messages }) })),

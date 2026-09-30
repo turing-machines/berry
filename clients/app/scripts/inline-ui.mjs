@@ -24,7 +24,7 @@ try {
   const form=page.frameLocator('iframe[title="Conversation form"]')
   await form.getByLabel('Note',{exact:true}).fill('Saved inline')
   await form.getByRole('button',{name:'Save note',exact:true}).click()
-  await expect(form.locator('#a2ui-status')).toContainText('Saved inline')
+  await expect(form.locator('#status')).toContainText('Saved inline')
   const frame=page.frames().find(frame=>frame!==page.mainFrame())
   const before=(await page.locator('iframe').boundingBox()).height
   await frame.evaluate(()=>{const extra=document.createElement('p');extra.style.height='150px';extra.textContent='Size witness';document.body.append(extra)})

@@ -61,7 +61,7 @@ export default async function(input, tools, context) {
   for (let attempts = 1; attempts <= 3; attempts++) {
     const build = tools.developer_build({goal: input.goal, context: input.context ?? [], previous: report, problems})
     report = await build
-    const builder = context.receipt(build).childId
+    const builder = (await context.receipt(build)).executionId
     if (builder) builders.push(builder)
     const targets = [...new Set([...report.installations, ...baseline, ...report.tests, ...builders])]
     problems = []
@@ -107,7 +107,7 @@ export default async function(input, tools, context) {
           if (error.outcome?.status !== 'failed') throw error
           return {done: false, problems: ['Service observation could not complete: ' + JSON.stringify(error.outcome)], report, attempts}
         }
-        serviceReceipt = {id: context.receipt(inspection).id, name: 'inspect_services', status: 'completed', args: {}, outcome: {status: 'completed', content}}
+        serviceReceipt = {id: (await context.receipt(inspection)).callId, name: 'inspect_services', status: 'completed', args: {}, outcome: {status: 'completed', content}}
       }
       const reviewed = evidenceFor({input, report, builders, observations, serviceReceipt})
       problems = reviewed.problems ?? []

@@ -155,6 +155,25 @@ test('a desktop backend failure retains bounded diagnostics with credentials red
   assert.ok(!failure.diagnostics.includes('fixture-secret'))
 })
 
+test('desktop startup reports a missing runtime dependency instead of hiding its cause', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-import-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(bin, {recursive: true})
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  // A directory junction also works without Windows symlink privileges.
+  rmSync(bin, {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, 'junction')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'),
+    "import 'berry-missing-runtime-dependency'\n")
+  const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const machine = new DesktopMachine({directory: profile, runtime, origin:'http://127.0.0.1:1', environment:{},
+    credentials:async () => ({openrouter:'unused-test-credential'})})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true})})
+  await assert.rejects(machine.ensure(), /ERR_MODULE_NOT_FOUND.*berry-missing-runtime-dependency/)
+  assert.equal(machine.status, 'Failed')
+})
+
 test('packaged assets allow only their origin and safe static paths', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-assets-test-'))
   writeFileSync(join(directory, 'index.html'), '<html>Berry</html>')

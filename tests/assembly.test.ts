@@ -1,4 +1,4 @@
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,6 +19,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network request') }
 const installedBase = await components()
+after(()=>installedBase.close())
 
 const base = { components: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
   limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
@@ -63,6 +64,30 @@ test('two declarations use the same machine with different entries, permissions 
   assert.equal(reopened.inspect(next).limits.calls, 0)
   assert.equal(reopened.inspect(next).limits.steps, 1)
   assert.notEqual(next, id)
+})
+
+test('assembly reopen retains bound content and resource readers without granting unrelated host Tools',async t=>{
+  const f=fixture(t)
+  writeFileSync(join(f.directory,'main.md'),'---\nname: main\ndescription: Read owned content when needed.\nlanguage: javascript\ntools: [load, read_resource]\n---\nexport default function(input) { return input }')
+  writeFileSync(join(f.directory,'data.json'),'{}')
+  f.write({components:['word-count'],routines:['main.md'],entry:'main',permissions:[],limits:base.limits,
+    resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]})
+  const load=()=>loadAssembly(f.path,installedBase.bindings,{},noNetwork,installedBase.code)
+  const assembly=load()
+  for(const name of ['load','read_resource']){
+    const reader=assembly.bindings.find(binding=>('tool' in binding?binding.tool.definition:binding.definition).name===name)!
+    assert.ok(reader)
+    assert.ok(assembly.entry.permissions.includes(reader.id))
+    assert.ok(assembly.permissions.includes(reader.id))
+  }
+  assert.ok(!assembly.permissions.includes('word-count'))
+  const first=await compose(f.state,assembly.bindings,1)
+  const id=await first.start(assembly.entry.target,'Retained work',assembly.entry.permissions,
+    {calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
+  await first.close()
+  const restored=load(),second=await compose(f.state,restored.bindings,1);t.after(()=>second.close())
+  checkAssembly(second,restored)
+  assert.deepEqual(await second.run(id),{status:'completed',content:'Retained work'})
 })
 
 test('invalid assembly declarations fail in the CLI before creating a history file', async t => {

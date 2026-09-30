@@ -1,22 +1,26 @@
 import type { CallRequest, Step, StepInput } from '../../machine/control/step.ts'
-import type { Outcome } from '../../machine/control/call.ts'
+import type { Outcome, callReceipt } from '../../machine/control/call.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import type { CodeOptions } from '../../routines/code.ts'
 
 // Evaluated inside the guest. Only the adapter owns replay envelopes; authored
 // functions receive invocation input, scoped tools and explicit interaction IO.
-export function replay(input: StepInput, options: CodeOptions, encode: (value: unknown) => string, digest: (text: string) => string) {
-  type Event = {call: number} | {message: StepInput['messages'][number]}
+export function replay(input: StepInput, options: CodeOptions, encode: (value: unknown) => string, digest: (text: string) => string,
+  accepted: typeof callReceipt) {
+  type Event = {call: number} | {accepted: number} | {message: StepInput['messages'][number]}
   type State = {requests: string[]; events: Event[]; updates: string[]}
   const saved = input.state as State | null
   const requests: CallRequest[] = [], pending: {resolve(value: unknown): void; reject(value: unknown): void}[] = []
   const events = [...(saved?.events ?? [])], updates: NonNullable<Step['updates']>[number][] = []
   const receivers: ((value: unknown) => void)[] = [], consumed: string[] = []
-  const delivered = new Set<number>()
+  const admissions: {resolve(value: unknown): void; reject(value: unknown): void; promise: Promise<unknown>}[] = []
   const receipts = new WeakMap<object, number>(), failures = new WeakMap<object, Outcome>()
   const clone = (value: unknown): Json => JSON.parse(encode(value))
   let result: Outcome | undefined, thrown: unknown, failed = false, diverged = false
   if ((saved?.requests.length ?? 0) !== input.calls.length) throw new Error('Code replay call history does not match retained state')
+  for (let index = 0; index < input.calls.length; index++) {
+    if (!events.some(event => 'accepted' in event && event.accepted === index)) events.push({accepted: index})
+  }
   for (const item of input.results) {
     const index = input.calls.findIndex(call => call.id === item.id)
     if (index < 0 || events.some(event => 'call' in event && event.call === index)) throw new Error('Invalid code replay result')
@@ -31,6 +35,10 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       throw new Error('Code replay changed a previously accepted call at index ' + index)
     }
     requests.push(request)
+    let resolve!: (value: unknown) => void, reject!: (value: unknown) => void
+    const admission = new Promise((ok, fail) => {resolve = ok; reject = fail})
+    void admission.catch(() => {})
+    admissions.push({resolve, reject, promise: admission})
     const promise = new Promise((resolve, reject) => pending.push({resolve, reject}))
     receipts.set(promise, index)
     return promise
@@ -38,9 +46,9 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
   Object.freeze(tools)
   const context = Object.freeze({
     receipt(promise: object) {
-      const index = receipts.get(promise), call = index === undefined ? undefined : input.calls[index]
-      if (index === undefined || !delivered.has(index) || !call?.outcome) throw new Error('Receipt requires a settled tool Promise from this execution')
-      return clone({id: call.id, childId: call.childId})
+      const index = receipts.get(promise)
+      if (index === undefined) throw new Error('Receipt requires a tool Promise from this execution')
+      return admissions[index]!.promise
     },
     receive() {
       if (!options.port?.input) throw new Error('Routine has no input port')
@@ -64,6 +72,13 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       }).catch(error => { thrown = error; failed = true })
     },
     settle(event: Event) {
+      if ('accepted' in event) {
+        const call = input.calls[event.accepted], admission = admissions[event.accepted]
+        if (!call || !admission) throw new Error('Code replay diverged before recorded call admission ' + event.accepted)
+        try { admission.resolve(clone(accepted(call).content)) }
+        catch (error) { admission.reject(error) }
+        return
+      }
       if ('message' in event) {
         const receiver = receivers.shift()
         if (!receiver) throw new Error('Code replay diverged before a recorded port message')
@@ -72,7 +87,6 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       }
       const index = event.call, deferred = pending[index], outcome = input.calls[index]?.outcome
       if (!deferred || !outcome) throw new Error('Code replay diverged before recorded call result ' + index)
-      delivered.add(index)
       if (outcome.status === 'completed') deferred.resolve(clone(outcome.content))
       else {
         const error = Object.assign(new Error('Call ' + requests[index]!.target + ' ended ' + outcome.status), {outcome: clone(outcome)})
@@ -101,6 +115,7 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       if (!open && !result && !wait) throw new Error('Code is waiting on a Promise with no machine call or input port')
       return {state: {requests: requests.map(request => digest(encode(request))), events, updates: updates.map(update => digest(encode(update)))},
         consume: input.results.map(item => item.id), calls, ...(options.port?.input ? {consumeMessages: consumed} : {}),
+        ...(calls.length ? {again: true} : {}),
         ...(options.port?.output ? {updates: updates.slice(saved?.updates.length ?? 0)} : {}),
         ...(wait ? {wait: true} : {}), ...(!open && result ? {result} : {})}
     },

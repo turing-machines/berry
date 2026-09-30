@@ -68,7 +68,7 @@ test('budget context cannot collide with external message identities or consume 
   } finally { await control.close() }
 })
 
-test('native input waits for the complete tool batch and consumes ordered messages once', async () => {
+test('native input is consumed in order before the tool batch completes', async () => {
   const finish: ((result: { isError: boolean; content: string }) => void)[] = []
   const f = fixture('', tool(async () => new Promise(resolve => { finish.push(resolve) })))
   f.model.respond = input => input.turns.length ? answer('done')
@@ -84,19 +84,20 @@ test('native input waits for the complete tool batch and consumes ordered messag
     assert.equal(control.revision, revision)
     await control.send(id, second)
     await control.pump()
-    assert.equal(f.model.inputs.length, 1)
-    assert.deepEqual(await consumed(store), [])
+    assert.equal(f.model.inputs.length, 2)
+    assert.deepEqual(await consumed(store), ['m1', 'm2'])
     finish[1]!({ isError: false, content: 'second result' })
     await flush()
     await control.pump()
-    assert.deepEqual(await consumed(store), [])
-    assert.equal(f.model.inputs.length, 1)
+    assert.deepEqual(await consumed(store), ['m1', 'm2'])
+    assert.ok(f.model.inputs.length >= 2)
     finish[0]!({ isError: false, content: 'first result' })
     assert.equal((await control.run(id)).status, 'completed')
     assert.deepEqual(f.model.inputs[1]!.messages, [first, second])
     assert.equal(f.model.inputs[1]!.input, 'Original invocation')
     assert.equal(f.model.inputs[1]!.instructions.trim(), 'main')
-    assert.deepEqual(f.model.inputs[1]!.turns[0]!.results.map(result => result.outcome.content), ['first result', 'second result'])
+    assert.ok(f.model.inputs[1]!.turns[0]!.results.every(result => result.outcome.status === 'accepted'))
+    assert.deepEqual(f.model.inputs.flatMap(input => input.notifications ?? []).map(item => item.outcome.content), ['second result', 'first result'])
     assert.deepEqual(await consumed(store), ['m1', 'm2'])
     assert.deepEqual(control.view(id).permissions, f.main.permissions)
     await assert.rejects(async () => await control.send(id, { id: 'late', content: 'Too late' }))
@@ -219,10 +220,11 @@ test('an attached routine receives input on its own execution without forwarding
     await control.send(child.id, { id: 'update', content: 'Only for child' })
     finish(answer('old child answer'))
     assert.equal((await control.run(id)).status, 'completed')
-    assert.equal(f.model.inputs[2]!.input, 'Child task')
-    assert.deepEqual(f.model.inputs[2]!.messages, [{ id: 'update', content: 'Only for child' }])
-    assert.equal(f.model.inputs[3]!.messages, undefined)
-    assert.equal(f.model.inputs[3]!.turns[0]!.results[0]!.outcome.content, 'child updated')
+    const updated = f.model.inputs.find(input => input.messages?.some(message => message.id === 'update'))!
+    assert.equal(updated.input, 'Child task')
+    assert.deepEqual(updated.messages, [{id:'update',content:'Only for child'}])
+    assert.ok(f.model.inputs.filter(input => input.instructions.trim() === 'parent').every(input => !input.messages?.length))
+    assert.equal(f.model.inputs.at(-1)!.notifications![0]!.outcome.content, 'child updated')
   } finally { await control.close() }
 })
 

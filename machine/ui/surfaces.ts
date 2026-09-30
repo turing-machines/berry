@@ -8,6 +8,9 @@ import { validateLimits, type Limits } from '../control/limits.ts'
 import { readSurface, type SurfaceReference } from './content.ts'
 
 export class UIRefusal extends Error {}
+
+// One allowance contract for retained bindings and author-facing schemas.
+export const actionUsesSchema = {type:'integer',minimum:1,maximum:128} as const
 export type UIAccess = Readonly<{state?: 'instance'; input?: 'instance'; publication?: 'document'}>
 export type UIAction = Readonly<{
   name: string; root: Reference; target: string; permissions: readonly string[]; definition: ToolDefinition
@@ -47,7 +50,7 @@ function validatePublication(value: unknown): asserts value is Publication {
       || !isReference(action.root) || typeof action.target !== 'string' || !action.target
       || !Array.isArray(action.permissions) || action.permissions.some(id => typeof id !== 'string' || !id)
       || new Set(action.permissions).size !== action.permissions.length
-      || !Number.isSafeInteger(action.uses) || action.uses < 1 || action.uses > 128
+      || !Number.isSafeInteger(action.uses) || action.uses < actionUsesSchema.minimum || action.uses > actionUsesSchema.maximum
       || !isObject(action.limits) || !hasKeys(action.limits, ['calls', 'steps', 'concurrency', 'timeout'])) throw new Error('Invalid UI action binding')
     if (action.access !== undefined && (!isObject(action.access) || !Object.keys(action.access).length
       || !hasKeys(action.access, [...(action.access.state === undefined ? [] : ['state']), ...(action.access.publication === undefined ? [] : ['publication']), ...(action.access.input === undefined ? [] : ['input'])])

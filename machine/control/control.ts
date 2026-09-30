@@ -437,11 +437,12 @@ export class Control {
       }
       step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
-      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait'].includes(key))
+      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait', 'again'].includes(key))
         || new Set(step.consume).size !== step.consume.length || step.consume.some(id => !execution.inbox.includes(id))) {
         throw new Error('Invalid result consumption')
       }
       let port = execution.ports[execution.id]
+      if (step.again !== undefined && typeof step.again !== 'boolean') throw new Error('Invalid step continuation')
       if (step.wait !== undefined && typeof step.wait !== 'boolean' || step.wait && !execution.target.port?.input) throw new Error('Invalid input wait')
       if (step.consumeMessages !== undefined) {
         if (!port) throw new Error('Execution has no input port')
@@ -471,9 +472,9 @@ export class Control {
       if (usage.calls + step.calls.length > execution.limits.calls) throw new Error('Shared call allowance exhausted')
       if (step.result) {
         this.#validateOutcome(step.result)
-        if (step.wait || step.calls.length > 0 || execution.calls.some(call => !call.outcome)) throw new Error('Cannot return with open calls or input wait')
+        if (step.again || step.wait || step.calls.length > 0 || step.result.status === 'completed' && execution.calls.some(call => !call.outcome)) throw new Error('Cannot return with open calls or input wait')
         if (step.result.status === 'completed') validateOutput(execution.target.definition, step.result.content)
-      } else if (!step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
+      } else if (!step.again && !step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
         throw new Error('Step has no continuation or pending call')
       }
     } catch (error) {
@@ -508,6 +509,7 @@ export class Control {
       }
       const childId = rejection === null && target?.kind === 'step' ? `${id}/execution` : null
       const call: Call = { id, target, args: request.args === undefined ? null : address(request.args), childId, dispatched: false, outcome: null,
+        ...(rejection !== null ? {rejected: true} : {}),
         ...(rejection === null && request.output ? { output: true } : {}) }
       calls.push(call)
       if (request.args !== undefined) values.push(request.args)
@@ -517,14 +519,16 @@ export class Control {
     }
     const events: Event[] = [{ type: 'execution.stepped', executionId: execution.id, at, state: address(step.state), consume: step.consume, calls,
       ...(step.consumeMessages === undefined ? {} : { consumeMessages: step.consumeMessages }),
+      ...(step.again === undefined ? {} : { again: step.again }),
       ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
     ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
-    if (step.result) this.#completionEvents(execution, step.result, events, at)
+    if (step.result) this.#terminationEvents(execution, step.result, events, at)
     try { await this.#commit(transaction, events, values, expected) }
     catch (error) {
       if (this.#fault !== null) throw error
       await this.#finishTree(transaction, execution.id, failure('Program output could not be admitted'))
     }
+    for (const event of events) if (event.type === 'call.completed' && !event.observed) this.#inFlight.get(event.callId)?.abort()
   }
 
   async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined): Promise<void> {
@@ -691,17 +695,18 @@ export class Control {
   async #finishTree(transaction: Transaction, id: string, outcome: Outcome): Promise<void> {
     const events: Event[] = []
     const at = this.#clock.now()
-    const visit = (execution: ExecutionView): void => {
-      for (const call of execution.calls) {
-        if (call.outcome) continue
-        if (call.childId) visit(this.view(call.childId))
-        else events.push({ type: 'call.completed', executionId: execution.id, callId: call.id, at, outcome, observed: false })
-      }
-      this.#completionEvents(execution, outcome, events, at)
-    }
-    visit(this.view(id))
+    this.#terminationEvents(this.view(id), outcome, events, at)
     await this.#commit(transaction, events)
     for (const event of events) if (event.type === 'call.completed') this.#inFlight.get(event.callId)?.abort()
+  }
+
+  #terminationEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): void {
+    for (const call of execution.calls) {
+      if (call.outcome) continue
+      if (call.childId) this.#terminationEvents(this.view(call.childId), outcome, events, at)
+      else events.push({type: 'call.completed', executionId: execution.id, callId: call.id, at, outcome, observed: false})
+    }
+    this.#completionEvents(execution, outcome, events, at)
   }
 
   #completionEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): void {

@@ -129,7 +129,7 @@ class Evaluation {
     while (Date.now() < this.deadline) {
       const view = this.machine.inspect(id)
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
-      if (view.waitingInput && !view.ports[id]!.pending.length && view.calls.length > before) {
+      if (view.status === 'idle' && view.calls.length > before) {
         const record = view.ports[id]!.records.findLast(record => record.direction === 'output' && record.kind === 'message')!
         const output = await this.machine.value(record.content) as { type: string; response: { content: Json } }
         assert.equal(output.type, 'response.completed')

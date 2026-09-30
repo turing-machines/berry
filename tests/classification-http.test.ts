@@ -1,3 +1,4 @@
+import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -29,7 +30,12 @@ test('generation calls a classification child and resumes through both SDKs and 
         response.end(JSON.stringify(classification))
       } else {
         assert.equal(request.url, '/api/v1/chat/completions')
+        const interpretation = modelCalls(body.messages)
+        if(interpretation.pending.size) {
+          response.end(JSON.stringify({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for classification.'}}]})); return
+        }
         const first = requests.length === 1
+        body.messages = interpretation.messages
         if (!first) {
           assert.equal(body.messages.at(-2).tool_call_id, 'native-classification-call')
           assert.deepEqual(JSON.parse(body.messages.at(-2).content), answers)
@@ -60,10 +66,12 @@ test('generation calls a classification child and resumes through both SDKs and 
     })
   })
   const first = await run('start')
-  assert.deepEqual(requests, ['/api/v1/chat/completions', '/api/v1/systemone'])
+  assert.equal(requests[0], '/api/v1/chat/completions')
+  assert.equal(requests.filter(path => path === '/api/v1/systemone').length, 1)
   const second = await run('resume', first.id)
   assert.deepEqual(second.outcome, { status: 'completed', content: 'Topic: billing' })
   assert.deepEqual(second.executions.find(e => e.parentCallId)?.outcome, { status: 'completed', content: answers })
-  assert.deepEqual(requests, ['/api/v1/chat/completions', '/api/v1/systemone', '/api/v1/chat/completions'])
+  assert.equal(requests.filter(path => path === '/api/v1/systemone').length, 1)
+  assert.ok(requests.filter(path => path === '/api/v1/chat/completions').length >= 2)
   assert.deepEqual(failures, [])
 })

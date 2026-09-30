@@ -121,7 +121,13 @@ export class DesktopMachine {
           child.off('exit', failed)
           if (error) reject(error); else resolve(value)
         }
-        const failed = () => finish(new Error('Local machine process stopped before startup'))
+        const failed = (cause, signal) => {
+          const detail = cause instanceof Error ? cause.message
+            : diagnostics.split(/\r?\n/).find(line => /^\w*Error(?:\s|:|\[)/.test(line))
+          const outcome = cause instanceof Error ? '' : signal ? ` (${signal})` : ` (exit ${cause})`
+          finish(new Error('Local machine process stopped before startup' + outcome
+            + (detail ? ': ' + redact(detail).slice(0, 2048) : '')))
+        }
         const receive = message => {
           if (message?.type === 'ready') {
             try {

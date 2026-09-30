@@ -1,9 +1,9 @@
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
-import type { Call, Outcome, Target } from '../machine/control/call.ts'
+import { callReceipt, type Call, type Outcome, type Target } from '../machine/control/call.ts'
 import type { ModelConnection } from '../machine/models/catalog.ts'
-import { readGeneration, type GenerationObservation } from '../machine/models/generation.ts'
+import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, classificationRequests, type Questions, type Answer } from '../machine/models/classification.ts'
 import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
 import type { RoutineDefinition } from './parse.ts'
@@ -19,20 +19,22 @@ export type ContextPolicy = Readonly<{ version: string; select: (context: Contex
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
   contextChanged?: true; retry?: Retry; feedback?: number; budget?: StepInput['budget']; observation?: GenerationObservation;
+  outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
   compaction?: Readonly<{part: number; summary: string; feedback?: number}> }>
 
-function completedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn | undefined {
+function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn {
   // Only executable proposals enter Control. Adapter rejections stay in the
   // recorded model response; merge them with admitted outcomes in request order.
   const start = calls.findIndex(call => call.id === turn.id) + 1
-  const batch = calls.slice(start)
+  const batch = calls.slice(start, start + turn.response.calls.filter(call => call.error === undefined).length)
   if (start === 0 || batch.length !== turn.response.calls.filter(call => call.error === undefined).length) {
     throw new Error('Recorded tool batch does not match the model response')
   }
-  if (batch.some(call => call.outcome === null)) return undefined
   let index = 0
-  return { ...turn, results: turn.response.calls.map(call => ({ id: call.id, outcome: call.error === undefined
-    ? batch[index++]!.outcome! : { status: 'failed', content: call.error } })) }
+  return { ...turn, results: turn.response.calls.map(call => {
+    const accepted = call.error === undefined ? batch[index++]! : undefined
+    return {id: call.id, outcome: accepted ? accepted.outcome ?? callReceipt(accepted) : {status: 'failed', content: call.error!}}
+  }) }
 }
 
 export class Routine {
@@ -48,6 +50,7 @@ export class Routine {
     }
     const context = new Context(saved.context)
     const visible = (turn: Omit<ContextTurn, 'results'>) => ({ id: turn.id,
+      ...(turn.notifications?.length ? {notifications: turn.notifications} : {}),
       ...(turn.messages ? { messages: turn.messages } : {}),
       response: { text: turn.response.text, calls: turn.response.calls } })
     return immutable({ turns: context.turns.map(turn => ({ ...visible(turn), results: turn.results })), pending: visible(saved.pending) })
@@ -107,8 +110,7 @@ export class Routine {
     }
     let context = new Context(saved?.context)
     if (saved?.pending) {
-      const turn = completedTurn(saved.pending, calls)
-      if (!turn) throw new Error('Terminated routine has an unfinished tool batch')
+      const turn = admittedTurn(saved.pending, calls)
       context = context.append(turn)
       if (!changed && this.#content) context = retainContent(context, turn, this.#content, this.#offered(context))
     }
@@ -138,6 +140,8 @@ export class Routine {
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
+      queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
+        ...calls.filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
@@ -193,6 +197,7 @@ export class Routine {
     const changed = !!contextChanged || context.selection.start !== before.start || context.selection.summary !== before.summary
     const source = this.#source
     const retained = [...state.messages, ...messages]
+    const notifications = retry ? state.notifications ?? [] : state.queued ?? []
     // Runtime context is distinct from external messages. Retain the observation
     // with this generation so retries and later continuations keep its prefix.
     const observed = retry ? state.budget : runtime.budget
@@ -207,11 +212,12 @@ export class Routine {
     })
     const presented = [...(this.#content ? contentMessages(context, this.#content, this.permissions) : []), ...retained]
     const prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
+      ...(notifications.length ? {notifications} : {}),
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }),
       ...(presented.length ? { messages: presented } : {}),
       tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
-      ...(source.definition.output === undefined ? {} : { output: source.definition.output }) })
+      ...(source.definition.output === undefined || state.outstanding?.length ? {} : { output: source.definition.output }) })
     let args: Json
     try { args = this.#model.generation.prepare({ ...prepared, ...(retry ? { retry } : {}) }, this.#model.settings, changed) }
     catch (error) {
@@ -232,6 +238,7 @@ export class Routine {
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
     return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state,
+      notifications, queued: retry ? state.queued ?? [] : [],
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }), ...(retry ? { retry } : {}) }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
@@ -289,24 +296,47 @@ export class Routine {
       if (this.#source.conversation && input === undefined && !messages.length) return { state: initial, consume: [], calls: [], wait: true }
       return this.#request(initial, [], input, messages, runtime)
     }
-    const saved = state as State
+    let saved = state as State
+    const delivered = results.filter(result => saved.outstanding?.includes(result.id))
+    if (delivered.length) {
+      let context = new Context(saved.context)
+      const previousReferences = context.references
+      // Loaded content is activated only by its real successful outcome, never
+      // by an admission receipt. Do not rewrite the earlier accepted exchange.
+      if (this.#content) for (const turn of context.turns) {
+        const selected = turn.results.flatMap((result, index) => {
+          const receipt = result.outcome
+          const received = receipt.status === 'accepted' ? delivered.find(item => item.id === receipt.content.callId) : undefined
+          return received ? [{index, result: {...result, outcome: received.outcome}}] : []
+        })
+        if (!selected.length) continue
+        const resolved = {...turn, response: {...turn.response, calls: selected.map(item => turn.response.calls[item.index]!)},
+          results: selected.map(item => item.result)}
+        context = retainContent(context, resolved, this.#content, this.#offered(context))
+      }
+      saved = {...saved, context: context.state, outstanding: saved.outstanding!.filter(id => !delivered.some(item => item.id === id)),
+        ...(address(previousReferences) !== address(context.references) ? {contextChanged: true} : {}),
+        queued: [...(saved.queued ?? []), ...delivered]}
+      state = saved
+    }
+    const consume = results.map(result => result.id)
     if (saved.phase === 'waiting') {
-      if (results.length || !messages.length) throw new Error('Waiting conversation requires new input')
-      return this.#request(saved, [], input, messages, runtime)
+      if (!messages.length && !saved.queued?.length) throw new Error('Waiting routine requires input or call results')
+      return this.#request(saved, consume, input, messages, runtime)
     }
     if (saved.phase === 'tools') {
-      const consume = results.map(result => result.id)
-      const turn = completedTurn(saved.pending!, calls)
-      if (!turn) return { state, consume, calls: [] }
+      const turn = admittedTurn(saved.pending!, calls)
       const before = new Context(saved.context)
       let context = before.append(turn)
       if (this.#content) context = retainContent(context, turn, this.#content, this.#offered(before))
-      return this.#request({ ...saved, pending: null, context: context.state,
+      const outstanding = [...(saved.outstanding ?? []), ...turn.results.flatMap(result => result.outcome.status === 'accepted' ? [result.outcome.content.callId] : [])]
+      return this.#request({ ...saved, pending: null, notifications: [], outstanding, context: context.state,
         ...(address(context.references) !== address(before.references) ? { contextChanged: true } : {}) }, consume, input, messages, runtime)
     }
-    if (results.length !== 1) throw new Error('Routine expects one pending call')
-    const received = results[0]!
-    const consume = [received.id]
+    // Child completions may arrive during inference or compaction. Record them
+    // now; the accepted model request (and any retry) keeps its original inputs.
+    const received = results.find(result => result.id === calls.at(-1)?.id)
+    if (!received) return {state: saved, consume, calls: []}
     const finish = (outcome: Outcome): Step => ({ state, consume, calls: [], result: outcome })
     if (saved.phase === 'compaction') {
       const retry = modelRetry(received, saved.retry)
@@ -345,8 +375,9 @@ export class Routine {
         const context = new Context(saved.context)
         const end = this.#source.compaction ? compactUntil(context, this.#source.compaction, true) : this.#compaction!.until(context, true)
         if (end > context.selection.start) {
-          if (this.#summary || !this.#source.compaction) return this.#compact(saved, consume, input, context, end)
-          return this.#generate(saved, consume, input, context.select({start: end}), [], runtime)
+          const pending = {...saved, notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])]}
+          if (this.#summary || !this.#source.compaction) return this.#compact(pending, consume, input, context, end)
+          return this.#generate(pending, consume, input, context.select({start: end}), [], runtime)
         }
       }
       if (received.outcome.status !== 'completed') return finish(received.outcome)
@@ -361,6 +392,7 @@ export class Routine {
           ...(response.text.trim() ? {partial_response: response.text} : {}),
         }}
         const next = this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
+          notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])],
           messages: [...saved.messages, feedback]}, consume, input, messages, runtime)
         return {...next, ...(this.#source.port?.output && this.#model.descriptor.interaction === 'stream' && response.text.trim() ? {updates: [{kind: 'message',
           content: {type: 'response.completed', response: {id: received.id, content: response.text}}}]} : {})}
@@ -378,28 +410,33 @@ export class Routine {
           'Return a complete JSON value matching the declared final response schema. Correct the reported validation error using recorded tool results; do not repeat completed actions.')
         let value: Json = response.text
         try {
-          if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
-          validateOutput(this.#source.definition, value)
+          if (!saved.outstanding?.length && !saved.queued?.length && !messages.length) {
+            if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
+            validateOutput(this.#source.definition, value)
+          }
         } catch (error) { return correct('Model result does not satisfy the routine output schema',
           `Return a complete JSON value matching the declared output schema. Validation: ${error instanceof Error ? error.message : 'Invalid output'}. Schema: ${JSON.stringify(this.#source.definition.output)}. Use recorded tool results without repeating their actions.`) }
         const {feedback, ...accepted} = saved
-        if (messages.length) {
+        if (messages.length || saved.queued?.length) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
             ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
-          return { ...this.#request({ ...accepted, messages: [], context: context.state }, consume, input, messages, runtime),
+          return { ...this.#request({ ...accepted, messages: [], notifications: [], context: context.state }, consume, input, messages, runtime),
             ...(this.#source.conversation ? { updates: [{ kind: 'message',
               content: { type: 'response.completed', response: { id: received.id, content: value } } }] } : {}) }
         }
-        if (this.#source.conversation) {
+        if (this.#source.conversation || saved.outstanding?.length) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
+            ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
             ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
-          return { state: { ...accepted, phase: 'waiting', messages: [], context: context.state },
-            consume, calls: [], wait: true, updates: [{ kind: 'message',
-              content: { type: 'response.completed', response: { id: received.id, content: value } } }] }
+          return { state: { ...accepted, phase: 'waiting', messages: [], notifications: [], context: context.state },
+            consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}),
+            ...(this.#source.port?.output ? {updates: [{ kind: 'message' as const,
+              content: { type: 'response.completed', response: { id: received.id, content: value } } }]} : {}) }
         }
         return finish({ status: 'completed', content: value })
       }
@@ -408,17 +445,18 @@ export class Routine {
       if (executable.some(call => !offered.has(call.name))) return finish({ status: 'failed', content: 'Model requested a tool that was not offered' })
       const {feedback, ...accepted} = saved
       const next: State = { ...accepted, phase: 'tools', messages: [], pending: { id: received.id, response,
+        ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
         ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
       const updates = this.#source.port?.output && response.text.trim()
         ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
       if (!executable.length) {
-        const context = new Context(saved.context).append(completedTurn(next.pending!, calls)!)
+        const context = new Context(saved.context).append(admittedTurn(next.pending!, calls))
         return { ...this.#request({ ...next, pending: null, context: context.state }, consume, input, messages, runtime),
           ...(updates.length ? { updates } : {}) }
       }
-      return { state: next, consume, calls: executable.map(call => {
+      return { state: next, consume, again: true, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target.id, permissions: binding.permissions,
           ...(this.#source.forward?.includes(call.name) ? {output: true} : {}),

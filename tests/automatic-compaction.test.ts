@@ -215,7 +215,8 @@ test('concurrent agents compact independently under the shared model capacity', 
     assert.deepEqual([...effects.values()], Array(8).fill(3))
     for (const [n, id] of ids.entries()) {
       const state = await control.value(control.view(id).state!) as any
-      assert.ok(state.context.turns.every((turn: any) => turn.results.every((result: any) => result.outcome.content === `task-${n}`)))
+      assert.ok(state.context.turns.flatMap((turn: any) => turn.notifications ?? []).every((item: any) => item.outcome.content === `task-${n}`))
+      assert.ok(state.context.turns.every((turn: any) => turn.results.every((result: any) => result.outcome.status === 'accepted' || result.outcome.content === `task-${n}`)))
     }
   } finally {await control.close()}
 })

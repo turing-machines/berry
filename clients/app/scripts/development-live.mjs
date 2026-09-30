@@ -44,7 +44,7 @@ const answer = async (id, count) => {
     const execution = await request(`/executions/${encodeURIComponent(id)}`)
     assert.equal(execution.outcome, null, 'Conversation ended before the expected answer')
     const records = await completed(id)
-    if (records.length >= count && execution.waitingInput) return records.at(-1).content.response.content
+    if (records.length >= count && execution.status === 'idle') return records.at(-1).content.response.content
     await new Promise(resolve => setTimeout(resolve, 300))
   }
   throw new Error('Development answer timed out')

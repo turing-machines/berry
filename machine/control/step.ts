@@ -27,6 +27,9 @@ export type Step = Readonly<{
   consumeMessages?: readonly string[]
   updates?: readonly Update[]
   wait?: boolean
+  // Continue once after this proposal is recorded, e.g. to use admitted call
+  // identities before their outcomes arrive. This spends the normal step budget.
+  again?: boolean
 }>
 
 // A step computes a proposal from recorded facts and an explicit budget

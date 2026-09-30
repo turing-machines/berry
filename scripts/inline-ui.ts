@@ -20,5 +20,6 @@ try {
   assert.equal(await new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',resolve)}),0)
   assert.deepEqual((await f.machine.state!.get('user','inline-notes')).value,['Saved inline'])
   assert.equal((await f.ui.surfaces.list()).length,1)
-  console.log('PASS: native conversation -> nested code -> A2UI in message -> action -> durable State; inert history; adaptive height; no duplicate action')
+  assert.equal(f.machine.installations.length,1,'Only the initial conversation agent is prepared; UI adds no composition')
+  console.log('PASS: native conversation -> nested code -> direct UI in message -> granted Tool -> durable State; inert history; adaptive height; no duplicate action')
 } finally {await host.close();await f.close();await assets.close()}

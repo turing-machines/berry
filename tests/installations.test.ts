@@ -31,6 +31,36 @@ import type { ToolResult } from '../machine/control/tool.ts'
 import {Endpoint} from '../machine/endpoint.ts'
 
 const javascript = new JavaScript()
+
+test('an accepted module with an unsupported entry profile is unavailable without blocking machine reopening',async()=>{
+  const memory=new Memory()
+  const source=memory.put({source:{definition:{name:'obsolete',description:'Retained former code profile'},language:'javascript',
+    code:'export function step(input) { return {state:null,consume:[],calls:[],result:{status:"completed",content:input}} }',tools:[]},references:[]})
+  const oldRoot=memory.put({implementation:'composition-v1',entry:'obsolete',routines:[reference(source)],exports:[],requirements:[]})
+  const native=compositionLoader(new ModelCatalog([]),[],javascript)
+  const store=new MemoryStore()
+  // Retain an already accepted receipt without introducing an old code reader
+  // or executing it. New authoring still rejects this unsupported profile.
+  const first=await compose(store,[],1,{load:(read,root,permissions,resources)=>root===oldRoot?{
+    bindings:[{id:'obsolete',version:'recorded-before-change',definition:{name:'obsolete',description:'Retained former code profile'},
+      step:()=>{throw new Error('Historical fixture must never execute')}}],
+    exports:[{name:'obsolete',target:'obsolete',permissions:[]}],
+  }:native(read,root,permissions,resources)})
+  const old=await first.install(exportBundle(memory,oldRoot),[])
+  const good=await first.install(buildComposition([{path:'main.md',content:'---\nname: healthy\ndescription: Current profile\nlanguage: javascript\n---\nexport default ()=>"OK"'}],'healthy'),[])
+  const snapshot=await first.export(), records=await Array.fromAsync(store.read())
+  await first.close()
+  const reopened=await compose(new MemoryStore(records),[],1,{load:native})
+  try {
+    assert.deepEqual(await reopened.export(),snapshot)
+    assert.equal(reopened.installations.find(i=>i.root===old)!.available,false)
+    assert.match(reopened.installations.find(i=>i.root===old)!.reason!,/default function/)
+    assert.equal(reopened.installations.find(i=>i.root===good)!.available,true)
+    const id=await reopened.startInstalled(good,'healthy',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
+    assert.deepEqual(await reopened.run(id),{status:'completed',content:'OK'})
+    await assert.rejects(async()=>reopened.startInstalled(old,'obsolete',undefined,{calls:4,steps:8,concurrency:1,deadline:Date.now()+30000}),/default function/)
+  }finally{await reopened.close()}
+})
 const directories: string[] = []
 after(async () => {
   await javascript.close()
@@ -359,7 +389,7 @@ test('installation retains the complete graph, is idempotent, survives reopening
 
 test('revised compositions preserve accepted executions and keep recursive call identities scoped', async t => {
   const m = model(input => input.instructions === 'Main' && !input.turns.length ? call('child', 'work')
-    : input.instructions === 'Main' ? answer(String(input.turns[0]!.results[0]!.outcome.content)) : answer(input.instructions))
+    : input.instructions === 'Main' ? answer(String(input.notifications?.at(-1)?.outcome.content ?? input.turns[0]!.results[0]!.outcome.content)) : answer(input.instructions))
   const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 2, { load: compositionLoader(m.catalog, ['model']) })
   t.after(async () => await machine.close())
   const build = (body: string) => buildComposition([source('main', 'Main', 'tools: [child]\n'), source('child', body)], 'main')
@@ -468,10 +498,13 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
     if (!input.turns.length) return call('build_agent', {
       sources: [{ ...work, content: work.content.replace('description: Installation witness\n', '') }], entry: 'created',
     })
-    const last = input.turns.at(-1)!, result = last.results[0]!.outcome.content as Record<string, Json>
+    const last = input.turns.findLast(turn => turn.results.length)!
+    const received = input.notifications?.at(-1)?.outcome ?? last.results[0]!.outcome
+    if(received.status === 'accepted') return answer('Waiting for accepted work')
+    const result = received.content as Record<string, Json>
     const name = last.response.calls[0]!.name
     if (name === 'build_agent') {
-      if (last.results[0]!.outcome.status === 'failed') {
+      if (received.status === 'failed') {
         assert.match(String(result.error), /created.md: Tool description is required and must be a string/)
         return call('build_agent', { sources: [work], entry: 'created' })
       }
@@ -852,7 +885,9 @@ test('model calls import aliases in one batch, and portable code calls the same 
       { id: 'first', name: 'validate', args: 'first' }, { id: 'second', name: 'validate', args: 'second' },
     ] }
     if (input.instructions === 'Reviewer' && !input.turns.length) return call('normalize', String(input.input))
-    return answer(input.turns.at(-1)!.results.map(result => String(result.outcome.content)).join(' | '))
+    const notifications=[...input.turns.flatMap(turn=>turn.notifications??[]),...(input.notifications??[])]
+    const first=input.turns.find(turn=>turn.results.length)!
+    return answer(first.results.map(result => String(result.outcome.status==='accepted' ? notifications.find(item=>item.id===(result.outcome as any).content.callId)?.outcome.content ?? 'waiting' : result.outcome.content)).join(' | '))
   })
   const code = (name: string, body: string, extra = '') => ({ path: `${name}.md`,
     content: `---\nname: ${name}\ndescription: Portable code\nlanguage: javascript\n${extra}---\n${body}` })
@@ -865,7 +900,7 @@ test('model calls import aliases in one batch, and portable code calls the same 
     const imports = [{ name: 'validate', bundle: library, export: 'review' }]
     const modelAgent = await machine.install(buildComposition([source('agent', 'Caller', 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
     const codeAgent = await machine.install(buildComposition([code('agent', `export default async function(input, tools) { return tools['validate'](input) }`, 'tools: [validate]\n')], 'agent', [], [], imports), ['model'])
-    const first = await machine.startInstalled(modelAgent, 'agent', 'Run both', liveLimits())
+    const first = await machine.startInstalled(modelAgent, 'agent', 'Run both', {...liveLimits(),calls:64,steps:128})
     assert.deepEqual(await machine.run(first), { status: 'completed', content: 'FIRST | SECOND' })
     const second = await machine.startInstalled(codeAgent, 'agent', 'third', liveLimits())
     assert.deepEqual(await machine.run(second), { status: 'completed', content: 'THIRD' })

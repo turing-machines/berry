@@ -10,7 +10,7 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification } from '../models/format.ts'
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
@@ -71,6 +71,7 @@ export class OpenRouterGeneration implements Generation {
     if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
+      for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
       const continuation = turn.response.continuation as Record<string, Json>
@@ -89,6 +90,7 @@ export class OpenRouterGeneration implements Generation {
           ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
           : encode(result.outcome) })
     }
+    for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
     if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
     const streaming = this.#descriptor.interaction === 'stream'

@@ -8,7 +8,7 @@ export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'execution.started'; target: Target; input: string | null; parentCallId: string | null;
       rootId: string; permissions: readonly string[]; limits: Limits; requestId?: string; previousExecutionId?: string }>
   | Readonly<{ type: 'execution.stepped'; state: string; consume: readonly string[]; calls: readonly Call[];
-      consumeMessages?: readonly string[]; wait?: boolean }>
+      consumeMessages?: readonly string[]; wait?: boolean; again?: boolean }>
   | Readonly<{ type: 'port.message'; portId: string; message: PortRecord }>
   | Readonly<{ type: 'port.consumed'; portId: string; messages: readonly string[] }>
   | Readonly<{ type: 'call.dispatched'; callId: string }>
@@ -31,7 +31,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
   }
   const fields: Record<Event['type'], readonly string[]> = {
     'execution.started': ['target', 'input', 'parentCallId', 'rootId', 'permissions', 'limits', ...('requestId' in event ? ['requestId'] : []), ...('previousExecutionId' in event ? ['previousExecutionId'] : [])],
-    'execution.stepped': ['state', 'consume', 'calls', ...('consumeMessages' in event ? ['consumeMessages'] : []), ...('wait' in event ? ['wait'] : [])],
+    'execution.stepped': ['state', 'consume', 'calls', ...('consumeMessages' in event ? ['consumeMessages'] : []), ...('wait' in event ? ['wait'] : []), ...('again' in event ? ['again'] : [])],
     'port.message': ['portId', 'message'],
     'port.consumed': ['portId', 'messages'],
     'execution.completed': ['outcome'],

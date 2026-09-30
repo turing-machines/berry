@@ -13,7 +13,8 @@ import {Agents} from '../../machine/agents.ts'
 import {modelCalls} from './model-calls.ts'
 
 // Real native model routine -> code child -> publication/presentation Tools.
-// Only the provider is controlled; actions use actual immutable native handlers.
+// Only the provider is controlled. The already built conversation publishes UI
+// data directly; actions call existing machine Tools without compiling handlers.
 export async function inlineUIFixture() {
   const clock=new SystemClock(),code=new JavaScript()
   let requests=0
@@ -33,30 +34,27 @@ export async function inlineUIFixture() {
     ui=new Presentation(machine,clock,[htmlRenderer,a2uiRenderer])
     return [...catalog.bindings,...ui.bindings,...stateTools(machine.state!,'user')]
   },2,{load:compositionLoader(catalog,grants,code)})
-  const components=[{id:'root',component:'Column',children:['title','note','save']},
-    {id:'title',component:'Text',text:'Conversation form',variant:'h3'},
-    {id:'note',component:'TextField',label:'Note',value:{path:'/note'}},
-    {id:'save',component:'Button',child:'label',variant:'primary',action:{event:{name:'save',context:{note:{path:'/note'}}}}},
-    {id:'label',component:'Text',text:'Save note'}]
-  const document=[{version:'v0.9.1',createSurface:{surfaceId:'notes',catalogId:'urn:berry:a2ui:forms:1'}},
-    {version:'v0.9.1',updateComponents:{surfaceId:'notes',components}},
-    {version:'v0.9.1',updateDataModel:{surfaceId:'notes',path:'/',value:{note:''}}}].map(x=>JSON.stringify(x)).join('\n')
-  const handler={path:'save.md',content:`---
-name: save
-description: Append a note durably.
-language: javascript
-input: {type: object}
-output: {type: object}
-tools: [get_state, set_state]
----
-export default async (input, tools) => {
-  const previous = await tools.get_state({key:'inline-notes'});
-  return tools.set_state({key:'inline-notes',version:previous.version,value:[...(previous.value ?? []),input.message.action.context.note]});
-}`}
-  const root=await machine.install(buildComposition([handler],'save',[],['get_state','set_state'],[],
-    [{uri:'file:///form.jsonl',mimeType:'application/jsonl',blob:Buffer.from(document).toString('base64')}]),['get_state','set_state'])
-  const publication={title:'Conversation form',fallback:'Add a note and save it in the machine.',root,index:'file:///form.jsonl',format:'a2ui',
-    actions:[{name:'save',entry:'save',uses:8,limits:{calls:8,steps:24,concurrency:1,timeout:30000}}]}
+  const document=`<!doctype html><html><head><meta charset="utf-8"><style>
+  body{margin:0;padding:20px;font:16px system-ui;color:#1e293b;background:#f8fafc}label{display:block}input,button{font:inherit;padding:10px;margin:8px 0;border-radius:8px}button{background:#185677;color:white;border:0;display:block}output{display:block;margin-top:12px}
+  </style></head><body><h2>Conversation form</h2><label>Note <input id="note"></label><button id="save">Save note</button><output id="status"></output>
+  <script src="api/client.js"></script><script>
+  async function invoke(action,input){
+    const id=crypto.randomUUID();await berryUI.submit(action,input,id);
+    for(;;){const value=await berryUI.inspect(id);if(value.refused)throw Error(value.refused);
+      if(value.outcome){await berryUI.acknowledge(id);if(value.outcome.status!=='completed')throw Error(JSON.stringify(value.outcome));return value.outcome.content;}
+      await new Promise(done=>setTimeout(done,30));}
+  }
+  document.querySelector('#save').onclick=async()=>{
+    const button=document.querySelector('#save');button.disabled=true;
+    try{const previous=await invoke('load',{key:'inline-notes'});const value=[...(previous.value||[]),document.querySelector('#note').value];
+      await invoke('save',{key:'inline-notes',version:previous.version,value});document.querySelector('#status').textContent='Saved: '+value.join(', ');
+    }catch(error){document.querySelector('#status').textContent=error.message}finally{button.disabled=false;}
+  };
+  </script></body></html>`
+  const publication={title:'Conversation form',fallback:'Add a note and save it in the machine.',index:'file:///form.html',
+    resources:[{uri:'file:///form.html',mimeType:'text/html',text:document}],
+    actions:[{name:'load',tool:'get_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}},
+      {name:'save',tool:'set_state',uses:8,limits:{calls:1,steps:3,concurrency:1,timeout:30000}}]}
   const sources=[{path:'main.md',content:`---
 name: inline
 description: Inline form conversation.

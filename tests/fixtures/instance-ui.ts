@@ -1,3 +1,4 @@
+import {modelCalls} from './model-calls.ts'
 import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
@@ -20,7 +21,8 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(init!.body as string)
     requests.push(request)
-    const messages = request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining')))
+    const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+    if(pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for notes.'}}]})
     const last = messages.at(-1), text = String(messages.findLast((message: any) => message.role === 'user')?.content)
     const message = last.role === 'tool' ? {role: 'assistant', content: last.content}
       : {role: 'assistant', content: null, tool_calls: [{id: 'notes', type: 'function', function: {
@@ -70,7 +72,8 @@ export default async function(input, tools) { const instance=await tools.get_ins
     try {
       for await (const page of machine.subscribe(latest, {after, signal: AbortSignal.timeout(10000)})) {
         for (const record of page.records) if (record.direction === 'output' && isObject(record.content)
-          && record.content.type === 'response.completed' && isObject(record.content.response)) return record.content.response.content
+          && record.content.type === 'response.completed' && isObject(record.content.response)
+          && record.content.response.content !== 'Waiting for notes.') return record.content.response.content
         if (page.outcome) throw new Error(JSON.stringify(page.outcome))
       }
       throw new Error('Missing conversation response')

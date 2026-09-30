@@ -42,8 +42,9 @@ export function summaryInput(context: Context, end: number, instructions: string
     }) }
   }
   const text = encode({ instructions, input: project(input, true), previous_summary: context.selection.summary ?? null,
-    exchanges: context.turns.slice(context.selection.start, end).map(({ id, messages, response, results }) => ({
+    exchanges: context.turns.slice(context.selection.start, end).map(({ id, messages, response, results, notifications }) => ({
       id, ...(messages === undefined ? {} : { messages: messages.map(message => ({...message, content: project(message.content)})) }),
+      ...(notifications?.length ? {notifications: notifications.map(item => ({...item, outcome: {...item.outcome, content: project(item.outcome.content)}}))} : {}),
       response: { status: response.status, text: response.text, calls: response.calls },
       results: results.map(result => ({...result, outcome: {...result.outcome, content: project(result.outcome.content)}})),
     })) })

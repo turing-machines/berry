@@ -1,3 +1,4 @@
+import {callProtocol} from '../machine/control/call.ts'
 import { compare } from '../utils/string.ts'
 import { address, encode, immutable } from '../machine/memory/value.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
@@ -133,7 +134,7 @@ export function composeRoutines(definitions: readonly CallableDefinition[], cata
     required.set(node.source.definition.name, Object.freeze([...needed].sort()))
   }
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []), ...dependencies(node.source)]))
-  const composition = immutable({ implementation: 'routine-v1',
+  const composition = immutable({ implementation: 'routine-v1', calls: callProtocol,
     compaction: compactionPolicy,
     retry: modelRetryPolicy,
     feedback: generationFeedbackPolicy,

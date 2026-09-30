@@ -4,23 +4,27 @@ import type { Binding } from '../machine/control/step.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { address, type Json } from '../machine/memory/value.ts'
-import { reference, isReference } from '../machine/memory/memory.ts'
-import { importBundle } from '../machine/memory/bundle.ts'
+import { Memory, reference, references, isReference } from '../machine/memory/memory.ts'
+import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
 import { readPresentation, readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { readComposition } from '../routines/build.ts'
-import { readResources } from '../routines/resources.ts'
+import { buildResources, readResources, type ResourceContent, type Resource as ContentResource } from '../routines/resources.ts'
 import { htmlRenderer, type UIRenderer } from './ui-renderers.ts'
 import { Site } from '../server/site.ts'
 import { uiClient } from '../server/ui-client.ts'
 import type { Resource } from '../server/resource.ts'
 import { actionSchema, bindInterfaceActions, readInterfaces } from '../routines/interfaces.ts'
+import {UIActions, type ToolAction} from './ui-actions.ts'
+import {MediaType} from '../utils/media-type.ts'
 
 const sourceSchema = {type: 'object', properties: {surface: {type: 'string'}, revision: {type: 'integer'}}, required: ['surface', 'revision'], additionalProperties: false} as const
-const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish a packaged HTML, A2UI or MCP App document as a retained UI surface, usable in conversation or independently. Bind named actions to finite exports of this exact prepared root, within caller grants. Opening a view is separate from publication. Return references only through an explicit presentation output.',
+const resourceSchema = {type:'array',items:{type:'object',properties:{uri:{type:'string'},mimeType:{type:'string'},text:{type:'string'},blob:{type:'string'}},required:['uri','mimeType'],additionalProperties:false}} as const
+const publicationActionSchema = {...actionSchema,properties:{...actionSchema.properties,tool:{type:'string' as const},root:{type:'string' as const}},required:['name','uses','limits']}
+const publish: ToolDefinition = {name: 'publish_ui', description: 'Publish UI directly from resources [{uri,mimeType,text or base64 blob}], with an exact index URI and format (html by default). No agent build or installation is needed. Optional actions bind an already granted Tool by tool, or an existing finite prepared export by root and entry. Each action declares name, uses and limits. Return the retained reference through present_ui. A prepared root may supply existing packaged resources instead of resources.',
   input: {type: 'object', properties: {title: {type: 'string'}, fallback: {type: 'string'}, root: {type: 'string'}, index: {type: 'string'}, format: {type: 'string'}, previous: sourceSchema,
-    actions: {type: 'array', items: actionSchema}}, required: ['title', 'fallback', 'root', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
+    resources:resourceSchema,actions: {type: 'array', items: publicationActionSchema}}, required: ['title', 'fallback', 'index', 'actions'], additionalProperties: false}, output: {type: 'object'}}
 const present: ToolDefinition = {name:'present_ui', description:'Show an ordered presentation of text and exact published surface references through this call’s output port. Each item is either {text:string} or {surface,revision}. Only current active publications owned by this instance may be shown. The caller must explicitly forward this tool output. Does not create, mount or execute an interface.',
   input:{type:'object',properties:{presentation:{type:'array',items:{type:'object'}}},required:['presentation'],additionalProperties:false},output:{type:'object'}}
 const presentationPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
@@ -31,14 +35,15 @@ const instanceContext: ToolDefinition = {name: 'get_instance_context', descripti
 const sendInstance: ToolDefinition = {name: 'send_instance_input', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
   input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
 const revise: ToolDefinition = {name: 'revise_ui', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
-  input: {type: 'object', properties: {source: sourceSchema, root: {type: 'string'}, index: {type: 'string'}, format: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}},
-    required: ['root', 'index', 'title', 'fallback'], additionalProperties: false}, output: {type: 'object'}}
-type PublicationInput = {title: string; fallback: string; root: string; index: string; format?: string; previous?: SurfaceReference;
-  actions: {name: string; entry: string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}[]}
+  input: {type: 'object', properties: {source: sourceSchema, root: {type: 'string'}, resources:resourceSchema, index: {type: 'string'}, format: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}},
+    required: ['index', 'title', 'fallback'], additionalProperties: false}, output: {type: 'object'}}
+type DocumentInput = {root?: string; resources?: readonly {uri:string;mimeType:string;text?:string;blob?:string}[]; index:string;format?:string}
+type PublicationInput = DocumentInput & {title: string; fallback: string; previous?: SurfaceReference;
+  actions: {name: string; entry?: string; tool?:string; root?:string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}[]}
 type Mount = {opening: Promise<{site: Site; url: string; initial?: Json}>; expiresAt: number; lifetime: AbortController}
 const mountLifetime = 90000
 
-// Binds machine publication to packaged HTML and disposable HTTP views. Neither
+// Binds retained UI content and exact capabilities to disposable HTTP views. Neither
 // the page nor its URL receives the owner token or arbitrary invocation access.
 export class Presentation {
   readonly surfaces: Surfaces
@@ -48,6 +53,7 @@ export class Presentation {
   readonly #views = new Map<string, Mount>()
   readonly #clock: Clock
   readonly #renderers: ReadonlyMap<string, UIRenderer>
+  readonly #actions: UIActions
   #closed = false
 
   constructor(machine: Machine, clock: Clock, renderers: readonly UIRenderer[] = [htmlRenderer]) {
@@ -56,11 +62,12 @@ export class Presentation {
     if (!machine.state) throw new Error('Presentation requires persistent state')
     this.#machine = machine
     this.#clock = clock
+    this.#actions = new UIActions(machine)
     this.surfaces = new Surfaces(machine.state, clock, async interaction => {
-      // Recover admitted work even when its old binding is currently unavailable.
       const existing = machine.queries.request(interaction.id)
       if (existing) return existing
-      return machine.start(interaction.target, interaction.input, interaction.permissions, interaction.limits, interaction.id)
+      const publication=await this.surfaces.resolve(interaction.source)
+      return this.#actions.start(interaction,publication.actions.find(action=>action.name===interaction.action)!)
     })
     const instanceState = stateTools(machine.state, 'instance').map(binding => {
       if (!('tool' in binding)) throw new Error('State binding must be a Tool')
@@ -68,7 +75,7 @@ export class Presentation {
       return {...definition, name: definition.name.replace('_state', '_instance_state'),
         description: definition.description.replace('shared persistent state', 'persistent state isolated to this call’s stable instance') + ' No namespace or instance ID is accepted from input. An attached UI action requires explicit access.state: instance.'}
     })
-    this.bindings = [publish, present, retire, instanceContext, revise, sendInstance, ...instanceState].map(definition => ({id: definition.name,
+    this.bindings = [publish, present, retire, instanceContext, revise, sendInstance, ...instanceState].map<Binding>(definition => ({id: definition.name,
       version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === present.name ? {port:presentationPort} : {}), tool: {definition, execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
@@ -95,11 +102,11 @@ export class Presentation {
             if (root.requestId?.startsWith('ui:') && (!context || context.interaction.target !== root.target.id)) throw new UIRefusal('UI action context is unavailable')
             const action = context?.publication.actions.find(action => action.name === context.interaction.action)
             if (definition.name === revise.name) {
-              const args = input as {source?: SurfaceReference; root: string; index: string; format?: string; title: string; fallback: string}
+              const args = input as DocumentInput & {source?: SurfaceReference; title: string; fallback: string}
               if (!context || action?.access?.publication !== 'document' || args.source !== undefined && address(args.source) !== address(context.interaction.source)
                 || !context.publication.active) throw new UIRefusal('This action has no document authority for this source')
-              const document = this.#document(args.root, args.index, args.format)
-              await this.#files(document)
+              const memory=new Memory(), document=await this.#prepareDocument(args,memory)
+              await this.#retain(memory,document)
               const previous = context.publication
               const result = await this.surfaces.publish(previous.owner, call.id, {...previous, document, title: args.title, fallback: args.fallback,
                 allowanceRevision: previous.allowanceRevision ?? previous.revision}, context.interaction.source, call.signal)
@@ -125,13 +132,23 @@ export class Presentation {
             if (previous.owner !== owner) throw new UIRefusal('Surface is outside this agent instance')
             result = await this.surfaces.publish(owner, call.id, {...previous, active: false}, source, call.signal)
           } else {
-            const args = input as PublicationInput, installation = this.#installed(args.root)
+            const args = input as PublicationInput, memory=new Memory()
             let actions: readonly UIAction[]
-            try { actions = bindInterfaceActions(args.root, installation, args.actions, caller.permissions) }
+            try { actions = args.actions.map(item=>{
+              if (item.tool !== undefined) {
+                if (item.entry !== undefined || item.root !== undefined) throw new UIRefusal('Choose a Tool or a prepared export for each UI action')
+                return this.#actions.bind(item as ToolAction,caller.permissions,memory)
+              }
+              const root=item.root ?? args.root
+              if (!root || !item.entry) throw new UIRefusal('UI action requires an already granted Tool or an existing prepared root and entry')
+              return bindInterfaceActions(root,this.#installed(root),[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access ? {access:item.access} : {})}],caller.permissions)[0]!
+            }) }
             catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI actions') }
             if (actions.some(action => action.access?.input) && !machine.inspect(owner).target.port?.input) throw new UIRefusal('UI input access requires a publishing instance with an input port')
-            const document = this.#document(args.root, args.index, args.format)
-            await this.#files(document)
+            const document = await this.#prepareDocument(args,memory)
+            // Admission retains only UI content and exact capability descriptors.
+            // No native compilation, preparation or installation occurs here.
+            await this.#retain(memory,{document,actions})
             // Preserve old unassociated lineages; only new publications acquire
             // the actual publishing instance, never a page-supplied identity.
             const instanceId = args.previous ? (await this.surfaces.resolve(args.previous)).instanceId : owner
@@ -143,7 +160,7 @@ export class Presentation {
           if (error instanceof UIRefusal) return {isError: true, content: {error: error.message}}
           throw error
         }
-      }}}))
+      }}})).concat(this.#actions.binding)
     const summary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
       ...(p.instanceId ? {instanceId: p.instanceId} : {})})
     let pending: readonly {id: string; error: string}[] = []
@@ -282,14 +299,44 @@ export class Presentation {
     return {format, content: {root: reference(root), index, ...(format === 'html' && renderer.version === 'html-v1' ? {} : {renderer: renderer.version})}}
   }
 
+  async #retain(memory: Memory, value: Json) {
+    const added=references(value).filter(ref=>memory.has(ref)).map(reference)
+    if (added.length) await this.#machine.admit(exportBundle(memory,memory.put(added)))
+  }
+
+  async #prepareDocument(input: DocumentInput, memory: Memory): Promise<Publication['document']> {
+    if ((input.root === undefined) === (input.resources === undefined)) throw new UIRefusal('Supply UI resources directly or one existing prepared resource root')
+    if (input.root !== undefined) {
+      const document=this.#document(input.root,input.index,input.format)
+      await this.#files(document)
+      return document
+    }
+    const format=input.format ?? 'html', renderer=this.#renderers.get(format)
+    if (!renderer) throw new UIRefusal('UI renderer is unavailable: '+format)
+    try {
+      const resources: ResourceContent[]=input.resources!.map(item=>{
+        if ((item.text === undefined)===(item.blob === undefined)) throw new Error('Each UI resource requires exactly one text or base64 blob')
+        const media=new MediaType(item.mimeType)
+        if (item.text !== undefined && media.parameters.charset && media.parameters.charset.toLowerCase()!=='utf-8') throw new Error('UI resource text requires UTF-8')
+        return {uri:item.uri,mimeType:item.mimeType,blob:item.blob ?? Buffer.from(item.text!,'utf8').toString('base64')}
+      })
+      const retained=buildResources(memory,resources)
+      await renderer.prepare(resources,input.index)
+      return {format,content:{resources:reference(memory.put(retained as Json)),index:input.index,renderer:renderer.version}}
+    } catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI document') }
+  }
+
   async #files(document: Publication['document']) {
     const value = document.content, renderer = this.#renderers.get(document.format)
-    if (!renderer || !isObject(value) || !hasKeys(value, ['root', 'index', ...(value.renderer === undefined ? [] : ['renderer'])])
-      || !isReference(value.root!) || typeof value.index !== 'string'
+    const direct=isObject(value) && value.resources !== undefined, key=direct ? 'resources' : 'root'
+    if (!renderer || !isObject(value) || !hasKeys(value, [key, 'index', ...(value.renderer === undefined ? [] : ['renderer'])])
+      || !isReference(value[key]!) || typeof value.index !== 'string'
       || (value.renderer ?? (document.format === 'html' ? 'html-v1' : undefined)) !== renderer.version) throw new UIRefusal('UI renderer contract is unavailable or changed')
-    const source = this.#installed(value.root.$ref), graph = importBundle(await this.#machine.export(source.composition.$ref))
-    const read = (ref: string) => graph.memory.get(ref), composition = readComposition(read, graph.root)
-    try { return await renderer.prepare(readResources(read, composition.definition.resources ?? []), value.index) }
+    const root=(value[key] as {$ref:string}).$ref
+    const graph = importBundle(await this.#machine.export(direct ? root : this.#installed(root).composition.$ref))
+    const read = (ref: string) => graph.memory.get(ref)
+    const resources=direct ? read(graph.root) as readonly ContentResource[] : readComposition(read,graph.root).definition.resources ?? []
+    try { return await renderer.prepare(readResources(read,resources), value.index) }
     catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI resources') }
   }
 

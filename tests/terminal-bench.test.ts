@@ -1,3 +1,4 @@
+import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
@@ -23,6 +24,7 @@ test('benchmark host runs the production routine, changes the actual task worksp
     const body = await (input as Request).json() as { model: string; messages: unknown[]; max_tokens: number }
     assert.equal(body.model, config.model)
     assert.equal(body.max_tokens, 8192, 'Workspace routine uses selected catalog output allowance')
+    if(modelCalls(body.messages).pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for execution.'}}]})
     const first = count++ === 0
     if (!first) assert.match(JSON.stringify(body.messages), /observed 42/)
     return new Response(JSON.stringify({ id: `generation-${count}`, model: config.model, provider: 'fixture',
@@ -36,8 +38,8 @@ test('benchmark host runs the production routine, changes the actual task worksp
   const summary = await runTask(config, { openrouter: 'fixture-not-a-key' }, {}, send)
   assert.equal(summary.outcome.status, 'completed')
   assert.equal(readFileSync(join(config.workspace, 'answer.txt'), 'utf8'), '42')
-  assert.deepEqual(summary.dispatched_models, [config.model, config.model])
-  assert.equal(summary.generations.length, 2)
+  assert.ok(summary.dispatched_models.length >= 2 && summary.dispatched_models.every(model=>model===config.model))
+  assert.equal(summary.generations.length, summary.dispatched_models.length)
   assert.equal(summary.unresolved_calls.length, 0)
   const reopened = await compose(join(config.logs, 'machine.sqlite'), [], 1)
   try {

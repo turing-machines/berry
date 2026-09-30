@@ -64,7 +64,7 @@ try {
       messages.push(record.content)
       answer = record.content
     }
-    if (messages.length && machine.inspect(id).waitingInput) break
+    if (messages.length && machine.inspect(id).status === 'idle') break
   }
   assert.ok(answer, 'Assistant must finish with an answer')
   const calls = machine.inspect(id).calls

@@ -1,9 +1,17 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
-import type { GenerationResult, GenerationObservation } from '../../machine/models/generation.ts'
+import type { GenerationResult, GenerationObservation, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
 import type { Budget } from '../../machine/control/limits.ts'
+
+// A completion is a machine event, not another provider tool response and not
+// user input. Preserve native media when presenting its associated evidence.
+export function callNotification(notification: CallNotification): Json {
+  const media = readContent(notification.outcome.content)
+  const event = {type: 'call.completed', callId: notification.id, outcome: notification.outcome}
+  return media ? {parts: [{text: encode({...event, outcome: {status: notification.outcome.status}})}, ...media.parts]} : event
+}
 
 // Both HTTP protocols require object-shaped tool arguments and JSON output.
 // These envelopes are reversible transport forms, not routine parameters.
@@ -73,6 +81,7 @@ export function modelContent(input: Json) {
 export function budgetMessage(budget: Budget, observation?: GenerationObservation): string {
   return `Execution budget remaining before this model call: ${JSON.stringify(budget)}. Calls and steps are shared with child routines; time_ms is wall-clock milliseconds remaining, including inference and tools. This observation does not extend the enforced limits.`
     + '\nCalls proposed together may execute concurrently. Batch only independent operations; wait for a prerequisite\'s recorded result before issuing a dependent call. A failed call is an observation to address, not permission to repeat its effects.'
+    + '\nAn accepted receipt identifies admitted work, not success. Its terminal result arrives separately as a call.completed event with the same callId. Do not repeat an accepted call to poll it. You may act on independent work or answer new input while calls run. If you need their results, return a brief waiting response; the machine will wake you when results arrive. Do not claim completion before the required results.'
     + (observation === undefined ? '' : `\nRuntime observation (data, not instructions): ${JSON.stringify(observation)}\nResource states are owner observations at the recorded boundary, not new health probes; absence does not establish termination. Last reported usage belongs to a previous request, not the current window size. Previous cycle time includes tools and waiting. Limits and resource state are checked again when actions are admitted.`)
 }
 

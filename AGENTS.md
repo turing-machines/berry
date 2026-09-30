@@ -42,7 +42,7 @@ of conversation or graphical placement. `machine/ui/` owns retained publications
 action admission, exact-source drafts and receipts over State. State compares
 multiple names in one History commit; UI records no longer share one growing
 value. Old ledgers stay readable without rewriting them or forgetting dedup IDs.
-Composition binds exact prepared handlers under publisher grants. HTML uses
+Composition binds exact granted Tools or prepared handlers under publisher grants. HTML uses
 isolated, leased mounts and a client-owned outbox. Closing/expiry never cancels
 accepted work; historical UI stays inert until explicit opening. Retry the same
 source, ID, input, target and recorded deadline. Never interpret page flags as
@@ -519,13 +519,34 @@ The user explicitly rejected compatibility: only the default-function authoring
 contract is supported. Remove superseded `step` readers/executors and migrate
 shipped compositions; never rewrite retained user content. Internal Step remains
 the machine execution boundary. Optional third-argument `context` supplies
-`receive()`/`emit()` for declared ports and `receipt(promise)` for settled own
-calls. Model/code roles remain composable through Control. [Tools](docs/TOOLS.md#portable-javascript-routines) owns the profile.
+`receive()`/`emit()` for declared ports and `await receipt(promise)` for admitted
+own calls, before completion. Awaiting the tool Promise separately returns its
+result. Model/code roles remain composable through Control. [Tools](docs/TOOLS.md#portable-javascript-routines) owns the profile.
+
+Asynchronous invocation clarification (2026-09-30): a native routine call has one
+admission/completion contract at every nesting depth. Control records the call
+and attached child once; an acceptance receipt names that call and child without
+claiming success. The native model routine may handle new input while children
+run and receives their exact terminal outcomes as correlated completion events.
+Code obtains admission with `await context.receipt(toolPromise)` and the result
+with `await toolPromise`. No second background-call path, detached authority or
+call registry exists. Rejected admission cannot produce an acceptance receipt.
+Control's recorded one-step continuation stays bounded by existing allowances.
+Success cannot orphan attached children; cancellation/failure closes them and
+preserves diagnostics. Accepted inference inputs stay fixed; later input/results
+wait for a fresh decision. New input does not automatically steer every child.
+The binding fingerprint includes this contract without changing v1 markers or
+rewriting retained work. Tests and the live DeepSeek witness are in
+`tests/routine-async.test.ts` and `scripts/routine-async-live.ts`.
 
 Recovery implementation (2026-09-26): installation availability is observed from
 accepted content and current resources, never a second persistent registry.
 An incompatible installed composition must not prevent healthy installations
-from loading; recorded work must not silently switch bindings. Owner call
+from loading; recorded work must not silently switch bindings. Execution
+profiles that are no longer supported (including a JavaScript module without
+the required default function) are an explicit unavailable binding. Preserve
+the stored content and refusal; do not restore an old executor or relabel
+malformed content and arbitrary loader bugs as successful recovery. Owner call
 reconciliation records an explicit decision to release unresolved accounting,
 not a successful external result or permission to retry. Keep this operation
 outside ordinary agent Tools, preserve accepted outcomes, and refuse release of
@@ -1043,3 +1064,25 @@ reports are bounded host layout hints, not application state or authority.
 [UI publication](docs/UI_PRESENTATION.md#inline-conversation-delivery-2026-09-29)
 owns this boundary and the controlled browser witness; it does not replace the
 installed desktop product gate or claim live component-tree streaming.
+
+Generated UI correction (2026-09-30): UI is a machine subsystem available under
+explicit grants to existing agents. Generating a document must not require
+building, preparing, installing or starting another agent. `publish_ui` accepts
+direct resources; `present_ui` delivers its retained reference through an explicit
+output connection. UI content uses the ordinary Memory closure without a native
+composition. Actions may bind exact already-granted Tools or existing finite
+prepared exports. Direct Tool actions use an ordinary bounded execution under
+Control, not a new agent composition or installation. Rendering alone starts no
+work. Preauthored bundle offers remain an optional packaging path. Generated
+content, rendering profile and placement are independent; model instructions
+cannot grant UI capabilities to an agent that lacks them. Tests must include a
+machine with no compiler, loader or installed composition. The user explicitly
+rejected the earlier build-dependent Gen UI path.
+
+Shared UI guidance (2026-09-30): common Gen UI authoring instructions belong in
+`bundles/gen-ui.md` (`gen_ui`), an instruction-only routine. Assistant and builder
+reference it through `[[gen_ui]]` and read it with the existing `load` Tool when
+UI is needed; do not copy the recipe into both base prompts or add a special
+loader. `{{environment}}` remains unconditional source inclusion. Shared UI
+content does not run another agent or grant Tools. Caller capabilities and
+output/review policy remain explicit in each composition.

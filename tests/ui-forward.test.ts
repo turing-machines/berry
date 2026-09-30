@@ -86,7 +86,7 @@ test('a native model caller forwards a nested code publication next to ordinary 
         if(typeof value?.response?.content==='string' && value.response.content.startsWith('The form is ready')) {
           assert.ok(reference)
           const before=f.requests
-          const accepted=await f.ui.surfaces.accept(reference,'save',{message:{action:{context:{note:'retained from conversation'}}}},'save-once')
+          const accepted=await f.ui.surfaces.accept(reference,'save',{key:'inline-notes',version:0,value:['retained from conversation']},'save-once')
           assert.equal((await f.machine.run(accepted.executionId!)).status,'completed')
           assert.deepEqual((await f.machine.state!.get('user','inline-notes')).value,['retained from conversation'])
           assert.equal(f.requests,before,'Rendering and ordinary actions require no additional inference')

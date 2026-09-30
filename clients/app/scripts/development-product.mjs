@@ -112,7 +112,7 @@ for (let run = 1; run <= count; run++) {
     // machine crash, losing the user's actual terminal experience.
     await expect.poll(async () => {
       const view = await get('/executions/' + encodeURIComponent(developer.executionId))
-      return view.waitingInput || view.outcome !== null
+      return view.status === 'idle' || view.outcome !== null
     }, {timeout: 180000}).toBe(true)
     calls = await allCalls(developer.executionId)
     writeFileSync(join(artifacts, 'calls.json'), JSON.stringify(calls, null, 2))

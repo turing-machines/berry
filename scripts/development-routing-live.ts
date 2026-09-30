@@ -14,6 +14,7 @@ import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Bindings } from '../machine/control/bindings.ts'
+import {executionStatus} from '../machine/control/execution.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 // The real conversational router, with a controlled work result. This isolates
@@ -59,7 +60,7 @@ try {
       await control.pump()
       const view = control.view(id)
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
-      if (view.waitingInput && seen.length >= index + 1) break
+      if (executionStatus(view) === 'idle' && seen.length >= index + 1) break
       assert.ok(Date.now() < deadline, 'Routing deadline exceeded')
       await delay(20)
     }
