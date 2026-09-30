@@ -649,7 +649,7 @@ export default function(input) { return input*2 }
   }
   const invalid = await execute('build_agent', {sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'})
   assert.equal(invalid.isError, true)
-  assert.match(JSON.stringify(invalid.content), /main.md: Invalid routine YAML:.*line 2, column/)
+  assert.match(JSON.stringify(invalid.content), /main.md: Invalid native source YAML:.*line 2, column/)
   const root = await machine.install(buildComposition(sources, 'main'), [])
   const before = machine.executions.length
   const rejected = await execute('start_agent', {root,entry:'main',input:{count:'wrong'}})
@@ -791,42 +791,6 @@ export default function(input) { return 'Actual artifact result' }` }], 'artifac
       assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length,
         (wrongIdentity ? 2 : 3) * attempts + attempts * (attempts - 1) / 2)
     } finally { await machine.close() }
-  }
-})
-
-test('the shipped development example executes checker feedback and terminates on acceptance or exhaustion', async t => {
-  const instructions = readFileSync('bundles/development/build.md', 'utf8')
-  const body = [...instructions.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('attempts <= 3'))!
-  const problems = ['Address missing or incorrect required evidence.']
-  for (const accept of [true, false]) {
-    const seen: string[] = []
-    const m = model(input => {
-      const args = input.input as { goal: string; candidate: string; problems?: string[] }
-      assert.equal(args.goal, 'Produce a checked deliverable.')
-      seen.push(input.instructions)
-      if (input.instructions === 'Draft') {
-        if (seen.length > 1) assert.deepEqual(args.problems, problems)
-        return answer(seen.length === 1 ? 'Initial draft' : 'Revised draft')
-      }
-      return answer(JSON.stringify({completion: {choice: accept && args.candidate === 'Revised draft' ? 'complete' : 'incomplete'}}))
-    })
-    const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
-      { load: compositionLoader(m.catalog, ['model'], javascript) })
-    t.after(() => machine.close())
-    const sources = [
-      { path: 'loop.md', content: `---\nname: loop\ndescription: Execute the documented feedback composition.\nlanguage: javascript\ninput: {type: string}\noutput: {type: object}\ntools: [draft, check]\n---\n${body}` },
-      source('draft', 'Draft', 'input: {type: object}\n'),
-      source('check', 'Check', 'input: {type: object}\noutput: {type: object}\n'),
-    ]
-    const root = await machine.install(buildComposition(sources, 'loop'), ['model'])
-    const id = await machine.startInstalled(root, 'loop', 'Produce a checked deliverable.', { ...liveLimits(), calls: 32, steps: 32 })
-    const outcome = await machine.run(id)
-    assert.equal(outcome.status, 'completed')
-    assert.deepEqual(outcome.content, { done: accept, problems: accept ? [] : problems,
-      candidate: 'Revised draft', attempts: accept ? 2 : 3 })
-    assert.deepEqual(seen, Array.from({ length: accept ? 2 : 3 }, () => ['Draft', 'Check']).flat())
-    assert.deepEqual(machine.inspect(id).calls.map(call => call.target?.definition.name),
-      Array.from({ length: accept ? 2 : 3 }, () => ['draft', 'check']).flat())
   }
 })
 

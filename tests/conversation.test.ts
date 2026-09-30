@@ -71,8 +71,11 @@ test('conversation frontmatter requires explicit generation IO; omitted policy p
     assert.throws(() => parseRoutine(invalid), /Conversation/)
   }
   const finite = parseRoutine(source('', false))
+  assert.ok('model' in finite)
   assert.equal(finite.conversation, undefined)
-  assert.equal(parseRoutine(source()).conversation, true)
+  const conversation = parseRoutine(source())
+  assert.ok('model' in conversation)
+  assert.equal(conversation.conversation, true)
 })
 
 test('idle conversations retain context across text, media, a Tool call and another complete answer', async () => {

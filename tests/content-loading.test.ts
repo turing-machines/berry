@@ -230,7 +230,7 @@ test('imported instruction content pins private code across revision, restart an
 })
 
 test('superseded fields and denied host dependencies cannot create a usable installation', async t => {
-  assert.throws(() => parseSource(main({ skills: ['guide'] }).content), /\$\.skills: unsupported routine field/)
+  assert.throws(() => parseSource(main({ skills: ['guide'] }).content), /\$\.skills: unsupported native source field/)
   const f = fixture(() => answer('Unexpected'))
   const external = tool(async () => ({ isError: false, content: 'External' }), 'external')
   const machine = await compose(join(directory(t), 'state.sqlite'), [...f.catalog.bindings, external], 2,

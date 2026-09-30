@@ -1,3 +1,4 @@
+import {toolNames} from '../routines/links.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -44,14 +45,14 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
     {name: 'install_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}},
     {name: 'inspect_services', description: 'Current service observation', input: {type: 'object' as const}, output: {type: 'object' as const}}]
   const { control } = await setup([
-    { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code, {tools: work.tools, modules: {'evidence.js': evidenceCode}}) },
+    { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code, {tools: toolNames(work), modules: {'evidence.js': evidenceCode}}) },
     ...definitions.map(definition => ({ id: childBuilder && definition.name === 'developer_build' ? 'build_report' : definition.name,
       version: '1', tool: { definition, execute: implementations[definition.name]! } })),
     ...(childBuilder ? [{id:'developer_build',version:'1',definition:build.definition,
       step: javascript.compile('export default (input,tools)=>tools.build_report(input)',{tools:['build_report']})}] : []),
   ])
   t.after(() => control.close())
-  const id = await control.start('developer_work', { goal, previous, context }, [...work.tools, ...(childBuilder ? ['build_report'] : [])], { ...limits, calls: 30, steps: 60 })
+  const id = await control.start('developer_work', { goal, previous, context }, [...toolNames(work), ...(childBuilder ? ['build_report'] : [])], { ...limits, calls: 30, steps: 60 })
   const outcome = await control.run(id)
   return { outcome, calls: control.view(id).calls }
 }

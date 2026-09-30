@@ -75,8 +75,11 @@ demand runtime test evidence in this source assessment or infer its success.
 Check all retained code together, including caller/callee contracts and data flow.
 Return a defect for concrete incorrect source even if another review observes a
 successful result. Compare prior/current sources for preservation requirements.
-Absent input/output schemas mean optional text input/text output; explicit {} permits
-any JSON value. Output schemas apply only to success. A title is optional metadata.
+Absent schemas do not constrain JSON values; absent input is allowed, but a result
+must be JSON. An explicit input schema, including {}, requires an argument.
+Generation returns text unless an output schema requests structured data;
+classification returns answers and code returns its actual value. Output schemas
+apply only to success. A title is optional metadata.
 Code can return saved call results in request order; this preserves join identity.
 A finite routine may serve a process without conversation. Model selection uses
 the catalog; ordinary fields named image/base64 are not native media parts.

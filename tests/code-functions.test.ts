@@ -195,7 +195,7 @@ test('ordinary modules can call scoped native functions without exposing undecla
   }finally{await m.close()}
 })
 
-test('omitted input/output keep their optional-text defaults and entry may live in a captured module', async () => {
+test('omitted schemas preserve JSON values and entry may live in a captured module', async () => {
   const header=source('export {default} from "./entry.mjs"',[],'')
   const bundle=buildComposition([header,{path:'entry.mjs',content:'export default value => value ?? "no input"'}],'main')
   const m=await machine()
@@ -203,7 +203,10 @@ test('omitted input/output keep their optional-text defaults and entry may live 
     const root=await m.install(bundle,[])
     const empty=await m.startInstalled(root,'main',undefined,budget())
     assert.deepEqual(await m.run(empty),{status:'completed',content:'no input'})
-    await assert.rejects(m.startInstalled(root,'main',{},budget()),/string/)
+    for (const value of [{nested:[1,true,null]}, [], 42, false, '']) {
+      const id=await m.startInstalled(root,'main',value,budget())
+      assert.deepEqual(await m.run(id),{status:'completed',content:value})
+    }
   }finally{await m.close()}
   assert.doesNotThrow(()=>parseSource(source('export default x=>x',[],'port: {input: true, output: true, limits: {messages: 8, bytes: 1000, pending: 1}}').content))
   assert.throws(()=>parseSource(source('export function step(){}').content),/export a default function/)

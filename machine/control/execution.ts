@@ -3,6 +3,7 @@ import type { Call, Outcome, Target } from './call.ts'
 import type { Event } from './events.ts'
 import type { Limits } from './limits.ts'
 import { appendMessage, consumeMessages, validatePort, type PortState } from '../ports/port.ts'
+import {validateDefinition, validateInput, validateOutput} from './tool-definition.ts'
 
 const emptyPort = (): PortState => ({ records: [], pending: [], bytes: 0 })
 
@@ -24,6 +25,7 @@ export type ExecutionView = Readonly<{
   again?: boolean
   requestId?: string
   previousExecutionId?: string
+  position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
 
 // Waiting is idle only after all accepted work and input have been consumed.
@@ -50,13 +52,29 @@ export class Execution {
   }
 
   get view(): ExecutionView { return this.#view }
-  get ready(): boolean { return this.#view.outcome === null && (this.#view.steps === 0 || this.#view.again || this.#view.inbox.length > 0
+  get ready(): boolean { return this.#view.outcome === null
+    && !this.#view.calls.slice(this.#view.position?.offset ?? 0).some(call => !call.async && !call.outcome)
+    && (this.#view.steps === 0 || this.#view.again || this.#view.inbox.length > 0
     || this.#view.waitingInput && (this.#view.ports[this.#view.id]?.pending.length ?? 0) > 0) }
 
   async apply(event: Event, value: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<void> {
     const current = this.#view
     if (event.executionId !== current.id) throw new Error('Wrong execution')
     if (event.type === 'execution.started') throw new Error('Execution already exists')
+    if (event.type === 'execution.advanced') {
+      const permissions = current.position?.permissions ?? current.permissions
+      if (current.outcome || event.outcome.status !== 'completed' || event.target.kind !== 'step'
+        || event.offset !== current.calls.length || current.calls.some(call => !call.outcome && !call.async)
+        || !permissions.includes(event.target.id) || new Set(event.permissions).size !== event.permissions.length
+        || event.permissions.some(id => !permissions.includes(id))) throw new Error('Invalid execution transfer')
+      if (event.input !== null) exists(event.input)
+      validateDefinition(event.target.definition)
+      validateOutput((current.position?.target ?? current.target).definition,event.outcome.content)
+      validateInput(event.target.definition,event.input === null ? undefined : await value(event.input))
+      this.#view = immutable({...current, position: {target: event.target, input: event.input, permissions: event.permissions, offset: event.offset},
+        state: null, again: true, waitingInput: false})
+      return
+    }
     if (event.type === 'call.reconciled') {
       const call = current.calls.find(call => call.id === event.callId)
       if (!call?.dispatched || !call.outcome || call.childId || call.reconciliation) throw new Error('Reconciliation requires an unreconciled terminal Tool call')
@@ -105,6 +123,7 @@ export class Execution {
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
         }
+        if (call.async !== undefined && typeof call.async !== 'boolean') throw new Error('Invalid call mode')
         ids.add(call.id)
         if (call.args !== null) exists(call.args)
         if (call.target?.port && !call.childId) {

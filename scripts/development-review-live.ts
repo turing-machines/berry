@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { models } from '../composition/models.ts'
 import { compose } from '../composition/compose.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseSource, isCallable } from '../routines/parse.ts'
+import { parseSource } from '../routines/parse.ts'
+import { isRoutine } from '../routines/definition.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -32,7 +33,7 @@ const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrout
 }, ['openrouter-jev'])
 const definitions = ['check', 'check_sources', 'check_runtime'].map(name => {
   const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
-  assert.ok(isCallable(source)); return source
+  assert.ok(isRoutine(source)); return source
 })
 const work = parseSource(readFileSync('bundles/development/work.md', 'utf8'))
 assert.ok('code' in work)

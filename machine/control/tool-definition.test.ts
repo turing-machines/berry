@@ -8,13 +8,13 @@ test('definition errors locate the exact nested schema instead of only naming it
   }}}), /\$\.input\.properties\["payload"\].*Unsupported schema keyword: additionalProperties.*Declare the type explicitly/)
 })
 
-test('schema defaults are independent and unsupported keywords fail at binding admission', () => {
-  const definition: ToolDefinition = { name: 'number-output', description: 'Optional text to number', output: { type: 'integer' } }
+test('only explicit schemas constrain machine values and unsupported keywords fail at binding admission', () => {
+  const definition: ToolDefinition = { name: 'number-output', description: 'Any input to number', output: { type: 'integer' } }
   validateDefinition(definition)
   validateInput(definition, undefined)
   validateInput(definition, '')
   validateOutput(definition, 3)
-  assert.throws(() => validateInput(definition, null))
+  validateInput(definition, null)
   assert.throws(() => validateOutput(definition, '3'))
   for (const schema of [{ type: 'string', pattern: '.' }, { type: 'array' }, { type: 'object', required: null }, null]) {
     assert.throws(() => validateDefinition({ name: 'bad', description: 'Invalid schema', input: schema } as ToolDefinition))
@@ -28,6 +28,21 @@ test('numeric bounds reject unsupported types, inverted limits and out-of-range 
   for (const value of [-1, 1.01]) assert.throws(() => validateValue(value, schema))
   for (const bad of [{ type: 'number', minimum: 2, maximum: 1 }, { type: 'string', minimum: 0 },
     { type: 'number', maximum: Infinity }]) assert.throws(() => validateSchema(bad as Schema))
+})
+
+test('omitted schemas accept JSON, but never non-recordable values or an absent result', () => {
+  const definition = {name: 'identity', description: 'Preserve values'}
+  for (const value of [null, '', false, 0, [], {nested: [true, null, 42]}]) {
+    validateInput(definition, value)
+    validateOutput(definition, value)
+  }
+  validateInput(definition, undefined)
+  assert.throws(() => validateOutput(definition, undefined), /Output of identity:.*JSON/)
+  assert.throws(() => validateInput({...definition, input: {}}, undefined), /Input of identity:.*JSON/)
+  for (const value of [NaN, Infinity, 1n, {nested: undefined}, new Map()]) {
+    assert.throws(() => validateInput(definition, value), /Input of identity:/)
+    assert.throws(() => validateOutput(definition, value), /Output of identity:/)
+  }
 })
 
 test('structured arguments validate required fields, nested items, enums and extra properties', () => {
@@ -58,10 +73,10 @@ test('schema diagnostics identify nested fields and derive corrections from the 
 })
 
 test('call diagnostics identify the owning callable and distinguish input from successful output without exposing values', () => {
-  const definition: ToolDefinition = {name: 'extract', description: 'Return text'}
+  const definition: ToolDefinition = {name: 'extract', description: 'Return text', input: {type: 'string'}, output: {type: 'string'}}
   assert.throws(() => validateInput(definition, {secret: 'hidden'}), /Input of extract: \$: expected string/)
   assert.throws(() => validateOutput(definition, {secret: 'hidden'}), error => {
-    assert.match(String(error), /Output of extract: \$: expected string.*default is text/)
+    assert.match(String(error), /Output of extract: \$: expected string/)
     assert.doesNotMatch(String(error), /hidden/)
     return true
   })

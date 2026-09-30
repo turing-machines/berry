@@ -31,6 +31,7 @@ export type GenerationResult = Readonly<{
 }>
 
 export type GenerationTurn = Readonly<{
+  callModes?: Readonly<Record<string, 'sync' | 'async'>>
   budget?: Budget
   observation?: GenerationObservation
   messages?: readonly Message[]
@@ -47,6 +48,8 @@ export type GenerationInput = Readonly<{
   retry?: Retry
   instructions: string
   input?: Json
+  inputSchema?: Schema
+  callModes?: Readonly<Record<string, 'sync' | 'async'>>
   tools: readonly ToolDefinition[]
   output?: Schema
   summary?: string

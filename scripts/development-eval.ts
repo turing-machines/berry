@@ -1,3 +1,4 @@
+import {toolNames} from '../routines/links.ts'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
@@ -108,11 +109,11 @@ class Evaluation {
     const routine = (await this.source(name)).routines.find(item => item.definition.name === name)!
     assert.ok('code' in routine)
     const bindings: Binding[] = [{id:name,version:'1',definition:routine.definition,step:this.host.code.compile(routine.code)},
-      ...routine.tools.map(id => ({id,version:'1',tool:{definition:{name:id,description:'Dependency failure witness.',input:{},output:{}},
+      ...toolNames(routine).map(id => ({id,version:'1',tool:{definition:{name:id,description:'Dependency failure witness.',input:{},output:{}},
         execute:async () => ({isError:true,content:'Observed dependency failure'})}}))]
     const control = await Control.open(await History.open(new MemoryStore(), () => 'evaluation-failure'), new Bindings(bindings), new SystemClock(), 2)
     try {
-      const id = await control.start(name, input, routine.tools, {calls:8,steps:16,concurrency:2,deadline:Date.now()+5000})
+      const id = await control.start(name, input, toolNames(routine), {calls:8,steps:16,concurrency:2,deadline:Date.now()+5000})
       const outcome = await control.run(id)
       assert.deepEqual(outcome, {status:'failed',content:'Observed dependency failure'}, 'Authored code must preserve failed dependency outcomes')
       return outcome

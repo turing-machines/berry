@@ -15,12 +15,13 @@ test('authoring diagnostics identify misplaced model settings and the corrected 
   const header = '---\nname: check\ndescription: Judge supplied evidence.\n'
   const body = '\n---\nJudge the supplied candidate.'
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation}}\neffort: none' + body),
-    /\$\.effort: unsupported routine field.*inside model, alongside select/)
+    /\$\.effort: unsupported native source field.*inside model, alongside select/)
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation, effort: none}}' + body),
     /model\.select\.effort: unsupported requirement.*alongside select, not inside it/)
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation, max_output_tokens: 1024}}' + body),
     /model\.select\.max_output_tokens: unsupported requirement/)
   const corrected = parseRoutine(header + 'model: {select: {operation: generation}, effort: none, max_output_tokens: 1024}' + body)
+  assert.ok('model' in corrected)
   assert.equal(corrected.model.effort, 'none')
   assert.equal(corrected.model.max_output_tokens, 1024)
 })

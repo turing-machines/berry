@@ -2,7 +2,7 @@ import type { Json } from '../memory/value.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { PortDefinition } from '../ports/port.ts'
 
-export const callProtocol = Object.freeze({admission: 'receipt', completion: 'event', ownership: 'attached'})
+export const callProtocol = Object.freeze({admission: 'receipt', completion: 'result-or-event', ownership: 'invocation', default: 'sync'})
 
 export type Outcome = Readonly<{
   status: 'completed' | 'failed' | 'cancelled' | 'deadline' | 'unknown'
@@ -27,6 +27,7 @@ export type Call = Readonly<{
   rejected?: true
   reconciliation?: Readonly<{ at: number; reason: string }>
   output?: boolean
+  async?: boolean
 }>
 
 // Admission is not a terminal outcome. The receipt only names the recorded

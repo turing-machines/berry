@@ -5,8 +5,7 @@ import type {Generation, GenerationInput, GenerationResult} from '../machine/mod
 import type {Json} from '../machine/memory/value.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {composeRoutines} from '../routines/compose.ts'
-import {parseSource, isCallable} from '../routines/parse.ts'
-const parseRoutine = (text: string) => {const source = parseSource(text); if (!isCallable(source)) throw new Error('Expected callable'); return source}
+import { parseRoutine } from '../routines/parse.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, flush, limits, tool} from './helpers.ts'
@@ -49,7 +48,7 @@ async function fixture(depth: number, resident = false) {
   const model=new Model(), catalog=new ModelCatalog([{descriptor,generation:model}])
   let finish!: () => void, invocations=0
   const gate=tool(async()=>{invocations++; await new Promise<void>(resolve=>{finish=resolve});return {isError:false,content:'done'}},'gate')
-  const definitions=[parseRoutine(`---\nname: main\ndescription: Responsive parent\nconversation: true\nmodel: {provider: test, id: async}\ntools: [child0]\n${port}---\nHandle input and call results.`)]
+  const definitions=[parseRoutine(`---\nname: main\ndescription: Responsive parent\nconversation: true\nmodel: {provider: test, id: async}\ntools: [child0: async]\n${port}---\nHandle input and call results.`)]
   for(let n=0;n<depth;n++) definitions.push(parseRoutine(`---\nname: child${n}\ndescription: Child\nlanguage: javascript\ntools: [${n+1<depth?'child'+(n+1):resident?'':'gate'}]\n${resident&&n===depth-1?port:''}---\n`+
     (resident&&n===depth-1?'export default async (_,t,c) => (await c.receive()).content':`export default async (input,t) => await t.${n+1<depth?'child'+(n+1):'gate'}(input)`)))
   const grants=['model','gate',...Array.from({length:depth},(_,i)=>'child'+i)]

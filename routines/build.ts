@@ -1,3 +1,4 @@
+import {toolNames, nextNames} from './links.ts'
 import { compare } from '../utils/string.ts'
 import { hasKeys } from '../utils/object.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
@@ -5,7 +6,7 @@ import { Memory, reference, isReference, type Reference } from '../machine/memor
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { link } from '../machine/memory/link.ts'
 import { Compiler, readCompiledSource, type Source, type CompiledSource } from './compile.ts'
-import { isCallable, type CallableDefinition, type SourceDefinition } from './parse.ts'
+import { isRoutine, type RoutineDefinition, type SourceDefinition } from './definition.ts'
 import { buildResources, readResources, type Resource, type ResourceContent } from './resources.ts'
 import { readInterfaces, type InterfaceOffer } from './interfaces.ts'
 import { htmlFiles } from './html.ts'
@@ -59,7 +60,7 @@ export function buildComposition(sources: readonly Source[], entry: string | nul
 }
 
 export type Composition = Readonly<{
-  definition: CompositionDefinition; routines: readonly CallableDefinition[]; exports: readonly SourceDefinition[];
+  definition: CompositionDefinition; routines: readonly RoutineDefinition[]; exports: readonly SourceDefinition[];
   sources: ReadonlyMap<string, CompiledSource>
 }>
 
@@ -86,7 +87,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
       || typeof item.export !== 'string' || !item.export || !isReference(item.composition)))) throw new Error('Invalid composition imports')
   const routines = definition.routines.map(ref => {
     const source = readCompiledSource(read(ref.$ref)).source
-    if (!isCallable(source)) throw new Error('Composition routine is not callable')
+    if (!isRoutine(source)) throw new Error('Composition routine is not callable')
     return source
   })
   const exports = definition.exports.map(ref => readCompiledSource(read(ref.$ref)).source)
@@ -121,13 +122,13 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     if (identities.has(name) && identities.get(name) !== ref) throw new Error('Conflicting composition definition identity')
     identities.set(name, ref)
     sources.set(ref, compiled)
-    if (isCallable(compiled.source) && !callable.has(ref)) throw new Error('Referenced routine is absent from the composition')
-    for (const id of [...(compiled.source.tools ?? []), ...('compaction' in compiled.source && compiled.source.compaction?.summary ? [compiled.source.compaction.summary] : [])]) {
+    if (isRoutine(compiled.source) && !callable.has(ref)) throw new Error('Referenced routine is absent from the composition')
+    for (const id of [...toolNames(compiled.source), ...nextNames('next' in compiled.source ? compiled.source.next : undefined), ...('compaction' in compiled.source && compiled.source.compaction?.summary ? [compiled.source.compaction.summary] : [])]) {
       if (!names.has(id) && !imported.has(id)) required.add(id)
     }
     pending.push(...compiled.references)
   }
-  const guidance = new Set([...sources.values()].filter(value => !isCallable(value.source)).map(value => value.source.definition.name))
+  const guidance = new Set([...sources.values()].filter(value => !isRoutine(value.source)).map(value => value.source.definition.name))
   if ([...guidance].some(name => imported.has(name) || definition.requirements.includes(name))) throw new Error('Conflicting instruction identity')
   if (required.size !== definition.requirements.length || definition.requirements.some(id => !required.has(id))) throw new Error('Composition requirements do not match dependencies')
   if (definition.interfaces !== undefined) {
@@ -136,11 +137,11 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     for (const offer of readInterfaces(definition.interfaces)) {
       if (offer.format === 'html') htmlFiles(resources, offer.index)
       else if (!resources.some(resource => resource.uri === offer.index)) throw new Error('Interface index requires a packaged resource')
-      if (offer.entry !== undefined && !publicSources.some(source => isCallable(source) && source.definition.name === offer.entry)) throw new Error('Interface association requires a public callable export')
+      if (offer.entry !== undefined && !publicSources.some(source => isRoutine(source) && source.definition.name === offer.entry)) throw new Error('Interface association requires a public callable export')
       for (const action of offer.actions) {
-        if (action.access?.input && !publicSources.some(source => source.definition.name === offer.entry && isCallable(source) && source.port?.input)) throw new Error('Interface input access requires an associated input port')
+        if (action.access?.input && !publicSources.some(source => source.definition.name === offer.entry && isRoutine(source) && source.port?.input)) throw new Error('Interface input access requires an associated input port')
         const handler = publicSources.find(source => source.definition.name === action.entry)
-        if (!handler || !isCallable(handler) || 'conversation' in handler && handler.conversation) throw new Error('Interface action requires a finite public callable export')
+        if (!handler || !isRoutine(handler) || 'conversation' in handler && handler.conversation) throw new Error('Interface action requires a finite public callable export')
       }
     }
   }

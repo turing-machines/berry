@@ -37,7 +37,7 @@ class Model implements Generation {
 function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: compaction}', echo = tool(async args => ({ isError: false, content: String(args) }))) {
   const model = new Model()
   const catalog = new ModelCatalog([{ descriptor, generation: model }])
-  const definitions = [source('main', `tools: [echo]\ncompaction: ${options}\n`), source('compaction')]
+  const definitions = [source('main', `tools: [echo: async]\ncompaction: ${options}\n`), source('compaction')]
   const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
@@ -197,7 +197,7 @@ test('compaction settings and summary dependencies are validated and pinned in t
     '{max_tokens: 10, keep_turns: 0, extra: true}', '{max_tokens: 10, keep_turns: 0, summary: ""}']) assert.throws(() => fixture(options))
   const f = fixture()
   assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo']).routines, /not granted/)
-  assert.throws(() => composeRoutines([f.definitions[0]!, source('compaction', 'tools: [echo]\n')], f.catalog, [f.echo], ['model', 'echo', 'compaction']).routines, /Summary must/)
+  assert.throws(() => composeRoutines([f.definitions[0]!, source('compaction', 'tools: [echo: async]\n')], f.catalog, [f.echo], ['model', 'echo', 'compaction']).routines, /Summary must/)
   assert.throws(() => composeRoutines([f.definitions[0]!], f.catalog, [f.echo], ['model', 'echo']).routines, /Summary must/)
   assert.throws(() => composeRoutines(f.definitions, f.catalog, [f.echo], ['model', 'echo', 'compaction'],
     new Map([['main', { version: '1', select: context => context.selection }]])).routines, /one context policy/)

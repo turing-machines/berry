@@ -17,7 +17,9 @@ export type ToolDefinition = Readonly<{
   name: string
   title?: string
   description: string
+  // Omitted: absent input or any JSON value. Declared: a matching value is required.
   input?: Schema
+  // Successful results are always JSON; only an explicit schema narrows them.
   output?: Schema
 }>
 
@@ -107,17 +109,18 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
 export function validateInput(definition: ToolDefinition, args: unknown): void {
   try {
     if (args !== undefined) encode(args)
-    if (definition.input || args !== undefined) validateValue(args, definition.input ?? { type: 'string' })
+    if (definition.input !== undefined) validateValue(args, definition.input)
   } catch (error) {
     throw new InvalidParams(`Input of ${definition.name}: ${error instanceof Error ? error.message : 'Invalid invocation parameters'}`, {cause: error})
   }
 }
 
 export function validateOutput(definition: ToolDefinition, value: unknown): void {
-  encode(value)
-  try { validateValue(value, definition.output ?? { type: 'string' }) }
+  try {
+    encode(value)
+    if (definition.output !== undefined) validateValue(value, definition.output)
+  }
   catch (error) {
-    throw new Error(`Output of ${definition.name}: ${error instanceof Error ? error.message : 'Invalid result'}${definition.output === undefined
-      ? '. No output schema is declared; the default is text. Declare output for a structured result.' : ''}`, {cause: error})
+    throw new Error(`Output of ${definition.name}: ${error instanceof Error ? error.message : 'Invalid result'}`, {cause: error})
   }
 }

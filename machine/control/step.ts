@@ -6,13 +6,16 @@ import type { Budget } from './limits.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
 import type { ExecutionObservation } from './observation.ts'
 
-export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean }>
+export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean }>
 export type StepInput = Readonly<{
   state: Json
   input: Json | undefined
   calls: readonly Call[]
   results: readonly Readonly<{ id: string; outcome: Outcome }>[]
   messages: readonly Message[]
+  // Calls retained by this invocation from earlier positions, not a second registry.
+  background?: readonly Call[]
+  notifications?: readonly Readonly<{id: string; outcome: Outcome}>[]
   // Remaining shared allowances, observed before this proposal. Admission still
   // checks the current limits; elapsed time and concurrent work can reduce them.
   budget: Budget
@@ -24,6 +27,8 @@ export type Step = Readonly<{
   consume: readonly string[]
   calls: readonly CallRequest[]
   result?: Outcome
+  // Successful local output may transfer to another bound Step in the same invocation.
+  next?: Readonly<{target: string; args?: Json; permissions?: readonly string[]}>
   consumeMessages?: readonly string[]
   updates?: readonly Update[]
   wait?: boolean

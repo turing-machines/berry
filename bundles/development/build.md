@@ -177,8 +177,15 @@ Preserve an explicitly requested callable name; otherwise choose a descriptive n
 literally `entry` or `main`.
 Use normal YAML scalars for metadata. Quote a description containing a colon,
 for example `description: "Format text: uppercase and prefix it."`.
-The default input is optional text and the default output is text. A routine
-may declare `tools: [other_routine]`. Include that routine's source in the same
+Without an input schema, a routine accepts absent input or any JSON value. Without
+an output schema, code returns its actual JSON value, classification returns its
+answers object, and generation returns text. Declare schemas to constrain these
+values; declare generation output to request structured data. A routine
+may declare `tools: [other_routine]` for a synchronous nested call: the caller
+receives the complete invoked chain's result. Use `tools: [other_routine: async]`
+only when the caller must continue on an acceptance receipt; correlate the later
+completion by call ID. In code, await context.receipt(promise) before doing work
+that depends on admission, and await the promise for the actual result. Include that routine's source in the same
 build, or bind a local import name to an installed library's public export.
 Model routines select from this machine's shared catalog. Omitting both `model`
 and `language` creates reusable instructions, which are not callable.
@@ -357,10 +364,9 @@ and artifact code stay exact. Descriptions of encoded media do not establish
 image recognition.
 
 The common `input` and `output` fields declare schemas on both model and code
-routines. Every model receiving an object must declare that object input schema;
-describing its fields in instructions does not change the default text input.
-If another routine consumes a structured result, declare its producer's `output`
-schema too. On model routines this also supplies the model's final response
+routines. A model may receive an object without declaring an input schema. Use
+schemas for validation and descriptions for readable model input. If a generator
+must produce a structured result, declare its `output` schema. This supplies the model's final response
 format; use that contract instead of hand-written JSON extraction from prose.
 Returned values and tool arguments must be lossless JSON values. An absent optional
 input field is `undefined`: omit it from state/arguments or explicitly use null
@@ -379,17 +385,33 @@ can be the entry or an exported dependency without changing its body. The
 start tool accepts that same JSON value directly. Test an object-input routine
 with an object in start_agent.input; a wrapper or JSON string is unnecessary.
 
-Translate required control flow into executable calls. When the user asks for
-work, a separate goal check, feedback, and another attempt, build those as
-separate routines with a JavaScript coordinator. A prompt saying "check and
-continue" does not implement that loop: a final model answer ends that turn.
-The worker produces a candidate with the catalog's generation model; a classification routine selects
-Jev to judge the original goal and candidate. These are different operations.
-The coordinator reads the classifier's typed choice, routes rejection back to
-the worker, and returns only on acceptance, failure, or an explicit attempt
-limit. Report exhaustion as unmet, not successful completion. Use independent
-named questions for the required criteria in one classification request; code
-collects their rejected choices into feedback without another generation call.
+Use native continuation links for sequences, branches and model-only loops.
+`next: check` passes the current routine's final output into check's input. The
+machine records and validates this transfer. It does not need a JavaScript
+coordinator or a generator that repeats a classifier's routing decision.
+A conditional link selects a permitted target from data:
+
+```yaml
+next:
+  select: /output/completion/choice
+  cases: {complete: null, incomplete: draft}
+  input: /input
+```
+
+The path is a JSON pointer into {input, output}; `input: /input` explicitly
+forwards the current invocation argument. Without input projection, the next
+routine receives output. A fixed projected link uses `next: {to: check, input: ...}`.
+Projection may also map destination field names to input/output JSON pointers.
+All next targets are supplied routines or explicit imports; they are not tools
+that the model must call. A null case returns the current result. Failures are
+not successful transitions. Output and destination input schemas must agree.
+Keep the original goal, evidence, candidate and needed counters in the typed
+payload. Declare an exhaustion choice when retries must stop after a requested
+number; machine limits remain the hard bound and do not reset on transitions.
+For while, enter through the classifier; for repeat-until, enter through the
+worker. Both can reuse the same worker/checker cycle. Use ordinary code only
+when the task needs its computation, not merely to connect model routines.
+The worker uses generation; its independent checker uses classification.
 Check the requested deliverable now, not an unrelated future real-world outcome.
 For a checker, a helpful explanation of a blocker is not completion of the
 blocked goal. Missing required observations remain unmet unless an explanation
@@ -400,10 +422,8 @@ one another or essential evidence is unavailable, return a short explanation
 of the blocker as the candidate. Do not invent evidence or repeatedly reason
 about how to satisfy an impossibility. The checker still classifies it incomplete.
 
-For example, a finite text-input coordinator declaring `tools: [draft, check]`
-and `output: {type: object}` can use this body. Its dependencies accept object
-inputs: draft receives goal/candidate/problems; check receives goal/candidate.
-Declare the corresponding input schema on each dependency, for example check:
+For example, draft can output {goal, candidate} and declare next: check.
+Declare the corresponding input schema on check:
 
 ```yaml
 input:
@@ -432,8 +452,8 @@ questions:
 
 Use no generation settings or tools on a classification routine. The body gives
 evaluation instructions; invocation input and those instructions become its
-state. The machine validates answers against the declared questions; code reads
-`outcome.content.completion.choice` and compares it to `complete` explicitly.
+state. The model adapter validates answers against the declared questions; a
+continuation selector can read /output/completion/choice without a second model.
 An answer also contains probabilities and confidence; they are not generated
 explanations. Define more named questions when distinct fixed criteria need
 independent decisions. Use descriptive rejection labels so the coordinator can
@@ -448,24 +468,8 @@ a failed dependency is not another completed check.
 To report a new application failure, throw `new Error("Reason")`. A model caller should report a failed
 operation rather than repeat it with identical arguments indefinitely.
 
-```javascript
-export default async function (input, tools) {
-  let candidate = '', problems = [];
-  for (let attempts = 1; attempts <= 3; attempts++) {
-    candidate = await tools.draft({goal: input, candidate, problems});
-    const check = await tools.check({goal: input, candidate});
-    const done = check.completion.choice === 'complete';
-    problems = done ? [] : ['Address missing or incorrect required evidence.'];
-    if (done || attempts === 3) return {done, problems, candidate, attempts};
-  }
-}
-```
-
-Adapt the algorithm and limit to the requested behavior. These are ordinary
-compositions; the machine has no special task or checker execution type.
-
 When the user wants to open the created agent and talk to it, declare
-`conversation: true` on a model entry, preserve its optional text input, and add:
+`conversation: true` on a model entry, accept text input (omit input constraints or declare a suitable schema), and add:
 
 ```yaml
 port:
@@ -476,7 +480,8 @@ port:
 
 Select `model.select: {operation: generation, interaction: stream}` for the
 conversation entry so text is visible as it arrives. It can call a finite
-JavaScript coordinator as a tool. Keep internal workers and structured checkers
+finite composition as a tool. Use its async connection when the conversation
+must remain responsive while that composition works. Keep internal workers and structured checkers
 finite. Do not call a conversation routine as a finite tool: it waits for more
 input after answering. The entry must pass an actionable user task to its
 coordinator and present the observed result, including unmet goals honestly.

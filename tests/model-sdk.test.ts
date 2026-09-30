@@ -65,6 +65,27 @@ test('OpenRouter derives final-answer guidance and transport validation from the
 })
 
 for (const selection of connections) {
+  test(`${selection.provider} preserves arbitrary unschematized tool arguments through its object envelope`, async () => {
+    const anthropic = selection.provider === 'anthropic'
+    let argument: Json | undefined
+    const selected = models(source, {[selection.provider]: 'fixture-key'}, async (_url, init) => {
+      const body = JSON.parse(init!.body as string)
+      const parameters = anthropic ? body.tools[0].input_schema : body.tools[0].function.parameters
+      assert.deepEqual(parameters, {type: 'object', properties: {input: {}}, required: [], additionalProperties: false})
+      const envelope = argument === undefined ? {} : {input: argument}
+      return Response.json(anthropic ? {id: 'response', type: 'message', role: 'assistant',
+        content: [{type: 'tool_use', id: 'call', name: 'identity', input: envelope}], stop_reason: 'tool_use', usage: {input_tokens: 1, output_tokens: 1}}
+        : {choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,
+          tool_calls: [{id: 'call', type: 'function', function: {name: 'identity', arguments: JSON.stringify(envelope)}}]}}]})
+    }).resolve(selection, {operation: 'generation', tools: true, structured_output: false})
+    const prepared = selected.generation.prepare({...input, tools: [{name: 'identity', description: 'Return its argument'}]}, selected.settings)
+    for (argument of [undefined, null, '', 42, false, [], {nested: [1, true, null]}]) {
+      const result = await selected.generation.execute(prepared, {id: 'argument', signal: new AbortController().signal})
+      assert.equal(result.isError, false)
+      assert.deepEqual((result.content as {calls: Json[]}).calls, [{id: 'call', name: 'identity', ...(argument === undefined ? {} : {args: argument})}])
+    }
+  })
+
   test(`${selection.provider} validates object results directly and rejects wrappers and wrong field types`, async () => {
     const anthropic = selection.provider === 'anthropic'
     const output = {type:'object' as const, properties:{done:{type:'boolean' as const}}, required:['done'], additionalProperties:false}

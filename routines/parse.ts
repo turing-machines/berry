@@ -1,3 +1,4 @@
+import {validateTools, validateNext, toolNames, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import { codeBytes, moduleName } from './code.ts'
@@ -5,50 +6,21 @@ import { parse, type AnyNode } from 'acorn'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
-import { readQuestions, type Questions } from '../machine/models/classification.ts'
-import { readCompactionOptions, type CompactionOptions } from '../machine/context/compaction.ts'
+import { readQuestions } from '../machine/models/classification.ts'
+import { readCompactionOptions } from '../machine/context/compaction.ts'
 import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
 import { parseTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {UnavailableBinding} from '../machine/control/bindings.ts'
+import { isRoutine, type RoutineDefinition, type ModelRoutineDefinition, type CodeRoutineDefinition, type Instructions, type SourceDefinition } from './definition.ts'
 
-export type RoutineDefinition = Readonly<{
-  definition: ToolDefinition
-  model: ModelSelection
-  tools: readonly string[]
-  forward?: readonly string[]
-  instructions: string
-  questions?: Questions
-  compaction?: CompactionOptions
-  port?: PortDefinition
-  conversation?: true
-}>
-
-export type Instructions = Readonly<{ definition: Readonly<Pick<ToolDefinition, 'name' | 'title' | 'description'>>; instructions: string; tools?: readonly string[] }>
-export type CodeDefinition = Readonly<{
-  definition: ToolDefinition
-  language: 'javascript'
-  code: string
-  tools: readonly string[]
-  forward?: readonly string[]
-  port?: PortDefinition
-  module?: string
-  modules?: Readonly<Record<string, string>>
-}>
-export type CallableDefinition = RoutineDefinition | CodeDefinition
-export type SourceDefinition = CallableDefinition | Instructions
-
-export function isCallable(source: SourceDefinition): source is CallableDefinition {
-  return 'model' in source || 'code' in source
-}
-
-export function readCode(value: Json): CodeDefinition {
-  const raw = immutable(value) as CodeDefinition
+export function readCodeRoutine(value: Json): CodeRoutineDefinition {
+  const raw = immutable(value) as CodeRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'forward', 'port', 'module', 'modules'].includes(key))
-    || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()
-    || !Array.isArray(raw.tools) || raw.tools.some(id => typeof id !== 'string' || !id)
-    || new Set(raw.tools).size !== raw.tools.length) throw new Error('Invalid JavaScript routine')
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'forward', 'port', 'module', 'modules', 'next'].includes(key))
+    || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()) throw new Error('Invalid JavaScript routine')
+  validateTools(raw.tools)
+  if (raw.next !== undefined) validateNext(raw.next)
   validateDefinition(raw.definition)
   validateName(raw.definition.name)
   if (raw.port !== undefined) validatePort(raw.port)
@@ -113,28 +85,28 @@ export function moduleImports(source: string): readonly string[] {
 
 export function parseRoutine(source: string): RoutineDefinition {
   const definition = parseSource(source)
-  if (!('model' in definition)) throw new Error('Routine requires a model')
+  if (!isRoutine(definition)) throw new Error('Routine requires a model or code implementation; reusable instructions are not callable')
   return definition
 }
 
 export function parseSource(source: string): SourceDefinition {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(source)
-  if (!match) throw new Error('Routine requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
-  const raw = immutable(parseYaml(match[1]!, 'Invalid routine YAML')) as Record<string, Json>
-  if (!isObject(raw)) throw new Error('Routine frontmatter must be an object')
-  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'forward', 'questions', 'compaction', 'port', 'conversation', 'language']
+  if (!match) throw new Error('Native source requires YAML frontmatter followed by its body. Supply the complete Markdown source, including opening and closing --- lines; a code or instructions field from inspection is only the body, not a source file.')
+  const raw = immutable(parseYaml(match[1]!, 'Invalid native source YAML')) as Record<string, Json>
+  if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
+  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'tools', 'forward', 'questions', 'compaction', 'port', 'conversation', 'language', 'next']
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
-  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported routine field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
+  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {
-    const { language, tools = [], forward, port, ...definition } = raw
-    return readCode({ definition, language: language!, tools, code: match[2]!, ...(forward === undefined ? {} : {forward}), ...(port === undefined ? {} : { port }) })
+    const { language, tools = [], next, forward, port, ...definition } = raw
+    return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}), ...(forward === undefined ? {} : {forward}), ...(port === undefined ? {} : { port }) })
   }
   if (!Object.hasOwn(raw, 'model')) {
     const { tools, ...definition } = raw
     return readInstructions({ definition, instructions: match[2]!, ...(tools === undefined ? {} : { tools }) })
   }
-  const { model, tools = [], forward, questions, compaction, port, conversation, ...definition } = raw
-  return readRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(forward === undefined ? {} : {forward}),
+  const { model, tools = [], next, forward, questions, compaction, port, conversation, ...definition } = raw
+  return readModelRoutine({ definition, model: model ?? null, tools, instructions: match[2]!, ...(next === undefined ? {} : {next}), ...(forward === undefined ? {} : {forward}),
     ...(questions === undefined ? {} : { questions }), ...(compaction === undefined ? {} : { compaction }),
     ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : { conversation }) })
 }
@@ -148,24 +120,22 @@ export function readInstructions(value: Json): Instructions {
   validateDefinition(data.definition)
   validateName(data.definition.name)
   parseTemplate(data.instructions, 'env', bundleLimits.bytes)
-  if (data.tools !== undefined && (!Array.isArray(data.tools) || data.tools.some(name => typeof name !== 'string' || !name)
-    || new Set(data.tools).size !== data.tools.length)) throw new Error('Instruction tools must be distinct binding IDs')
+  if (data.tools !== undefined) validateTools(data.tools)
   return data
 }
 
-export function readRoutine(value: Json): RoutineDefinition {
-  const raw = immutable(value) as RoutineDefinition
+export function readModelRoutine(value: Json): ModelRoutineDefinition {
+  const raw = immutable(value) as ModelRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'forward', 'instructions', 'questions', 'compaction', 'port', 'conversation'].includes(key))) {
+    || Object.keys(raw).some(key => !['definition', 'model', 'tools', 'forward', 'instructions', 'questions', 'compaction', 'port', 'conversation', 'next'].includes(key))) {
     throw new Error('Unsupported routine field')
   }
-  const { definition, model, tools, forward, instructions, questions, compaction, port, conversation } = raw
+  const { definition, model, tools, next, forward, instructions, questions, compaction, port, conversation } = raw
   validateDefinition(definition as ToolDefinition)
   validateName((definition as ToolDefinition).name)
   validateSelection(model as ModelSelection)
-  if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string' || !t) || new Set(tools).size !== tools.length) {
-    throw new Error('Routine tools must be distinct configured binding IDs')
-  }
+  validateTools(tools)
+  if (next !== undefined) validateNext(next)
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
   parseTemplate(instructions, 'env', bundleLimits.bytes)
   const parsed = questions === undefined ? undefined : readQuestions(questions)
@@ -180,9 +150,9 @@ export function readRoutine(value: Json): RoutineDefinition {
     || !(port as PortDefinition | undefined)?.output)) throw new Error('Conversation requires generation and both input and output ports')
   const operation = (model as ModelSelection).select?.operation
   if (parsed && operation === 'generation') throw new Error('questions declare classification and cannot be combined with model.select.operation: generation. For generated structured data, remove questions and declare output; for classification, select operation: classification.')
-  if (parsed ? tools.length > 0 || (definition as ToolDefinition).output?.type !== 'object'
-    : operation === 'classification') throw new Error('Classification routines require questions, object output, and no tools')
-  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as string[], instructions, ...(forward === undefined ? {} : {forward}),
+  if (parsed ? tools.length > 0 || ((definition as ToolDefinition).output?.type !== undefined && (definition as ToolDefinition).output?.type !== 'object')
+    : operation === 'classification') throw new Error('Classification routines require questions and no tools; an explicit output type must be object')
+  return immutable({ definition: definition as ToolDefinition, model: model as ModelSelection, tools: tools as ToolLink[], instructions, ...(next === undefined ? {} : {next: next as Next}), ...(forward === undefined ? {} : {forward}),
     ...(parsed === undefined ? {} : { questions: parsed }), ...(window === undefined ? {} : { compaction: window }),
     ...(port === undefined ? {} : { port: port as PortDefinition }), ...(conversation === undefined ? {} : { conversation: true }) })
 }
@@ -192,9 +162,9 @@ function validateName(name: string): void {
 }
 
 // Forwarding is an explicit port connection, independent of UI or result schemas.
-function validateForward(source: {forward?: readonly string[]; tools: readonly string[]; port?: PortDefinition}): void {
+function validateForward(source: {forward?: readonly string[]; tools: readonly ToolLink[]; port?: PortDefinition}): void {
   if (source.forward === undefined) return
   if (!Array.isArray(source.forward) || new Set(source.forward).size !== source.forward.length
-    || source.forward.some(name => typeof name !== 'string' || !source.tools.includes(name))
+    || source.forward.some(name => typeof name !== 'string' || !toolNames(source).includes(name))
     || !source.port?.output) throw new Error('forward requires an output port and distinct names declared in tools')
 }

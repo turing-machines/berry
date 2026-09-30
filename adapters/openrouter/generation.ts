@@ -1,3 +1,4 @@
+import {presentInput} from '../models/input.ts'
 import OpenAI from 'openai'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
@@ -68,12 +69,12 @@ export class OpenRouterGeneration implements Generation {
     // and schema capabilities do not establish their combined serving route.
     const instructions = schema === undefined ? input.instructions : `${input.instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
     const messages: Json[] = [{ role: 'system', content: instructions }]
-    if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
+    if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
       // Plain reasoning text is replayable data. Encrypted, signed or unknown
@@ -92,7 +93,7 @@ export class OpenRouterGeneration implements Generation {
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
     const streaming = this.#descriptor.interaction === 'stream'
     const files = messages.some(value => {
       const message = value as Record<string, Json>

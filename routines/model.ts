@@ -1,3 +1,4 @@
+import {continuation} from './links.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Binding, Step, StepInput } from '../machine/control/step.ts'
 import { validateOutput } from '../machine/control/tool-definition.ts'
@@ -6,7 +7,7 @@ import type { ModelConnection } from '../machine/models/catalog.ts'
 import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, classificationRequests, type Questions, type Answer } from '../machine/models/classification.ts'
 import { Context, type ContextState, type ContextTurn, type ContextSelection } from '../machine/context/context.ts'
-import type { RoutineDefinition } from './parse.ts'
+import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import { Compaction, compactUntil, summaryInput, compactionPolicy } from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
 import { contentTools, contentMessages, retainContent, type ContentBindings, type Dependency } from './content.ts'
@@ -19,8 +20,10 @@ export type ContextPolicy = Readonly<{ version: string; select: (context: Contex
 type State = Readonly<{ phase: 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
   contextChanged?: true; retry?: Retry; feedback?: number; budget?: StepInput['budget']; observation?: GenerationObservation;
+  callModes?: Readonly<Record<string, 'sync' | 'async'>>;
   outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
   compaction?: Readonly<{part: number; summary: string; feedback?: number}> }>
+
 
 function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]): ContextTurn {
   // Only executable proposals enter Control. Adapter rejections stay in the
@@ -37,7 +40,7 @@ function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]
   }) }
 }
 
-export class Routine {
+export class ModelRoutine {
   // Read only the context accepted with a native tool proposal. Later messages,
   // compaction and continuation cannot change this immutable snapshot.
   static context(state: Json, target: Target) {
@@ -45,7 +48,7 @@ export class Routine {
     const composition = saved?.composition as { implementation?: string; routines?: { source: RoutineDefinition }[] } | undefined
     if (!saved || saved.phase !== 'tools' || !saved.pending
       || composition?.implementation !== 'routine-v1' || address(saved.composition) !== target.version
-      || !composition.routines?.some(node => node.source.definition.name === target.definition.name && node.source.model)) {
+      || !composition.routines?.some(node => node.source.definition.name === target.definition.name && 'model' in node.source)) {
       throw new Error('Caller has no native model context')
     }
     const context = new Context(saved.context)
@@ -59,7 +62,7 @@ export class Routine {
   readonly binding: Binding
   readonly permissions: readonly string[]
   readonly #content: ContentBindings | undefined
-  readonly #source: RoutineDefinition
+  readonly #source: ModelRoutineDefinition
   readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
   readonly #composition: Json
@@ -67,7 +70,7 @@ export class Routine {
   readonly #summary: Dependency | undefined
   readonly #compaction: Compaction | undefined
 
-  constructor(source: RoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
+  constructor(source: ModelRoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name, content?: ContentBindings) {
     this.#source = immutable(source)
@@ -95,7 +98,7 @@ export class Routine {
       } })
   }
 
-  #resume({ state, input, calls, messages, outcome }: StepInput & { outcome: Outcome }): State {
+  #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }): State {
     const saved = state as State | null
     const changed = saved && address(saved.composition) !== address(this.#composition)
     if (changed) {
@@ -103,7 +106,7 @@ export class Routine {
       const after = this.#composition as typeof before
       const previous = before?.routines?.find(node => node.source.definition.name === this.#source.definition.name)
       const current = after.routines.find(node => node.source.definition.name === this.#source.definition.name)!
-      if (before.implementation !== after.implementation || !previous?.source.conversation
+      if (before.implementation !== after.implementation || !previous || !('model' in previous.source) || !previous.source.conversation
         || address(previous.source.definition) !== address(current.source.definition)) {
         throw new Error('Conversation state is incompatible with the configured routine')
       }
@@ -125,10 +128,11 @@ export class Routine {
     if (changed && 'generation' in this.#model) {
       // Provider-specific opaque reasoning may be invalid under a changed prefix.
       // Check compilation before admitting an updated continuation, without IO.
-      context = new Context({ turns: context.turns, selection: context.selection })
+      context = new Context({ turns: context.turns, selection: context.selection, inheritedCalls: context.inheritedCalls })
       try {
         this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
           ...(input === undefined ? {} : { input }), messages: interrupted,
+          callModes: Object.fromEntries([...this.#offered(context)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
           tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
         }), this.#model.settings, true)
       } catch (error) {
@@ -141,7 +145,7 @@ export class Routine {
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
       queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
-        ...calls.filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
+        ...[...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
   }
 
@@ -156,7 +160,7 @@ export class Routine {
   }
 
   #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation'>): Step {
-    if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
+    if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
     const before = new Context(state.context)
     let context = this.#context ? before.select(this.#context.select(before)) : before
@@ -191,7 +195,7 @@ export class Routine {
   }
 
   #generate(state: State, consume: readonly string[], input: Json | undefined, context: Context, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation'>, retry?: Retry): Step {
-    if (!('generation' in this.#model)) throw new Error('Routine does not use generation')
+    if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     const before = state.context.selection
     const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || context.selection.start !== before.start || context.selection.summary !== before.summary
@@ -211,15 +215,17 @@ export class Routine {
       ...(at !== undefined && previousAt !== undefined && at >= previousAt ? {previous_cycle_ms: at - previousAt} : {}),
     })
     const presented = [...(this.#content ? contentMessages(context, this.#content, this.permissions) : []), ...retained]
+    const callModes = retry ? state.callModes : Object.fromEntries([...this.#offered(context)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const]))
     const prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
       ...(notifications.length ? {notifications} : {}),
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }),
       ...(presented.length ? { messages: presented } : {}),
+      ...(callModes === undefined ? {} : {callModes}),
       tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
-      ...(source.definition.output === undefined || state.outstanding?.length ? {} : { output: source.definition.output }) })
+      ...(source.definition.output === undefined || !source.next && state.outstanding?.length ? {} : { output: source.definition.output }) })
     let args: Json
-    try { args = this.#model.generation.prepare({ ...prepared, ...(retry ? { retry } : {}) }, this.#model.settings, changed) }
+    try { args = this.#model.generation.prepare({ ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}), ...(retry ? { retry } : {}) }, this.#model.settings, changed) }
     catch (error) {
       if (error instanceof ModelConstraintError) {
         if (!retry && !this.#context && (error.content as {error?: {type?: string}})?.error?.type === 'context_length_exceeded') {
@@ -238,6 +244,7 @@ export class Routine {
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
     return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state,
+      ...(callModes === undefined ? {} : {callModes}),
       notifications, queued: retry ? state.queued ?? [] : [],
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }), ...(retry ? { retry } : {}) }, consume,
@@ -247,26 +254,26 @@ export class Routine {
         args, permissions: [] }] }
   }
 
-  #step({ state, input, calls, results, messages, budget, observation }: StepInput): Step {
+  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [] }: StepInput): Step {
+    const results = [...localResults, ...notifications]
     const runtime = {budget, ...(observation === undefined ? {} : {observation})}
     if ('classification' in this.#model) {
       const source = this.#source
       const model = this.#model.classification
       type Batch = {questions: Questions; retry?: Retry}
-      type Pending = {composition: Json; batches: readonly Batch[]; answers: Record<string, Answer>}
+      type Pending = {composition: Json; batches: readonly Batch[]; answers: Record<string, Answer>; evidence: Json}
       if (state === null) {
+        const evidence = {instructions: source.instructions, ...(input === undefined ? {} : {input}), ...(notifications.length ? {events: notifications} : {})}
         const batches = classificationRequests(model, {
-          state: {instructions: source.instructions, ...(input === undefined ? {} : {input})}, questions: source.questions!,
+          state: evidence, questions: source.questions!,
         }, this.#model.settings)
-        return {state: {composition: this.#composition, batches: batches.map(({questions}) => ({questions})), answers: {}}, consume: [],
+        return {state: {composition: this.#composition, batches: batches.map(({questions}) => ({questions})), answers: {}, evidence}, consume: notifications.map(item => item.id),
           calls: batches.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
       }
       const saved = state as Pending
-      // A pre-existing single-call execution retains its original question set.
-      const batches = saved.batches ?? [{questions: source.questions!,
-        ...('retry' in saved ? {retry: saved.retry as Retry} : {})}]
+      const batches = saved.batches
       const pending = calls.slice(-batches.length)
-      const consume = results.map(result => result.id)
+      const consume = localResults.map(result => result.id)
       if (pending.some(call => call.outcome === null)) return {state, consume, calls: []}
       const answers = {...saved.answers}
       const retries: (Batch & {args: Json})[] = []
@@ -275,7 +282,7 @@ export class Routine {
         const retry = modelRetry({id: received.id, outcome: received.outcome!}, batch.retry)
         if (retry) {
           retries.push({questions: batch.questions, retry, args: model.prepare({
-            state: {instructions: source.instructions, ...(input === undefined ? {} : {input})},
+            state: saved.evidence,
             questions: batch.questions, retry,
           }, this.#model.settings)})
           continue
@@ -284,7 +291,7 @@ export class Routine {
         try { Object.assign(answers, readClassification(received.outcome!.content, batch.questions).answers) }
         catch { return {state, consume, calls: [], result: {status: 'failed', content: 'Classification does not satisfy the routine output contract'}} }
       }
-      if (retries.length) return {state: {composition: this.#composition, batches: retries.map(({questions, retry}) => ({questions, retry: retry!})), answers}, consume,
+      if (retries.length) return {state: {composition: this.#composition, batches: retries.map(({questions, retry}) => ({questions, retry: retry!})), answers, evidence: saved.evidence}, consume,
         calls: retries.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
       try { validateOutput(source.definition, answers) }
       catch { return {state, consume, calls: [], result: {status: 'failed', content: 'Classification does not satisfy the routine output contract'}} }
@@ -292,9 +299,10 @@ export class Routine {
     }
     if (state === null) {
       const initial: State = { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
-        messages: [], context: { turns: [], selection: { start: 0 } } }
+        messages: [], outstanding: background.filter(call => !call.outcome).map(call => call.id), queued: notifications,
+        context: { turns: [], selection: { start: 0 }, ...(background.length ? {inheritedCalls: background.map(call => call.id)} : {}) } }
       if (this.#source.conversation && input === undefined && !messages.length) return { state: initial, consume: [], calls: [], wait: true }
-      return this.#request(initial, [], input, messages, runtime)
+      return this.#request(initial, notifications.map(item => item.id), input, messages, runtime)
     }
     let saved = state as State
     const delivered = results.filter(result => saved.outstanding?.includes(result.id))
@@ -410,18 +418,27 @@ export class Routine {
           'Return a complete JSON value matching the declared final response schema. Correct the reported validation error using recorded tool results; do not repeat completed actions.')
         let value: Json = response.text
         try {
-          if (!saved.outstanding?.length && !saved.queued?.length && !messages.length) {
+          if (this.#source.next || !saved.outstanding?.length && !saved.queued?.length && !messages.length) {
             if (this.#source.definition.output !== undefined) value = JSON.parse(response.text) as Json
             validateOutput(this.#source.definition, value)
           }
         } catch (error) { return correct('Model result does not satisfy the routine output schema',
           `Return a complete JSON value matching the declared output schema. Validation: ${error instanceof Error ? error.message : 'Invalid output'}. Schema: ${JSON.stringify(this.#source.definition.output)}. Use recorded tool results without repeating their actions.`) }
         const {feedback, ...accepted} = saved
+        if (this.#source.next && continuation(this.#source.next, input, value)) {
+          // Results that arrived after this decision was prepared belong to the
+          // next position. Leave them in the invocation inbox, not in lost state.
+          return {...finish({status: 'completed', content: value}),
+            consume: consume.filter(id => !saved.queued?.some(item => item.id === id)),
+            ...(this.#source.port?.output ? {updates: [{kind: 'message',
+              content: {type: 'response.completed', response: {id: received.id, content: value}}}]} : {})}
+        }
         if (messages.length || saved.queued?.length) {
           const context = new Context(saved.context).append({ id: received.id, response, results: [],
             ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
             ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
+            ...(saved.callModes === undefined ? {} : {callModes: saved.callModes}),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
           return { ...this.#request({ ...accepted, messages: [], notifications: [], context: context.state }, consume, input, messages, runtime),
             ...(this.#source.conversation ? { updates: [{ kind: 'message',
@@ -432,6 +449,7 @@ export class Routine {
             ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
             ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
+            ...(saved.callModes === undefined ? {} : {callModes: saved.callModes}),
             ...(saved.messages.length ? { messages: saved.messages } : {}) })
           return { state: { ...accepted, phase: 'waiting', messages: [], notifications: [], context: context.state },
             consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}),
@@ -448,6 +466,7 @@ export class Routine {
         ...(saved.notifications?.length ? {notifications: saved.notifications} : {}),
         ...(saved.budget === undefined ? {} : { budget: saved.budget }),
             ...(saved.observation === undefined ? {} : { observation: saved.observation }),
+            ...(saved.callModes === undefined ? {} : {callModes: saved.callModes}),
         ...(saved.messages.length ? { messages: saved.messages } : {}) } }
       const updates = this.#source.port?.output && response.text.trim()
         ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
@@ -459,6 +478,7 @@ export class Routine {
       return { state: next, consume, again: true, calls: executable.map(call => {
         const binding = offered.get(call.name)!
         return { target: binding.target.id, permissions: binding.permissions,
+          ...(binding.async ? {async: true} : {}),
           ...(this.#source.forward?.includes(call.name) ? {output: true} : {}),
           ...(call.args === undefined ? {} : { args: call.args }) }
       }), ...(updates.length ? { updates } : {}) }

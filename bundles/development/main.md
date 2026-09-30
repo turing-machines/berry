@@ -5,7 +5,7 @@ conversation: true
 model:
   select: {operation: generation, interaction: stream}
   max_output_tokens: 8192
-tools: [developer_request]
+tools: [developer_request: async]
 forward: [developer_request]
 port:
   input: true

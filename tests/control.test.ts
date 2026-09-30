@@ -11,7 +11,7 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
   exception.stack = 'not-recordable-stack'
   for (const mode of ['sync', 'async', 'schema', 'shape', 'json'] as const) await t.test(mode, async t => {
     let effects = 0
-    const echo = tool(() => {
+    const effect = tool(() => {
       effects++
       if (mode === 'sync') throw exception
       if (mode === 'async') return Promise.reject(exception)
@@ -19,6 +19,8 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
       if (mode === 'shape') return Promise.resolve(null as unknown as ToolResult)
       return Promise.resolve({ isError: false, content: undefined } as unknown as ToolResult)
     })
+    assert.ok('tool' in effect)
+    const echo = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, output: {type: 'string' as const}}}}
     const received: unknown[] = []
     const bindings = [program(({ state, results }) => state === null
       ? { state: 'waiting', consume: [], calls: [{ target: 'echo' }] }
@@ -91,7 +93,7 @@ test('step diagnostics preserve failure and cancel unfinished siblings without a
   let dispatches = 0
   const { control } = await setup([
     program(({ state }) => {
-      if (state === null) return { state: 'waiting', consume: [], calls: [{ target: 'echo', args: 'fast' }, { target: 'echo', args: 'slow' }] }
+      if (state === null) return { state: 'waiting', consume: [], calls: [{ target: 'echo', args: 'fast', async: true }, { target: 'echo', args: 'slow', async: true }] }
       throw new Error('Join expected two results but received one')
     }),
     tool(async (args, call) => {
@@ -268,7 +270,9 @@ test('a deadline reached during durable dispatch recording prevents the actual e
 test('invalid input, missing authority, and malformed output cannot become successful calls', async () => {
   let calls = 0
   const badInput = program(() => ({ state: 'waiting', consume: [], calls: [{ target: 'echo', args: 42 }] }))
-  const echo = tool(async () => { calls++; return { isError: false, content: 123 } })
+  const effect = tool(async () => { calls++; return { isError: false, content: 123 } })
+  assert.ok('tool' in effect)
+  const echo = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, input: {type: 'string' as const}, output: {type: 'string' as const}}}}
   for (const permissions of [[], ['echo']]) {
     const { control } = await setup([badInput, echo])
     const id = await control.start('main', undefined, permissions, limits)
@@ -363,7 +367,9 @@ test('admitted arguments and definitions are frozen snapshots; absent, null and 
   const absent = await control.start('main', undefined, ['object-tool'], limits)
   const empty = await control.start('main', '', ['object-tool'], limits)
   assert.notEqual(control.view(absent).input, control.view(empty).input)
-  await assert.rejects(async () => await control.start('main', null, [], limits), /expected string/)
+  const explicitNull = await control.start('main', null, ['object-tool'], limits)
+  assert.notEqual(control.view(explicitNull).input, control.view(absent).input)
+  assert.notEqual(control.view(explicitNull).input, control.view(empty).input)
   await control.pump()
   data.text = 'changed outside'
   assert.deepEqual(supplied, { text: 'original' })

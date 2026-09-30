@@ -2,8 +2,9 @@
 
 A native routine keeps its common YAML contract. Its body may export an ordinary
 function; the first argument is the invocation value, the second contains declared
-tools. Input/output schemas remain optional, with the existing optional-text input
-and text output defaults.
+tools. Input/output schemas are optional constraints on JSON values. Without an
+input schema, absent input is also accepted. A return value must always be JSON;
+undefined is not a result. The runtime does not coerce arguments or results to text.
 
 ```markdown
 ---

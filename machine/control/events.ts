@@ -16,6 +16,7 @@ export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'call.observed'; callId: string; outcome: Outcome }>
   | Readonly<{ type: 'call.reconciled'; callId: string; reason: string }>
   | Readonly<{ type: 'execution.completed'; outcome: Outcome }>
+  | Readonly<{ type: 'execution.advanced'; target: Target; input: string | null; permissions: readonly string[]; offset: number; outcome: Outcome }>
 )
 
 export function eventJson(event: Event): Json {
@@ -26,7 +27,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
   if (!isObject(value)) throw new Error('Invalid execution event')
   const event = value as unknown as Event
   if (typeof event.executionId !== 'string' || !Number.isSafeInteger(event.at)
-    || !['execution.started', 'execution.stepped', 'call.dispatched', 'call.completed', 'call.observed', 'call.reconciled', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
+    || !['execution.started', 'execution.stepped', 'execution.advanced', 'call.dispatched', 'call.completed', 'call.observed', 'call.reconciled', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
     throw new Error('Invalid execution event envelope')
   }
   const fields: Record<Event['type'], readonly string[]> = {
@@ -35,6 +36,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
     'port.message': ['portId', 'message'],
     'port.consumed': ['portId', 'messages'],
     'execution.completed': ['outcome'],
+    'execution.advanced': ['target', 'input', 'permissions', 'offset', 'outcome'],
     'call.dispatched': ['callId'],
     'call.completed': ['callId', 'outcome', 'observed'],
     'call.observed': ['callId', 'outcome'],

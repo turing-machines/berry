@@ -53,7 +53,8 @@
     "test:history:stress": "node scripts/history-stress.ts",
     "test:history:packed": "node scripts/packed-history-stress.ts",
     "check": "tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test",
-    "test:constraints:live": "node --env-file-if-exists=.env scripts/constraints-live.ts"
+    "test:constraints:live": "node --env-file-if-exists=.env scripts/constraints-live.ts",
+    "eval:control-flow": "node --env-file-if-exists=.env scripts/control-flow-eval.ts"
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.1",

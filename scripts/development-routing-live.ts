@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseSource, isCallable } from '../routines/parse.ts'
+import { parseSource } from '../routines/parse.ts'
+import { isRoutine } from '../routines/definition.ts'
 import { contextTool } from '../routines/context.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Control } from '../machine/control/control.ts'
@@ -43,7 +44,7 @@ let control: Control
 const context = contextTool({ atCall: id => control.queries.atCall(id), value: ref => control.value(ref) })
 const {routines} = composeRoutines(['main', 'request', '../compaction/main'].map(name => {
   const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
-  assert.ok(isCallable(source))
+  assert.ok(isRoutine(source))
   return source
 }), catalog, [worker, context, unusedPresentation], [...selected, 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui'], new Map(), false, new Map(), code)
 const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])

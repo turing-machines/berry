@@ -169,7 +169,7 @@ test('developer fan-in example joins incremental results in request order, inclu
 name: join_results
 description: Join two independent branches.
 language: javascript
-tools: [impact, action]
+tools: [impact: async, action: async]
 output: {type: object}
 ---
 ${body}` }], 'join_results', [], ['impact', 'action']), ['impact', 'action'])
@@ -201,6 +201,7 @@ test('guest exceptions and output schema diagnostics survive worker transport an
 name: broken
 description: Diagnostic witness.
 language: javascript
+output: {type: string}
 ---
 ${body}` }], 'broken'), [])
       const id = await machine.startInstalled(root, 'broken', undefined, budget())

@@ -1,7 +1,9 @@
+import {toolNames} from '../routines/links.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {parseSource,isCallable} from '../routines/parse.ts'
+import { parseSource } from '../routines/parse.ts'
+import { isRoutine } from '../routines/definition.ts'
 import {composeRoutines} from '../routines/compose.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {models} from '../composition/models.ts'
@@ -12,7 +14,7 @@ import type {Json} from '../machine/memory/value.ts'
 
 const sources = ['check','check_sources','check_runtime'].map(name=>{
   const source=parseSource(readFileSync(`bundles/development/${name}.md`,'utf8'))
-  assert.ok(isCallable(source));return source
+  assert.ok(isRoutine(source));return source
 })
 const criteria = Object.assign({},...sources.map(source=>'questions' in source ? source.questions : {}))
 
@@ -52,7 +54,7 @@ test('independent source and runtime review retains exact evidence and fits when
 test('review joins both assessments by recorded call identity and never promotes a failed assessment to acceptance', async t=>{
   const runtime=new JavaScript();t.after(()=>runtime.close())
   assert.ok('code' in sources[0]!)
-  const step=runtime.compile(sources[0].code,{tools:sources[0].tools})
+  const step=runtime.compile(sources[0].code,{tools:toolNames(sources[0])})
   const base:any={state:null,input:{evidence:[]},calls:[],messages:[],results:[],budget:{calls:5,steps:5,time_ms:1000}}
   const first=await step(base)
   const success={status:'completed',content:{code_correctness:{choice:'complete'}}}

@@ -1,10 +1,12 @@
+import {toolNames, nextNames, mapNext, mapTools} from './links.ts'
 import { resolveName } from './names.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import type { PendingValue } from '../machine/memory/link.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import { parseSource, readInstructions, readRoutine, readCode, isCallable, moduleImports, type SourceDefinition } from './parse.ts'
+import { parseSource, readInstructions, readModelRoutine, readCodeRoutine, moduleImports } from './parse.ts'
+import { isRoutine, type SourceDefinition } from './definition.ts'
 import { moduleName } from './code.ts'
 
 export type Source = Readonly<{ path: string; content: string }>
@@ -18,8 +20,8 @@ export function readCompiledSource(value: Json): CompiledSource {
     || !Array.isArray(data.references) || data.references.some(ref => !isReference(ref))
     || new Set(data.references.map(ref => ref.$ref)).size !== data.references.length) throw new Error('Invalid compiled source')
   if ('code' in data.source && moduleImports(data.source.code).length && data.source.module === undefined) throw new Error('Compiled code requires its captured module closure')
-  return immutable({ source: 'model' in data.source ? readRoutine(data.source)
-    : 'code' in data.source ? readCode(data.source) : readInstructions(data.source), references: data.references })
+  return immutable({ source: 'model' in data.source ? readModelRoutine(data.source)
+    : 'code' in data.source ? readCodeRoutine(data.source) : readInstructions(data.source), references: data.references })
 }
 
 export class Compiler {
@@ -62,7 +64,7 @@ export class Compiler {
               pending.push([target, text])
             }
           }
-          definition = readCode({...definition, module: main, modules: retained})
+          definition = readCodeRoutine({...definition, module: main, modules: retained})
         }
       }
       catch (error) { report(`${source.path}: ${error instanceof Error ? error.message : 'Invalid source'}`); continue }
@@ -152,18 +154,21 @@ export class Compiler {
     const selected = new Set<string>(), values = new Map<string, PendingValue>(), requirements = new Set<string>()
     const compile = (name: string): SourceDefinition => {
       const definition = source(name), parts = 'code' in definition ? [] : expand(name, [])
-      const tool = (id: string, index: number): string => {
+      const link = (id: string, location: string): string => {
         try { return resolve(id, name) }
-        catch (error) { throw new Error(`${(error as Error).message}. tools[${index}] must name a supplied routine/import or a declared external requirement. For a machine Tool, declare ${JSON.stringify(id)} in composition requirements; requirements do not grant permissions.`) }
+        catch (error) { throw new Error(`${(error as Error).message}. ${location} must name a supplied routine/import or a declared external requirement. For a machine Tool, declare ${JSON.stringify(id)} in composition requirements; requirements do not grant permissions.`) }
       }
       const references = [...new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))].sort()
       const dependencies = references.filter(name => !imports.has(name))
       for (const dependency of dependencies) selected.add(dependency)
-      const normalized = 'model' in definition ? readRoutine({ ...definition,
-        tools: definition.tools.map(tool), ...(definition.forward === undefined ? {} : {forward: definition.forward.map(tool)}),
+      const links = {
+        ...(definition.tools ? {tools: mapTools(definition.tools, (id, index) => link(id, `tools[${index}]`))} : {}),
+        ...('next' in definition && definition.next !== undefined ? {next: mapNext(definition.next, id => link(id, 'next'))} : {}),
+        ...('forward' in definition && definition.forward !== undefined ? {forward: definition.forward.map(id => link(id, 'forward'))} : {}),
+      }
+      const normalized = 'model' in definition ? readModelRoutine({ ...definition, ...links,
         ...(definition.compaction?.summary ? { compaction: { ...definition.compaction, summary: resolve(definition.compaction.summary, name) } } : {}),
-      }) : 'code' in definition ? readCode({ ...definition, tools: definition.tools.map(tool), ...(definition.forward === undefined ? {} : {forward: definition.forward.map(tool)}) })
-        : readInstructions({ ...definition, ...(definition.tools ? { tools: definition.tools.map(tool) } : {}) })
+      }) : 'code' in definition ? readCodeRoutine({ ...definition, ...links }) : readInstructions({ ...definition, ...links })
       values.set(name, { dependencies, value: addresses => {
         let size = 0
         const instructions = parts.map(part => {
@@ -184,7 +189,7 @@ export class Compiler {
     try { resolvedEntry = entry === null ? null : resolve(entry) }
     catch (error) { throw new Error(`Assembly entry: ${error instanceof Error ? error.message : 'Invalid source reference'}`) }
     if (resolvedEntry !== null && this.#sources.has(resolvedEntry)) {
-      if (!isCallable(source(resolvedEntry))) throw new Error('Assembly entry requires a callable routine')
+      if (!isRoutine(source(resolvedEntry))) throw new Error('Assembly entry requires a callable routine')
       selected.add(resolvedEntry)
     }
     const exposed = exports.map(name => resolve(name))
@@ -193,15 +198,15 @@ export class Compiler {
     // Iteration observes newly selected dependencies; call cycles need no recursive hashes.
     for (const name of selected) {
       const definition = compile(name)
-      for (const dependency of [...(definition.tools ?? []),
+      for (const dependency of [...toolNames(definition), ...nextNames('next' in definition ? definition.next : undefined),
         ...('compaction' in definition && definition.compaction?.summary ? [definition.compaction.summary] : [])]) {
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }
-        if (!isCallable(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)
+        if (!isRoutine(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)
         selected.add(dependency)
       }
     }
     return Object.freeze({ entry: resolvedEntry,
-      routines: Object.freeze([...selected].filter(name => isCallable(source(name))).sort()),
+      routines: Object.freeze([...selected].filter(name => isRoutine(source(name))).sort()),
       exports: Object.freeze([...exposed].sort()), requirements: Object.freeze([...requirements].sort()), values })
   }
 }

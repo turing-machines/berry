@@ -85,7 +85,8 @@ architecture. Library and meta-harness are user-selected product terms.
 | Language machine | The user's environment, with its own identity, configuration, state, resources, and common execution guarantees. |
 | Agent | A complete solution composed from routines, code, models, tools, data access, optional interfaces, and other agents, or supplied through an external harness. Its behavior can be deterministic, model-directed, or both. |
 | Personal assistant | The main agent for everyday work and for using, creating, and extending capabilities in the machine. |
-| Routine | A reusable callable unit of native behavior with explicit input and output. A routine can participate in several agent compositions. |
+| Routine | A reusable callable unit of native behavior with an input/output contract and declared connections, implemented through a model or code. A routine can participate in several agent compositions. |
+| Instructions | Content that guides model behavior. Reusable instruction definitions can be included or loaded; they are not independently callable routines. |
 | Library | Reusable routines and supporting code, tool definitions, and evaluations that an agent can use. Its distribution format remains to be specified. |
 | Bundle | A transferable byte representation of a selected graph closure. Its root determines whether the content describes an agent, library, data, or history. [Bundles](docs/BUNDLES.md) specifies the implemented common v1 encoding. |
 | Skill | Instructions and supporting resources an agent can discover and activate when needed. A routine or library can be made available through a skill. |

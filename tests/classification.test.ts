@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
-import { parseRoutine, readRoutine } from '../routines/parse.ts'
+import { parseRoutine, readModelRoutine } from '../routines/parse.ts'
 import { composeRoutines } from '../routines/compose.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
 import type { Json } from '../machine/memory/value.ts'
@@ -14,6 +14,7 @@ import { answers, classification } from './fixtures/classification.ts'
 const declaration = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const source = readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8')
 const definition = parseRoutine(source)
+assert.ok('model' in definition)
 const questions = definition.questions!
 const result = { answers, usage: classification.usage, metadata: { model: classification.model } }
 const needs = { operation: 'classification' as const }
@@ -21,10 +22,10 @@ const selection = { provider: 'openrouter', id: 'typesafe/jev-1.13' }
 const call = { id: 'machine-classification', signal: new AbortController().signal }
 
 test('routine diagnostics distinguish generation output from classification questions', () => {
-  assert.throws(() => readRoutine({...definition, model: {select: {operation: 'generation'}}}), /questions declare classification.*remove questions and declare output/)
+  assert.throws(() => readModelRoutine({...definition, model: {select: {operation: 'generation'}}}), /questions declare classification.*remove questions and declare output/)
   const {questions: unused, ...generation} = definition
-  assert.equal(readRoutine({...generation, model: {select: {operation: 'generation'}}}).questions, undefined)
-  assert.deepEqual(readRoutine({...definition, model: {select: {operation: 'classification'}}}).questions, definition.questions)
+  assert.equal(readModelRoutine({...generation, model: {select: {operation: 'generation'}}}).questions, undefined)
+  assert.deepEqual(readModelRoutine({...definition, model: {select: {operation: 'classification'}}}).questions, definition.questions)
 })
 
 test('classification validates all three question and answer types against the original criteria', () => {
@@ -70,7 +71,8 @@ test('catalog keeps classification distinct from generation settings and capabil
   const data = parse(declaration)
   data.models.find((d: { connection: string }) => d.connection === 'openrouter-jev').max_output_tokens = 0
   assert.throws(() => models(stringify(data), {}, fetch))
-  for (const invalid of [source.replace('output: {type: object}', ''), source.replace('output: {type: object}', 'output: {type: string}'),
+  for (const output of ['', 'output: {}']) assert.doesNotThrow(() => parseRoutine(source.replace('output: {type: object}', output)))
+  for (const invalid of [source.replace('output: {type: object}', 'output: {type: string}'),
     source.replace('output: {type: object}', 'output: {type: object}\ntools: [some-tool]')]) assert.throws(() => parseRoutine(invalid))
 })
 
@@ -130,10 +132,11 @@ test('classification adapters make one attempt, sanitize error bodies and reject
   assert.equal(requests, 3)
 })
 
-test('classification routine returns structured answers after restart without repeating the model call', async () => {
+test('classification returns structured answers without an output schema after restart without repeating inference', async () => {
   let requests = 0
   const catalog = models(declaration, { openrouter: 'fixture-key' }, async () => { requests++; return Response.json(classification) })
-  const routine = composeRoutines([definition], catalog, [], ['openrouter-jev']).routines[0]!
+  const native = source.replace('output: {type: object}', '')
+  const routine = composeRoutines([parseRoutine(native)], catalog, [], ['openrouter-jev']).routines[0]!
   const bindings = [...catalog.bindings, routine.binding]
   const first = await setup(bindings)
   const id = await first.control.start(routine.binding.id, undefined, routine.permissions, limits)
@@ -149,7 +152,7 @@ test('classification routine returns structured answers after restart without re
   assert.equal(requests, 1)
   await restored.control.close()
 
-  const edited = composeRoutines([parseRoutine(source.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev']).routines[0]!
+  const edited = composeRoutines([parseRoutine(native.replace('What is the main topic', 'What is the secondary topic'))], catalog, [], ['openrouter-jev']).routines[0]!
   const changed = await setup([...catalog.bindings, edited.binding], new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock)
   assert.equal((await changed.control.run(id)).status, 'failed')
   assert.equal(requests, 1)
@@ -170,7 +173,7 @@ test('classification partitions independent questions before dispatch and joins 
     return Response.json({model: descriptor.id, answers: Object.fromEntries(Object.keys(request.questions).map(name =>
       [name, {type: 'noul', noul: Number(name.slice(1)) / 10}])), usage: {input_tokens: 100, output_tokens: 0}})
   }, ['openrouter-jev'])
-  const native = readRoutine({...definition, definition: {...definition.definition, name: 'batch'}, instructions: 'Evaluate the full input.', questions: qs})
+  const native = readModelRoutine({...definition, definition: {...definition.definition, name: 'batch'}, instructions: 'Evaluate the full input.', questions: qs})
   const routine = composeRoutines([native], catalog, [], ['openrouter-jev']).routines[0]!
   const {control} = await setup([...catalog.bindings, routine.binding])
   try {

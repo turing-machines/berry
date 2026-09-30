@@ -2,7 +2,7 @@ import { readComposition, exportedReference } from './build.ts'
 import { composeRoutines, type ImportedBinding } from './compose.ts'
 import { Content } from '../machine/content.ts'
 import { contentToolName, type Dependency } from './content.ts'
-import { isCallable } from './parse.ts'
+import { isRoutine } from './definition.ts'
 import { Resources } from './resources.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import type { BoundComposition, CompositionLoader } from '../machine/installations.ts'
@@ -55,7 +55,7 @@ export function loadComposition(read: (ref: string) => Json, root: string, catal
       const definition = library.sources.get(exported)!.source
       const dependency = load(item.composition.$ref, true)
       for (const id of dependency.readers) readers.add(id)
-      if (isCallable(definition)) {
+      if (isRoutine(definition)) {
         const entry = dependency.exports.find(entry => entry.name === item.export)!
         const binding = dependency.bindings.find(binding => binding.id === entry.target)!
         imports.set(item.name, { binding, permissions: entry.permissions, source: definition })

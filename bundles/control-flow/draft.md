@@ -1,24 +1,27 @@
 ---
-name: draft_answer
-description: Write a factual answer or revise one using explicit failed review criteria.
+name: draft
+description: Model-only flow witness draft
+model: {provider: openrouter, id: deepseek/deepseek-v4.1-flash, max_output_tokens: 1024, effort: low}
 input:
+  type: object
+  properties:
+    question: {type: string, description: Original task}
+    facts: {type: array, items: {type: string}, description: Only permitted factual evidence}
+    candidate: {type: string, description: Current proposed answer}
+    attempt: {type: integer, minimum: 0}
+    max_attempts: {type: integer, minimum: 1, maximum: 3}
+  required: [question, facts, candidate, attempt, max_attempts]
+  additionalProperties: false
+output:
   type: object
   properties:
     question: {type: string}
     facts: {type: array, items: {type: string}}
-    previous: {type: string}
-    problems: {type: array, items: {type: object}}
-  required: [question, facts, previous, problems]
+    candidate: {type: string}
+    attempt: {type: integer}
+    max_attempts: {type: integer}
+  required: [question, facts, candidate, attempt, max_attempts]
   additionalProperties: false
-model:
-  provider: openrouter
-  id: deepseek/deepseek-v4.1-flash
-  max_output_tokens: 4096
-  effort: low
+next: review
 ---
-Answer the question concisely in English using only supplied facts. Include every
-requested duration and distinction. Correct the previous answer according to
-the failed named criteria in problems: grounded means every factual claim is
-supported; complete means the actual requested information was provided.
-If the facts cannot answer the question, say the information is unavailable;
-never invent a value. Return only the answer. Do not evaluate or accept yourself.
+Replace candidate with a concise answer to question using only facts. Include all requested durations. If information is unavailable, say so; never fabricate. Increment attempt by exactly one. Preserve question, facts and max_attempts exactly. Return only the complete updated object.

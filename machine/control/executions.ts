@@ -197,6 +197,7 @@ export class Executions {
     const detailed = (name: string) => options.details === true || typeof options.details === 'object' && !options.details.exclude.includes(name)
     const output = execution.ports[id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message')
     return immutable({ executionId: id, entry: execution.target.definition.name,
+      ...(execution.position ? {position: {target: execution.position.target, input: execution.position.input, offset: execution.position.offset}} : {}),
       ...(execution.input === null ? {} : { input: await this.#history.value(execution.input) }),
       status: executionStatus(execution), outcome: execution.outcome, waitingInput: execution.waitingInput, cursor, more: cursor < size,
       calls: await Promise.all(selected.map(async ({ executionId, call }) => {

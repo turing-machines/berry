@@ -7,18 +7,21 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 
 export type ContextSelection = Readonly<{ start: number; summary?: string }>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
-export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; references?: readonly Reference[] }>
+export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; references?: readonly Reference[]; inheritedCalls?: readonly string[] }>
 
 export class Context {
   readonly turns: readonly ContextTurn[]
   readonly selection: ContextSelection
+  readonly inheritedCalls: readonly string[]
   readonly references: readonly Reference[]
 
   constructor(state: ContextState = { turns: [], selection: { start: 0 } }) {
     const saved = immutable(state)
     const ids = new Set<string>()
     const messages = new Set<string>()
-    const receipts = new Set<string>(), delivered = new Set<string>()
+    this.inheritedCalls = saved.inheritedCalls ?? Object.freeze([])
+    if (this.inheritedCalls.some(id => typeof id !== 'string' || !id) || new Set(this.inheritedCalls).size !== this.inheritedCalls.length) throw new Error('Invalid inherited call identities')
+    const receipts = new Set(this.inheritedCalls), delivered = new Set<string>()
     for (const turn of saved.turns) {
       if (typeof turn.id !== 'string' || !turn.id || ids.has(turn.id)) throw new Error('Invalid context turn identity')
       ids.add(turn.id)
@@ -74,7 +77,7 @@ export class Context {
   }
 
   get state(): ContextState {
-    return { turns: this.turns, selection: this.selection, ...(this.references.length ? { references: this.references } : {}) }
+    return { turns: this.turns, selection: this.selection, ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}) }
   }
 
   get observation() {
@@ -86,7 +89,8 @@ export class Context {
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation, notifications }) => ({ response, results,
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation, notifications, callModes }) => ({ response, results,
+      ...(callModes === undefined ? {} : {callModes}),
       ...(notifications?.length ? {notifications} : {}),
       ...(budget === undefined ? {} : { budget }),
       ...(observation === undefined ? {} : { observation }),

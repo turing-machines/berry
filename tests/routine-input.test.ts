@@ -34,7 +34,7 @@ class Model implements Generation {
 }
 function fixture(extra = '', echo = tool(async () => ({ isError: false, content: 'evidence' }))) {
   const model = new Model(), catalog = new ModelCatalog([{ descriptor, generation: model }])
-  const definitions = [source('main', port + 'tools: [echo]\n' + extra), source('compaction')]
+  const definitions = [source('main', port + 'tools: [echo: async]\n' + extra), source('compaction')]
   const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!
   return { model, catalog, definitions, echo, main, bindings: [...catalog.bindings, echo, ...routines.map(routine => routine.binding)] }
@@ -204,7 +204,7 @@ test('native ports are explicit and pinned; unsupported ports and interactive su
 
 test('an attached routine receives input on its own execution without forwarding it to its parent', async () => {
   const f = fixture()
-  const routines = composeRoutines([source('parent', 'tools: [main]\n'), source('main', port)], f.catalog, [], ['model', 'main']).routines
+  const routines = composeRoutines([source('parent', 'tools: [main: async]\n'), source('main', port)], f.catalog, [], ['model', 'main']).routines
   const parent = routines.find(routine => routine.binding.id === 'parent')!
   let finish!: (value: GenerationResult) => void
   f.model.respond = input => input.instructions.trim() === 'parent'

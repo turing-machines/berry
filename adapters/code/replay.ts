@@ -7,12 +7,12 @@ import type { CodeOptions } from '../../routines/code.ts'
 // functions receive invocation input, scoped tools and explicit interaction IO.
 export function replay(input: StepInput, options: CodeOptions, encode: (value: unknown) => string, digest: (text: string) => string,
   accepted: typeof callReceipt) {
-  type Event = {call: number} | {accepted: number} | {message: StepInput['messages'][number]}
+  type Event = {call: number} | {accepted: number} | {message: StepInput['messages'][number]} | {notification: NonNullable<StepInput['notifications']>[number]}
   type State = {requests: string[]; events: Event[]; updates: string[]}
   const saved = input.state as State | null
   const requests: CallRequest[] = [], pending: {resolve(value: unknown): void; reject(value: unknown): void}[] = []
   const events = [...(saved?.events ?? [])], updates: NonNullable<Step['updates']>[number][] = []
-  const receivers: ((value: unknown) => void)[] = [], consumed: string[] = []
+  const receivers: ((value: unknown) => void)[] = [], consumed: string[] = [], observed: string[] = []
   const admissions: {resolve(value: unknown): void; reject(value: unknown): void; promise: Promise<unknown>}[] = []
   const receipts = new WeakMap<object, number>(), failures = new WeakMap<object, Outcome>()
   const clone = (value: unknown): Json => JSON.parse(encode(value))
@@ -51,7 +51,7 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       return admissions[index]!.promise
     },
     receive() {
-      if (!options.port?.input) throw new Error('Routine has no input port')
+      if (!options.port?.input && !input.background?.length) throw new Error('Routine has no input port or inherited call')
       return new Promise(resolve => receivers.push(resolve))
     },
     emit(content: unknown, kind: 'message' | 'progress' = 'message') {
@@ -79,6 +79,12 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
         catch (error) { admission.reject(error) }
         return
       }
+      if ('notification' in event) {
+        const receiver = receivers.shift()
+        if (!receiver) throw new Error('Code replay diverged before a call completion')
+        receiver(clone({id: event.notification.id, content: {type: 'call.completed', outcome: event.notification.outcome}}))
+        return
+      }
       if ('message' in event) {
         const receiver = receivers.shift()
         if (!receiver) throw new Error('Code replay diverged before a recorded port message')
@@ -96,6 +102,13 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
     },
     order: events,
     deliver() {
+      const notification = input.notifications?.find(item => !observed.includes(item.id))
+      if (receivers.length && notification) {
+        observed.push(notification.id)
+        events.push({notification})
+        receivers.shift()!(clone({id: notification.id, content: {type: 'call.completed', outcome: notification.outcome}}))
+        return true
+      }
       const message = input.messages[consumed.length]
       if (!message || !receivers.length) return false
       consumed.push(message.id)
@@ -106,7 +119,8 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
     finish(): Step {
       if (diverged || requests.length < input.calls.length || updates.length < (saved?.updates.length ?? 0)) throw new Error('Code replay changed previously accepted effects')
       const calls = requests.slice(input.calls.length)
-      const open = calls.length > 0 || input.calls.some(call => !call.outcome)
+      const open = calls.length > 0 || input.calls.some(call => !call.outcome) || !!input.background?.some(call => !call.outcome)
+      const transfer = options.continuation && !calls.length && input.calls.every(call => call.outcome || call.async)
       if (failed && !open) {
         if (thrown !== null && typeof thrown === 'object' && failures.has(thrown)) result = failures.get(thrown)
         else throw thrown
@@ -114,10 +128,10 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       const wait = receivers.length > 0 && !result
       if (!open && !result && !wait) throw new Error('Code is waiting on a Promise with no machine call or input port')
       return {state: {requests: requests.map(request => digest(encode(request))), events, updates: updates.map(update => digest(encode(update)))},
-        consume: input.results.map(item => item.id), calls, ...(options.port?.input ? {consumeMessages: consumed} : {}),
+        consume: [...input.results.map(item => item.id), ...observed], calls, ...(options.port?.input ? {consumeMessages: consumed} : {}),
         ...(calls.length ? {again: true} : {}),
         ...(options.port?.output ? {updates: updates.slice(saved?.updates.length ?? 0)} : {}),
-        ...(wait ? {wait: true} : {}), ...(!open && result ? {result} : {})}
+        ...(wait && options.port?.input ? {wait: true} : {}), ...((!open || transfer) && result ? {result} : {})}
     },
   }
 }

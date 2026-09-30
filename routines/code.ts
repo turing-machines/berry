@@ -4,6 +4,7 @@ export const codeBytes = 1024 * 1024
 
 export type CodeOptions = Readonly<{
   tools?: readonly string[]
+  continuation?: boolean
   port?: Readonly<{input: boolean; output: boolean}>
   module?: string
   modules?: Readonly<Record<string, string>>

@@ -136,7 +136,7 @@ export class Control {
         id = next
       }
       const latest = this.view(id)
-      if (address(latest.target) !== address(initial.target) || latest.permissions.some(permission => !initial.permissions.includes(permission))) throw new Error('Instance input binding or authority changed')
+      if (latest.permissions.some(permission => !initial.permissions.includes(permission))) throw new Error('Instance input binding or authority changed')
       validateLimits(allowance, this.#clock.now())
       if (latest.outcome) id = await this.#resume(transaction, id, allowance)
       signal?.throwIfAborted()
@@ -234,10 +234,11 @@ export class Control {
     if (existing) return existing
     const binding = this.#continuation(previous)
     if (!previous.outcome || !binding
-      || permissions === undefined && address(binding.target) !== address(previous.target)) throw new Error('Execution does not support continuation')
-    const granted = permissions ?? previous.permissions
+      || permissions === undefined && address(binding.target) !== address(previous.position?.target ?? previous.target)) throw new Error('Execution does not support continuation')
+    const granted = permissions ?? previous.position?.permissions ?? previous.permissions
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
-    const input = previous.input === null ? undefined : await this.value(previous.input)
+    const inputRef = previous.position ? previous.position.input : previous.input
+    const input = inputRef === null ? undefined : await this.value(inputRef)
     const retained = previous.state === null ? null : await this.value(previous.state)
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
@@ -249,12 +250,14 @@ export class Control {
     validateLimits(limits, at)
     const state = binding.resume({ state: retained, input, outcome: previous.outcome,
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
-      calls: previous.calls,
-      results: previous.inbox.map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
+      calls: previous.calls.slice(previous.position?.offset ?? 0),
+      background: previous.calls.slice(0, previous.position?.offset ?? 0),
+      notifications: previous.inbox.filter(id => previous.calls.slice(0, previous.position?.offset ?? 0).some(call => call.id === id)).map(id => ({id, outcome: previous.calls.find(call => call.id === id)!.outcome!})),
+      results: previous.inbox.filter(id => previous.calls.slice(previous.position?.offset ?? 0).some(call => call.id === id)).map(id => ({ id, outcome: previous.calls.find(call => call.id === id)!.outcome! })),
       messages })
     const next = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [
-      { type: 'execution.started', executionId: next, at, target: binding.target, input: previous.input,
+      { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [state])
@@ -262,7 +265,8 @@ export class Control {
   }
 
   #continuation(previous: ExecutionView) {
-    const binding = this.#bindings.get(previous.target.id)
+    const target = previous.position?.target ?? previous.target
+    const binding = this.#bindings.get(target.id)
     if (previous.parentCallId !== null || !previous.target.port?.input || !binding?.target.port?.input
       || 'tool' in binding.implementation || !binding.implementation.resume) return undefined
     return {target: binding.target, resume: binding.implementation.resume}
@@ -285,8 +289,8 @@ export class Control {
           await this.#finishTree(transaction, id, { status: 'deadline', content: 'Execution deadline reached' })
           return
         }
-        const configured = this.#bindings.get(execution.view.target.id)
-        if (!configured || address(configured.target) !== address(execution.view.target)) {
+        const configured = this.#bindings.get((execution.view.position?.target ?? execution.view.target).id)
+        if (!configured || address(configured.target) !== address(execution.view.position?.target ?? execution.view.target)) {
           await this.#finishTree(transaction, id, failure('Recorded program binding is unavailable or changed'))
           return
         }
@@ -390,8 +394,11 @@ export class Control {
   }
 
   async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<void> {
-    const configured = this.#bindings.get(execution.target.id)
-    if (!configured || address(configured.target) !== address(execution.target) || !('step' in configured.implementation)) {
+    const target = execution.position?.target ?? execution.target
+    const permissions = execution.position?.permissions ?? execution.permissions
+    const offset = execution.position?.offset ?? 0
+    const configured = this.#bindings.get(target.id)
+    if (!configured || address(configured.target) !== address(target) || !('step' in configured.implementation)) {
       await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
       return
     }
@@ -410,10 +417,13 @@ export class Control {
         messages.push({ id, content: await this.value(record.content) })
       }
       const state = computed || execution.state === null ? null : await this.value(execution.state)
-      const input = computed || execution.input === null ? undefined : await this.value(execution.input)
+      const inputRef = execution.position ? execution.position.input : execution.input
+      const input = computed || inputRef === null ? undefined : await this.value(inputRef)
       this.#available()
       const at = this.#clock.now()
-      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls,
+      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls.slice(offset),
+        background: execution.calls.slice(0, offset),
+        notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
         observation: executionObservation(execution, target => {
           const bound = this.#bindings.get(target.id)
           return bound && 'tool' in bound.implementation && bound.implementation.tool.observe
@@ -421,7 +431,7 @@ export class Control {
         }, at, this.#observationCalls(execution)),
         budget: Object.freeze({ calls: Math.max(0, execution.limits.calls - usage.calls),
           steps: Math.max(0, execution.limits.steps - usage.steps), time_ms: Math.max(0, execution.limits.deadline - at) }),
-        results: immutable(execution.inbox.map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
+        results: immutable(execution.inbox.filter(id => execution.calls.slice(offset).some(call => call.id === id)).map(id => ({ id, outcome: execution.calls.find(call => call.id === id)!.outcome! }))),
         messages: immutable(messages) }))
       if (proposal instanceof Promise) {
         // One proposal belongs to this execution, not to the shared pump or
@@ -437,7 +447,7 @@ export class Control {
       }
       step = immutable(proposal)
       if (!Array.isArray(step.calls) || !Array.isArray(step.consume)) throw new Error('Invalid step proposal')
-      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait', 'again'].includes(key))
+      if (Object.keys(step).some(key => !['state', 'consume', 'calls', 'result', 'consumeMessages', 'updates', 'wait', 'again', 'next'].includes(key))
         || new Set(step.consume).size !== step.consume.length || step.consume.some(id => !execution.inbox.includes(id))) {
         throw new Error('Invalid result consumption')
       }
@@ -464,17 +474,31 @@ export class Control {
       }
       for (const request of step.calls) {
         if (!request || typeof request.target !== 'string'
-          || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output'].includes(key))
+          || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output', 'async'].includes(key))
           || request.output !== undefined && typeof request.output !== 'boolean'
+          || request.async !== undefined && typeof request.async !== 'boolean'
           || (request.permissions !== undefined && (!Array.isArray(request.permissions)
             || request.permissions.some((id: unknown) => typeof id !== 'string')))) throw new Error('Invalid call request')
       }
       if (usage.calls + step.calls.length > execution.limits.calls) throw new Error('Shared call allowance exhausted')
+      if (step.next && (!step.result || step.result.status !== 'completed')) throw new Error('Transfer requires a successful local result')
       if (step.result) {
         this.#validateOutcome(step.result)
-        if (step.again || step.wait || step.calls.length > 0 || step.result.status === 'completed' && execution.calls.some(call => !call.outcome)) throw new Error('Cannot return with open calls or input wait')
-        if (step.result.status === 'completed') validateOutput(execution.target.definition, step.result.content)
-      } else if (!step.again && !step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
+        if (step.again || step.wait || step.calls.length > 0 || step.result.status === 'completed' && execution.calls.some(call => !call.outcome && (!step.next || !call.async))) throw new Error('Cannot return with open calls or input wait')
+        if (step.result.status === 'completed' && !step.next && execution.inbox.some(id => !step.consume.includes(id)
+          && execution.calls.slice(0, offset).some(call => call.id === id))) throw new Error('Cannot finish before consuming inherited call results')
+        if (step.result.status === 'completed') validateOutput(target.definition, step.result.content)
+      }
+      if (step.next) {
+        if (Object.keys(step.next).some(key => !['target', 'args', 'permissions'].includes(key))) throw new Error('Invalid transfer')
+        const next = this.#bindings.get(step.next.target)?.target
+        const grants = step.next.permissions ?? permissions
+        if (!next || next.kind !== 'step' || !permissions.includes(next.id) || new Set(grants).size !== grants.length
+          || grants.some(id => !permissions.includes(id))) throw new Error('Transfer target or permissions unavailable')
+        if (next.port && (!execution.target.port || next.port.input && !execution.target.port.input || next.port.output && !execution.target.port.output)) throw new Error('Transfer requires compatible invocation ports')
+        validateInput(next.definition, step.next.args)
+      }
+      if (!step.result && !step.again && !step.wait && step.calls.length === 0 && execution.calls.every(call => call.outcome)) {
         throw new Error('Step has no continuation or pending call')
       }
     } catch (error) {
@@ -496,10 +520,10 @@ export class Control {
       const id = `${this.machineId}/call/${expected}/${slot}`
       const target = this.#bindings.get(request.target)?.target ?? null
       let rejection: string | null = null
-      const permissions: readonly string[] = request.permissions ?? execution.permissions
+      const grants: readonly string[] = request.permissions ?? permissions
       try {
-        if (!target || !execution.permissions.includes(request.target)) throw new Error('Target is unavailable or not granted')
-        if (new Set(permissions).size !== permissions.length || permissions.some(id => !execution.permissions.includes(id))) {
+        if (!target || !permissions.includes(request.target)) throw new Error('Target is unavailable or not granted')
+        if (new Set(grants).size !== grants.length || grants.some(id => !permissions.includes(id))) {
           throw new Error('Child permissions exceed the caller')
         }
         validateInput(target.definition, request.args)
@@ -509,20 +533,26 @@ export class Control {
       }
       const childId = rejection === null && target?.kind === 'step' ? `${id}/execution` : null
       const call: Call = { id, target, args: request.args === undefined ? null : address(request.args), childId, dispatched: false, outcome: null,
-        ...(rejection !== null ? {rejected: true} : {}),
+        ...(rejection !== null ? {rejected: true} : {}), ...(request.async ? {async: true} : {}),
         ...(rejection === null && request.output ? { output: true } : {}) }
       calls.push(call)
       if (request.args !== undefined) values.push(request.args)
       if (rejection) followups.push({ type: 'call.completed', executionId: execution.id, callId: id, at, outcome: failure(rejection), observed: false })
       if (childId && target) followups.push({ type: 'execution.started', executionId: childId, at, target,
-        input: call.args, rootId: execution.rootId, parentCallId: id, permissions, limits: execution.limits })
+        input: call.args, rootId: execution.rootId, parentCallId: id, permissions: grants, limits: execution.limits })
     }
     const events: Event[] = [{ type: 'execution.stepped', executionId: execution.id, at, state: address(step.state), consume: step.consume, calls,
       ...(step.consumeMessages === undefined ? {} : { consumeMessages: step.consumeMessages }),
       ...(step.again === undefined ? {} : { again: step.again }),
       ...(step.wait === undefined ? {} : { wait: step.wait }) }, ...followups,
     ...updates.map(message => ({ type: 'port.message' as const, executionId: execution.id, at, portId: execution.id, message }))]
-    if (step.result) this.#terminationEvents(execution, step.result, events, at)
+    if (step.next) {
+      const next = this.#bindings.get(step.next.target)!.target
+      if (step.next.args !== undefined) values.push(step.next.args)
+      events.push({type: 'execution.advanced', executionId: execution.id, at, target: next,
+        input: step.next.args === undefined ? null : address(step.next.args), permissions: step.next.permissions ?? permissions,
+        offset: execution.calls.length, outcome: step.result!})
+    } else if (step.result) this.#terminationEvents(execution, step.result, events, at)
     try { await this.#commit(transaction, events, values, expected) }
     catch (error) {
       if (this.#fault !== null) throw error
@@ -781,8 +811,8 @@ export class Control {
           const previous = this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
             || event.rootId !== event.executionId || event.requestId !== undefined
-            || previous.target.id !== event.target.id || previous.target.kind !== 'step' || event.target.kind !== 'step'
-            || !previous.target.port?.input || !event.target.port?.input || previous.input !== event.input
+            || (previous.position?.target ?? previous.target).id !== event.target.id || previous.target.kind !== 'step' || event.target.kind !== 'step'
+            || !previous.target.port?.input || !event.target.port?.input || (previous.position ? previous.position.input : previous.input) !== event.input
             || this.#executions.next(event.previousExecutionId) !== undefined
             || [...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {
             throw new Error('Invalid execution continuation')

@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import { parseSource, isCallable } from '../routines/parse.ts'
+import { parseSource } from '../routines/parse.ts'
+import { isRoutine } from '../routines/definition.ts'
 import { contextTool } from '../routines/context.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
@@ -53,7 +54,7 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
   }, ['openrouter-deepseek-flash'])
   const sources = ['main', 'request', '../compaction/main'].map(name => {
     const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8').replace('interaction: stream', 'interaction: request'))
-    assert.ok(isCallable(source))
+    assert.ok(isRoutine(source))
     return source
   })
   const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction', 'present_ui']

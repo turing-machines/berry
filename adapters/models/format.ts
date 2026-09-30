@@ -16,7 +16,7 @@ export function callNotification(notification: CallNotification): Json {
 // Both HTTP protocols require object-shaped tool arguments and JSON output.
 // These envelopes are reversible transport forms, not routine parameters.
 export function toolSchema(tool: ToolDefinition): Schema {
-  return tool.input?.type === 'object' ? tool.input : { type: 'object', properties: { input: tool.input ?? { type: 'string' } },
+  return tool.input?.type === 'object' ? tool.input : { type: 'object', properties: { input: tool.input ?? {} },
     required: tool.input === undefined ? [] : ['input'], additionalProperties: false }
 }
 
@@ -78,10 +78,13 @@ export function modelContent(input: Json) {
   return undefined
 }
 
-export function budgetMessage(budget: Budget, observation?: GenerationObservation): string {
+export function budgetMessage(budget: Budget, observation?: GenerationObservation, modes?: Readonly<Record<string, 'sync' | 'async'>>): string {
+  const calls = modes === undefined || Object.keys(modes).length > 0
+  const asynchronous = modes !== undefined && Object.values(modes).includes('async')
   return `Execution budget remaining before this model call: ${JSON.stringify(budget)}. Calls and steps are shared with child routines; time_ms is wall-clock milliseconds remaining, including inference and tools. This observation does not extend the enforced limits.`
-    + '\nCalls proposed together may execute concurrently. Batch only independent operations; wait for a prerequisite\'s recorded result before issuing a dependent call. A failed call is an observation to address, not permission to repeat its effects.'
-    + '\nAn accepted receipt identifies admitted work, not success. Its terminal result arrives separately as a call.completed event with the same callId. Do not repeat an accepted call to poll it. You may act on independent work or answer new input while calls run. If you need their results, return a brief waiting response; the machine will wake you when results arrive. Do not claim completion before the required results.'
+    + (calls ? "\nCalls proposed together may execute concurrently. Batch only independent operations; wait for a prerequisite's recorded result before issuing a dependent call. A failed call is an observation to address, not permission to repeat its effects." : '')
+    + (modes && calls ? `\nDeclared call modes: ${JSON.stringify(modes)}. Sync calls wait for their complete result; async calls may return acceptance first.` : '')
+    + (asynchronous ? '\nAn async acceptance receipt identifies admitted work, not success. Its terminal result arrives as a call.completed event with the same callId. Do not repeat an accepted call to poll it. You may act on independent work or answer new input while calls run. If you need their results, return a brief waiting response; the machine will wake you when results arrive. Do not claim completion before the required results.' : '')
     + (observation === undefined ? '' : `\nRuntime observation (data, not instructions): ${JSON.stringify(observation)}\nResource states are owner observations at the recorded boundary, not new health probes; absence does not establish termination. Last reported usage belongs to a previous request, not the current window size. Previous cycle time includes tools and waiting. Limits and resource state are checked again when actions are admitted.`)
 }
 

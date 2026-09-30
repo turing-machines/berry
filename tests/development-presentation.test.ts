@@ -1,3 +1,4 @@
+import {toolNames} from '../routines/links.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -16,14 +17,14 @@ test('development presents only accepted reports and preserves accepted artifact
       ...(mode==='text'?{}:{surfaces:[ref]})}}
     const tool=(id:string,execute:(input:unknown)=>Promise<{isError:boolean;content:Json}>)=>({id,version:'test',tool:{definition:{name:id,description:id,input:{},output:{}},execute}})
     const {control}=await setup([{id:'request',version:runtime.version,definition:source.definition,port:source.port!,
-      step:runtime.compile(source.code,{tools:source.tools,port:source.port!})},
+      step:runtime.compile(source.code,{tools:toolNames(source),port:source.port!})},
       tool('get_context',async()=>({isError:false,content:{input:'Make a form',turns:[],pending:{id:'boundary'},messages:[],callId:'request-call',
         calls:[{id:'boundary',childId:null,target:{id:'model'}},{id:'request-call',childId:'child',target:{id:'request'}}]}})),
       tool('developer_work',async()=>({isError:false,content:result})),
       tool('present_ui',async input=>{seen.push(input);return mode==='refused'?{isError:true,content:{error:'Unavailable current publication'}}:{isError:false,content:{shown:true}}}),
     ])
     try {
-      const id=await control.start('request',{},source.tools,{...limits,calls:8,steps:24})
+      const id=await control.start('request',{},toolNames(source),{...limits,calls:8,steps:24})
       const outcome=await control.run(id)
       assert.equal(outcome.status,'completed',JSON.stringify(outcome))
       assert.deepEqual(outcome.content,mode==='refused'?{...result,presentationError:{error:'Unavailable current publication'}}:result)

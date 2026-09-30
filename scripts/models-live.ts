@@ -18,9 +18,10 @@ import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import { parseRoutine, type RoutineDefinition } from '../routines/parse.ts'
+import { parseRoutine } from '../routines/parse.ts'
+import type { RoutineDefinition } from '../routines/definition.ts'
 import { composeRoutines } from '../routines/compose.ts'
-import type { ContextPolicy } from '../routines/routine.ts'
+import type { ContextPolicy } from '../routines/model.ts'
 import type { ContextState } from '../machine/context/context.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.
@@ -342,7 +343,7 @@ for (const descriptor of selected) {
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
   await check(descriptor, 'directory-composition', async () => {
-    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => source.questions ? source : {
+    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => !('model' in source) || source.questions ? source : {
       ...source, model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
         ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
     })

@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {models} from '../composition/models.ts'
 import {composeRoutines} from '../routines/compose.ts'
-import {parseSource,isCallable} from '../routines/parse.ts'
+import { parseRoutine } from '../routines/parse.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {Control} from '../machine/control/control.ts'
 import {History} from '../machine/history/history.ts'
@@ -25,7 +25,7 @@ const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:p
   assert.ok(++requests<=8,'Unexpected repeated model decisions')
   return fetch(url,init)
 },selection)
-const source=(text:string)=>{const result=parseSource(text);assert.ok(isCallable(result));return result}
+const source = parseRoutine
 const port='port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 16}}'
 const code=new JavaScript()
 const {routines}=composeRoutines([
@@ -34,7 +34,7 @@ name: main
 description: Responsive conversation
 conversation: true
 model: {provider: openrouter, id: deepseek/deepseek-v4.1-flash, max_output_tokens: 4096}
-tools: [worker]
+tools: [worker: async]
 ${port}
 ---
 When asked to start work, call worker exactly once with the supplied text. Report that work started after its acceptance receipt. Do not poll or duplicate the call.

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { Compiler, readCompiledSource, type Source } from '../routines/compile.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
-import { parseRoutine } from '../routines/parse.ts'
+import { parseRoutine, parseSource } from '../routines/parse.ts'
+import { isRoutine } from '../routines/definition.ts'
 import { buildComposition, type CompositionDefinition } from '../routines/build.ts'
 import { link } from '../machine/memory/link.ts'
 
@@ -17,6 +18,25 @@ function build(sources: readonly Source[], entry: string, exports: readonly stri
   const definitions = built.routines.map(ref => readCompiledSource(memory.get(ref.$ref)).source)
   return { memory, built, root, definitions, bytes: exportBundle(memory, root) }
 }
+
+test('native routines admit model and code implementations while reusable instructions remain content', () => {
+  const inputs = [source('answer', 'Answer the supplied question.'),
+    source('identity', 'export default input => input', 'language: javascript\n')]
+  for (const input of inputs) {
+    const routine = parseRoutine(input.content)
+    assert.equal(isRoutine(routine), true)
+    assert.deepEqual(readCompiledSource({ source: routine, references: [] }).source, routine)
+    assert.deepEqual(build([input], routine.definition.name).definitions, [routine])
+  }
+  const guide = source('guide', 'Explain clearly.', '')
+  assert.equal(isRoutine(parseSource(guide.content)), false)
+  assert.throws(() => parseRoutine(guide.content), /reusable instructions are not callable/)
+  const { memory, built, definitions } = build([...inputs, guide], 'answer', ['identity', 'guide'])
+  assert.equal(definitions.length, 2)
+  assert.equal(built.exports.filter(ref => isRoutine(readCompiledSource(memory.get(ref.$ref)).source)).length, 1)
+  // A mixed implementation must fail admission, not choose one interpretation.
+  assert.throws(() => parseSource(inputs[1]!.content.replace('language: javascript', 'language: javascript\nmodel: {select: {operation: generation}}')))
+})
 
 test('missing callable dependencies explain explicit requirements without inferring external authority', () => {
   for (const fields of ['language: javascript\n', 'model: {select: {operation: generation}}\n']) {
@@ -83,7 +103,7 @@ test('source diagnostics reject ambiguity, collisions, non-callable entries and 
   assert.throws(() => build([source('task', 'A'), source('a.guide', 'B', '')], 'task', ['guide', 'a.guide']), /Duplicate source exports/)
   assert.throws(() => build([source('task', 'A', 'model: {select: {operation: generation}}\ntools: [guide]\n'),
     source('guide', 'B', '')], 'task'), /not callable/)
-  assert.throws(() => parseRoutine(source('guide', 'B', '').content), /requires a model/)
+  assert.throws(() => parseRoutine(source('guide', 'B', '').content), /not callable/)
 })
 
 test('runtime call cycles remain logical names while inclusion and rendered-address cycles fail atomically', () => {

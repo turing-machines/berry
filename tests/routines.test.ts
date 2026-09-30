@@ -1,3 +1,5 @@
+import {contextTool} from '../routines/context.ts'
+import type {Control} from '../machine/control/control.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
@@ -11,7 +13,7 @@ import { parseRoutine } from '../routines/parse.ts'
 import { setup, limits, flush, tool, FaultStore } from './helpers.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { ContextState, ContextTurn } from '../machine/context/context.ts'
-import type { ContextPolicy } from '../routines/routine.ts'
+import type { ContextPolicy } from '../routines/model.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'test-model', version: '1', provider: 'test', id: 'text-model', operation: 'generation',
@@ -76,7 +78,7 @@ test('tool fan-out starts the entire batch before any result and joins by call o
       calls: (batches ? ['a'] : ['a', 'b', 'c']).map(id => ({id, name: 'echo', args: 'same'}))}
   }
   const model = catalog(generation)
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo: async]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
   const { control } = await setup([...model.bindings, echo.binding, routine!.binding])
   const id = await control.start('native', 'input', routine!.permissions, { ...limits, calls: 64, steps: 128, concurrency: 3 })
   try {
@@ -139,12 +141,12 @@ test('nested routine and Tool fan-out share the same dispatch capacity and root 
   }
 })
 
-test('fan-out recovery joins consumed and unconsumed results with queued calls without redispatch', async () => {
+test('fan-out recovery retains results during queued synchronous inference without redispatch', async () => {
   const generation = new ScriptedGeneration(), echo = controlledTool()
   generation.respond = input => input.turns.length ? answer('done') : { ...answer(''), status: 'tool_calls',
     calls: ['a', 'b', 'c'].map(id => ({ id, name: 'echo', args: id })) }
   const model = catalog(generation)
-  const [routine] = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
+  const [routine] = composeRoutines([parseRoutine(source('tools: [echo: async]\n'))], model, [echo.binding], ['test-model', 'echo']).routines
   const bindings = [...model.bindings, echo.binding, routine!.binding]
   const first = await setup(bindings, undefined, undefined, 1)
   const id = await first.control.start('native', 'input', routine!.permissions, limits)
@@ -152,10 +154,10 @@ test('fan-out recovery joins consumed and unconsumed results with queued calls w
   echo.calls[0]!.finish({ isError: false, content: 'first' })
   await until(first.control, () => echo.calls.length === 2)
   await first.control.pump()
-  assert.equal(first.control.view(id).inbox.length, 0)
+  assert.equal(first.control.view(id).inbox.length, 1)
   echo.calls[1]!.finish({ isError: false, content: 'second' })
   await flush()
-  assert.equal(first.control.view(id).inbox.length, 1)
+  assert.equal(first.control.view(id).inbox.length, 2)
   assert.equal(first.control.view(id).calls[3]!.dispatched, false)
   await first.control.close()
   const restored = await setup(bindings, new MemoryStore((await Array.fromAsync(first.store.read()))), first.clock, 1)
@@ -231,6 +233,7 @@ test('cancellation and deadline retain out-of-order fan-out evidence for explici
 
 test('frontmatter has one callable projection and rejects ambiguous or executable YAML', () => {
   const definition = parseRoutine(source('tools: [echo]\n'))
+  assert.ok('model' in definition)
   assert.equal(definition.definition.input, undefined)
   assert.equal(definition.definition.output, undefined)
   assert.equal(definition.instructions, 'Perform the task.\n')
@@ -425,8 +428,8 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   const { control } = await setup([...model.bindings, ...routines.map(r => r.binding)])
   const id = await control.start('native', 'start', routines[0]!.permissions, { ...limits, calls: 4 })
   assert.equal((await control.run(id)).status, 'failed')
-  assert.equal(control.executions.length, 2)
-  assert.equal(generation.requests.length, 3)
+  assert.equal(control.executions.length, 3)
+  assert.equal(generation.requests.length, 2)
   assert.ok(control.executions.every(e => e.outcome !== null && e.calls.every(c => c.outcome !== null)))
   await control.close()
 })
@@ -467,7 +470,7 @@ test('context selection retains receipts and later child results across reopenin
   } }
   const model = catalog(generation)
   const echo = tool(async args => ({ isError: false, content: String(args) }))
-  const routines = composeRoutines([parseRoutine(source('tools: [child, echo]\n')), parseRoutine(source('', 'Child task.', 'child'))],
+  const routines = composeRoutines([parseRoutine(source('tools: [child: async, echo: async]\n')), parseRoutine(source('', 'Child task.', 'child'))],
     model, [echo], ['test-model', 'child', 'echo'], new Map([['native', policy]])).routines
   const parent = routines.find(r => r.binding.id === 'native')!
   const bindings = [...model.bindings, echo, ...routines.map(r => r.binding)]
@@ -608,4 +611,141 @@ test('a response generated after selection continues under the same prefix witho
   assert.deepEqual(generation.requests.map(request => request.turns.length), [0, 0, 1])
   assert.deepEqual(generation.requests[2]!.turns[0]!.response.continuation, { opaque: 'retained' })
   await control.close()
+})
+
+test('native transfers deliver async completion to the active generator without a routing model',async()=>{
+  const generation=new ScriptedGeneration(),echo=controlledTool(),model=catalog(generation)
+  generation.respond=input=>{
+    if(input.instructions.trim()==='A')return !input.turns.length
+      ?{...answer(''),status:'tool_calls',calls:[{id:'one',name:'echo',args:'work'}]}:answer('A output')
+    if(input.instructions.trim()==='F'){assert.equal(input.input,'A output');return answer('F output')}
+    assert.equal(input.instructions.trim(),'G');assert.equal(input.input,'F output')
+    if(input.notifications?.length)return {...answer(''),status:'tool_calls',calls:[{id:'verify',name:'echo',args:'check'}]}
+    return input.turns.some(turn=>turn.notifications?.length)?answer('received DONE'):answer('waiting')
+  }
+  const routines=composeRoutines([
+    parseRoutine(source('tools: [echo: async]\nnext: F\n','A','A')),
+    parseRoutine(source('next: G\n','F','F')),parseRoutine(source('tools: [echo]\n','G','G')),
+  ],model,[echo.binding],['test-model','echo','F','G']).routines
+  const {control}=await setup([...model.bindings,echo.binding,...routines.map(r=>r.binding)])
+  try{
+    const id=await control.start('A','start',routines.find(r=>r.binding.id==='A')!.permissions,{...limits,calls:30,steps:60})
+    await until(control,()=>generation.requests.some(r=>r.instructions.trim()==='G'))
+    assert.equal(control.view(id).position?.target.id,'G');assert.equal(echo.calls.length,1)
+    echo.calls[0]!.finish({isError:false,content:'DONE'})
+    await until(control,()=>echo.calls.length===2)
+    echo.calls[1]!.finish({isError:false,content:'verified'})
+    assert.deepEqual(await control.run(id),{status:'completed',content:'received DONE'})
+    assert.equal(control.executions.length,1)
+    assert.equal(generation.requests.flatMap(r=>r.notifications??[]).length,1)
+  }finally{await control.close()}
+})
+
+test('a synchronous native child returns the result of its entire continuation',async()=>{
+  const generation=new ScriptedGeneration(),model=catalog(generation)
+  generation.respond=input=>input.instructions.trim()==='parent'
+    ?input.turns.length?answer(String(input.turns[0]!.results[0]!.outcome.content))
+      :{...answer(''),status:'tool_calls',calls:[{id:'one',name:'B',args:'start'}]}
+    :answer(input.instructions.trim()==='B'?'intermediate':'FINAL')
+  const routines=composeRoutines([
+    parseRoutine(source('tools: [B]\n','parent','A')),
+    parseRoutine(source('next: C\n','B','B')),parseRoutine(source('','C','C')),
+  ],model,[],['test-model','B','C']).routines
+  const {control}=await setup([...model.bindings,...routines.map(r=>r.binding)])
+  try{
+    const id=await control.start('A','start',routines.find(r=>r.binding.id==='A')!.permissions,{...limits,steps:60})
+    assert.deepEqual(await control.run(id),{status:'completed',content:'FINAL'})
+    const parent=generation.requests.filter(r=>r.instructions.trim()==='parent')
+    assert.equal(parent.length,2)
+    assert.equal(parent[1]!.turns[0]!.results[0]!.outcome.status,'completed')
+    assert.equal(control.executions.length,2)
+  }finally{await control.close()}
+})
+
+test('completion arriving during a transferring decision is delivered to its successor without rerunning the decision', async () => {
+  const generation = new ScriptedGeneration(), echo = controlledTool()
+  const pending = Promise.withResolvers<GenerationResult>()
+  const execute = generation.execute.bind(generation)
+  generation.execute = async args => {
+    const input = (args as {input: GenerationInput}).input
+    if (input.instructions.trim() !== 'F') return execute(args)
+    generation.requests.push(input)
+    return {isError: false, content: await pending.promise}
+  }
+  generation.respond = input => {
+    if (input.instructions.trim() === 'A') return input.turns.length ? answer('A output')
+      : {...answer(''), status: 'tool_calls', calls: [{id: 'one', name: 'echo', args: 'work'}]}
+    assert.equal(input.instructions.trim(), 'G')
+    assert.equal(input.notifications?.[0]?.outcome.content, 'late')
+    return answer('done')
+  }
+  const model = catalog(generation)
+  const routines = composeRoutines([
+    parseRoutine(source('tools: [echo: async]\nnext: F\n', 'A', 'A')),
+    parseRoutine(source('next: G\n', 'F', 'F')), parseRoutine(source('', 'G', 'G')),
+  ], model, [echo.binding], ['test-model', 'echo', 'F', 'G']).routines
+  const {control} = await setup([...model.bindings, echo.binding, ...routines.map(r => r.binding)])
+  try {
+    const id = await control.start('A', 'start', routines[0]!.permissions, {...limits, steps: 60})
+    await until(control, () => generation.requests.some(r => r.instructions.trim() === 'F'))
+    echo.calls[0]!.finish({isError: false, content: 'late'})
+    await flush()
+    pending.resolve(answer('F output'))
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'done'})
+    assert.equal(generation.requests.filter(r => r.instructions.trim() === 'F').length, 1)
+    assert.equal(generation.requests.find(r => r.instructions.trim() === 'F')!.notifications, undefined)
+  } finally { await control.close() }
+})
+
+test('continuation targets must be routines before execution begins', () => {
+  const generation = new ScriptedGeneration()
+  assert.throws(() => composeRoutines([parseRoutine(source('next: echo\n'))], catalog(generation),
+    [tool(async () => ({isError: false, content: 'echo'}))], ['test-model', 'echo']), /executable routine/)
+  assert.equal(generation.requests.length, 0)
+})
+
+
+test('get_context reads the exact calling position input after a transfer', async () => {
+  const generation = new ScriptedGeneration(), model = catalog(generation)
+  let control: Control
+  const reader = contextTool({atCall: id => control.queries.atCall(id), value: ref => control.value(ref)})
+  const child = {id: 'child', version: '1', definition: {name: 'child', description: 'Read caller', input: {}, output: {}},
+    step: ({state, results}: import('../machine/control/step.ts').StepInput) => state === null
+      ? {state: 1, consume: [], calls: [{target: 'get_context', args: {}}]}
+      : {state, consume: results.map(r => r.id), calls: [], result: results[0]!.outcome}}
+  generation.respond = input => {
+    if (input.instructions.trim() === 'A') return answer('stage input')
+    if (!input.turns.length) return {...answer(''), status: 'tool_calls', calls: [{id: 'read', name: 'child', args: 'read'}]}
+    const result = input.turns[0]!.results[0]!.outcome
+    assert.equal(result.status, 'completed')
+    assert.equal((result.content as any).input, 'stage input')
+    assert.equal((result.content as any).calls.length, 2, 'Only calls from F are presented')
+    return answer('checked')
+  }
+  const imported = new Map([['child', {binding: child, permissions: ['get_context']} ]])
+  const routines = composeRoutines([parseRoutine(source('next: F\n', 'A', 'A')),
+    parseRoutine(source('tools: [child]\n', 'F', 'F'))], model, [reader], ['test-model', 'F', 'child', 'get_context'], new Map(), false, imported).routines
+  const opened = await setup([...model.bindings, reader, child, ...routines.map(r => r.binding)])
+  control = opened.control
+  try {
+    const id = await control.start('A', 'original input', routines[0]!.permissions, {...limits, steps: 40})
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'checked'})
+  } finally { await control.close() }
+})
+
+test('a conversational transfer retains the visible local answer before the next routine answers', async () => {
+  const generation = new ScriptedGeneration(), model = catalog(generation)
+  generation.respond = input => answer(input.instructions.trim() === 'A' ? 'First visible answer' : 'Final answer')
+  const routines = composeRoutines([
+    parseRoutine(source('conversation: true\nport: {input: true, output: true, limits: {messages: 16, bytes: 4096, pending: 4}}\nnext: F\n', 'A', 'A')),
+    parseRoutine(source('', 'F', 'F')),
+  ], model, [], ['test-model', 'F']).routines
+  const {control} = await setup([...model.bindings, ...routines.map(r => r.binding)])
+  try {
+    const id = await control.start('A', 'start', routines[0]!.permissions, {...limits, steps: 30})
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'Final answer'})
+    const output = control.view(id).ports[id]!.records.filter(r => r.direction === 'output')
+    assert.equal(output.length, 1)
+    assert.equal((await control.value(output[0]!.content) as any).response.content, 'First visible answer')
+  } finally {await control.close()}
 })

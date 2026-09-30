@@ -37,6 +37,17 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Native terminology clarification (2026-09-30): `RoutineDefinition` is the shared
+callable contract for `ModelRoutineDefinition` and `CodeRoutineDefinition`.
+`Instructions` is non-callable reusable content; do not call it a routine.
+`routines/definition.ts` owns these types; parsing/admission remains in `parse.ts`.
+`ModelRoutine` in `routines/model.ts` implements model execution, not a base class
+for all routines. Composition produces `BoundRoutine` bindings for both model
+and code implementations. Instructions, definitions, calls and executions remain
+distinct. Names alone must not change retained content or accepted bindings.
+[Compositions](docs/COMPOSITIONS.md#native-definitions-and-execution) owns this
+boundary; keep machine control independent of the native authoring language.
+
 UI foundation clarification (2026-09-29): generated UI is a producer independent
 of conversation or graphical placement. `machine/ui/` owns retained publications,
 action admission, exact-source drafts and receipts over State. State compares
@@ -435,7 +446,7 @@ protocol tests remain independent of paid inference.
 
 Generation recovery clarification (2026-09-28): the user requested observation
 and corrective feedback for reasoning-only exhaustion and similar received-model
-failures. Keep this in the common native Routine: diagnose known output exhaustion,
+failures. Keep this in the common native ModelRoutine: diagnose known output exhaustion,
 empty completion, schema violations and fully received invalid model representations;
 give concrete feedback and bounded fresh
 generation attempts under the existing execution allowance. Retain prior effects,
@@ -446,7 +457,7 @@ records bounded exception messages, codes and causes for synchronous throws,
 Promise rejection and result validation. Tool owners sanitize external errors;
 Control preserves unknown effects and never retries ordinary Tools. OpenRouter
 may identify a known network interruption before text publication was attempted
-and before terminal evidence as a retryable API failure. The existing Routine
+and before terminal evidence as a retryable API failure. The existing ModelRoutine
 budget records each fresh inference and retains progress and prior tool effects.
 Cancellation, refusal, port failures, visible partial answers and missing durable
 outcomes remain non-retryable. The final user
@@ -514,7 +525,11 @@ bare imports select exact supplied module labels. No runtime host module or npm
 lookup is implied. The bounded guest replays pure computation and recorded call
 results in their accepted settlement order; it never redispatches recorded calls.
 Uncaught dependency outcomes remain exact, including unknown, and accepted sibling
-calls settle before completion. Schemas keep their existing omitted defaults.
+calls settle before completion. Omitted input schemas accept absent input or any
+JSON value; omitted output schemas accept any JSON result, never undefined.
+Only explicit schemas narrow these machine contracts. Generation returns text
+unless its native definition requests structured output; classification returns
+answers and code returns its actual value. Presentation belongs to model adapters.
 The user explicitly rejected compatibility: only the default-function authoring
 contract is supported. Remove superseded `step` readers/executors and migrate
 shipped compositions; never rewrite retained user content. Internal Step remains
@@ -523,21 +538,32 @@ the machine execution boundary. Optional third-argument `context` supplies
 own calls, before completion. Awaiting the tool Promise separately returns its
 result. Model/code roles remain composable through Control. [Tools](docs/TOOLS.md#portable-javascript-routines) owns the profile.
 
-Asynchronous invocation clarification (2026-09-30): a native routine call has one
-admission/completion contract at every nesting depth. Control records the call
-and attached child once; an acceptance receipt names that call and child without
-claiming success. The native model routine may handle new input while children
-run and receives their exact terminal outcomes as correlated completion events.
-Code obtains admission with `await context.receipt(toolPromise)` and the result
-with `await toolPromise`. No second background-call path, detached authority or
-call registry exists. Rejected admission cannot produce an acceptance receipt.
-Control's recorded one-step continuation stays bounded by existing allowances.
-Success cannot orphan attached children; cancellation/failure closes them and
-preserves diagnostics. Accepted inference inputs stay fixed; later input/results
-wait for a fresh decision. New input does not automatically steer every child.
-The binding fingerprint includes this contract without changing v1 markers or
-rewriting retained work. Tests and the live DeepSeek witness are in
-`tests/routine-async.test.ts` and `scripts/routine-async-live.ts`.
+Execution flow clarification (2026-09-30): the machine owns invocation identity,
+local Steps, transfers, call ownership, typed boundaries, ports, budgets and
+recorded recovery independently of native syntax or model class. A successful
+Step may propose `next` with an exact bound target and input; Control commits
+`execution.advanced` and resets only local state. Execution retains its original
+identity, calls, port and shared allowances; current position has its own exact
+binding, input and narrowed permissions. Nested calls return the final outcome
+of the complete invoked chain. Provider stop markers are not machine exits.
+Native `tools: [B, C]` waits for results; `tools: [B: async, C]` explicitly selects
+receipt-first interaction for B. No separate async execution registry exists.
+Async calls may survive transfers; unconsumed results are presented as correlated
+notifications to the current position. They never mutate an accepted inference.
+The last position must consume inherited results and cannot successfully abandon
+open calls. A model routine waits for late results; code can explicitly receive
+them. Cancellation, failure and deadlines close the same owned tree.
+Native `next: B` passes output to input. Conditional native links select an allowed
+connection through an output JSON pointer; the machine does not know `questions`,
+Jev, labels or Markdown. Explicit input projection selects exact input/output
+values without another model or arbitrary code. Model input descriptions have a
+shared lossless textual presentation in adapters; original typed values, media,
+and schema validation stay authoritative. No format is mandatory for other authors.
+Do not restore the old universal receipt-first policy or add compatibility paths.
+Keep v1 markers and retained history; no reset is authorized by this refactor.
+[Compositions](docs/COMPOSITIONS.md) and [Context](docs/CONTEXT.md) own the format
+and presentation boundaries. Controlled flow tests and `eval:control-flow`
+exercise actual transitions, not a JavaScript or generator coordinator.
 
 Recovery implementation (2026-09-26): installation availability is observed from
 accepted content and current resources, never a second persistent registry.
@@ -1080,7 +1106,7 @@ machine with no compiler, loader or installed composition. The user explicitly
 rejected the earlier build-dependent Gen UI path.
 
 Shared UI guidance (2026-09-30): common Gen UI authoring instructions belong in
-`bundles/gen-ui.md` (`gen_ui`), an instruction-only routine. Assistant and builder
+`bundles/gen-ui.md` (`gen_ui`), an reusable instruction definition. Assistant and builder
 reference it through `[[gen_ui]]` and read it with the existing `load` Tool when
 UI is needed; do not copy the recipe into both base prompts or add a special
 loader. `{{environment}}` remains unconditional source inclusion. Shared UI

@@ -1,3 +1,4 @@
+import {presentInput} from '../models/input.ts'
 import Anthropic from '@anthropic-ai/sdk'
 import { transportError } from '../models/transport.ts'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
@@ -49,12 +50,12 @@ export class AnthropicGeneration implements Generation {
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const messages: Json[] = []
-    if (input.input !== undefined) messages.push({ role: 'user', content: content(input.input) })
+    if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
         && (block.type === 'thinking' || block.type === 'redacted_thinking'))) {
@@ -68,9 +69,9 @@ export class AnthropicGeneration implements Generation {
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation) })
-    // An instruction-only invocation still needs an initial user turn in this
-    // protocol. Use the authored instructions, never invent an invocation.
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
+    // This protocol requires an initial user turn even without invocation input.
+    // Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'
     if (instructionsOnly) messages.unshift({ role: 'user', content: input.instructions })
     const output_config: Record<string, Json> = {}
