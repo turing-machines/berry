@@ -4,6 +4,13 @@ import {isObject} from '../../utils/object.ts'
 // Selection constrains the next response without changing the tool definitions.
 // This profile permits a text answer; it does not force a tool call.
 export type ToolChoice = 'auto' | 'none' | Readonly<{type: 'allowed_tools'; tools: readonly string[]}>
+export type ToolChoiceMode = 'auto' | 'none' | 'allowed_tools'
+
+// Missing metadata establishes only the existing all/none profile. A proper
+// subset requires an explicitly declared, tested connection capability.
+export function supportsToolChoice(modes: readonly ToolChoiceMode[] | undefined, mode: ToolChoiceMode): boolean {
+  return (modes ?? ['auto', 'none']).includes(mode)
+}
 
 export function readToolChoice(value: ToolChoice | undefined, tools: readonly ToolDefinition[]): ToolChoice {
   if (value === undefined || value === 'auto') return 'auto'

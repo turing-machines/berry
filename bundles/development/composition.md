@@ -100,9 +100,25 @@ tools, enable `tools` and return a subset of names from `request.tools`, includi
 currently loaded interfaces. An empty list disables calls; an omitted list allows
 all currently available tools. Every definition, schema and its order stays in
 the request. Selection becomes a separate response mask, checked again before
-execution. Current OpenRouter Chat and Anthropic Messages adapters support
-all/none and reject proper subsets; do not trim definitions or substitute prompt
-guidance. Their declared async/output connections remain intact. No choice changes ports, input/output schemas, next,
+execution. Check the catalog's tool_choice modes: proper subsets require
+allowed_tools. The OpenRouter GPT-6 Luna request/stream connections declare this
+capability on the pinned OpenAI route; other connections can remain auto/none.
+Request the capability with:
+
+```yaml
+model:
+  select:
+    operation: generation
+    interaction: request
+    tool_choice:
+      - allowed_tools
+```
+
+The internal policy can return the same select object in its model field when
+model selection is enabled. Without it, the already selected connection must
+support the chosen mask; there is no silent model fallback. Never trim definitions
+or substitute prompt guidance. Declared async/output connections remain intact.
+No choice changes ports, input/output schemas, next,
 instructions, permissions or deadlines. Unsupported choices fail before inference.
 Each new decision starts from defaults; retries retain their accepted choice.
 

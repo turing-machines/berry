@@ -100,9 +100,12 @@ Use a classifier with finite output alternatives for model-directed choices.
 Settings omitted from that object keep the declaration defaults on each new
 decision. Enable `model` separately to select provider/id or capability requirements,
 and `tools` separately to mask callable names without removing their definitions.
-Omission allows all; an empty list disables calls. Current OpenRouter Chat and
-Anthropic Messages adapters reject proper subsets before inference; do not work
-around this by trimming schemas or substituting a prompt instruction.
+Omission allows all; an empty list disables calls. Inspect catalog `tool_choice`
+before selecting a subset: the connection must include `allowed_tools`.
+The OpenRouter GPT-6 Luna request/stream connections support it on the pinned
+OpenAI route. `model.select.tool_choice: [allowed_tools]` requests that capability.
+Other connections may support only auto/none; do not work around a refusal by
+trimming schemas or substituting a prompt instruction.
 Model identity selection cannot
 smuggle settings: enable each setting separately. Existing async/output flags,
 ports, schemas, instructions, next and execution limits stay fixed. Unsupported

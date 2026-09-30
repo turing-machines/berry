@@ -501,9 +501,17 @@ and two processes. Adapter tests check cancellation, single attempts, provider
 continuation, and image-part preservation at the SDK transport boundary; native
 media input is not yet available.
 
-`npm run eval:development` runs three paid authoring evaluations with MiniMax M3
+`npm run eval:development` runs paid authoring evaluations with GPT-6 Luna
 for generation, Jev for classification, and the shipped developer
 through the shared Conversation client.
+
+The default generation model is GPT-6 Luna through OpenRouter's OpenAI route,
+for both request and streaming routines. Classification stays on Jev. The catalog
+exposes `tool_choice` modes before model selection: Luna supports `auto`, `none`
+and `allowed_tools`; other configured connections currently expose auto/none.
+Internal `configure` policies may select a supported mask without removing any
+tool definitions. `model.select.tool_choice` can require subset support.
+Luna's dated prices include prompt-length tiers through `min_prompt_tokens`.
 
 The assistant and developer use the shared `bundles/task` composition for complex
 work. A generator performs the work, a classifier chooses completion, continuation

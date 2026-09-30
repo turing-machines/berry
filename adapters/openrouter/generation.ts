@@ -6,7 +6,8 @@ import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
-import {readToolChoice} from '../../machine/models/tool-choice.ts'
+import {readToolChoice, supportsToolChoice, type ToolChoice} from '../../machine/models/tool-choice.ts'
+import {isObject} from '../../utils/object.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
@@ -64,8 +65,7 @@ export class OpenRouterGeneration implements Generation {
     if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
-    const toolChoice = readToolChoice(input.toolChoice, input.tools)
-    if (typeof toolChoice !== 'string') throw new Error('OpenRouter Chat does not support the requested allowed_tools mask in this adapter; tool definitions cannot be removed')
+    const toolChoice = this.#toolChoice(readToolChoice(input.toolChoice, input.tools), routing)
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
     // The output contract describes the final answer, not intermediate tool use.
@@ -126,7 +126,7 @@ export class OpenRouterGeneration implements Generation {
         name: 'routine_output', strict: true, schema: wireSchema,
       } } }),
       ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }),
-      ...(toolChoice === 'none' && input.tools.length ? {tool_choice: 'none'} : {}) }
+      ...(input.tools.length && toolChoice !== 'auto' ? {tool_choice: toolChoice} : {}) }
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }),
       ...(retry ? { retry } : {}), ...(timeout ? {stream_timeout: timeout} : {}) })
@@ -143,6 +143,19 @@ export class OpenRouterGeneration implements Generation {
 
   #routingSchema(): Schema | undefined { return this.#descriptor.settings.properties?.extra_body?.properties?.provider }
 
+  #toolChoice(choice: ToolChoice, routing: Readonly<Record<string, Json>>): Json {
+    const mode = typeof choice === 'string' ? choice : choice.type
+    if (!supportsToolChoice(this.#descriptor.tool_choice, mode)) {
+      throw new Error(`This OpenRouter connection does not support tool_choice ${mode}; tool definitions cannot be removed`)
+    }
+    if (typeof choice === 'object' && (!this.#descriptor.id.startsWith('openai/')
+      || !Array.isArray(routing.only) || routing.only.length !== 1 || routing.only[0] !== 'openai'
+      || routing.allow_fallbacks !== false)) {
+      throw new Error('OpenRouter allowed_tools requires the verified OpenAI route with only: [openai] and allow_fallbacks: false')
+    }
+    return typeof choice === 'string' ? choice : {type: 'allowed_tools', mode: 'auto', tools: choice.tools.map(name => ({type: 'function', name}))}
+  }
+
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
     const request = immutable(args) as Prepared
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)
@@ -155,6 +168,17 @@ export class OpenRouterGeneration implements Generation {
     }
     if (encode(request.body.provider) !== encode(providerRouting(request.body.provider, this.#routingSchema()))) {
       return {isError: true, content: 'Invalid prepared provider routing'}
+    }
+    // Validate the retained mask before IO too. OpenRouter Chat uses the flat
+    // Responses spelling here; its nested OpenAI Chat spelling can be ignored.
+    try {
+      const wire = request.body.tool_choice === undefined ? 'auto' : request.body.tool_choice
+      const mask = readToolChoice(isObject(wire)
+        ? {type: 'allowed_tools', tools: (Array.isArray(wire.tools) ? wire.tools.map(tool => isObject(tool) ? tool.name : null) : null) as string[]}
+        : wire as ToolChoice, request.tools)
+      if (encode(wire) !== encode(this.#toolChoice(mask, request.body.provider as Record<string, Json>))) throw new Error('Noncanonical mask')
+    } catch {
+      return {isError: true, content: 'Invalid prepared tool choice'}
     }
     // Binary media size is not its model token cost. Capability admission has
     // already checked it; only textual context participates in this estimate.

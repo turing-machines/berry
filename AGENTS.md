@@ -55,6 +55,15 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Generation default (2026-09-30): the user selected GPT-6 Luna for generation.
+`assemblies/models.yaml` prefers its OpenRouter stream/request connections;
+assistant, developer and task generation resolve through that catalog.
+Classification remains Jev. Luna uses the tested OpenAI route with no fallback,
+and declares auto/none/allowed_tools. Dated pricing includes prompt-length tiers
+through optional `min_prompt_tokens`; for a quantity/unit/currency the greatest
+applicable minimum replaces its base rate. Keep exact accepted historical targets
+and explicit selections; do not reset histories when changing the default.
+
 Request configuration (2026-09-30): routine Tools retain their original business
 argument schemas. Optional native `configure: {routine, fields}` connects internal
 recorded preparation before each generation decision. The policy receives the
@@ -64,8 +73,14 @@ names, and other fields must be supported model settings such as `effort`.
 Omitted fields keep declared defaults, independently on each decision. Tool
 selection is a response mask: definitions, schemas and order remain unchanged.
 Adapters encode supported masks or refuse before inference; never trim definitions
-or silently replace a mask with a prompt instruction. The current OpenRouter Chat
-and Anthropic Messages profiles support all/none and reject proper subsets.
+or silently replace a mask with a prompt instruction. Catalog `tool_choice`
+lists supported modes; selection and configuration check them before inference.
+Existing connections default to auto/none. OpenRouter GPT-6 Luna request/stream
+connections additionally declare allowed_tools, pinned to the tested OpenAI route.
+OpenRouter Chat requires the flat Responses spelling of allowed_tools on this
+route; the nested OpenAI Chat spelling was ignored. The inspected OpenRouter
+Responses endpoint filtered definitions upstream and is not a substitute.
+Other undeclared subsets and Anthropic Messages subsets remain unsupported.
 Native execution checks the accepted mask before dispatching any proposed tools.
 Selection preserves dependencies and async/output connections; it never changes
 ports, instructions, input/output contracts, next, authority or execution limits.

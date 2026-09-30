@@ -38,7 +38,7 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
       const call = (name: string, args: unknown, content: string | null = null) => completion({ role: 'assistant', content,
         tool_calls: [{ id: 'tool-call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
       const answer = (text: string) => completion({ role: 'assistant', content: text }, 'stop')
-      assert.equal(request.model, 'deepseek/deepseek-v4.1-flash')
+      assert.equal(request.model, 'openai/gpt-6-luna')
       requests.push(request)
       assert.ok(requests.length <= 70, 'Controlled journey exceeded its inference allowance')
       const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))

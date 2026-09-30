@@ -7,6 +7,7 @@ import type { Binding } from '../control/step.ts'
 import type { Generation } from './generation.ts'
 import type { Classification } from './classification.ts'
 import { validatePort, type PortDefinition } from '../ports/port.ts'
+import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 
 type Descriptor = Readonly<{
   connection: string
@@ -18,7 +19,7 @@ type Descriptor = Readonly<{
   interaction: 'request' | 'stream'
   settings: Schema
   defaults: Readonly<Record<string, Json>>
-  pricing: readonly Readonly<{ quantity: string; unit: string; currency: string; amount: string }>[] | null
+  pricing: readonly Readonly<{ quantity: string; unit: string; currency: string; amount: string; min_prompt_tokens?: number }>[] | null
   source: string
   observed_at: string
 }>
@@ -26,6 +27,7 @@ export type GenerationDescriptor = Descriptor & Readonly<{
   operation: 'generation'
   context_length: number
   tools: boolean
+  tool_choice?: readonly ToolChoiceMode[]
   structured_output: boolean
   max_output_tokens: number
   port?: PortDefinition
@@ -44,6 +46,7 @@ export type ModelSelection = Readonly<{
     input_modalities?: readonly string[]
     output_modalities?: readonly string[]
     supported_parameters?: readonly string[]
+    tool_choice?: readonly ToolChoiceMode[]
     context_length?: Readonly<{ minimum: number }>
   }>
   [key: string]: Json
@@ -52,8 +55,8 @@ export type ModelSelection = Readonly<{
 export type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
 export type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
 export type ModelConnection = GenerationConnection | ClassificationConnection
-type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean }> | Readonly<{ operation: 'classification' }>
-  | Readonly<{operation?: ModelDescriptor['operation']; tools: boolean; structured_output: boolean}>
+type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
+  | Readonly<{operation?: ModelDescriptor['operation']; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
 
 export class ModelCatalog {
   readonly #connections: readonly ModelConnection[]
@@ -86,7 +89,8 @@ export class ModelCatalog {
 
   describe(connections: ReadonlySet<string>): Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }> {
     return immutable({
-      models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => item.descriptor)
+      models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(({descriptor: d}) =>
+        d.operation === 'generation' ? {...d, tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : d)
         .sort((a, b) => compare(a.connection, b.connection)),
       preference: this.#preference.filter(id => connections.has(id)),
     })
@@ -108,6 +112,7 @@ export class ModelCatalog {
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
       if ('tools' in needs && d.operation === 'generation') {
         if (needs.tools && !d.tools) reasons.push('tools are unsupported')
+        if (needs.tool_choice && !supportsToolChoice(d.tool_choice, needs.tool_choice)) reasons.push(`tool_choice ${needs.tool_choice} is unsupported`)
         if (needs.structured_output && !d.structured_output) reasons.push('structured output is unsupported')
       }
       if (select) {
@@ -116,6 +121,7 @@ export class ModelCatalog {
         if (select.input_modalities?.some(m => !d.input_modalities.includes(m))) reasons.push('input modalities do not match')
         if (select.output_modalities?.some(m => !d.output_modalities.includes(m))) reasons.push('output modalities do not match')
         if (select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))) reasons.push('required parameters are unsupported')
+        if (select.tool_choice?.some(mode => d.operation !== 'generation' || !d.tools || !supportsToolChoice(d.tool_choice, mode))) reasons.push('required tool_choice modes are unsupported')
         if (select.context_length && d.context_length < select.context_length.minimum) reasons.push('context capacity is below the required minimum')
       }
       const settings = immutable({ ...d.defaults, ...overrides }) as Readonly<Record<string, Json>>
@@ -129,7 +135,8 @@ export class ModelCatalog {
       if (connections && !connections.has(d.connection)) { if (!reasons.length) denied = true; continue }
       if (reasons.length) {
         unavailable.push({provider:d.provider, id:d.id, interaction:d.interaction, input_modalities:d.input_modalities,
-          output_modalities:d.output_modalities, context_length:d.context_length, settings:d.settings, defaults:d.defaults, reasons})
+          output_modalities:d.output_modalities, context_length:d.context_length, settings:d.settings, defaults:d.defaults,
+          ...(d.operation === 'generation' ? {tool_choice: d.tool_choice ?? ['auto', 'none']} : {}), reasons})
       } else candidates.push({ ...connection, settings })
     }
     if (candidates.length === 0) throw new UnavailableBinding((denied
@@ -148,7 +155,7 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
     || !['generation', 'classification'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'context_length', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
-      ...(d.operation === 'generation' ? ['tools', 'structured_output', 'max_output_tokens', 'port'] : ['max_input_tokens'])].includes(k))
+      ...(d.operation === 'generation' ? ['tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port'] : ['max_input_tokens'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
@@ -158,6 +165,10 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   if ((d.operation === 'generation' || d.operation === 'classification')
     && (!Number.isSafeInteger(d.context_length) || d.context_length < 1)) throw new Error('Invalid model context capacity')
   validateSchema(d.settings)
+  if (d.operation === 'generation' && d.tool_choice !== undefined) {
+    validateToolChoiceModes(d.tool_choice, !d.tools)
+    if (!d.tools && d.tool_choice.length) throw new Error('Tool choice capabilities require tools')
+  }
   if (d.settings.type !== 'object' || d.settings.additionalProperties !== false) throw new Error('Settings must reject unknown fields')
   validateValue(d.defaults, d.settings)
   if (d.operation === 'classification' && d.max_input_tokens !== undefined
@@ -174,7 +185,11 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   if (d.pricing !== null && (!Array.isArray(d.pricing) || d.pricing.some(rate =>
     !rate || typeof rate.amount !== 'string' || !/^\d+(\.\d+)?$/.test(rate.amount)
     || ![rate.quantity, rate.unit, rate.currency].every(s => typeof s === 'string' && s.length > 0)
-    || Object.keys(rate).some(k => !['quantity', 'unit', 'currency', 'amount'].includes(k))))) throw new Error('Invalid model pricing')
+    || rate.min_prompt_tokens !== undefined && (!Number.isSafeInteger(rate.min_prompt_tokens) || rate.min_prompt_tokens < 1)
+    || Object.keys(rate).some(k => !['quantity', 'unit', 'currency', 'amount', 'min_prompt_tokens'].includes(k))))) throw new Error('Invalid model pricing')
+  if (d.pricing && new Set(d.pricing.map(rate => JSON.stringify([rate.quantity, rate.unit, rate.currency, rate.min_prompt_tokens ?? 0]))).size !== d.pricing.length) {
+    throw new Error('Duplicate model pricing tier')
+  }
   return d
 }
 
@@ -185,12 +200,16 @@ export function validateSelection(value: ModelSelection): void {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined) throw new Error('Use explicit provider and id, or select requirements, not both')
     if (!isObject(s)) throw new Error('model.select: expected an object of requirements')
-    const fields = ['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'context_length']
+    const fields = ['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length']
     const unsupported = Object.keys(s).find(key => !fields.includes(key))
     if (unsupported !== undefined) throw new Error(`model.select.${unsupported}: unsupported requirement; expected one of: ${fields.join(', ')}. Model settings belong alongside select, not inside it.`)
     const operations = ['generation', 'classification']
     if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
     if (s.interaction !== undefined && !['request', 'stream'].includes(s.interaction)) throw new Error('Invalid interaction requirement')
+    if (s.tool_choice !== undefined) {
+      validateToolChoiceModes(s.tool_choice)
+      if (s.operation !== 'generation') throw new Error('Tool choice requires generation')
+    }
     for (const list of [s.input_modalities, s.output_modalities, s.supported_parameters]) {
       if (list !== undefined && (!Array.isArray(list) || list.some(v => typeof v !== 'string'))) throw new Error('Invalid model requirement')
     }
@@ -199,4 +218,9 @@ export function validateSelection(value: ModelSelection): void {
   } else if (typeof value.provider !== 'string' || !value.provider || typeof value.id !== 'string' || !value.id) {
     throw new Error('Model requires provider and id, or select requirements')
   }
+}
+
+function validateToolChoiceModes(value: unknown, empty = false): asserts value is readonly ToolChoiceMode[] {
+  if (!Array.isArray(value) || !empty && !value.length || value.some(mode => !['auto', 'none', 'allowed_tools'].includes(mode))
+    || new Set(value).size !== value.length) throw new Error('Invalid tool_choice capabilities')
 }

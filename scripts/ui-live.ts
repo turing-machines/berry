@@ -23,7 +23,7 @@ const opened=await openAssembly(state,buildAssembly('assemblies/assistant.yaml')
   {openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
     if(++dispatched>16)throw new Error('UI evaluation inference budget exhausted')
     const body=JSON.parse(String(init?.body))
-    assert.ok(['deepseek/deepseek-v4.1-flash','typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
+    assert.ok(['openai/gpt-6-luna','typesafe/jev-1.13'].includes(body.model),'Use the configured generation or classification model')
     const response=await fetch(url,init)
     requests.push({model:body.model,status:response.status})
     return response

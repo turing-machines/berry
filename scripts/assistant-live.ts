@@ -19,7 +19,7 @@ const workspace = join(directory, 'workspace'), state = join(directory, 'machine
 mkdirSync(workspace)
 writeFileSync(join(workspace, 'note.txt'), 'pending\n')
 const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
-const token = randomBytes(32).toString('hex'), requests: { status: number }[] = [], pages: any[] = []
+const token = randomBytes(32).toString('hex'), requests: { status: number; model: string }[] = [], pages: any[] = []
 let attempts = 0, server: Host | undefined
 let report: Record<string, unknown> = { status: 'failed' }
 try {
@@ -32,8 +32,10 @@ try {
   const bytes = buildAssembly('assemblies/assistant.yaml')
   const open = () => openAssembly(state, bytes, installed.bind, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
+    const body = JSON.parse(String(init?.body))
+    assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'openai/gpt-6-luna')
     const response = await fetch(url, init)
-    requests.push({ status: response.status })
+    requests.push({ status: response.status, model: body.model })
     return response
   }, installed.code, installed.environment, installed.files)
   const { assembly: loaded, machine: firstMachine } = await open()
@@ -42,6 +44,13 @@ try {
   const id = (await startAssembly(machine, assembly, Date.now()))!, encoded = encodeURIComponent(id)
   server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
   let base = await server.listen()
+  const idle = async () => {
+    const deadline = Date.now() + 5000
+    while (!machine.inspect(id).waitingInput && !machine.inspect(id).outcome && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    assert.equal(machine.inspect(id).waitingInput, true, 'The conversation must settle at its input boundary')
+  }
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(base + path, { method: body === undefined ? 'GET' : 'POST', signal: AbortSignal.timeout(125000),
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -69,7 +78,7 @@ try {
     throw new Error('SSE closed before an assistant answer')
   }
   assert.equal(attempts, 0)
-  assert.equal(machine.inspect(id).waitingInput, true)
+  await idle()
   const initialLimits = machine.inspect(id).limits
   await (await request(`/ports/${encoded}/messages`, { messages: [{ id: 'first',
     content: 'For this conversation, our project is named Cedar. Reply with the project name; do not use tools yet.' }] })).json()
@@ -94,6 +103,7 @@ try {
   assert.match(second.response.content, /Cedar/i)
   assert.match(second.response.content, /blue/i)
   assert.equal(readFileSync(join(workspace, 'note.txt'), 'utf8').trim().toLowerCase(), 'cedar: blue')
+  await idle()
   const view = machine.inspect(id)
   assert.deepEqual(view.limits, initialLimits)
   assert.equal(view.waitingInput, true)

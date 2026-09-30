@@ -288,8 +288,11 @@ ordinary routine before each generation decision, without exposing it as a Tool
 to the task model. That routine receives `{request, configuration}` and returns
 only enabled fields. Unspecified settings retain defaults. Tool selection masks
 calls while preserving the full definitions, order, connection flags and permissions.
-Current OpenRouter Chat and Anthropic Messages adapters support all/none masks
-and reject proper subsets. Never remove tool schemas to work around that refusal.
+Inspect catalog tool_choice modes before masking: proper subsets require
+allowed_tools. Select that capability through model.select.tool_choice or use an
+exact permitted model with that capability. OpenRouter GPT-6 Luna request/stream
+connections support it on their pinned OpenAI route. Other connections can remain
+auto/none only. Never remove tool schemas to work around a refusal.
 Ports, next, schemas and instructions remain
 fixed. Use the classifier example in [[berry_composition]] when this behavior is
 requested; leave it absent for ordinary default execution.

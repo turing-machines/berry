@@ -17,6 +17,7 @@ import {setup, tool} from './helpers.ts'
 const common = {version: '1', provider: 'test', input_modalities: ['text'], output_modalities: ['text'],
   interaction: 'request' as const, context_length: 100000, pricing: null, source: 'Request configuration witness', observed_at: '2026-09-30'}
 const descriptor = (id: string): GenerationDescriptor => ({...common, id, connection: id, operation: 'generation', tools: true,
+  tool_choice: ['auto', 'none', 'allowed_tools'],
   structured_output: true, max_output_tokens: 1000, settings: {type: 'object', additionalProperties: false,
     properties: {max_output_tokens: {type: 'integer'}, effort: {enum: ['low', 'high']}, temperature: {type: 'number'}}},
   defaults: {max_output_tokens: 100, effort: 'low', temperature: 0.4}})
@@ -144,7 +145,8 @@ test('configuration cannot select unavailable tools or models, or hide settings 
   assert.throws(() => configuration.choose({model: {provider: 'test', id: 'second'}}, [], false), /permissions/)
   assert.throws(() => configuration.choose({model: {provider: 'test', id: 'first', temperature: 0}}, [], false), /identity only/)
   assert.throws(() => new GenerationConfiguration(catalog, model, base, ['port'], new Set(['first'])), /supported generation/)
-  const noTools = new ModelCatalog([base, {descriptor: {...descriptor('no-tools'), tools: false}, generation: base.generation}])
+  const {tool_choice: _modes, ...plain} = descriptor('no-tools')
+  const noTools = new ModelCatalog([base, {descriptor: {...plain, tools: false}, generation: base.generation}])
   const mask = new GenerationConfiguration(noTools, model, base, ['model', 'tools'], new Set(['first', 'no-tools']))
   assert.throws(() => mask.choose({model: {provider: 'test', id: 'no-tools'}, tools: []}, ['alpha'], false), /tools are unsupported/)
 })

@@ -46,7 +46,8 @@ export class GenerationConfiguration {
     const selection = {...(model ?? {provider: this.#model.descriptor.provider, id: this.#model.descriptor.id}) as ModelSelection,
       ...defaults, ...settings}
     // A mask never removes schemas, including when it disables every call.
-    const connection = this.#catalog.resolve(selection, {operation: 'generation', tools: availableTools.length > 0, structured_output: structured},
+    const connection = this.#catalog.resolve(selection, {operation: 'generation', tools: availableTools.length > 0, structured_output: structured,
+      ...(availableTools.length ? {tool_choice: selected.length === availableTools.length ? 'auto' as const : selected.length ? 'allowed_tools' as const : 'none' as const} : {})},
       new Set(model === undefined ? [this.#model.descriptor.connection] : this.connections))
     return {model: connection, tools: selected,
       identity: address({model: connection.descriptor, settings: connection.settings, tools: selected})}

@@ -3,12 +3,37 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
 import { models } from '../composition/models.ts'
-import { ModelCatalog, type ModelDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, readModelDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const send: typeof fetch = async () => { throw new Error('Catalog loading must not perform network IO') }
 const needs = { operation: 'generation' as const, tools: false, structured_output: false }
 const select = { select: { operation: 'generation' as const, input_modalities: ['text'] } }
+
+test('new generation selections prefer Luna for each interaction while classification keeps Jev', () => {
+  const catalog = models(source, {openrouter: 'fixture'}, send)
+  for (const interaction of ['request', 'stream'] as const) {
+    assert.equal(catalog.resolve({select: {operation: 'generation', interaction}}, needs).descriptor.connection,
+      'openrouter-gpt-6-luna' + (interaction === 'stream' ? '-stream' : ''))
+  }
+  assert.equal(catalog.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).descriptor.connection, 'openrouter-jev')
+  assert.equal(catalog.resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash'}, needs).descriptor.id, 'deepseek/deepseek-v4.1-flash')
+})
+
+test('Luna exposes dated prices with prompt-length tiers and rejects ambiguous or invalid tiers', () => {
+  const catalog = models(source, {openrouter: 'fixture'}, send, ['openrouter-gpt-6-luna'])
+  const descriptor = catalog.resolve({provider: 'openrouter', id: 'openai/gpt-6-luna'}, needs).descriptor
+  const rates = descriptor.pricing!
+  assert.deepEqual(rates.filter(rate => rate.quantity === 'input_tokens').map(rate => [rate.amount, rate.min_prompt_tokens ?? 0]),
+    [['0.1', 0], ['0.2', 272000]])
+  assert.deepEqual(rates.filter(rate => rate.quantity === 'output_tokens').map(rate => [rate.amount, rate.min_prompt_tokens ?? 0]),
+    [['0.5', 0], ['0.75', 272000]])
+  for (const minimum of [-1, 0, 1.5, '272000']) {
+    assert.throws(() => readModelDescriptor({...descriptor, pricing: [{...rates[0], min_prompt_tokens: minimum}]}), /pricing/)
+  }
+  assert.throws(() => readModelDescriptor({...descriptor, pricing: [rates[0], rates[0]]}), /Duplicate model pricing/)
+  assert.deepEqual(catalog.describe(new Set(['openrouter-gpt-6-luna'])).models[0]!.pricing, rates)
+})
 
 test('catalog selections pin preparation and execution methods without freezing adapter state', async () => {
   const descriptor = (parse(source) as { models: ModelDescriptor[] }).models.find(d => d.operation === 'generation')!

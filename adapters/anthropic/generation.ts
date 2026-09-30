@@ -7,7 +7,7 @@ import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
-import {readToolChoice} from '../../machine/models/tool-choice.ts'
+import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
@@ -30,6 +30,7 @@ export class AnthropicGeneration implements Generation {
 
   constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('Anthropic API key is required')
+    if (descriptor.tool_choice?.includes('allowed_tools')) throw new Error('Anthropic Messages does not support allowed_tools without removing definitions')
     if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'file'].includes(modality))
       || descriptor.output_modalities.join() !== 'text') {
@@ -53,7 +54,9 @@ export class AnthropicGeneration implements Generation {
     }
     if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
     const toolChoice = readToolChoice(input.toolChoice, input.tools)
-    if (typeof toolChoice !== 'string') throw new Error('Anthropic Messages does not support the requested allowed_tools mask in this adapter; tool definitions cannot be removed')
+    if (typeof toolChoice !== 'string' || !supportsToolChoice(this.#descriptor.tool_choice, toolChoice)) {
+      throw new Error(`Anthropic Messages does not support the requested tool_choice ${typeof toolChoice === 'string' ? toolChoice : toolChoice.type}; tool definitions cannot be removed`)
+    }
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
     const messages: Json[] = []
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
