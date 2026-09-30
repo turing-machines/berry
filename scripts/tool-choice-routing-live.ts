@@ -40,6 +40,7 @@ try {
     observations.push({tools: upstream?.tools, tool_choice: upstream?.tool_choice, calls, provider})
     assert.ok(upstream, 'The gateway must expose its transformed upstream request')
     assert.deepEqual(upstream.tools.map((tool: any) => tool.name), ['alpha', 'beta', 'gamma'])
+    assert.ok(upstream.tools.every((tool: any) => tool.strict === false), 'The upstream must preserve optional tool arguments')
     assert.deepEqual(upstream.tools, observations[0]!.tools, 'Upstream definitions must remain identical across masks')
     assert.deepEqual(upstream.tool_choice, names.length
       ? {type: 'allowed_tools', mode: 'auto', tools: names.map(name => ({type: 'function', name}))} : 'none')

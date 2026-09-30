@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog} from 'electron'
+import {app, BrowserWindow, desktopCapturer, dialog} from 'electron'
 import {createServer} from 'node:http'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -26,6 +26,13 @@ app.whenReady().then(async () => {
         case '/minimize': window.minimize(); break
         case '/close': await host.close(); response.end('{}'); control.close(); window.destroy(); app.quit(); return
         case '/state': break
+        case '/capture': {
+          const sources = await desktopCapturer.getSources({types: ['window'], thumbnailSize: {width: 1920, height: 1440}})
+          const source = sources.find(source => source.id === window.getMediaSourceId())
+          if (!source || source.thumbnail.isEmpty()) throw Error('Native window capture is unavailable')
+          writeFileSync(join(directory, 'window.png'), source.thumbnail.toPNG())
+          break
+        }
         default: response.writeHead(404); response.end(); return
       }
       response.end(JSON.stringify({dialogs, visible: window.isVisible(), focused: window.isFocused(),

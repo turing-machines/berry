@@ -167,6 +167,30 @@ test('parallel calls configure their own inference without changing the shared r
   assert.deepEqual(workers.map(request => [request.input.input, request.id]).sort(), [['first', 'first'], ['second', 'second']])
 })
 
+test('a configured child exposes only its business contract and result to the calling agent', async t => {
+  const input = {goal: 'Review architecture', with: {effort: 'business value'}, _config: 'business value'}
+  const schema = {type: 'object', properties: {goal: {type: 'string'}, with: {type: 'object'}, _config: {type: 'string'}},
+    required: ['goal', 'with', '_config'], additionalProperties: false}
+  const f = fixture(() => 0, request => request.instructions === 'Caller' && !request.turns.length
+    ? {...answer(''), status: 'tool_calls', calls: [{id: 'work', name: 'worker', args: input}]}
+    : answer(request.instructions === 'worker' ? 'Business result' : 'Done'))
+  const b = bind([source('main', {model, tools: ['worker']}, 'Caller'),
+    source('worker', {model, input: schema, configure: configuration(['effort'])}), policy([{effort: 'high'}, {}])], f.catalog)
+  const host = await setup(b.bindings); t.after(() => host.control.close())
+  const id = await host.control.start(b.entry.target, 'go', b.entry.permissions, budget())
+  assert.equal((await host.control.run(id)).status, 'completed')
+  const caller = f.requests.filter(request => request.input.instructions === 'Caller')
+  const worker = f.requests.find(request => request.input.instructions === 'worker')!
+  assert.deepEqual(caller[0]!.input.tools, [{name: 'worker', description: 'worker', input: schema}])
+  assert.deepEqual(worker.input.input, input)
+  assert.equal((worker.settings as Record<string, Json>).effort, 'high')
+  assert.deepEqual(caller[1]!.input.turns[0]!.results.map(result => result.outcome),
+    [{status: 'completed', content: 'Business result'}])
+  assert.equal(f.choices.length, 1)
+  assert.ok(caller.every(request => (request.settings as Record<string, Json>).effort === 'low'))
+  assert.ok(!JSON.stringify(caller).includes('selector'))
+})
+
 test('configuration and generation share the existing root call allowance', async t => {
   const f = fixture(), b = bind([source('main', {model, configure: configuration(['effort'])}), policy([{effort: 'high'}, {}])], f.catalog)
   const host = await setup(b.bindings); t.after(() => host.control.close())

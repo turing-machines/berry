@@ -68,6 +68,19 @@ try {
     await call('browser_navigate', {url: `http://127.0.0.1:${site.address().port}/`})
     await call('browser_click', {target: '#save'})
     assert.match(await call('browser_snapshot', {}), /Saved/)
+    if (mode === 'show') {
+      await call('browser_take_screenshot', {filename: 'viewport.png', scale: 'css'})
+      await call('browser_take_screenshot', {filename: 'element.png', scale: 'css', target: '#save', element: 'Save button'})
+      await call('browser_take_screenshot', {filename: 'full-page.png', scale: 'css', fullPage: true})
+      await control('capture')
+    } else {
+      const filename = 'unavailable-' + mode + '.png'
+      const result = await browser.tools.find(tool => tool.definition.name === 'browser_take_screenshot').execute(
+        {filename, scale: 'css'}, {id: filename, signal: AbortSignal.timeout(15000)})
+      assert.equal(result.isError, true)
+      assert.match(JSON.stringify(result.content), /Screenshot unavailable: Electron cannot capture this hidden native browser view/)
+      assert.equal(existsSync(join(directory, 'browser', filename)), false)
+    }
     await call('browser_click', {target: '#file'})
     writeFileSync(join(directory, 'photo.txt'), 'File chooser witness')
     assert.match(await call('browser_file_upload', {paths: [join(directory, 'photo.txt')]}), /photo.txt/)
@@ -96,7 +109,7 @@ try {
   assert.equal(reconnected.isError,false,JSON.stringify(reconnected))
   assert.match(JSON.stringify(reconnected.content), /Saved/)
   assert.equal(writes,6)
-  writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', writes, checks: ['no observer overrides', 'hidden', 'shown', 'minimized', 'reconnected', 'file chooser', 'nonmodal confirmation']}))
+  writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', writes, checks: ['no observer overrides', 'hidden', 'shown', 'minimized', 'reconnected', 'file chooser', 'nonmodal confirmation', 'visible screenshots', 'hidden screenshot refusal']}))
   console.log('PASS independent Windows guest automation without focus or visibility changes')
 } finally {
   await driver?.close()

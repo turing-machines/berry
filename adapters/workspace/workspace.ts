@@ -253,6 +253,9 @@ export class Workspace {
 
   async #publish(path: string, content: string, version: string | undefined, signal: AbortSignal) {
     signal.throwIfAborted()
+    if (version !== undefined && !/^sha256:[a-f0-9]{64}$/.test(version)) {
+      throw new Refusal('Invalid file version. Omit version to create a new file; to replace it, copy the complete version from its last successful read, write or edit, including the sha256: prefix. An empty string is not a version.')
+    }
     const bytes = Buffer.from(content, 'utf8')
     if (bytes.length > this.maxBytes || bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
     const resolved = this.#resolve(path)

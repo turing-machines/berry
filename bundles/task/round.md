@@ -28,7 +28,15 @@ export default async function(input, tools, context) {
       summary: progress.report.summary ?? null, problems: progress.problems, review: input.review}]}
   if (progress.blocked) return {...state, decision: 'blocked', review: null}
   const {carry, ...observed} = progress
-  const review = await tools.task_check({request: input.request, progress: observed,
-    rounds: state.rounds, history: state.history, review: input.review})
+  let review
+  try {
+    review = await tools.task_check({request: input.request, progress: observed,
+      rounds: state.rounds, history: state.history, review: input.review})
+  } catch (error) {
+    if (error.outcome?.status !== 'failed') throw error
+    return {...state, decision: 'blocked', review: null, progress: {...progress, blocked: true,
+      problems: [...progress.problems, 'Independent review could not complete: ' + JSON.stringify(error.outcome.content)
+        + '. Completed work is retained in report and work receipts; do not repeat its effects.']}}
+  }
   return {...state, decision: review.decision, review}
 }

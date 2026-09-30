@@ -55,6 +55,29 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Classification input preservation (2026-09-30): the user requires the complete
+input without loss. Do not introduce automatic model summaries or partial-state
+verdicts to fit a classifier. Catalog limits and adapter measurements remain the
+shared admission boundary for every routine. An indivisible oversized input
+refuses before inference; retained completed work must not be mistaken for an
+unaccepted task or repeated because its independent review failed.
+
+Optional Tool arguments (2026-09-30): OpenRouter generation explicitly emits
+`strict: false` for function definitions. An OpenAI Responses upstream can make
+omitted strict-mode arguments required, even when Berry's original schema keeps
+them optional. Preserve that original schema and accepted historical wire bodies;
+do not translate empty replacement versions into permission to overwrite files.
+Routine configuration stays in internal recorded preparation. Business fields
+named `with` or `_config` remain ordinary data and cannot alter model settings.
+
+Desktop screenshot limit (2026-09-30): Electron 44 native guest captures can hang
+when the view or its owner is hidden/minimized. BrowserHost refuses these captures
+explicitly without changing window visibility or focus; ordinary actions and
+snapshots remain available. Visible viewport/element/full-page capture is checked
+in the independent Windows witness, including native window pixels. Offscreen
+rendering was rejected because it removed the guest from the visible dock.
+Reliable hidden native capture remains unresolved; do not call it delivered.
+
 Generation default (2026-09-30): the user selected GPT-6 Luna for generation.
 `assemblies/models.yaml` prefers its OpenRouter stream/request connections;
 assistant, developer and task generation resolve through that catalog.

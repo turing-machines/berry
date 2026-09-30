@@ -112,3 +112,28 @@ test('final schemas constrain only tool-free text requests; media and tool use r
     }
   }
 })
+
+test('OpenRouter explicitly preserves optional arguments and replays earlier prepared requests unchanged', async () => {
+  const sent: any[] = []
+  const selected = models(declaration, {openrouter: 'fixture-key'}, async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)))
+    return Response.json({choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,
+      tool_calls: [{id: 'create', type: 'function', function: {name: 'write_file', arguments: '{"path":"note.txt","content":"hello"}'}}]}}]})
+  }, ['openrouter-gpt-6-luna']).resolve({select: {operation: 'generation'}}, needs)
+  const tool = {name: 'write_file', description: 'Omit version to create a new file.', input: {type: 'object' as const,
+    properties: {path: {type: 'string' as const}, content: {type: 'string' as const}, version: {type: 'string' as const}},
+    required: ['path', 'content'], additionalProperties: false}}
+  const prepared = selected.generation.prepare({...input, tools: [tool]}, selected.settings) as any
+  assert.equal(prepared.body.tools[0].function.strict, false)
+  assert.deepEqual(prepared.body.tools[0].function.parameters, tool.input)
+  const result = readGeneration((await selected.generation.execute(prepared, call)).content)
+  assert.deepEqual(result.calls[0]!.args, {path: 'note.txt', content: 'hello'})
+  const retained = structuredClone(prepared)
+  delete retained.body.tools[0].function.strict
+  assert.equal((await selected.generation.execute(retained, call)).isError, false)
+  assert.deepEqual(sent, [prepared.body, retained.body])
+  const changed = structuredClone(prepared)
+  changed.body.tools[0].function.parameters.required.push('version')
+  assert.equal((await selected.generation.execute(changed, call)).isError, true)
+  assert.equal(sent.length, 2, 'Changed tool semantics are refused before IO')
+})

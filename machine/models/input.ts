@@ -17,6 +17,6 @@ export function contextError(contextLength: number, maximum?: number, bytes?: nu
     type: 'context_length_exceeded', context_length: contextLength,
     ...(bytes === undefined ? {} : {input_bytes: bytes}),
     ...(maximum === undefined ? {} : {max_input_bytes: maximum, estimated: true}),
-    message: 'Model context capacity exceeded. Select less context or divide the task; do not repeat the unchanged request.',
+    message: 'The full model input exceeds the selected connection capacity. Preserve the original input and completed work; do not truncate evidence, repeat completed effects or retry this unchanged request.',
   }}
 }

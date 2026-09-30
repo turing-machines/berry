@@ -163,7 +163,10 @@ export class OpenRouterGeneration implements Generation {
       || request.body.stream && (!call.port || !this.#descriptor.port)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
-    if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))) {
+    // Accepted requests from before the explicit opt-out keep their exact wire
+    // form on recovery. New preparation always preserves optional arguments.
+    if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))
+      && encode(request.body.tools ?? []) !== encode(this.#tools(request.tools, false))) {
       return { isError: true, content: 'Prepared tool schemas do not match the configured model dialect' }
     }
     if (encode(request.body.provider) !== encode(providerRouting(request.body.provider, this.#routingSchema()))) {
@@ -266,10 +269,13 @@ export class OpenRouterGeneration implements Generation {
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }
   }
 
-  #tools(tools: readonly ToolDefinition[]): Json[] {
+  #tools(tools: readonly ToolDefinition[], explicitMode = true): Json[] {
     return tools.map(tool => {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
       return { type: 'function', function: { name: tool.name, description: tool.description,
+        // A gateway may use Responses upstream, where an omitted strict field
+        // can make every property required. Berry validates the original schema.
+        ...(explicitMode ? {strict: false} : {}),
         parameters: this.#dialect.tool(toolSchema(tool)).schema } }
     })
   }

@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelConstraintError} from '../machine/models/constraints.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {compose} from '../composition/compose.ts'
@@ -172,4 +173,41 @@ Handle simple input directly and delegate complex work.`)
   const calls = control.view(id).calls.filter(item => item.target?.definition.name === 'task')
   assert.equal(calls.length, 2)
   assert.deepEqual(new Set(events.map(item => item.id)), new Set(calls.map(item => item.id)))
+})
+
+test('a failed independent review retains completed work without rerunning the worker or claiming acceptance', async t => {
+  for (const phase of ['prepare', 'execute'] as const) {
+    let effects = 0, requests = 0
+    const prior = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
+      .resolve({select: {operation: 'classification'}}, {operation: 'classification'})
+    const failure = {error: {type: phase === 'prepare' ? 'context_length_exceeded' : 'api_error'}}
+    const catalog = new ModelCatalog([{...prior, classification: {...prior.classification,
+      prepare(input, settings) {
+        if (phase === 'prepare' && Object.hasOwn(input.state as object, 'input')) throw new ModelConstraintError(failure)
+        return prior.classification.prepare(input, settings)
+      },
+      async execute() {requests++; return {isError: true, content: failure}},
+    }}])
+    const report = {summary: 'The authorized effect completed.', deliverable: {receipt: 'exact-effect'}}
+    const worker = tool(async () => {effects++; return {isError: false, content: {...progress('unchanged'), report}}}, 'task_execute')
+    const unused = tool(async () => {throw Error('Unexpected worker')}, 'developer_step')
+    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker, unused],
+      ['task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+    const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+    t.after(() => control.close())
+    const entry = routines.find(item => item.binding.id === 'task')!
+    const id = await control.start('task', {goal: 'Perform the authorized effect once.'}, entry.permissions, limits)
+    const outcome = await control.run(id)
+    assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+    const result = outcome.content as any
+    assert.equal(result.status, 'blocked')
+    assert.deepEqual(result.report, report)
+    assert.equal(result.work.length, 1)
+    assert.equal(result.rounds, 1)
+    assert.match(result.problems[0], new RegExp(failure.error.type))
+    assert.equal(effects, 1)
+    assert.equal(requests, phase === 'prepare' ? 0 : 1)
+    const check = control.view(id).calls.find(call => call.target?.definition.name === 'task_check')!
+    assert.equal(check.outcome?.status, 'failed', 'The actual review failure remains recorded')
+  }
 })

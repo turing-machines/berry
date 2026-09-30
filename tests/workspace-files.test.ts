@@ -259,3 +259,14 @@ test('directory creation and media reads share workspace boundaries and preserve
   await assert.rejects(f.workspace.createDirectory('cancelled/nested', abort.signal), /abort/i)
   assert.equal((await readdir(f.root)).includes('cancelled'), false)
 })
+
+test('an empty replacement version refuses before path creation and identifies the argument error', async t => {
+  const f = await fixture(t)
+  const refused = await f.call('write_file', {path: 'new/index.html', content: 'hello', version: ''})
+  assert.equal(refused.isError, true)
+  assert.match(String(refused.content), /Omit version to create a new file/)
+  assert.deepEqual(await readdir(f.root), [])
+  assert.equal((await f.call('write_file', {path: 'new/index.html', content: 'hello'})).isError, false)
+  assert.equal((await f.call('write_file', {path: 'new/index.html', content: 'overwrite', version: ''})).isError, true)
+  assert.equal(await readFile(join(f.root, 'new/index.html'), 'utf8'), 'hello')
+})

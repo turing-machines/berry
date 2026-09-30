@@ -190,6 +190,13 @@ export class BrowserHost {
       const page = tab.view.webContents
       if (method === 'Page.bringToFront') { this.#active = tab; this.#layout(); return {} }
       if (method === 'Page.close') { page.close({ waitForBeforeUnload: false }); return {} }
+      // Electron 44 does not reliably provide a copyable native guest surface
+      // while its view or owner is hidden. CDP otherwise hangs until timeout,
+      // sometimes leaving a late file. Do not show the user's window to capture.
+      if (method === 'Page.captureScreenshot' && (!tab.view.getVisible()
+        || !this.#window.isVisible() || this.#window.isMinimized())) {
+        throw new Error('Screenshot unavailable: Electron cannot capture this hidden native browser view. Browser actions and snapshots remain available. Repeating the screenshot without a visibility change will not help.')
+      }
       if (method.startsWith('Browser.') || method.startsWith('Target.') && !['Target.setAutoAttach', 'Target.detachFromTarget', 'Target.getTargetInfo'].includes(method)) {
         throw new Error('Command is outside the guest browser')
       }
