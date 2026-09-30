@@ -104,7 +104,7 @@ export class BrowserHost {
       Menu.buildFromTemplate(template).popup({ window: this.#window })
     })
     await page.loadURL('about:blank')
-    page.debugger.attach('1.3')
+    await this.#debugger(page)
     const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
     const tab = { view, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
     this.#tabs.set(tab.id, tab)
@@ -141,18 +141,25 @@ export class BrowserHost {
     else this.#wire.send(JSON.stringify(value))
   }
 
+  async #debugger(page) {
+    if (page.debugger.isAttached()) page.debugger.detach()
+    page.debugger.attach('1.3')
+    // noDefaults preserves the desktop viewport but also disables Playwright's
+    // focus emulation. Hidden guests then stop animation frames, so ordinary
+    // actionability checks never finish. Emulate focus only for this guest;
+    // never focus or show the user's window. Reapply after driver reconnect.
+    await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {enabled: true})
+  }
+
   #connect(wire) {
     this.#wire = wire
     // A replacement driver needs fresh Runtime/Network enable events for pages
     // retained after a backend disconnect. The guests themselves remain alive.
-    try {
-      for (const tab of this.#tabs.values()) {
-        const debuggerPort = tab.view.webContents.debugger
-        if (debuggerPort.isAttached()) debuggerPort.detach()
-        debuggerPort.attach('1.3')
-        tab.children.clear()
-      }
-    } catch { this.#wire = undefined; wire.terminate(); return }
+    const ready = Promise.all([...this.#tabs.values()].map(async tab => {
+      await this.#debugger(tab.view.webContents)
+      tab.children.clear()
+    }))
+    void ready.catch(() => wire.terminate())
     let pending = 0
     wire.on('error', () => wire.terminate())
     wire.on('close', () => {
@@ -169,7 +176,7 @@ export class BrowserHost {
       if (pending >= 64) { reply({ error: { code: -32000, message: 'Browser command limit reached' } }); return }
       pending++
       let timer
-      void Promise.race([this.#command(command), new Promise((_, reject) => {
+      void Promise.race([ready.then(() => this.#command(command)), new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Browser command timed out')), 30000)
       })]).then(result => reply({ result }), error => reply({ error: { code: -32000, message: error.message } }))
         .finally(() => { pending--; clearTimeout(timer) })

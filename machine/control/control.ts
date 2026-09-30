@@ -296,7 +296,16 @@ export class Control {
         }
         for (const call of execution.view.calls) {
           if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
-            await this.#settle(transaction, call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
+            const binding = call.target && this.#bindings.get(call.target.id)
+            if (binding && address(binding.target) === address(call.target) && 'tool' in binding.implementation && binding.implementation.tool.recover) {
+              // Recovery reuses the old reservation but must respect the current
+              // host's IO capacity, even when it is smaller after a restart.
+              if (this.#inFlight.size >= this.#capacity
+                || [...this.#inFlight.keys()].filter(id => this.view(this.#executions.owner(id)!).rootId === execution.view.rootId).length >= execution.view.limits.concurrency) continue
+              if (this.#usage.get(execution.view.rootId)!.calls >= execution.view.limits.calls) {
+                await this.#settle(transaction, call.id, {status: 'unknown', content: 'Call recovery requires remaining shared call allowance'}, false)
+              } else await this.#dispatch(transaction, execution.view, call, call.args === null ? undefined : await this.value(call.args), true)
+            } else await this.#settle(transaction, call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
           }
         }
         execution = this.#execution(id)
@@ -561,7 +570,7 @@ export class Control {
     for (const event of events) if (event.type === 'call.completed' && !event.observed) this.#inFlight.get(event.callId)?.abort()
   }
 
-  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined): Promise<void> {
+  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined, recovering = false): Promise<void> {
     const binding = call.target ? this.#bindings.get(call.target.id) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
@@ -569,33 +578,39 @@ export class Control {
       return
     }
     const controller = new AbortController()
-    await this.#commit(transaction, [{ type: 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
+    await this.#commit(transaction, [{ type: recovering ? 'call.recovering' : 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
     if (this.#closed) return
     // Durable IO can consume the remaining deadline before the actual send.
     if (execution.limits.deadline <= this.#clock.now()) {
       const outcome: Outcome = { status: 'deadline', content: 'Deadline elapsed before invoking the tool' }
       await this.#finishTree(transaction, execution.id, outcome)
-      await this.#commit(transaction, [{ type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome }])
+      // Skipping recovery cannot establish what the original attempt did.
+      if (!recovering) await this.#commit(transaction, [{ type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome }])
       return
     }
     this.#inFlight.set(call.id, controller)
-    let work: Promise<ToolResult>
+    let work: Promise<ToolResult | undefined>
     try {
-      work = binding.implementation.tool.execute(args, { id: call.id, signal: controller.signal,
+      const tool = binding.implementation.tool
+      work = (recovering ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal,
         ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
     } catch (error) { work = Promise.reject(error) }
-    let phase: 'execute' | 'validate_result' = 'execute'
+    let observed = !recovering
+    let phase: 'execute' | 'recover' | 'validate_result' = recovering ? 'recover' : 'execute'
     void Promise.resolve(work).then(result => {
+      if (recovering && result === undefined) return {status: 'unknown' as const, content: 'Tool could not establish the interrupted call outcome'}
       phase = 'validate_result'
+      if (result === undefined) throw new Error('Invalid tool result')
       const copy = immutable(result)
       if (!hasKeys(copy, ['content', 'isError']) || typeof copy.isError !== 'boolean') throw new Error('Invalid tool result')
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
+      observed = true
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((error): Outcome => ({ status: 'unknown', content: { error: {
       type: 'tool_exception', phase, message: 'Tool did not provide a valid result; external outcome is unknown',
       cause: errorDiagnostic(error),
     } } })).then(outcome => {
-      if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, true))
+      if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, observed))
     }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
@@ -849,7 +864,8 @@ export class Control {
       } else if (event.type === 'execution.completed') {
         this.#active.delete(event.executionId)
         this.#computing.delete(event.executionId)
-      } else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
+      } else if (event.type === 'call.recovering') this.#usage.get(this.view(event.executionId).rootId)!.calls++
+      else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
     const endpoints = new Set(events.flatMap(event => event.type === 'port.message' ? [event.portId]

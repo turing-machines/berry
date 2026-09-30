@@ -205,6 +205,7 @@ export class Executions {
         return ({
         executionId, parentCallId: this.view(executionId).parentCallId, id: call.id, name: call.target?.definition.name ?? null,
         kind: call.target?.kind ?? null, childId: call.childId,
+        ...(call.recoveries ? {recoveries: call.recoveries} : {}),
         status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' : 'pending'),
         ...((detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step') && call.args !== null ? { args: await this.#history.value(call.args) } : {}),
         ...(call.outcome && (detailed(call.target?.definition.name ?? '') || call.target?.kind === 'step' || call.outcome.status !== 'completed') ? { outcome: call.outcome } : {}),

@@ -174,6 +174,76 @@ test('desktop startup reports a missing runtime dependency instead of hiding its
   assert.equal(machine.status, 'Failed')
 })
 
+test('desktop awaits backend readiness past the old deadline, shares startup and exposes actual phases', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-readiness-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, 'junction')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.on('message', message => {
+      if (message.type === 'stop') process.exit(0)
+      if (message.type === 'boot') {
+        process.send({type:'progress',phase:'history'})
+        setTimeout(() => process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}}), 100)
+      }
+    })
+  `)
+  const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  let observed!: () => void
+  const restoring = new Promise<void>(done => { observed = done })
+  const states: string[] = []
+  const machine = new DesktopMachine({directory: profile, runtime, origin:'http://127.0.0.1:1', environment:{},
+    credentials:async () => ({openrouter:'unused'}), changed: () => {
+      states.push(machine.startup.phase)
+      if (machine.startup.phase === 'history') observed()
+    }})
+  t.after(async () => {t.mock.timers.reset(); await machine.stop(); rmSync(directory, {recursive:true,force:true})})
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const start = machine.ensure()
+  assert.equal(machine.ensure(), start)
+  void start.catch(() => {})
+  await restoring
+  t.mock.timers.tick(60000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(machine.status, 'Starting', 'A live backend must not be killed by a readiness deadline')
+  t.mock.timers.reset()
+  assert.ok(await start)
+  assert.equal(machine.status, 'Running')
+  assert.ok(states.includes('launching') && states.includes('history'))
+})
+
+test('explicit stop cancels a backend waiting for readiness and allows a fresh attempt', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-cancel-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, 'junction')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.on('message', message => {
+      if (message.type === 'stop') process.exit(0)
+      if (message.type === 'boot') process.send({type:'progress',phase:'history'})
+    })
+  `)
+  const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  let observed!: () => void
+  const machine = new DesktopMachine({directory: profile, runtime, origin:'http://127.0.0.1:1', environment:{},
+    credentials:async () => ({openrouter:'unused'}), changed: () => {
+      if (machine.startup.phase === 'history') observed()
+    }})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true})})
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const restoring = new Promise<void>(done => { observed = done })
+    const start = machine.ensure()
+    const rejected = assert.rejects(start, /stopped before startup/)
+    await restoring
+    await machine.stop()
+    await rejected
+  }
+})
+
 test('packaged assets allow only their origin and safe static paths', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-assets-test-'))
   writeFileSync(join(directory, 'index.html'), '<html>Berry</html>')

@@ -1,15 +1,20 @@
 import type { Outcome } from '../machine/control/call.ts'
-import type { APIError, Retry } from '../machine/models/error.ts'
+import type { APIError, InterruptedInference, Retry } from '../machine/models/error.ts'
 
 export const modelRetryPolicy = Object.freeze({ max_retries: 3, initial_delay_ms: 1000,
   rate_limit: Object.freeze({ max_retries: 5, initial_delay_ms: 15000, max_delay_ms: 60000 }) })
 export const generationFeedbackPolicy = Object.freeze({ max_retries: 2 })
 
 export function modelRetry(received: Readonly<{ id: string; outcome: Outcome }>, previous?: Retry): Retry | undefined {
-  const { outcome } = received, error = (outcome.content as APIError | null)?.error
+  const { outcome } = received, error = (outcome.content as APIError | InterruptedInference | null)?.error
+  if (outcome.status !== 'failed') return undefined
+  // Host loss does not spend the provider-failure retry counter. Both recovery
+  // and fresh inference spend the existing durable shared call allowance.
+  // Preserve an accepted provider wait too: reboot cannot shorten Retry-After.
+  if (error?.type === 'interrupted_inference') return previous ?? {attempt: 0, delay_ms: 0}
   const attempt = (previous?.attempt ?? 0) + 1
   const policy = error?.status === 429 ? modelRetryPolicy.rate_limit : modelRetryPolicy
-  if (outcome.status !== 'failed' || error?.type !== 'api_error' || error.retryable !== true
+  if (error?.type !== 'api_error' || error.retryable !== true
     || attempt > policy.max_retries) return undefined
   // Stable jitter makes a replay of this recorded failure propose the same wait.
   const jitter = [...received.id].reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0) % 501

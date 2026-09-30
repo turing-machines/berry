@@ -26,7 +26,12 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
     if (index < 0 || events.some(event => 'call' in event && event.call === index)) throw new Error('Invalid code replay result')
     events.push({call: index})
   }
-  const tools = Object.create(null)
+  const tools = new Proxy(Object.create(null), {get(target, name) {
+    if (typeof name === 'string' && !Object.hasOwn(target, name)) {
+      throw new Error('Tool ' + JSON.stringify(name) + ' is not declared for this routine. Declare it in tools and bind it through the composition. Available tools: ' + JSON.stringify(options.tools ?? []))
+    }
+    return Reflect.get(target, name)
+  }})
   for (const name of options.tools ?? []) Object.defineProperty(tools, name, {enumerable: true, value: (args?: unknown) => {
     const request = clone({target: name, ...(args === undefined ? {} : {args})}) as CallRequest
     const index = requests.length, previous = saved?.requests[index]

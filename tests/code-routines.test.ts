@@ -193,7 +193,7 @@ test('guest exceptions and output schema diagnostics survive worker transport an
       ['export default function(){ const missing = undefined; return missing.outcome }', /JavaScript step failed:.*outcome.*undefined.*routine\.js:1/],
       ['export default function(){ return Math.random() }', /Source:.*Math\.random/],
       ['export default function(){ return {pendingEntry:undefined} }', /Expected a JSON value at \$\["pendingEntry"\]; received undefined/],
-      ['export default function(input,tools){ return tools.missing(input) }', /not a function/],
+      ['export default function(input,tools){ return tools.missing(input) }', /Tool "missing" is not declared.*Available tools: \[\]/],
       ['export default function(){ return 42 }', /string/],
       ['export default function(){ throw new Error("x".repeat(10000)) }', /xxx/],
     ] as const) {

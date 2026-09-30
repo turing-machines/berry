@@ -4,6 +4,7 @@ import { validateValue, type ToolDefinition } from '../../machine/control/tool-d
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { recoverInference } from '../models/recovery.ts'
 import { requestError } from './error.ts'
 import { transportError } from '../models/transport.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
@@ -12,6 +13,7 @@ import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification implements Classification {
+  readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'classify', description: 'Answer typed questions about the supplied state.',
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #descriptor: ClassificationDescriptor

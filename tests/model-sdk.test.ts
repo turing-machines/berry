@@ -5,6 +5,7 @@ import { models } from '../composition/models.ts'
 import type { GenerationInput, GenerationTurn } from '../machine/models/generation.ts'
 import { Context } from '../machine/context/context.ts'
 import type { Json } from '../machine/memory/value.ts'
+import {outputText} from '../adapters/models/format.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const input: GenerationInput = { instructions: 'Answer.', input: 'hello', tools: [], turns: [] }
@@ -12,6 +13,21 @@ const connections = [
   { provider: 'anthropic', id: 'claude-haiku-4-5-20251001' },
   { provider: 'openrouter', id: 'anthropic/claude-haiku-4.5' },
 ] as const
+
+test('structured completion accepts one complete JSON fence without guessing or weakening its schema', () => {
+  const schema = {type: 'object' as const, properties: {done: {type: 'boolean' as const}}, required: ['done'], additionalProperties: false}
+  for (const fence of ['```json\n', '```\n', '~~~json\r\n']) {
+    const text = fence + '{"done":true}\n' + fence.slice(0,3)
+    assert.equal(outputText(text, schema), '{"done":true}')
+    assert.throws(() => outputText(text.replace('true', '"true"'), schema), /expected boolean/)
+    assert.throws(() => outputText('Here is the result:\n' + text, schema), /valid JSON/)
+    assert.throws(() => outputText(text + '\n' + text, schema), /valid JSON/)
+    assert.throws(() => outputText(text + '\nextra', schema), /valid JSON/)
+  }
+  assert.throws(() => outputText('```json\n{"done":true,}\n```', schema), /valid JSON/)
+  assert.throws(() => outputText('```javascript\n{"done":true}\n```', schema), /valid JSON/)
+  assert.equal(outputText('```json\n{"result":[1,2]}\n```', {type:'array',items:{type:'number'}}), '[1,2]')
+})
 
 test('long OpenRouter inference survives the SDK default timeout and remains cancellable without retry', async t => {
   t.mock.timers.enable({apis: ['setTimeout']})
@@ -65,6 +81,27 @@ test('OpenRouter derives final-answer guidance and transport validation from the
 })
 
 for (const selection of connections) {
+  test(`${selection.provider} retains the exact fenced completion alongside the validated JSON value`, async () => {
+    const anthropic = selection.provider === 'anthropic'
+    const text = '```json\n{"done":true}\n```'
+    const continuation = anthropic ? [{type:'text',text}] : {role:'assistant',content:text}
+    let requests = 0
+    const selected = models(source, {[selection.provider]:'fixture-key'}, async () => {
+      requests++
+      return Response.json(anthropic
+        ? {id:'response',type:'message',role:'assistant',content:continuation,stop_reason:'end_turn',usage:{input_tokens:1,output_tokens:1}}
+        : {choices:[{finish_reason:'stop',message:continuation}]})
+    }).resolve(selection, {operation:'generation',tools:false,structured_output:true})
+    const output = {type:'object' as const,properties:{done:{type:'boolean' as const}},required:['done'],additionalProperties:false}
+    const result = await selected.generation.execute(selected.generation.prepare({...input,output},selected.settings),
+      {id:'fenced-output',signal:new AbortController().signal})
+    assert.equal(result.isError,false)
+    assert.equal((result.content as {text:string}).text,'{"done":true}')
+    assert.deepEqual((result.content as {continuation:Json}).continuation,continuation)
+    assert.equal((result.content as {error?:string}).error,undefined)
+    assert.equal(requests,1)
+  })
+
   test(`${selection.provider} preserves arbitrary unschematized tool arguments through its object envelope`, async () => {
     const anthropic = selection.provider === 'anthropic'
     let argument: Json | undefined

@@ -10,26 +10,27 @@ const version: Schema = { type: 'string', description: 'Complete version returne
 
 export function fileTools(workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
-    perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>): Tool {
+    perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>, repeatable = false): Tool {
     const definition = { name, description: `${description} Workspace root: ${JSON.stringify(workspace.root)}. Paths may be relative to this root or absolute within it.`,
       input: { type: 'object' as const, properties, required, additionalProperties: false }, output: { type: 'object' as const } }
-    return { definition, async execute(args, call) {
+    const execute: Tool['execute'] = async (args, call) => {
       validateInput(definition, args)
       try { return { isError: false, content: await perform(args as Record<string, Json>, call.signal) } }
       catch (error) {
         if (error instanceof Refusal) return { isError: true, content: error.message }
         throw error
       }
-    } }
+    }
+    return {definition, execute, ...(repeatable ? {recover: execute} : {})}
   }
   return [
     tool('create_directory', 'Create the requested directory including all missing parents. Pass the deepest needed path in one call; do not call separately for its parents. Existing directories are accepted; links and files are refused.',
-      { path: workspacePath }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s)),
+      { path: workspacePath }, ['path'], (a, s) => workspace.createDirectory(a.path as string, s), true),
     tool('list_directory', 'List a bounded page of workspace directory entries.',
-      { path: {...workspacePath, description: workspacePath.description + ' Omit path or pass an empty string to list the root.'}, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s)),
+      { path: {...workspacePath, description: workspacePath.description + ' Omit path or pass an empty string to list the root.'}, limit }, [], (a, s) => workspace.list(a.path as string ?? '.', a.limit as number ?? 200, s), true),
     tool('read_text_file', `Read a UTF-8 file window of at most ${workspace.maxTextBytes} bytes and its whole-file version. Use the version for writes. Lines are zero-based; next is the next unread line. Missing next means EOF: no further page is needed. total_lines and bytes describe the whole file, not the current page. An oversized single line is refused; process large data with code instead of copying it through model text.`,
       { path: workspacePath, offset: { type: 'integer', minimum: 0 }, limit }, ['path'],
-      (a, s) => workspace.window(a.path as string, a.offset as number ?? 0, a.limit as number ?? 200, s)),
+      (a, s) => workspace.window(a.path as string, a.offset as number ?? 0, a.limit as number ?? 200, s), true),
     tool('read_media_file', 'Read at most 1 MiB of file bytes as native media content. Supply its MIME mediaType; the selected model must support it. Does not infer MIME type or fetch a URL.',
       { path: workspacePath, mediaType: text }, ['path', 'mediaType'], async (a, s) => {
         const path = a.path as string, mediaType = a.mediaType as string
@@ -37,7 +38,7 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
         const file = await workspace.bytes(path, s)
         return { parts: [{ text: JSON.stringify({ path, version: file.version, bytes: file.bytes }) },
           { mediaType, raw: file.content.toString('base64'), filename: path }] }
-      }),
+      }, true),
     tool('write_file', 'Create or fully replace UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; replace using the version from the last successful read, write or edit. For a small correction use edit_file with that version instead of reproducing the entire file.',
       { path: workspacePath, content: text, version }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),

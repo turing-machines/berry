@@ -15,6 +15,7 @@
     "test:client": "node scripts/client-ui.ts",
     "test:agents:ui": "node scripts/agents-ui.ts",
     "test:scroll:ui": "node scripts/scroll-ui.ts",
+    "test:startup:ui": "node scripts/startup-ui.ts",
     "test:observations:live": "node --env-file-if-exists=.env scripts/observations-live.ts",
     "test:web:ui": "node scripts/web-ui.ts",
     "test:inline:ui": "node scripts/inline-ui.ts",

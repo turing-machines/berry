@@ -15,6 +15,7 @@ import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMess
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { recoverInference } from '../models/recovery.ts'
 import { requestError } from './error.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
@@ -24,6 +25,7 @@ import { contextError, inputLimit } from '../../machine/models/input.ts'
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
 export class OpenRouterGeneration implements Generation {
+  readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
   readonly #descriptor: GenerationDescriptor

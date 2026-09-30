@@ -3,6 +3,8 @@ import type { Storage } from '../conversation.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
 
+export type Startup = Readonly<{ status: string; phase: string; startedAt?: number }>
+
 export interface Environment {
   request: typeof fetch
   identity(): string
@@ -12,18 +14,21 @@ export interface Environment {
   onResume(listener: () => void): () => void
   pick(): Promise<readonly Part[]>
   download(part: Exclude<Part, { text: string }>): Promise<void>
-  local?: Readonly<{ connection(): Promise<Connection | null>; configure(key: string): Promise<Connection> }>
+  local?: Readonly<{ connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+    onStartup(listener: (state: Startup) => void): () => void }>
 }
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
     onResume(listener: () => void): () => void
+    onStartup(listener: (state: Startup) => void): () => void
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
 }
 
 const MAXIMUM = 3 * 1024 * 1024
 export const environment: Environment = {
-  ...(window.berry ? { local: { connection: () => window.berry!.connection(), configure: (key: string) => window.berry!.configure(key) } } : {}),
+  ...(window.berry ? { local: { connection: () => window.berry!.connection(), configure: (key: string) => window.berry!.configure(key),
+    onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener) } } : {}),
   request: (url, init) => fetch(url, init),
   identity: () => crypto.randomUUID(),
   onResume: listener => {

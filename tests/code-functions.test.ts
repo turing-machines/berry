@@ -64,6 +64,15 @@ test('tool awaits replay retained results in completion order and do not repeat 
   assert.throws(()=>modified({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]}),/replay/)
 })
 
+test('undeclared code capabilities fail with the exact missing tool and declared interface', async () => {
+  for (const execute of [evaluator, runtime]) {
+    const step = execute.compile('export default async (_, tools) => tools.get_state({key:"note"})', {tools:['known']})
+    await assert.rejects(async () => step(base), /Tool "get_state" is not declared.*Available tools: \["known"\]/)
+    const inspect = execute.compile('export default (_, tools) => ({present: "get_state" in tools, keys: Object.keys(tools)})', {tools:['known']})
+    assert.deepEqual((await inspect(base)).result, {status:'completed',content:{present:false,keys:['known']}})
+  }
+})
+
 test('caught failures are ordinary errors; uncaught dependency outcomes survive without auto-retry or lost siblings', async () => {
   const bindings = [binding('bad',async()=>({isError:true,content:'Rejected purchase'})),binding('good',async()=>({isError:false,content:'ok'}))]
   const m=await machine(bindings)

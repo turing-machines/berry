@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Text, TextInput, View } from 'react-native'
+import { Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from './src/api.ts'
 import { Conversation } from './src/conversation.ts'
-import { environment } from './src/platform/environment'
+import { environment, type Startup as StartupState } from './src/platform/environment'
 import { ThemeProvider, useTheme } from './src/theme.tsx'
 import { Workspace } from './src/components/workspace.tsx'
 import { Button } from './src/components/button.tsx'
+import { Startup } from './src/components/startup.tsx'
 
 function Client() {
   const { color } = useTheme()
@@ -18,8 +19,11 @@ function Client() {
   const [remote, setRemote] = useState(!environment.local)
   const [providerKey, setProviderKey] = useState('')
   const [starting, setStarting] = useState(false)
+  const [startup, setStartup] = useState<StartupState>()
+  const [localFailure, setLocalFailure] = useState(false)
   const current = useRef<Conversation | undefined>(undefined)
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
+  useEffect(() => environment.local?.onStartup(setStartup), [])
   const connect = async (settings: Connection, remember = true) => {
     try {
       setError('')
@@ -35,9 +39,9 @@ function Client() {
     let live = true
     void environment.connection().then(async settings => {
       const selected = settings ?? await environment.local?.connection()
-      if (live && selected) { setRemote(settings !== null); setConnection(selected); void connect(selected, settings !== null) }
+      if (live && selected) { setRemote(settings !== null); setConnection(selected); await connect(selected, settings !== null) }
     })
-      .catch(error => { if (live) setError(error instanceof Error ? error.message : 'Saved connection could not be opened') }).finally(() => { if (live) setReady(true) })
+      .catch(error => { if (live) { setLocalFailure(!!environment.local); setError(error instanceof Error ? error.message : 'Saved connection could not be opened') } }).finally(() => { if (live) setReady(true) })
     return () => { live = false; current.current?.close() }
   }, [])
   const disconnect = () => {
@@ -47,17 +51,19 @@ function Client() {
   const startLocal = async () => {
     if (!environment.local || starting) return
     setStarting(true)
+    setLocalFailure(false)
     setError('')
     try {
       const settings = providerKey ? await environment.local.configure(providerKey) : await environment.local.connection()
       if (!settings) throw new Error('Enter your OpenRouter API key to start the local machine')
       setProviderKey('')
       await connect(settings, false)
-    } catch (error) { setError(error instanceof Error ? error.message : 'Local machine could not start') }
+    } catch (error) { setLocalFailure(true); setError(error instanceof Error ? error.message : 'Local machine could not start') }
     finally { setStarting(false) }
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
-    {!ready ? <ActivityIndicator color={color.accent} style={{ flex: 1 }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} />
+    {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
+      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}

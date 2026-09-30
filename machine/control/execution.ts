@@ -118,7 +118,7 @@ export class Execution {
         ports[current.id] = consumeMessages(port, event.consumeMessages)
       }
       for (const call of event.calls) {
-        if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined) throw new Error('Invalid new call')
+        if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined) throw new Error('Invalid new call')
         if (call.rejected !== undefined && (call.rejected !== true || call.childId !== null || call.output)) throw new Error('Invalid rejected call')
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
@@ -141,6 +141,12 @@ export class Execution {
       const index = current.calls.findIndex(call => call.id === event.callId)
       const call = current.calls[index]
       if (!call || call.outcome) throw new Error('Call is not open')
+      if (event.type === 'call.recovering') {
+        if (current.outcome || !call.dispatched || call.childId || call.rejected || event.at >= current.limits.deadline) throw new Error('Call cannot be recovered')
+        this.#view = immutable({...current, calls: current.calls.map(item => item.id === call.id
+          ? {...item, recoveries: (item.recoveries ?? 0) + 1} : item)})
+        return
+      }
       if (event.type === 'call.dispatched' && (call.dispatched || call.childId || call.rejected)) throw new Error('Call cannot be dispatched')
       const calls = [...current.calls]
       calls[index] = event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome }

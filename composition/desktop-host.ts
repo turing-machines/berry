@@ -11,6 +11,9 @@ import { Reset } from './reset.ts'
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
 const endpoint = join(directory, 'connection.json')
+const progress = (phase: string) => {
+  if (process.connected) process.send!({ type: 'progress', phase })
+}
 let host: Host | undefined, installed: Awaited<ReturnType<typeof components>> | undefined
 let stopping = false
 const stop = () => { stopping = true; void host?.close() }
@@ -36,15 +39,20 @@ try {
   do {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
+    progress('components')
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
+    progress('assembly')
     const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    progress('history')
     const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files)
     try {
+      progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
+    progress('services')
     const url = await host.listen(port)
     port = Number(new URL(url).port)
     if (stopping) await host.close()

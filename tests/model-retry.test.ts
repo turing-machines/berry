@@ -85,7 +85,7 @@ test('permanent failures stop once; rate limits and transport failures have boun
   }
 })
 
-test('Retry-After, cancellation, deadline, call allowance and restart cannot send an unadmitted retry', async t => {
+test('Retry-After, cancellation, deadline, call allowance and restart cannot send an unadmitted retry', {timeout: 8000}, async t => {
   for (const stop of ['cancel', 'deadline', 'calls', 'restart']) {
     let requests = 0
     const f = await fixture(t, async () => { requests++; return Response.json({ error: { message: 'limited' } },
@@ -103,7 +103,14 @@ test('Retry-After, cancellation, deadline, call allowance and restart cannot sen
         await f.control.close()
         const restored = await setup(f.bindings, new MemoryStore(records))
         t.after(() => restored.control.close())
-        assert.equal((await restored.control.run(id)).status, 'unknown')
+        const recovering = restored.control.run(id)
+        await until(() => restored.control.view(id).calls.length === 3 && restored.control.view(id).calls[2]!.dispatched)
+        assert.equal(requests, 1, 'Restart must not bypass the accepted provider wait')
+        assert.equal(restored.control.view(id).calls[1]!.recoveries, 1)
+        const args = await restored.control.value(restored.control.view(id).calls[2]!.args!) as {retry: {delay_ms: number}}
+        assert.equal(args.retry.delay_ms, 60000)
+        await restored.control.cancel(id)
+        assert.equal((await recovering).status, 'cancelled')
       }
     }
     assert.notEqual((await running).status, 'completed')
@@ -139,7 +146,13 @@ test('retry delays validate headers, use exponential backoff and stop before sen
   assert.equal(modelRetry(transport, three), undefined)
   assert.equal(modelRetry(transport, fifth), undefined, 'changing error status cannot reset the allowance')
   assert.equal(modelRetry({ ...received, outcome: { ...received.outcome, status: 'unknown' } }), undefined)
-  for (const bad of [{ attempt: 0, delay_ms: 1 }, { attempt: 1, delay_ms: -1 }, { attempt: 1, delay_ms: 1, extra: true }]) assert.throws(() => readRetry(bad))
+  const interrupted = {id: 'interrupted', outcome: {status: 'failed' as const,
+    content: {error: {type: 'interrupted_inference', message: 'Lost owner'}}}}
+  const recovered = modelRetry(interrupted)!
+  assert.deepEqual(readRetry(recovered), {attempt: 0, delay_ms: 0})
+  assert.deepEqual(modelRetry(received, recovered), first, 'Recovery cannot spend the provider failure allowance')
+  assert.deepEqual(modelRetry(interrupted, fifth), fifth, 'Recovery cannot reset the provider failure allowance')
+  for (const bad of [{ attempt: -1, delay_ms: 1 }, { attempt: 1, delay_ms: -1 }, { attempt: 1, delay_ms: 1, extra: true }]) assert.throws(() => readRetry(bad))
   const abort = new AbortController(); abort.abort()
   await assert.rejects(waitForRetry(first, { now: () => now, wait: async () => { throw new Error('must not wait') } }, abort.signal), /abort/i)
 })

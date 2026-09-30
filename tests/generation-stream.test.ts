@@ -196,9 +196,9 @@ test('cancelling generation closes the SDK connection and preserves partial outp
   try { assert.equal((await reopened.control.run(c.id)).status, 'cancelled') } finally { await reopened.control.close() }
 })
 
-test('provider interruption after progress remains unknown across reopening and never restarts inference', { timeout: 5000 }, async t => {
+test('host loss during streaming restores context and retries inference without erasing visible output', { timeout: 5000 }, async t => {
   const c = await fixture(t, [], source, undefined, outputPort)
-  const { response } = await c.request()
+  const { response, body } = await c.request()
   const reader = c.reader()
   await reader.read()
   const first = reader.read()
@@ -208,10 +208,17 @@ test('provider interruption after progress remains unknown across reopening and 
   await c.control.close()
   const second = await setup(c.bindings, new MemoryStore(records))
   t.after(async () => await second.control.close())
-  assert.equal((await second.control.run(c.id)).status, 'unknown')
+  const running = second.control.run(c.id)
+  const next = await c.request()
+  assert.deepEqual(next.body, body)
+  c.event(next.response, chunk({role: 'assistant', content: 'Done'}, 'stop'))
+  c.end(next.response)
+  assert.deepEqual(await running, {status: 'completed', content: 'Done'})
   assert.equal((await second.control.read(c.callId)).records[0]!.content, 'Partial')
   assert.equal((await second.control.read(c.id)).records[0]!.content, 'Partial')
-  assert.equal(c.requests.length, 1)
+  assert.equal(c.requests.length, 2)
+  assert.equal(second.control.unresolvedCalls.length, 0)
+  assert.equal(second.control.view(c.id).calls[0]!.recoveries, 1)
 })
 
 test('a transport interruption before publication retries only inference, retaining prior effects and diagnostics', { timeout: 8000 }, async t => {

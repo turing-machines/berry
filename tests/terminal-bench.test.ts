@@ -85,7 +85,9 @@ test('production compaction uses catalog output allowance and resumes with a rec
 })
 
 test('benchmark timeout cancels inference and preserves the terminal outcome', async t => {
-  const config = { ...fixture(t), deadline: Date.now() + 300 }
+  // Leave time for SQLite/compiler startup under the concurrent full suite;
+  // this case verifies cancellation of an admitted inference, not boot speed.
+  const config = { ...fixture(t), deadline: Date.now() + 3000 }
   let aborted = false
   const send: typeof fetch = async input => new Promise((_resolve, reject) => {
     const signal = (input as Request).signal

@@ -28,7 +28,10 @@ else {
     const browserEndpoint = await browser.listen()
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', 'BERRY_SERVER_PORT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
     machine = new DesktopMachine({ directory: join(directory, 'machine'), origin: assets.url,
-      runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => resident?.refresh(),
+      runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
+        resident?.refresh()
+        if (!window.isDestroyed()) window.webContents.send('machine:status', machine.startup)
+      },
       credentials: async () => {
         if (process.env.OPENROUTER_API_KEY) return { openrouter: process.env.OPENROUTER_API_KEY }
         try { return { openrouter: safeStorage.decryptString(await readFile(credentials)) } }
@@ -46,10 +49,18 @@ else {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
         || new URL(event.senderFrame.url).origin !== assets.url) throw new Error('Untrusted desktop request')
     }
-    ipcMain.handle('machine:connect', event => { trusted(event); return machine.ensure() })
+    // Errors are application data across IPC; Electron's invocation wrapper is
+    // not a useful user-facing explanation.
+    const local = async operation => {
+      try { return { connection: await operation() } }
+      catch (error) { return { error: error instanceof Error ? error.message : 'Local machine could not start' } }
+    }
+    ipcMain.on('machine:observe', event => { trusted(event); event.sender.send('machine:status', machine.startup) })
+    ipcMain.handle('machine:connect', event => { trusted(event); return local(() => machine.ensure()) })
     ipcMain.handle('browser:present', (event, bounds) => { trusted(event); browser.present(bounds) })
-    ipcMain.handle('machine:configure', async (event, key) => {
+    ipcMain.handle('machine:configure', (event, key) => {
       trusted(event)
+      return local(async () => {
       if (typeof key !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(key)) throw new Error('Enter a valid OpenRouter API key')
       if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') {
         throw new Error('An OS secret store is required to save a provider key')
@@ -58,6 +69,7 @@ else {
       await writeFile(credentials + '.tmp', safeStorage.encryptString(key), { mode: 0o600 })
       await rename(credentials + '.tmp', credentials)
       return machine.ensure()
+      })
     })
     resident = new Resident({ app, window, Tray, Menu, machine, icon: icon.resize({ width: process.platform === 'darwin' ? 18 : 32 }),
       ensure: () => machine.ensure(), failed: error => dialog.showErrorBox('Berry machine', error.message),

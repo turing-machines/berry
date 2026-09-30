@@ -16,6 +16,7 @@ export class Host {
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
   #running: Promise<void> | undefined
+  #ready = false
   #closing: Promise<void> | undefined
   #stopping = false
   #fault: unknown
@@ -35,7 +36,6 @@ export class Host {
     void this.closed.catch(() => {})
     this.attach(this.server)
     this.#unwatch = machine.watch(error => { if (error) this.#fail(error); else this.#drive() })
-    this.#drive()
   }
 
   attach(listener: Pick<Server, 'closed' | 'close'>): void {
@@ -46,11 +46,14 @@ export class Host {
 
   async listen(port = 0): Promise<string> {
     for (const resource of this.#resources) await resource.open?.()
-    return this.server.listen(port)
+    const url = await this.server.listen(port)
+    this.#ready = true
+    this.#drive()
+    return url
   }
 
   #drive(): void {
-    if (this.#running || this.#stopping) return
+    if (!this.#ready || this.#running || this.#stopping) return
     this.#running = Promise.resolve().then(async () => {
       while (!this.#stopping) {
         const execution = this.#machine.queries.list({ active: true, roots: true, limit: 1 }).items[0]

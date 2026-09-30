@@ -163,8 +163,11 @@ export default async function(input, tools) { return tools['private_child'](inpu
   const refusedChild = await denied.tool.execute({target: childId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusedChild.isError, true)
   assert.match(JSON.stringify(refusedChild.content), /outside the development grant/)
-  assert.equal(Endpoint.isRequest('input:forged'), false)
-
+  const direct = await machine.startInstalled(receipt.root, 'agent', 'Direct input', limits, 'arbitrary-transport-receipt')
+  await machine.run(direct)
+  assert.equal((await execute('inspect_agent', {target: direct})).isError, false,
+    'Inspection depends on exact prepared exports and grants, not the request ID spelling')
+  assert.equal((await denied.tool.execute({target: direct}, {id: 'denied', signal: new AbortController().signal})).isError, true)
 })
 
 test('review inspection projects retained output bytes without changing arguments, artifacts or ordinary inspection', async t => {

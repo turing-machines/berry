@@ -1,0 +1,78 @@
+import {readFileSync} from 'node:fs'
+import {setTimeout as delay} from 'node:timers/promises'
+import {compose} from '../../composition/compose.ts'
+import {Host} from '../../composition/host.ts'
+import {models} from '../../composition/models.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {composeRoutines} from '../../native/compose.ts'
+import {parseRoutine} from '../../native/parse.ts'
+import type {Binding} from '../../machine/control/step.ts'
+
+const [mode, path, endpoint, previous] = process.argv.slice(2)
+if (!path || !endpoint || !process.send) throw new Error('Missing recovery witness arguments')
+const clock = new SystemClock()
+const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture-key'},
+  (_url, init) => fetch(endpoint, init), ['openrouter-deepseek-v4.1-flash-stream'])
+const port = {input: true, output: true, limits: {messages: 128, bytes: 65536, pending: 16}}
+const machine = await compose(path, machine => {
+  const effect: Binding = {id: 'effect', version: '1', tool: {
+    definition: {name: 'effect', description: 'Record a durable effect', input: {type: 'object'}},
+    async execute() {
+      const prior = await machine.state!.get('test', 'effects')
+      return {isError: false, content: await machine.state!.set('test', 'effects', prior.version, Number(prior.value ?? 0) + 1)}
+    }}}
+  const child = composeRoutines([parseRoutine(`---
+name: worker
+description: Complete the task with one durable effect.
+model:
+  select:
+    operation: generation
+    interaction: stream
+tools:
+  - effect
+port:
+  input: false
+  output: true
+  limits:
+    messages: 128
+    bytes: 65536
+    pending: 1
+---
+Record the effect exactly once, then return READY.
+`)], catalog, [effect], ['effect', 'openrouter-deepseek-v4.1-flash-stream']).routines[0]!
+  const root: Binding = {id: 'main', version: '1', port, definition: {name: 'main', description: 'Retained parent'},
+    step: ({state, results, messages}) => state === null
+      ? {state: {accepted: true}, consume: [], calls: [{target: child.binding.id, args: 'Complete the durable task', output: true}]}
+      : {state, consume: results.map(r => r.id), consumeMessages: messages.map(m => m.id), calls: [],
+        result: {status: 'completed', content: {child: results[0]!.outcome, messages}}}}
+  return [...catalog.bindings, effect, child.binding, root]
+}, 2)
+const permissions = ['worker', 'effect', 'openrouter-deepseek-v4.1-flash-stream']
+const allowance = {calls: 32, steps: 64, concurrency: 2, timeout: 60000}
+const id = mode === 'start'
+  ? await machine.start('main', 'Original input', permissions, {...allowance, deadline: clock.now() + allowance.timeout}) : previous!
+const host = new Host(machine, {entry: {target: 'main', permissions}, token: 'r'.repeat(32), limits: allowance}, clock)
+await host.listen()
+try {
+  const until = Date.now() + 20000
+  if (mode === 'start') {
+    while (!(await machine.read(id)).records.some(r => r.content === 'Already visible.')) {
+      if (Date.now() > until) throw new Error('Partial stream was not retained')
+      await delay(5)
+    }
+    await machine.send(id, {id: 'follow-up', content: 'Keep this queued input'})
+    process.send!({type: 'checkpoint', id, machineId: machine.id, executions: machine.executions.map(e => e.id),
+      calls: machine.executions.flatMap(e => e.calls.map(c => c.id))})
+    await new Promise(() => {})
+  } else {
+    while (!machine.inspect(id).outcome) {
+      if (Date.now() > until) throw new Error('Automatic recovery did not complete')
+      await delay(5)
+    }
+    process.send!({type: 'result', machineId: machine.id, executions: machine.executions,
+      view: await machine.read(id), effects: await machine.state!.get('test', 'effects'), unresolved: machine.unresolvedCalls.length})
+  }
+} finally {
+  await host.close()
+  process.disconnect()
+}

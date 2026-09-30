@@ -12,6 +12,7 @@ export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'port.message'; portId: string; message: PortRecord }>
   | Readonly<{ type: 'port.consumed'; portId: string; messages: readonly string[] }>
   | Readonly<{ type: 'call.dispatched'; callId: string }>
+  | Readonly<{ type: 'call.recovering'; callId: string }>
   | Readonly<{ type: 'call.completed'; callId: string; outcome: Outcome; observed: boolean }>
   | Readonly<{ type: 'call.observed'; callId: string; outcome: Outcome }>
   | Readonly<{ type: 'call.reconciled'; callId: string; reason: string }>
@@ -27,7 +28,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
   if (!isObject(value)) throw new Error('Invalid execution event')
   const event = value as unknown as Event
   if (typeof event.executionId !== 'string' || !Number.isSafeInteger(event.at)
-    || !['execution.started', 'execution.stepped', 'execution.advanced', 'call.dispatched', 'call.completed', 'call.observed', 'call.reconciled', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
+    || !['execution.started', 'execution.stepped', 'execution.advanced', 'call.dispatched', 'call.recovering', 'call.completed', 'call.observed', 'call.reconciled', 'execution.completed', 'port.message', 'port.consumed'].includes(event.type)) {
     throw new Error('Invalid execution event envelope')
   }
   const fields: Record<Event['type'], readonly string[]> = {
@@ -38,6 +39,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
     'execution.completed': ['outcome'],
     'execution.advanced': ['target', 'input', 'permissions', 'offset', 'outcome'],
     'call.dispatched': ['callId'],
+    'call.recovering': ['callId'],
     'call.completed': ['callId', 'outcome', 'observed'],
     'call.observed': ['callId', 'outcome'],
     'call.reconciled': ['callId', 'reason'],

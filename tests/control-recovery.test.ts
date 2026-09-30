@@ -1,0 +1,163 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {setTimeout as delay} from 'node:timers/promises'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import type {Tool, ToolResult} from '../machine/control/tool.ts'
+import {setup, program, tool, limits, FaultStore} from './helpers.ts'
+import {Host} from '../composition/host.ts'
+import {Machine} from '../machine/machine.ts'
+
+const relay = (name: string, targets: string[]) => program(({state, results}) => {
+  if (state === null) return {state: 0, consume: [], calls: targets.map(target => ({target, args: {task: 'retained'}}))}
+  const count = Number(state) + results.length
+  return {state: count, consume: results.map(r => r.id), calls: [],
+    ...(count === targets.length ? {result: {status: 'completed' as const, content: ['READY']}} : {})}
+}, name)
+
+test('automatic host recovery waits until retained resources are ready', async t => {
+  const entered = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>()
+  let open = false, effects = 0
+  const bindings = [relay('main', ['effect']), tool(async () => {
+    assert.equal(open, true, 'Execution cannot race resource restoration')
+    effects++
+    return {isError: false, content: 'READY'}
+  }, 'effect')]
+  const f = await setup(bindings), machine = new Machine(f.control)
+  const id = await machine.start('main', undefined, ['effect'], limits)
+  const host = new Host(machine, {entry: {target: 'main', permissions: ['effect']}, token: 'h'.repeat(32),
+    limits: {calls: 20, steps: 20, concurrency: 4, timeout: 10000}}, f.clock, [{name: 'restored',
+      open: async () => {entered.resolve(); await ready.promise; open = true}, read: async () => null,
+      send: async () => null, async *subscribe() {yield null}}])
+  t.after(async () => {ready.resolve(); await host.close()})
+  const listening = host.listen()
+  await entered.promise
+  await delay(10)
+  assert.equal(effects, 0)
+  assert.equal(machine.inspect(id).steps, 0)
+  ready.resolve(); await listening
+  for (let n = 0; n < 100 && !machine.inspect(id).outcome; n++) await delay(5)
+  assert.equal(machine.inspect(id).outcome?.status, 'completed')
+  assert.equal(effects, 1)
+})
+
+test('restart reconciles nested calls by their original identities without repeating accepted work', async () => {
+  const receipts = new Map<string, ToolResult>(), recovered: string[] = []
+  let writes = 0, finished = 0
+  const operation: Tool = {definition: {name: 'operation', description: 'External idempotent operation'},
+    async execute(args, call) {
+      writes++
+      receipts.set(call.id, {isError: false, content: args as {task: string}})
+      return new Promise(() => {})
+    },
+    async recover(args, call) {
+      assert.deepEqual(args, {task: 'retained'})
+      recovered.push(call.id)
+      return receipts.get(call.id)
+    }}
+  const bindings = [relay('main', ['finished', 'child']), relay('child', ['operation', 'operation']),
+    tool(async () => {finished++; return {isError: false, content: 'DONE'}}, 'finished'),
+    {id: 'operation', version: '1', tool: operation}]
+  const first = await setup(bindings)
+  const id = await first.control.start('main', undefined, bindings.map(b => b.id), limits)
+  while (receipts.size < 2) {await first.control.pump(); await delay(1)}
+  const calls = first.control.executions.flatMap(e => e.calls.map(c => c.id))
+  const children = first.control.executions.map(e => e.id)
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  const next = await setup(bindings, new MemoryStore(records))
+  assert.equal((await next.control.run(id)).status, 'completed')
+  assert.equal(writes, 2)
+  assert.equal(finished, 1)
+  assert.deepEqual(recovered.sort(), [...receipts.keys()].sort())
+  assert.deepEqual(next.control.executions.map(e => e.id), children)
+  assert.deepEqual(next.control.executions.flatMap(e => e.calls.map(c => c.id)), calls)
+  assert.ok(next.control.executions.flatMap(e => e.calls).filter(c => receipts.has(c.id)).every(c => c.recoveries === 1))
+  assert.equal(next.control.unresolvedCalls.length, 0)
+  const againRecords = await Array.fromAsync(next.store.read())
+  await next.control.close()
+  const again = await setup(bindings, new MemoryStore(againRecords))
+  await again.control.run(id)
+  assert.equal(recovered.length, 2, 'A committed recovery result is never reconciled again')
+  await again.control.close()
+})
+
+test('recovery cannot invent a result or release an uncertain effect', async () => {
+  for (const mode of ['absent', 'undefined', 'throw', 'invalid'] as const) {
+    let executions = 0, recoveries = 0
+    const operation: Tool = {definition: {name: 'effect', description: 'Effect'},
+      async execute() {executions++; return new Promise(() => {})},
+      ...(mode === 'absent' ? {} : {async recover() {
+        recoveries++
+        if (mode === 'throw') throw new Error('Recovery lookup failed')
+        if (mode === 'invalid') return {} as ToolResult
+        return undefined
+      }})}
+    const bindings = [relay('main', ['effect']), {id: 'effect', version: '1', tool: operation}]
+    const first = await setup(bindings)
+    const id = await first.control.start('main', undefined, ['effect'], limits)
+    await first.control.pump()
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    const next = await setup(bindings, new MemoryStore(records))
+    await next.control.run(id)
+    const call = next.control.view(id).calls[0]!
+    assert.equal(call.outcome?.status, 'unknown', mode)
+    assert.equal(next.control.unresolvedCalls.length, 1, mode)
+    assert.equal(executions, 1, mode)
+    assert.equal(recoveries, mode === 'absent' ? 0 : 1, mode)
+    if (mode === 'throw') assert.match(JSON.stringify(call.outcome), /Recovery lookup failed/)
+    await next.control.close()
+  }
+})
+
+test('recovery obeys cancellation, deadlines, exact binding and durable call allowance', async () => {
+  for (const mode of ['cancel', 'deadline', 'binding', 'budget'] as const) {
+    let recoveries = 0
+    const operation = {id: 'effect', version: '1', tool: {definition: {name: 'effect', description: 'Effect'},
+      async execute(): Promise<ToolResult> {return new Promise(() => {})},
+      async recover() {recoveries++; return {isError: false, content: 'DONE'}}}}
+    const bindings = [relay('main', ['effect']), operation]
+    const first = await setup(bindings)
+    const id = await first.control.start('main', undefined, ['effect'], {...limits, ...(mode === 'budget' ? {calls: 1} : {})})
+    await first.control.pump()
+    if (mode === 'cancel') await first.control.cancel(id)
+    const records = await Array.fromAsync(first.store.read())
+    await first.control.close()
+    if (mode === 'binding') operation.version = '2'
+    const next = await setup(bindings, new MemoryStore(records))
+    if (mode === 'deadline') next.clock.time = limits.deadline
+    await next.control.run(id)
+    assert.equal(recoveries, 0, mode)
+    assert.equal(next.control.unresolvedCalls.length, 1, mode)
+    await next.control.close()
+  }
+})
+
+test('a recovery marker must be durable before adapter IO and survives a lost acknowledgement', async () => {
+  for (const after of [false, true]) {
+    let recoveries = 0
+    const bindings = [relay('main', ['effect']), {id: 'effect', version: '1', tool: {
+      definition: {name: 'effect', description: 'Effect'},
+      async execute(): Promise<ToolResult> {return new Promise(() => {})},
+      async recover() {recoveries++; return {isError: false, content: 'RECOVERED'}}}}]
+    const first = await setup(bindings)
+    const id = await first.control.start('main', undefined, ['effect'], limits)
+    await first.control.pump()
+    const store = new FaultStore()
+    for (const record of await Array.fromAsync(first.store.read())) {
+      await store.inner.append(JSON.parse(record).commit.sequence, record)
+    }
+    await first.control.close()
+    const second = await setup(bindings, store)
+    store.failAt = second.history.revision; store.after = after
+    await assert.rejects(second.control.pump(), /persistence|acknowledgement/)
+    assert.equal(recoveries, 0)
+    const records = await Array.fromAsync(store.read())
+    await second.control.close()
+    const third = await setup(bindings, new MemoryStore(records))
+    assert.equal((await third.control.run(id)).status, 'completed')
+    assert.equal(recoveries, 1)
+    assert.equal(third.control.view(id).calls[0]!.recoveries, after ? 2 : 1)
+    await third.control.close()
+  }
+})

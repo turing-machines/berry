@@ -23,6 +23,7 @@ export type Call = Readonly<{
   args: string | null
   childId: string | null
   dispatched: boolean
+  recoveries?: number
   outcome: Outcome | null
   rejected?: true
   reconciliation?: Readonly<{ at: number; reason: string }>

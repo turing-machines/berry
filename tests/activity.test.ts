@@ -5,6 +5,7 @@ import {setup, program, tool, TestClock} from './helpers.ts'
 import {Machine} from '../machine/machine.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/app/src/api.ts'
+import {activityRows} from '../clients/app/src/activity.ts'
 
 test('HTTP activity observes live nested and parallel calls across pages without opening test instances', async t => {
   const gate = Promise.withResolvers<void>(), started = Promise.withResolvers<void>()
@@ -12,7 +13,13 @@ test('HTTP activity observes live nested and parallel calls across pages without
   const relay = (name: string, child: string) => program(({state, results}) => state === null
     ? {state: true, consume: [], calls: [{target: child}]}
     : {state, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}, name)
-  const bindings = [relay('main', 'coordinator'), relay('coordinator', 'worker'),
+  const bindings = [program(({state, results}) => {
+    if (state === null) return {state: 0, consume: [], calls: [{target: 'coordinator'}, {target: 'marker'}]}
+    const count = Number(state) + results.length
+    return {state: count, consume: results.map(item => item.id), calls: [],
+      ...(count === 2 ? {result: {status: 'completed' as const, content: []}} : {})}
+  }, 'main'), relay('coordinator', 'worker'),
+    tool(async () => ({isError: false, content: 'READY'}), 'marker'),
     program(({state, results}) => {
       if (state === null) return {state: 0, consume: [], calls: Array.from({length: 130}, (_, index) => ({target: 'probe', args: String(index)}))}
       const count = Number(state) + results.length
@@ -33,7 +40,12 @@ test('HTTP activity observes live nested and parallel calls across pages without
   await started.promise
   const revision = machine.revision
   const live = await api.calls(id, signal)
-  assert.equal(live.calls.length, 132, 'The client must fetch beyond the first 128 calls')
+  assert.equal(live.calls.length, 133, 'The client must fetch beyond the first 128 calls')
+  const rows = activityRows(live.calls)
+  assert.deepEqual(rows.map(row => row.call.id), live.calls.map(call => call.id), 'Activity preserves journal order across pages')
+  assert.deepEqual(rows.slice(0, 3).map(({call, depth}) => [call.name, depth]),
+    [['coordinator', 0], ['marker', 0], ['worker', 1]], 'A later descendant must not displace an earlier sibling')
+  assert.ok(rows.slice(3).every(row => row.depth === 2), 'Nesting remains visible without grouping')
   const coordinator = live.calls.find(call => call.name === 'coordinator')!
   const worker = live.calls.find(call => call.name === 'worker')!
   assert.equal(coordinator.parentCallId, null)
@@ -52,7 +64,9 @@ test('HTTP activity observes live nested and parallel calls across pages without
   assert.equal(done.outcome?.status, 'completed')
   assert.equal(done.calls.filter(call => call.status === 'failed').length, 1)
   assert.equal(done.calls.find(call => call.status === 'failed')!.outcome!.content, 'Observed failure')
-  assert.equal(new Set(done.calls.map(call => call.id)).size, 132)
+  assert.equal(new Set(done.calls.map(call => call.id)).size, 133)
+  assert.deepEqual(activityRows(done.calls).map(({call, depth}) => [call.id, depth]),
+    rows.map(({call, depth}) => [call.id, depth]), 'Completion and failure do not move existing rows')
   const internal = await machine.start('main', undefined, permissions, {calls: 256, steps: 512, concurrency: 4, deadline: Date.now() + 60000})
   assert.deepEqual((await api.instances(signal)).map(instance => instance.id), [id], 'Direct execution is not an opened instance')
   await machine.cancel(internal)

@@ -16,4 +16,9 @@ export interface Tool {
   // Sanitize external SDK errors here, as with ordinary ToolResult content.
   // Throwing leaves effects unknown; only an explicit result describes success/failure.
   execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult>
+  // Reconcile an accepted dispatch after its owner process was lost. Only this
+  // adapter can establish a result or safely repeat an idempotent operation.
+  // Undefined preserves uncertainty. Never called for terminal calls; returning
+  // a result releases the old reservation. Throws do not establish that fact.
+  recover?(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult | undefined>
 }

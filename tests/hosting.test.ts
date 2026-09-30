@@ -154,6 +154,17 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
   assert.equal((await fetch(second.url + 'api/executions/' + encodeURIComponent(receipt.executionId))).status, 409)
   assert.equal((await f.machine.state!.get('user', 'tracker')).value, 'READY')
   assert.equal(f.machine.executions.length, 1)
+  const inspect = (grants: string[]) => {
+    const binding = developmentTools(developmentAccess(f.machine), grants, {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, clock)
+      .find(binding => binding.id === 'inspect_agent')!
+    assert.ok('tool' in binding)
+    return binding.tool.execute({target: receipt.executionId}, {id: 'review-site', signal: new AbortController().signal})
+  }
+  const review = await inspect(['set_state'])
+  assert.equal(review.isError, false, JSON.stringify(review))
+  assert.equal((review.content as any).root, root)
+  assert.equal((review.content as any).outcome.status, 'completed')
+  assert.equal((await inspect([])).isError, true, 'A site receipt cannot widen the reviewer grants')
   await f.host.close()
   const reopened = await fixture(t, new MemoryStore(await Array.fromAsync(f.store.read())))
   assert.equal((await reopened.machine.state!.get('user', 'tracker')).value, 'READY')

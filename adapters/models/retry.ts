@@ -17,7 +17,7 @@ export function readRetry(value: unknown): Retry | undefined {
   if (value === undefined) return undefined
   const retry = value as Retry
   if (!retry || Object.keys(retry).some(key => !['attempt', 'delay_ms'].includes(key))
-    || !Number.isSafeInteger(retry.attempt) || retry.attempt < 1
+    || !Number.isSafeInteger(retry.attempt) || retry.attempt < 0
     || !Number.isSafeInteger(retry.delay_ms) || retry.delay_ms < 0 || retry.delay_ms > 2147483647) throw new Error('Invalid model retry')
   return { attempt: retry.attempt, delay_ms: retry.delay_ms }
 }

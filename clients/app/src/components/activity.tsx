@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation } from '../api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
-import { activityUsage, activityWait } from '../activity.ts'
+import { activityRows, activityUsage, activityWait } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
 
 // The journal owns call identities and parentage. This view only observes;
@@ -33,20 +33,7 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
     void refresh()
     return () => { controller.abort(); clearTimeout(timer) }
   }, [api, executionId])
-  const children = new Map<string | null, Observation['calls'][number][]>()
-  for (const call of view?.calls ?? []) {
-    const siblings = children.get(call.parentCallId) ?? []
-    siblings.push(call); children.set(call.parentCallId, siblings)
-  }
-  const rows: {call: Observation['calls'][number]; depth: number}[] = []
-  const stack = (children.get(null) ?? []).toReversed().map(call => ({call, depth: 0}))
-  while (stack.length) {
-    const row = stack.pop()!
-    rows.push(row)
-    for (const call of (children.get(row.call.id) ?? []).toReversed()) {
-      stack.push({call, depth: row.depth + 1})
-    }
-  }
+  const rows = activityRows(view?.calls ?? [])
   const depthWidth = rows.reduce((width, row) => Math.max(width, row.depth * 4), 0)
   const outcome = view?.outcome
   const failed = outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'

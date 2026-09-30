@@ -43,7 +43,12 @@ export function outputSchema(schema: Schema): Schema {
 
 export function outputText(text: string, schema: Schema): string {
   try {
-    const parsed = JSON.parse(text) as Json
+    // A sole fenced JSON document is an unambiguous presentation wrapper.
+    // Never extract from surrounding prose, repair syntax or interpret tools.
+    // Adapters retain the exact received continuation independently of this
+    // validated final-value projection.
+    const fenced = /^\s*(`{3,}|~{3,})(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*\s*$/i.exec(text)
+    const parsed = JSON.parse(fenced?.[2] ?? text) as Json
     if (schema.type === 'object') { validateValue(parsed, schema); return encode(parsed) }
     if (!isObject(parsed) || !hasKeys(parsed, ['result'])) throw new Error('Expected an object containing only result')
     validateValue(parsed.result, schema)

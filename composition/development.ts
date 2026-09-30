@@ -12,7 +12,6 @@ import type { ResourceContent } from '../machine/resources.ts'
 import { readResources } from '../machine/resources.ts'
 import { interfacesSchema, type InterfaceOffer } from '../native/interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
-import { Endpoint } from '../machine/endpoint.ts'
 import { MediaType } from '../utils/media-type.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
@@ -64,7 +63,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
     const definition = immutable({ name, description, input: { type: 'object' as const, properties, required, additionalProperties: false },
       output: { type: 'object' as const } })
-    return { id: name, version: name === 'build_agent' && files ? address({version, files: files.version}) : version, tool: { definition, async execute(args, call) {
+    const invoke: Tool['execute'] = async (args, call) => {
       call.signal.throwIfAborted()
       try {
         validateInput(definition, args)
@@ -72,7 +71,11 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       } catch (error) {
         return { isError: true, content: { error: error instanceof Error ? error.message : 'Development operation failed' } }
       }
-    } } }
+    }
+    // Reads/content admission are repeatable. start_agent also reuses its
+    // original call-derived start receipt, including the accepted deadline.
+    return {id: name, version: name === 'build_agent' && files ? address({version, files: files.version}) : version,
+      tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
   }
   return [
     binding('build_agent', 'Build and retain a native agent or routine library. Returns a composition root; does not install or run it.'
@@ -223,9 +226,13 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           outcome: {...call.outcome, content: textEvidence(call.outcome.content)},
         } : {})})),
       })
-      if (!/^(agent|instance):[a-f0-9]{64}$/.test(rootExecution.requestId ?? '') && !Endpoint.isRequest(rootExecution.requestId)) {
-        const caller = await machine.atCall(call.id)
-        if (!caller.calls.some(item => item.childId === execution.id)) throw new Error('Execution is not an owned child or a recorded invocation through start_agent or an endpoint')
+      // The exact prepared export and grants establish inspection scope. The
+      // request's transport prefix is an opaque deduplication identity, not
+      // authority: site, process and direct starts have the same evidence.
+      const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === rootExecution.target.id))
+      let caller: Awaited<ReturnType<DevelopmentAccess['atCall']>> | undefined
+      try { caller = await machine.atCall(call.id) } catch { /* A direct host invocation may have no recorded caller. */ }
+      if (caller?.calls.some(item => item.childId === execution.id)) {
         // Current artifacts and reported tests are inspected separately. Keep
         // work identities/statuses, but avoid copying every authoring revision
         // and nested inspection into the coordinator again.
@@ -235,8 +242,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         ]}, ...(args.after === undefined ? {} : {after: args.after as number})})
         return present(view)
       }
-      const installed = machine.installations.find(item => item.installation.exports.some(entry => entry.target === rootExecution.target.id))
-      if (!installed) throw new Error('Execution has no installed export')
+      if (!installed) throw new Error('Execution is not an owned child or an invocation of a prepared export')
       authorized(installed.root)
       const view = await machine.observe(execution.id, { signal: call.signal, wait: 30000, details: {exclude: ['generate', 'classify']},
         ...(args.after === undefined ? {} : { after: args.after as number }) })

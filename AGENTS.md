@@ -37,6 +37,51 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Desktop readiness (2026-09-30): startup waits for the owned backend's explicit
+ready/failure/exit signal, with cancellation through explicit stop/quit. Do not
+kill a healthy restoration after an arbitrary wall-clock startup deadline.
+DesktopMachine owns startup state; backend stage events are projected through
+trusted preload IPC into the shared client. Show actual stages and elapsed time,
+never invented completion percentages. Existing-profile failures show retry and
+diagnostic details, not the first-run credential form. Retain the one-writer
+checks, shared start promise, encrypted credentials and bounded shutdown.
+`test:startup:ui` covers long waits, first setup, failure and retry using the
+exported client and a controlled desktop bridge; installed startup is a separate
+witness. See [Clients](docs/CLIENTS.md#native-machine-and-tray).
+
+Developer trace repair (2026-09-30): `inspect_agent` scopes invocation evidence by
+exact prepared export and retained grants, independently of request-ID transport
+spelling; direct-child work inspection stays narrow. Final JSON decoding may
+remove one complete JSON fence, then applies the original schema and preserves
+exact provider continuation. It must not extract from prose or repair syntax.
+Desktop BrowserHost enables guest-local CDP focus emulation at each attachment,
+including reconnect, while retaining viewport ownership and never focusing the
+user's window. Browser checks for this boundary must not add a second Playwright
+observer that silently enables the missing behavior. The independent Windows
+witness is `clients/app/scripts/browser-background.mjs`;
+[trace audit](docs/DEVELOPER_TRACE_AUDIT_2026-09-30.md) records the repairs and
+unresolved provider failures. These checks do not satisfy the desktop product gate.
+
+Machine recovery direction (2026-09-30): a restart must restore the accepted
+machine state and continue unfinished work, including nested executions, native
+context, port queues and retained output. It must not create replacement roots
+or replay accepted effects. Control records `call.recovering` before an exact
+bound Tool's optional `recover` hook, reusing the call identity and reservation
+under the original grants, deadline and shared call allowance. No hook, uncertain
+evidence or failed lookup preserves `unknown`; do not guess an external result.
+Finite OpenRouter generation/classification and Anthropic generation report an
+interrupted inference through this hook. Native execution then admits a fresh
+inference with retained context; partial output stays visible and incomplete Tool
+proposals never execute. This does not prove provider cancellation or single
+billing. Catalog and binding wrappers must preserve the hook. Host opens retained
+resources before driving restored executions. The SQLite SIGKILL witness is
+`tests/crash-recovery.test.ts`; it does not establish recovery of arbitrary host
+process memory, browser sessions, physical power loss or incompatible upgrades.
+Process recovery still follows its driver/restore contract; extending that
+contract requires ownership fencing and durable application state, not blind
+command replay. Deadlines are not silently renewed. See [Tools](docs/TOOLS.md)
+and [History](docs/HISTORY.md) for the delivered guarantees and remaining scope.
+
 Native authoring style (2026-09-30): the user prefers expanded YAML block
 mappings and sequences throughout routine frontmatter, including nested schemas,
 model selection, connection options and limits. Use two-space indentation. Keep
@@ -435,6 +480,9 @@ still changes presentation only. [Lifecycles](docs/LIFECYCLES.md) owns these
 implemented distinctions and their limits.
 Activity must display nested routine and Tool calls with their recorded parent
 identities and live statuses, not only the selected root's immediate calls.
+Calls remain in chronological journal acceptance order across all nesting levels;
+parent identities determine depth only, never grouping or feed order. Updating
+a status must not move the row. This ordering was requested on 2026-09-30.
 Keep call labels aligned near the left edge; show nesting with one thin vertical
 bar per level, without progressively indenting the text or parent captions.
 Both views project the existing journal; neither owns a second execution registry.
@@ -570,7 +618,8 @@ unknown effects or an interrupted stream as if no work happened.
 Transport recovery clarification (2026-09-29): Control
 records bounded exception messages, codes and causes for synchronous throws,
 Promise rejection and result validation. Tool owners sanitize external errors;
-Control preserves unknown effects and never retries ordinary Tools. OpenRouter
+Control preserves unknown effects; recovery requires the exact Tool owner's
+explicit contract described above. OpenRouter
 may identify a known network interruption before text publication was attempted
 and before terminal evidence as a retryable API failure. The existing ModelRoutine
 budget records each fresh inference and retains progress and prior tool effects.

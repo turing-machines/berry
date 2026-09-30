@@ -1,6 +1,18 @@
 import type { Observation } from './api.ts'
 import { isObject } from '../../../utils/object.ts'
 
+// Observation lists calls in journal order, with parents before descendants.
+// Parentage determines only the gutter; it must never reorder the feed.
+export function activityRows(calls: Observation['calls']) {
+  const depths = new Map<string, number>()
+  return calls.map(call => {
+    const parentDepth = call.parentCallId === null ? undefined : depths.get(call.parentCallId)
+    const depth = parentDepth === undefined ? 0 : parentDepth + 1
+    depths.set(call.id, depth)
+    return {call, depth}
+  })
+}
+
 export function activityWait(call: Observation['calls'][number], now: number): string | undefined {
   const progress = call.progress?.content
   if (call.status !== 'running' || !isObject(progress) || progress.type !== 'retry'

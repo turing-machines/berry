@@ -24,11 +24,6 @@ export type Recipient = Readonly<{ execution: string }> | Readonly<{
 // Routing chooses an existing execution or a fresh invocation. Context policy,
 // computation, input receipts and outcomes remain owned by their existing layers.
 export class Endpoint {
-  // Identifies native invocations admitted through this routing boundary.
-  // Recognition is not authority; inspectors must still check retained grants.
-  static isRequest(requestId: string | undefined): boolean {
-    return /^input:[a-f0-9]{32}:[a-f0-9]{64}$/.test(requestId ?? '')
-  }
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #scope: string

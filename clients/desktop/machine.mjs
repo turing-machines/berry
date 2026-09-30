@@ -42,11 +42,18 @@ export class DesktopMachine {
   #exited
   #connection
   #status = 'Stopped'
+  #phase = 'connecting'
+  #startedAt
   #epoch = 0
 
   constructor(options) { this.#options = options }
   get status() { return this.#status }
-  #change(status) { this.#status = status; this.#options.changed?.(status) }
+  get startup() { return { status: this.#status, phase: this.#phase, startedAt: this.#startedAt } }
+  #change(status, phase = this.#phase) {
+    this.#status = status
+    this.#phase = phase
+    this.#options.changed?.(status)
+  }
 
   ensure() {
     if (this.#stopping) return Promise.reject(new Error('The local machine is stopping'))
@@ -56,6 +63,8 @@ export class DesktopMachine {
 
   async #start(epoch) {
     const options = this.#options
+    this.#startedAt = Date.now()
+    this.#change('Starting', 'connecting')
     const active = () => { if (epoch !== this.#epoch) throw new Error('Local machine startup was cancelled') }
     let saved
     try { saved = connection(JSON.parse(await readFile(join(options.directory, 'connection.json'), 'utf8'))) }
@@ -77,7 +86,7 @@ export class DesktopMachine {
     const credentials = await options.credentials()
     active()
     if (!credentials?.openrouter) { this.#change('Setup required'); return null }
-    this.#change('Starting')
+    this.#change('Starting', 'launching')
     await mkdir(options.directory, { recursive: true, mode: 0o700 })
     // Launchers can supply different PATH/TEMP spellings. The installation's
     // execution environment is configuration, not ambient state on every boot.
@@ -113,9 +122,9 @@ export class DesktopMachine {
     })
     try {
       return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Local machine startup timed out')), 20000)
+        // Readiness belongs to the backend, not a wall-clock guess about the
+        // user's history size. Explicit stop/quit cancels this wait.
         const finish = (error, value) => {
-          clearTimeout(timer)
           child.off('message', receive)
           child.off('error', failed)
           child.off('exit', failed)
@@ -135,7 +144,9 @@ export class DesktopMachine {
               this.#change('Running')
               finish(undefined, { url: this.#connection.url, token: this.#connection.token })
             } catch (error) { finish(error) }
-          } else if (message?.type === 'failed') finish(new Error(message.message))
+          } else if (message?.type === 'progress' && ['components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
+            this.#change('Starting', message.phase)
+          } else if (message?.type === 'failed') finish(new Error(redact(message.message)))
         }
         child.on('message', receive)
         child.once('error', failed)

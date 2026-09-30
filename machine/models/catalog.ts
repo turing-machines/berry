@@ -69,7 +69,8 @@ export class ModelCatalog {
       ids.add(d.connection)
       const operation = 'generation' in connection ? connection.generation : connection.classification
       const configured = Object.freeze({ definition: immutable(operation.definition),
-        prepare: operation.prepare.bind(operation), execute: operation.execute.bind(operation) })
+        prepare: operation.prepare.bind(operation), execute: operation.execute.bind(operation),
+        ...(operation.recover ? {recover: operation.recover.bind(operation)} : {}) })
       return Object.freeze({ descriptor: d, ...('generation' in connection
         ? { generation: configured } : { classification: configured }) }) as ModelConnection
     })
@@ -179,6 +180,7 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
 
 export function validateSelection(value: ModelSelection): void {
   if (!isObject(value)) throw new Error('Invalid model selection')
+  if (Object.hasOwn(value, 'settings')) throw new Error('model.settings is not a parameter container. Put model parameters directly alongside select or provider/id, for example: model: {select: {operation: generation}, max_output_tokens: 4096}. Do not nest them under settings.')
   if (value.select !== undefined) {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined) throw new Error('Use explicit provider and id, or select requirements, not both')
