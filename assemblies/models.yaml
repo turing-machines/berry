@@ -84,7 +84,14 @@ models:
           additionalProperties: false
       required: [max_output_tokens, extra_body]
       additionalProperties: false
-    defaults: {max_output_tokens: 16384, extra_body: {provider: {only: [together]}}}
+    defaults:
+      max_output_tokens: 16384
+      extra_body:
+        provider:
+          only: [together]
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
@@ -117,7 +124,18 @@ models:
       additionalProperties: false
     # DeepSeek's thinking default is 64K; reasoning and visible text share it.
     # https://api-docs.deepseek.com/api/create-chat-completion/
-    defaults: {max_output_tokens: 65536, effort: high}
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
@@ -145,7 +163,15 @@ models:
       additionalProperties: false
     # DeepSeek's thinking default is 64K; reasoning and visible text share it.
     # https://api-docs.deepseek.com/api/create-chat-completion/
-    defaults: {max_output_tokens: 65536, effort: high}
+    defaults:
+      max_output_tokens: 65536
+      effort: high
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.035'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.29'}
@@ -171,7 +197,14 @@ models:
         effort: {type: string, enum: [high, xhigh]}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 8192}
+    defaults:
+      max_output_tokens: 8192
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
@@ -201,7 +234,17 @@ models:
         effort: {type: string, enum: [high, xhigh]}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 8192}
+    defaults:
+      max_output_tokens: 8192
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
@@ -228,7 +271,15 @@ models:
         effort: {type: string, enum: [none]}
       required: [max_output_tokens, effort]
       additionalProperties: false
-    defaults: {max_output_tokens: 8192, effort: none}
+    defaults:
+      max_output_tokens: 8192
+      effort: none
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
@@ -258,7 +309,17 @@ models:
         temperature: {type: number, minimum: 0, maximum: 1}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 1024}
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5'}
@@ -325,7 +386,14 @@ models:
         temperature: {type: number, minimum: 0, maximum: 1}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 1024}
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5'}
@@ -350,7 +418,14 @@ models:
         effort: {type: string, enum: [low, medium, high, xhigh, max]}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 1024}
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '10'}
@@ -375,7 +450,14 @@ models:
         temperature: {type: number, minimum: 0, maximum: 2}
       required: [max_output_tokens]
       additionalProperties: false
-    defaults: {max_output_tokens: 1024}
+    defaults:
+      max_output_tokens: 1024
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
     pricing:
       - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.1'}
       - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.4'}

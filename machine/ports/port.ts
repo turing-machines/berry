@@ -6,7 +6,10 @@ export type PortDefinition = Readonly<{
   output: boolean
   limits: Readonly<{ messages: number; bytes: number; pending: number }>
 }>
-export type Message = Readonly<{ id: string; content: Json }>
+// Provenance is supplied by the admitting host, never inferred from content.
+// It identifies an accepted sender call, not a grant or an application reply.
+export type MessageSource = Readonly<{ execution: string; instance: string; call: string }>
+export type Message = Readonly<{ id: string; content: Json; source?: MessageSource; correlation?: string }>
 export type Update = Readonly<{ kind: 'message' | 'progress'; content: Json }>
 export type PortRecord = Readonly<{
   sequence: number
@@ -14,6 +17,8 @@ export type PortRecord = Readonly<{
   direction: 'input' | 'output'
   kind: Update['kind']
   content: string
+  source?: MessageSource
+  correlation?: string
 }>
 export type PortState = Readonly<{ records: readonly PortRecord[]; pending: readonly string[]; bytes: number }>
 
@@ -38,7 +43,7 @@ export function validateMessage(message: unknown, output: boolean): asserts mess
 export function validateMessage(message: unknown, output: boolean): asserts message is Message {
   encode(message)
   const fields = output ? ['content', 'id', 'kind'] : ['content', 'id']
-  if (!isObject(message) || !hasKeys(message, fields)) {
+  if (!isObject(message) || !hasKeys(message, fields, ['source', 'correlation'])) {
     const missing = fields.filter(field => !isObject(message) || !Object.hasOwn(message, field))
     const extra = isObject(message) ? Object.keys(message).filter(field => !fields.includes(field)) : []
     throw new Error(`Invalid port message: expected exactly ${fields.join(', ')}; missing: ${missing.join(', ') || 'none'}; unexpected: ${extra.join(', ') || 'none'}. Put application data inside content; the connection selects the recipient.`)
@@ -49,16 +54,28 @@ export function validateMessage(message: unknown, output: boolean): asserts mess
   if (output && message.kind !== 'message' && message.kind !== 'progress') {
     throw new Error('Invalid port message: kind must be message or progress')
   }
+  validateProvenance(message)
+}
+
+function validateProvenance(value: Readonly<{source?: unknown; correlation?: unknown}>): void {
+  if (value.source !== undefined && (!isObject(value.source) || !hasKeys(value.source, ['execution', 'instance', 'call'])
+    || Object.values(value.source).some(item => typeof item !== 'string' || !item || item.length > 256))) throw new Error('Invalid message source')
+  if (value.correlation !== undefined && (typeof value.correlation !== 'string' || !value.correlation || value.correlation.length > 256)) throw new Error('Invalid message correlation')
+}
+
+export function messageProvenance(value: Pick<Message, 'source' | 'correlation'>) {
+  return {...(value.source ? {source: value.source} : {}), ...(value.correlation !== undefined ? {correlation: value.correlation} : {})}
 }
 
 export function appendMessage(state: PortState, definition: PortDefinition, record: PortRecord, content: Json): PortState {
   validatePort(definition)
-  if (!record || !hasKeys(record, ['content', 'direction', 'id', 'kind', 'sequence'])
+  if (!record || !hasKeys(record, ['content', 'direction', 'id', 'kind', 'sequence'], ['source', 'correlation'])
     || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind)
     || record.direction === 'input' && record.kind !== 'message' || !definition[record.direction]
     || typeof record.id !== 'string' || !record.id || record.id.length > 256 || typeof record.content !== 'string'
     || record.sequence !== state.records.length + 1
     || state.records.some(prior => prior.direction === record.direction && prior.id === record.id)) throw new Error('Invalid port record or sequence')
+  validateProvenance(record)
   const bytes = state.bytes + new TextEncoder().encode(encode({ ...record, content })).length
   if (state.records.length >= definition.limits.messages || bytes > definition.limits.bytes
     || record.direction === 'input' && state.pending.length >= definition.limits.pending) throw new Error('Port allowance exceeded')

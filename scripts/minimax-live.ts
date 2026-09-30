@@ -19,7 +19,7 @@ const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrou
   assert.ok(requests.length < 5, 'Protocol evaluation exceeded five explicit requests')
   const body = JSON.parse(String(init?.body))
   assert.equal(body.model, 'minimax/minimax-m3')
-  assert.deepEqual(body.provider, { only: ['together'], allow_fallbacks: false, require_parameters: true })
+  assert.deepEqual(body.provider, { only: ['together'], allow_fallbacks: true, require_parameters: true })
   requests.push(body)
   return fetch(url, init)
 }, ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream'])

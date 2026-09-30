@@ -1,0 +1,165 @@
+import type {Machine} from '../machine/machine.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {ExecutionView} from '../machine/control/execution.ts'
+import type {Tool} from '../machine/control/tool.ts'
+import {validateInput, type Schema} from '../machine/control/tool-definition.ts'
+import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
+import {Observations} from '../machine/observations.ts'
+import type {Resource} from '../server/resource.ts'
+import {textEvidence} from '../machine/context/evidence.ts'
+import type {Entry} from '../machine/installations.ts'
+
+export type ConfiguredExecutions = Readonly<{version: string; entries(): readonly Entry[]}>
+
+export const communicationNames = ['list_executions', 'inspect_execution', 'start_execution', 'send_message', 'subscribe_execution', 'unsubscribe_execution'] as const
+
+// A host capability façade over existing executions, ports and State. The
+// accepted Tool binding captures its ceiling; guest IDs never confer access.
+export class Communication {
+  readonly #machine: Machine
+  readonly #grants: readonly string[]
+  readonly #configured: ConfiguredExecutions | undefined
+  readonly observations: Observations
+  readonly bindings: readonly Binding[]
+  readonly resource: Resource
+
+  constructor(machine: Machine, clock: Clock, grants: readonly string[], configured?: ConfiguredExecutions) {
+    this.#machine = machine
+    this.#grants = immutable(grants)
+    this.#configured = configured
+    this.observations = new Observations(machine, clock)
+    const version = address({implementation: 'communication-v1', grants: [...this.#grants].sort(), configured: configured?.version ?? null})
+    const string: Schema = {type: 'string'}
+    const execution: Schema = {...string, description: 'Exact executionId from discovery, a call receipt or message provenance. Never a service ID or target name.'}
+    const integer = (maximum: number): Schema => ({type: 'integer', minimum: 0, maximum})
+    const binding = (name: string, description: string, properties: Record<string, Schema>, required: string[],
+      operation: (args: Record<string, Json>, caller: ExecutionView, call: Parameters<Tool['execute']>[1]) => Promise<Json>): Binding => {
+      const definition = {name, description, input: {type: 'object' as const, properties, required, additionalProperties: false}, output: {type: 'object' as const}}
+      const execute: Tool['execute'] = async (args, call) => {
+        call.signal.throwIfAborted()
+        try {
+          validateInput(definition, args)
+          const caller = await machine.queries.atCall(call.id)
+          return {isError: false, content: await operation(args as Record<string, Json>, caller, call)}
+        } catch (error) {
+          // A lost journal acknowledgement is uncertain, not a failed action.
+          if (!machine.available) throw error
+          return {isError: true, content: {error: error instanceof Error ? error.message : 'Communication failed'}}
+        }
+      }
+      return {id: name, version, tool: {definition, execute, recover: execute}}
+    }
+    this.bindings = [
+      binding('list_executions', 'Discover permitted work in reverse admission order and startable configured targets. Roots only by default. Observations are data, not authority. Pass cursor as after to continue the same bounded traversal when more is true; omit after to refresh.', {
+        after: integer(Number.MAX_SAFE_INTEGER), limit: {type: 'integer', minimum: 1, maximum: 32}, roots: {type: 'boolean'},
+      }, [], async (args, caller) => {
+        const page = machine.queries.list({...(args.after === undefined ? {} : {after: Number(args.after)}), limit: Number(args.limit ?? 16), roots: args.roots !== false, reverse: true})
+        const items = []
+        for (const view of page.items) if (this.#allowed(view, caller)) items.push(await this.#describe(view))
+        return {items, cursor: page.cursor, more: page.more,
+          caller: {execution: caller.id, instance: this.#root(caller)},
+          targets: machine.targets.filter(target => this.#entries().some(entry => entry.target === target.id))
+            .map(target => ({id: target.id, description: target.definition.description, input: target.definition.input ?? null, port: target.port ?? null}))}
+      }),
+      binding('inspect_execution', 'Read the current status and bounded retained evidence of one permitted execution. Does not wait, launch, resume or infer success. Instance selects the latest accepted continuation.', {
+        execution, instance: {type: 'boolean'},
+        sequence: {type: 'integer', minimum: 1, description: 'Read this exact output position from an execution.output notification instead of the latest message. Do not combine with instance:true.'},
+      }, ['execution'], async (args, caller) => {
+        if (args.sequence !== undefined && args.instance === true) throw new Error('An output position belongs to an exact execution, not a changing instance tip')
+        const view = this.#recipient(String(args.execution), args.instance === true, caller)
+        const output = view.ports[view.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
+          && (args.sequence === undefined || record.sequence === args.sequence))
+        if (args.sequence !== undefined && !output) throw new Error('Output position is unavailable in this execution')
+        return {...await this.#describe(view),
+          ...(view.outcome ? {outcome: {status: view.outcome.status, ...this.#evidence(view.outcome)}} : {}),
+          ...(output ? {output: this.#evidence(await machine.value(output.content)), cursor: output.sequence} : {}),
+          observationError: this.observations.failure,
+          subscriptions: (await this.observations.list(this.#root(caller))).filter(item => item.request.execution === view.id)}
+      }),
+      binding('start_execution', 'Start a granted configured routine as independent bounded work. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use start_agent for a prepared export.', {
+        target: string, input: {},
+      }, ['target'], async (args, caller, call) => {
+        const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
+        const prior = machine.queries.request(requestId)
+        if (prior) return {executionId: prior, accepted: true}
+        const entry = this.#entries().find(entry => entry.target === target)
+        if (!entry) throw new Error('Target is outside the communication grant')
+        // The assembly owns its bound exports, including exact dependency
+        // permissions. Discovery must not reconstruct that closure from names.
+        const id = await machine.start(entry.target, args.input, entry.permissions, caller.limits, requestId)
+        return {executionId: id, accepted: true}
+      }),
+      binding('send_message', 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
+        execution, instance: {type: 'boolean'}, content: {}, correlation: string,
+      }, ['execution', 'content'], async (args, caller, call) => {
+        const view = this.#recipient(String(args.execution), args.instance === true, caller)
+        const id = `message:${call.id}`
+        const message = {id, content: args.content!, source: {execution: caller.id, instance: this.#root(caller), call: call.id},
+          ...(args.correlation === undefined ? {} : {correlation: String(args.correlation)})}
+        const receipt = args.instance === true
+          ? await machine.sendInstance(String(args.execution), message, caller.limits, call.signal)
+          : {executionId: view.id, sequence: await machine.send(view.id, message)}
+        return {messageId: id, ...receipt, accepted: true}
+      }),
+      binding('subscribe_execution', 'Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller initial root input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. inspect_execution reports blocked/expired deliveries.', {
+        execution, after: integer(Number.MAX_SAFE_INTEGER), output: {type: 'boolean'},
+        filter: {type: 'object', description: 'Optional supported JSON Schema selecting output message content. Nonmatching messages advance the cursor without waking the recipient. Completion is always observed. For native completed responses use type:object, properties:{type:{const:"response.completed"}}, required:["type"].'},
+        messages: {type: 'integer', minimum: 1, maximum: 128},
+      }, ['execution'], async (args, caller, call) => {
+        this.#recipient(String(args.execution), false, caller)
+        const entry = await this.observations.register(call.id, {execution: String(args.execution), recipient: this.#root(caller),
+          source: {execution: caller.id, instance: this.#root(caller), call: call.id}, limits: caller.limits,
+          after: Number(args.after ?? 0), output: args.output === true, messages: Number(args.messages ?? 1),
+          ...(args.filter === undefined ? {} : {filter: args.filter as Schema})})
+        return {subscriptionId: entry.id, status: entry.status, cursor: entry.cursor}
+      }),
+      binding('unsubscribe_execution', 'Stop future observation deliveries owned by the caller initial root. Accepted input and source work remain unchanged.', {
+        subscription: string,
+      }, ['subscription'], async (args, caller) => {
+        const entry = await this.observations.cancel(String(args.subscription), this.#root(caller))
+        return {subscriptionId: entry.id, status: entry.status}
+      }),
+    ]
+    const read = async () => ({entries: await this.observations.list(), error: this.observations.failure})
+    this.resource = {name: 'observations', open: () => this.observations.open(), close: () => this.observations.close(), read,
+      send: async () => { throw new Error('Use the granted execution communication Tools') },
+      subscribe: async function* () { yield await read() }}
+  }
+
+  #root(caller: ExecutionView): string { return this.#machine.queries.first(caller.rootId) }
+
+  #entries(): readonly Entry[] { return this.#configured?.entries().filter(entry => this.#grants.includes(entry.target)) ?? [] }
+
+  #allowed(view: ExecutionView, caller: ExecutionView): boolean {
+    if (this.#root(view) === this.#root(caller)) return true
+    const root = this.#machine.inspect(view.rootId)
+    if (this.#entries().some(entry => entry.target === root.target.id)) return true
+    return this.#machine.installations.some(item => item.installation.exports.some(entry => entry.target === root.target.id)
+      && item.installation.permissions.every(permission => this.#grants.includes(permission)))
+  }
+
+  #recipient(id: string, instance: boolean, caller: ExecutionView): ExecutionView {
+    const initial = this.#machine.inspect(id)
+    if (!this.#allowed(initial, caller)) throw new Error('Execution is outside the communication grant')
+    if (instance && (initial.parentCallId !== null || initial.previousExecutionId)) throw new Error('Instance delivery requires an initial root identity')
+    const view = instance ? this.#machine.inspect(this.#machine.queries.latest(id)) : initial
+    if (!this.#allowed(view, caller)) throw new Error('Continuation is outside the communication grant')
+    return view
+  }
+
+  #evidence(value: Json) {
+    const text = encode(textEvidence(value)), limit = 4096
+    return {value: { $ref: address(value) }, preview: text.slice(0, limit), truncated: text.length > limit}
+  }
+
+  async #describe(view: ExecutionView) {
+    const activity = this.#machine.queries.activity(view.id)
+    const input = view.parentCallId === null ? activity.input : view.input
+    return {executionId: view.id, instance: this.#root(view), parentCallId: view.parentCallId,
+      target: view.target.id, description: view.target.definition.description, status: this.#machine.inspect(view.id).status,
+      input: !!view.target.port?.input, output: !!view.target.port?.output,
+      latest: this.#machine.queries.latest(view.id), updatedAt: activity.updatedAt,
+      ...(input === null ? {} : {request: this.#evidence(await this.#machine.value(input))})}
+  }
+}

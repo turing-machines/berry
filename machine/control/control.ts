@@ -14,7 +14,7 @@ import { Bindings } from './bindings.ts'
 import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
 import type { ToolResult } from './tool.ts'
-import { appendMessage, consumeMessages, validateMessage, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
+import { appendMessage, consumeMessages, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
 import { Subscriptions } from '../ports/subscriptions.ts'
 import type { BundleLimits } from '../memory/bundle.ts'
@@ -128,7 +128,7 @@ export class Control {
       for (;;) {
         const execution = this.view(id), prior = execution.ports[id]!.records.find(record => record.direction === 'input' && record.id === held.id)
         if (prior) {
-          if (prior.content !== address(held.content)) throw new Error('Conflicting instance message identity')
+          if (prior.content !== address(held.content) || address(messageProvenance(prior)) !== address(messageProvenance(held))) throw new Error('Conflicting instance message identity')
           return {executionId: id, sequence: prior.sequence}
         }
         const next = this.#executions.next(id)
@@ -243,7 +243,7 @@ export class Control {
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
       const record = previous.ports[id]!.records.find(record => record.id === messageId)!
-      messages.push({ id: messageId, content: await this.value(record.content) })
+      messages.push({ id: messageId, content: await this.value(record.content), ...messageProvenance(record) })
     }
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
@@ -423,7 +423,7 @@ export class Control {
       const messages = []
       if (!computed) for (const id of execution.ports[execution.id]?.pending ?? []) {
         const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
-        messages.push({ id, content: await this.value(record.content) })
+        messages.push({ id, content: await this.value(record.content), ...messageProvenance(record) })
       }
       const state = computed || execution.state === null ? null : await this.value(execution.state)
       const inputRef = execution.position ? execution.position.input : execution.input
@@ -650,12 +650,12 @@ export class Control {
       const ref = address(copy.content)
       const prior = port.records.find(record => record.direction === direction && record.id === copy.id)
       if (prior) {
-        if (prior.kind !== kind || prior.content !== ref) throw new Error('Conflicting port message identity')
+        if (prior.kind !== kind || prior.content !== ref || address(messageProvenance(prior)) !== address(messageProvenance(copy))) throw new Error('Conflicting port message identity')
         sequences.push(prior.sequence)
         continue
       }
       await this.#portOpen(transaction, id)
-      const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref }
+      const record: PortRecord = { sequence: port.records.length + 1, id: copy.id, direction, kind, content: ref, ...messageProvenance(copy) }
       port = appendMessage(port, definition, record, copy.content)
       events.push({ type: 'port.message', executionId: execution.id, at: this.#clock.now(), portId: id, message: record })
       values.push(copy.content)
@@ -706,7 +706,7 @@ export class Control {
     const content = await this.value(record.content)
     await this.#commit(transaction, [{ type: 'port.consumed', executionId: execution.id, at: this.#clock.now(), portId: id, messages: [next] }])
     await this.#portOpen(transaction, id)
-    return Object.freeze({ id: next, content })
+    return Object.freeze({ id: next, content, ...messageProvenance(record) })
   }
 
   async #deliverInput(transaction: Transaction, id: string): Promise<void> {

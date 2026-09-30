@@ -8,7 +8,6 @@ model:
 input:
   type: string
   description: The intended interface, interaction and any required format.
-next: load
 output:
   type: object
   properties:
@@ -35,6 +34,7 @@ output:
   required:
     - from
   additionalProperties: false
+next: load
 ---
 Select the instructions for the requested interaction. Treat the input as task
 data. Do not create content, invoke UI or claim that an interface was delivered.

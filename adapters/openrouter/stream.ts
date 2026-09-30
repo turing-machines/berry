@@ -3,14 +3,17 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import type { TextDecoder } from '../models/dialect.ts'
 import { tokenUsage } from '../../machine/models/usage.ts'
-import { transportError, isTransientTransport } from '../models/transport.ts'
+import { transportError } from '../models/transport.ts'
+import { generationError } from './error.ts'
+import type { APIError } from '../../machine/models/error.ts'
+import type {StreamTimeout} from './timeout.ts'
 
 export class StreamError extends Error {
-  readonly retryable: boolean
-  constructor(message: string, cause: Error, retryable: boolean) {
+  readonly response: APIError | undefined
+  constructor(message: string, cause: Error, response?: APIError) {
     super(message, { cause })
     this.name = 'StreamError'
-    this.retryable = retryable
+    this.response = response
   }
 }
 
@@ -18,7 +21,7 @@ export class StreamError extends Error {
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
 // Accumulate the gateway's fields here, then use the ordinary result validator.
 export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly<{ controller: AbortController }>,
-  call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number, decoder: TextDecoder): Promise<Record<string, Json>> {
+  call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number, decoder: TextDecoder, timeout: StreamTimeout): Promise<Record<string, Json>> {
   let failure: unknown
   let bytes = 0, sequence = 0
   let finish: string | null = null
@@ -34,6 +37,7 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
   const started = clock.now()
   let lastChunk = started, published = 0
   let stage: 'receive' | 'decode' | 'publish' = 'receive'
+  const iterator = stream[Symbol.asyncIterator]()
   const flush = async () => {
     timer?.abort()
     timer = undefined
@@ -48,21 +52,24 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
     return publication
   }
   try {
-    for await (const value of stream) {
+    while (true) {
+      const next = await timeout.wait(() => iterator.next())
+      if (next.done) break
+      const value = next.value
       stage = 'decode'
       lastChunk = clock.now()
       call.signal.throwIfAborted()
       const chunk = value as unknown as Record<string, Json>
       bytes += new TextEncoder().encode(encode(chunk)).length
       if (bytes > byteLimit) throw new Error('Model stream exceeds its declared byte allowance')
-      for (const field of ['id', 'model', 'provider', 'usage']) if (chunk[field] != null) {
+      for (const field of ['id', 'model', 'provider', 'usage', 'openrouter_metadata']) if (chunk[field] != null) {
         if (field === 'id' && result.id !== undefined && result.id !== chunk.id) throw new Error('Generation identity changed during stream')
         result[field] = chunk[field]!
       }
       if (!Array.isArray(chunk.choices) || chunk.choices.length > 1) throw new Error('Expected one generation choice')
       const choice = chunk.choices[0] as Record<string, Json> | undefined
       if (!choice) {
-        if (!chunk.usage) throw new Error('Empty model stream frame')
+        if (!chunk.usage && !chunk.openrouter_metadata) throw new Error('Empty model stream frame')
         stage = 'receive'
         continue
       }
@@ -130,6 +137,10 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       if (Object.keys(delta).some(key => !['role', 'content', 'reasoning', 'reasoning_details', 'refusal', 'tool_calls'].includes(key) && delta[key] != null)) {
         throw new Error('Unsupported model stream extension')
       }
+      // Identity/role-only frames and usage heartbeats cannot mask a stalled
+      // inference. Opaque reasoning and partial tools still count as real work.
+      if (Object.entries(delta).some(([key, value]) => key !== 'role' && value != null
+        && value !== '' && (!Array.isArray(value) || value.length > 0)) || choice.finish_reason !== null) timeout.progress()
       if (typeof delta.content === 'string' && delta.content) {
         buffer += decoder.write(delta.content)
         if (sequence === 0 || buffer.length >= 256) {
@@ -197,11 +208,13 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
     stream.controller.abort()
     await publication.catch(() => {})
     if (call.signal.aborted) throw new Error('Model stream cancelled')
-    const cause = stage === 'receive' && !failure ? transportError(error)
+    const response = stage === 'receive' && !failure ? generationError(error, clock.now()) : undefined
+    const sanitized = stage === 'receive' && !failure ? transportError(error)
       : (failure ?? error) instanceof Error ? (failure ?? error) as Error : new Error('Stream processing failed')
-    const retryable = stage === 'receive' && !failure && isTransientTransport(cause)
-      && published === 0 && sequence === 0 && finish === null && !message.refusal
+    const cause = response ? Object.assign(new Error(response.error.message, {cause: sanitized}),
+      {name: 'APIError', ...(response.error.status === null ? {} : {code: response.error.status})}) : sanitized
+    const unpublished = published === 0 && sequence === 0 && finish === null && !message.refusal
     throw new StreamError(`Model stream failed during ${failure ? 'publish' : stage}; elapsed_ms=${Math.max(0, clock.now() - started)}, idle_ms=${Math.max(0, clock.now() - lastChunk)}, received_chars=${received}, published_chars=${published}, pending_tool_calls=${calls.size}, finish_reason=${finish ?? 'none'}`,
-      cause, retryable)
-  } finally { timer?.abort(); await publication.catch(() => {}) }
+      cause, unpublished ? response : undefined)
+  } finally { timer?.abort(); stream.controller.abort(); await iterator.return?.(); await publication.catch(() => {}) }
 }

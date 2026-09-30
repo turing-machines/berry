@@ -1,3 +1,4 @@
+import {taskSources, classified} from './fixtures/task.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -708,7 +709,7 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   assert.equal(m.requests.length, 2)
 })
 
-test('development composition independently inspects artifacts, routes review criteria, and stops at acceptance or three attempts', async () => {
+test('development composition independently inspects artifacts, routes review criteria, and uses shared task decisions for acceptance, feedback and blocking', async () => {
   for (const acceptAt of [1, 2, Infinity, 0]) {
     const wrongIdentity = acceptAt === 0
     const problems = wrongIdentity ? [] : ['required_behavior: implement_missing_requirements']
@@ -732,6 +733,11 @@ test('development composition independently inspects artifacts, routes review cr
         definition: {name: 'classify', description: 'Controlled completion classification', input: {type: 'object'}, output: {type: 'object'}},
         prepare: input => input as Json,
         async execute(input) {
+          if ('decision' in (input as ClassificationInput).questions) {
+            const state = ((input as ClassificationInput).state as any).input
+            return classified(input as ClassificationInput, {decision: !state.progress.problems.length ? 'completed' : state.rounds < 3 ? 'continue' : 'blocked',
+              reason: !state.progress.problems.length ? 'goal_met' : state.rounds < 3 ? 'unmet_requirement' : 'no_progress'})
+          }
           if ('required_behavior' in (input as ClassificationInput).questions) reviews++
           const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; content: Json}[]}}).input
           const sourceReview = 'required_behavior' in (input as ClassificationInput).questions
@@ -777,7 +783,7 @@ export default function(input) { return 'Actual artifact result' }` }], 'artifac
       // A test ID masquerading as an installation must fail identity checks
       // before invoking the semantic checker.
       report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
-      const sources = ['work', 'build', 'check', 'check_sources', 'check_runtime'].map(name => {
+      const sources = ['work', 'step', 'build', 'check', 'check_sources', 'check_runtime'].map(name => {
         const [, frontmatter, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(`bundles/development/${name}.md`, 'utf8'))!
         const document = parseDocument(frontmatter!)
         assert.equal(document.errors.length, 0)
@@ -788,50 +794,20 @@ export default function(input) { return 'Actual artifact result' }` }], 'artifac
         }
         if (name === 'build') document.set('tools', ['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent'])
         return {path:`${name}.md`, content:'---\n' + document.toString({collectionStyle:'block'}) + '---\n'
-          + (name === 'work' || name.startsWith('check') ? body : 'Builder')}
+          + (name === 'work' || name === 'step' || name.startsWith('check') ? body : 'Builder')}
       })
+      sources.push(...taskSources(), {path: 'unused.md', content: '---\nname: task_execute\ndescription: Unused general worker\nlanguage: javascript\n---\nexport default () => { throw new Error("Unexpected general work") }'})
       sources.push({path:'evidence.js',content:readFileSync('bundles/development/evidence.js','utf8')})
       const composition = await machine.prepare(buildComposition(sources, 'developer_work', [], requirements), grants)
-      const id = await machine.invoke(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:80, steps:160})
+      const id = await machine.invoke(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:120, steps:240})
       const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
       const accepted = !wrongIdentity && acceptAt <= 3
       assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
       assert.equal(builds, attempts)
       assert.equal(reviews, wrongIdentity ? 0 : attempts)
-      assert.equal(machine.inspect(id).calls.filter(call => call.target?.definition.name === 'inspect_agent').length,
-        (wrongIdentity ? 2 : 3) * attempts + attempts * (attempts - 1) / 2)
+      assert.equal(machine.executions.filter(execution => execution.rootId === id).flatMap(execution => execution.calls).filter(call => call.target?.definition.name === 'inspect_agent').length,
+        (wrongIdentity ? 2 : 3) * attempts)
     } finally { await machine.close() }
-  }
-})
-
-test('task code uses typed verdicts, carries feedback and never promotes a failed checker to success', async t => {
-  const sources = ['work', 'draft', 'check'].map(name => ({ path: `${name}.md`, content: readFileSync(`bundles/task/${name}.md`, 'utf8') }))
-  for (const mode of ['accept', 'exhaust', 'invalid'] as const) {
-    let checks = 0, drafts = 0
-    const m = model(input => {
-      const args = input.input as { goal: string; candidate: string; problems?: string[] }
-      assert.equal(args.goal, 'Deliver READY.')
-      if (input.output) {
-        checks++
-        return answer(JSON.stringify({ done: mode === 'invalid' ? 'false' : mode === 'accept' && checks > 1,
-          problems: mode === 'accept' && checks > 1 ? [] : ['Missing READY'] }))
-      }
-      drafts++
-      assert.deepEqual(args.problems, drafts === 1 ? [] : ['Missing READY'])
-      assert.equal(args.candidate, drafts === 1 ? '' : drafts === 2 ? 'Incomplete' : 'READY')
-      return answer(drafts === 1 ? 'Incomplete' : 'READY')
-    })
-    const machine = await compose(join(directory(), 'state.sqlite'), m.catalog.bindings, 1,
-      { load: compositionLoader(m.catalog, ['model'], javascript) })
-    t.after(() => machine.close())
-    const root = await machine.prepare(buildComposition(sources, 'task_work'), ['model'])
-    const id = await machine.invoke(root, 'task_work', 'Deliver READY.', { ...liveLimits(), calls: 32, steps: 32 })
-    const outcome = await machine.run(id)
-    assert.equal(outcome.status, mode === 'invalid' ? 'failed' : 'completed')
-    assert.equal(checks, mode === 'accept' ? 2 : 3)
-    assert.equal(drafts, mode === 'invalid' ? 1 : checks, 'Output repair must not replay the draft')
-    if (mode !== 'invalid') assert.deepEqual(outcome.content, { done: mode === 'accept',
-      candidate: 'READY', problems: mode === 'accept' ? [] : ['Missing READY'], attempts: checks })
   }
 })
 

@@ -24,6 +24,7 @@ import { developmentTools, developmentNames, type BuildFiles } from './developme
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { InterfaceOffer } from '../native/interfaces.ts'
+import type {ConfiguredExecutions} from './communication.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -125,7 +126,7 @@ function readAssembly(bytes: Uint8Array) {
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[]) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[], configured: ConfiguredExecutions) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles) {
   const content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
@@ -136,7 +137,10 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
   }
   let assembly!: Assembly
   const bind = (machine: Machine) => {
-    const supplied = typeof installed === 'function' ? installed(machine, data.permissions) : installed
+    // Resolve only after binding; callbacks read the assembly's existing export
+    // contract rather than maintaining another callable directory.
+    const configured: ConfiguredExecutions = {version: address(data), entries: () => assembly?.exports ?? []}
+    const supplied = typeof installed === 'function' ? installed(machine, data.permissions, configured) : installed
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))

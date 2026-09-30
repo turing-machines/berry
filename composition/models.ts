@@ -8,6 +8,7 @@ import { plainDialect } from '../adapters/models/dialect.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor } from '../machine/models/catalog.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
+import {generationSettings} from '../adapters/openrouter/settings.ts'
 
 type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }>
 type Keys = Readonly<{ anthropic?: string; openrouter?: string }>
@@ -21,7 +22,14 @@ export function readModelCatalog(value: unknown, selected?: readonly string[]): 
   if (!isObject(data)
     || Object.keys(data).some(k => !['models', 'preference'].includes(k))
     || !Array.isArray(data.models) || !Array.isArray(data.preference)) throw new Error('Invalid model catalog declaration')
-  const descriptors = data.models.map(readModelDescriptor)
+  const descriptors = data.models.map(value => {
+    // Adapter capabilities are composed before catalog validation and hashing.
+    // The YAML continues to own the model's settings and operational defaults.
+    const model = value as Record<string, Json>
+    return readModelDescriptor(isObject(model) && model.provider === 'openrouter' && model.operation === 'generation'
+      && (model.interaction === 'request' || model.interaction === 'stream') && isObject(model.settings)
+      ? {...model, settings: generationSettings(model.settings, model.interaction)} : value)
+  })
   const ids = new Set(descriptors.map(d => d.connection))
   const preference = data.preference
   if (ids.size !== descriptors.length || new Set(preference).size !== preference.length

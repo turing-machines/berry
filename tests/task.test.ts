@@ -1,0 +1,175 @@
+import {after, test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {compose} from '../composition/compose.ts'
+import {developmentAccess, developmentTools} from '../composition/development.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {buildComposition} from '../native/build.ts'
+import {compositionLoader} from '../native/load.ts'
+import {composeRoutines} from '../native/compose.ts'
+import {parseRoutine, parseSource} from '../native/parse.ts'
+import {setup, flush, limits, tool} from './helpers.ts'
+import {taskSources, taskDefinitions, taskCatalog} from './fixtures/task.ts'
+
+const code = new JavaScript()
+after(() => code.close())
+const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'controlled', id: 'task', operation: 'generation',
+  interaction: 'request', input_modalities: ['text'], output_modalities: ['text'], tools: true, structured_output: true,
+  context_length: 100000, max_output_tokens: 1000, settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false},
+  defaults: {max_output_tokens: 1000}, pricing: null, source: 'Controlled task behavior', observed_at: '2026-09-30'}
+const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
+const progress = (goal: string) => ({report: {summary: goal}, problems: [], evidence: [], carry: {}, blocked: false})
+const generation = (respond: (input: GenerationInput) => GenerationResult): Generation => ({
+  definition: {name: 'generate', description: 'Controlled generation'}, prepare: input => input,
+  async execute(input) {return {isError: false, content: respond(input as GenerationInput)}},
+})
+
+test('general task performs real tool work, retains exact goals and observations, then follows classifier feedback', async t => {
+  let writes = 0, stages = 0, stored: Json = null
+  const checked: any[] = []
+  const choices = taskCatalog(input => {
+    checked.push(input)
+    assert.equal(input.request.goal, 'Retain exactly 42 and verify it.')
+    assert.equal(input.progress.evidence.length, checked.length)
+    assert.equal(input.progress.carry, undefined, 'Opaque worker state is not repeated as classification evidence')
+    return {decision: checked.length === 1 ? 'continue' : 'completed', reason: checked.length === 1 ? 'missing_verification' : 'goal_met'}
+  })
+  const model = generation(input => {
+    const state = input.input as any
+    assert.equal(state.goal, 'Retain exactly 42 and verify it.')
+    if (!input.turns.length) {
+      stages++
+      if (stages === 2) {
+        assert.equal(state.report.summary, 'Value saved; verification remains.')
+        assert.equal(state.review.reason, 'missing_verification')
+      }
+      return {...answer('Working'), status: 'tool_calls', calls: [{id: 'effect', name: stages === 1 ? 'save' : 'read', args: stages === 1 ? 42 : null}]}
+    }
+    return answer(JSON.stringify({summary: stages === 1 ? 'Value saved; verification remains.' : 'Read back 42.',
+      deliverable: 42, remaining: stages === 1 ? ['Read the stored value.'] : [], blockers: []}))
+  })
+  const catalog = new ModelCatalog([{descriptor, generation: model}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
+  const effects = [tool(async input => {writes++; stored = input as Json; return {isError: false, content: {saved: true}}}, 'save'),
+    tool(async () => ({isError: false, content: stored}), 'read')]
+  const grants = ['model', 'task_classifier', 'save', 'read', 'inspect_agent']
+  const machine = await compose(new MemoryStore(), machine => [...catalog.bindings, ...effects,
+    ...developmentTools(developmentAccess(machine), grants, {calls: 100, steps: 200, concurrency: 2, timeout: 30000}, new SystemClock())], 2,
+    {load: compositionLoader(catalog, grants, code)})
+  t.after(() => machine.close())
+  const work = parseSource(readFileSync('bundles/task/work.md', 'utf8'))
+  assert.ok('model' in work)
+  const sources = [...taskSources(), {path: 'task/execute.md', content: readFileSync('bundles/task/execute.md', 'utf8')},
+    {path: 'work.md', content: readFileSync('bundles/task/work.md', 'utf8')
+      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '')},
+    {path: 'development.md', content: '---\nname: developer_step\ndescription: Unused development worker\nlanguage: javascript\n---\nexport default () => { throw new Error("Unexpected developer work") }'}]
+  const root = await machine.prepare(buildComposition(sources, 'task', [], ['save', 'read', 'inspect_agent']), grants)
+  const id = await machine.invoke(root, 'task', {goal: 'Retain exactly 42 and verify it.'}, {calls: 100, steps: 200, concurrency: 2, deadline: Date.now() + 30000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const result = outcome.content as any
+  assert.equal(result.status, 'completed')
+  assert.equal(result.rounds, 2)
+  assert.equal(result.report.deliverable, 42)
+  assert.equal(writes, 1, 'Continuing a task must not repeat a completed effect')
+  const calls = checked[1].progress.evidence.flatMap((item: any) => item.calls)
+  assert.deepEqual(calls.filter((item: any) => item.name === 'save' || item.name === 'read').map((item: any) => item.outcome.content), [{saved: true}, 42])
+  assert.ok(result.work.every((item: any) => machine.inspect(item.executionId).parentCallId === item.callId))
+  assert.equal(machine.selections.length, 0, 'Tasks do not install themselves or create launcher entries')
+})
+
+test('shared task can exceed three stages, returns blockers and never promotes a rejected specialist review', async t => {
+  for (const scenario of ['four', 'blocked', 'conflict', 'failure', 'limit'] as const) {
+    let stages = 0
+    const worker = tool(async () => {
+      stages++
+      return scenario === 'failure' ? {isError: true, content: 'Worker failed'} : {isError: false,
+        content: {...progress('stage ' + stages), problems: scenario === 'conflict' ? ['Required test failed'] : []}}
+    }, 'task_execute')
+    const unused = tool(async () => {throw new Error('Wrong worker')}, 'developer_step')
+    const catalog = taskCatalog(input => ({decision: scenario === 'blocked' ? 'blocked' : scenario === 'limit' || scenario === 'four' && input.rounds < 4 ? 'continue' : 'completed',
+      reason: scenario === 'blocked' ? 'missing_input' : scenario === 'limit' || scenario === 'four' && input.rounds < 4 ? 'unmet_requirement' : 'goal_met'}))
+    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker, unused],
+      ['task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+    const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+    t.after(() => control.close())
+    const entry = routines.find(item => item.binding.id === 'task')!
+    const id = await control.start('task', {goal: 'Complete the requested work'}, entry.permissions, {...limits, calls: 30, steps: 100})
+    const result = await control.run(id)
+    if (scenario === 'failure' || scenario === 'limit') {
+      assert.notEqual(result.status, 'completed')
+      if (scenario === 'failure') {assert.equal(stages, 1); assert.equal(result.content, 'Worker failed')}
+    } else {
+      assert.equal(result.status, 'completed', JSON.stringify(result))
+      assert.equal((result.content as any).status, scenario === 'four' ? 'completed' : 'blocked')
+      assert.equal(stages, scenario === 'four' ? 4 : 1)
+      if (scenario === 'conflict') assert.deepEqual((result.content as any).problems, ['Required test failed'])
+    }
+  }
+})
+
+test('async caller skips simple input and receives independent task completions out of order while remaining responsive', async t => {
+  const releases = new Map<string, () => void>(), seen: GenerationInput[] = []
+  const worker = tool(async args => {
+    const {goal} = args as {goal: string}
+    await new Promise<void>(resolve => releases.set(goal, resolve))
+    return {isError: false, content: progress(goal)}
+  }, 'task_execute')
+  const unused = tool(async () => {throw new Error('Wrong worker')}, 'developer_step')
+  const choices = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
+  const catalog = new ModelCatalog([{descriptor, generation: generation(input => {
+    seen.push(input)
+    if (input.messages?.some(item => item.content === 'Two complex goals')) return {...answer('Starting'), status: 'tool_calls', calls: [
+      {id: 'one', name: 'task', args: {goal: 'first'}}, {id: 'two', name: 'task', args: {goal: 'second'}},
+    ]}
+    return answer(input.messages?.length ? 'Direct answer' : input.notifications?.length ? 'Task result received' : 'Tasks accepted')
+  })}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
+  const main = parseRoutine(`---
+name: main
+description: Controlled task caller
+conversation: true
+model:
+  select:
+    operation: generation
+tools:
+  - task:
+      async: true
+port:
+  input: true
+  output: true
+  limits:
+    messages: 128
+    bytes: 1048576
+    pending: 16
+---
+Handle simple input directly and delegate complex work.`)
+  const {routines} = composeRoutines([main, ...taskDefinitions()], catalog, [worker, unused],
+    ['model', 'task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+  const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+  t.after(() => control.close())
+  const id = await control.start('main', undefined, routines.find(item => item.binding.id === 'main')!.permissions, {...limits, calls: 100, steps: 200})
+  const until = async (condition: () => boolean) => {
+    for (let n = 0; n < 500; n++) {if (condition()) return; await control.pump(); await flush(); assert.equal(control.view(id).outcome, null)}
+    assert.fail('Task conversation did not reach its boundary')
+  }
+  await control.send(id, {id: 'simple', content: 'Hello'})
+  await until(() => seen.length === 1 && control.view(id).waitingInput)
+  assert.equal(control.executions.length, 1)
+  await control.send(id, {id: 'complex', content: 'Two complex goals'})
+  await until(() => releases.size === 2 && control.view(id).waitingInput)
+  await control.send(id, {id: 'question', content: 'Are you there?'})
+  await until(() => seen.some(input => input.messages?.some(item => item.id === 'question')) && control.view(id).waitingInput)
+  releases.get('second')!()
+  await until(() => seen.some(input => input.notifications?.length) && control.view(id).waitingInput)
+  releases.get('first')!()
+  await until(() => seen.flatMap(input => input.notifications ?? []).length === 2 && control.view(id).waitingInput)
+  const events = seen.flatMap(input => input.notifications ?? [])
+  assert.deepEqual(events.map(item => (item.outcome.content as any).goal), ['second', 'first'])
+  const calls = control.view(id).calls.filter(item => item.target?.definition.name === 'task')
+  assert.equal(calls.length, 2)
+  assert.deepEqual(new Set(events.map(item => item.id)), new Set(calls.map(item => item.id)))
+})

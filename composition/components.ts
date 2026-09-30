@@ -15,6 +15,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Hosting } from './hosting.ts'
 import { UIHost } from './ui-host.ts'
+import { Communication, type ConfiguredExecutions } from './communication.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
@@ -53,11 +54,13 @@ export async function components(options?: Readonly<{ workspace: string; environ
   const code = new JavaScript()
   let hosting: Hosting | undefined
   let ui: UIHost | undefined
+  let communication: Communication | undefined
   return { bindings: bindings as readonly Binding[],
-    bind: (machine: Machine, grants?: readonly string[]): readonly Binding[] => {
+    bind: (machine: Machine, grants?: readonly string[], configured?: ConfiguredExecutions): readonly Binding[] => {
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
       ui = new UIHost(machine, new SystemClock(), renderers)
-      return [...bindings, ...hosting.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user'),
+      communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
+      return [...bindings, ...hosting.bindings, ...ui.bindings, ...communication.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
@@ -66,9 +69,9 @@ export async function components(options?: Readonly<{ workspace: string; environ
     code, environment: new Map<string, string>(workspace && processes ? [
       ['host.platform', processes.platform], ['host.runtime', processes.runtime], ['composition.workspace', workspace.root],
     ] : []),
-    get resources() { return [...(browser ? [browser.view] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : [])] }, async close(): Promise<void> {
-    try { await ui?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
+    get resources() { return [...(browser ? [browser.view] : []), ...(communication ? [communication.resource] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : [])] }, async close(): Promise<void> {
+    try { await communication?.observations.close() } finally { try { await ui?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
       try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
-    } } } }
+    } } } } }
   } }
 }

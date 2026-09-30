@@ -60,7 +60,9 @@
     "test:history:packed": "node scripts/packed-history-stress.ts",
     "check": "npm run ui:build && tsc --noEmit && tsc --project clients/app/tsconfig.json --noEmit && node scripts/architecture.ts && npm test",
     "test:constraints:live": "node --env-file-if-exists=.env scripts/constraints-live.ts",
-    "eval:control-flow": "node --env-file-if-exists=.env scripts/control-flow-eval.ts"
+    "eval:control-flow": "node --env-file-if-exists=.env scripts/control-flow-eval.ts",
+    "eval:communication": "node --env-file-if-exists=.env scripts/communication-eval.ts",
+    "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts"
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.1",

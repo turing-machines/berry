@@ -55,6 +55,68 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Streaming API retry correction (2026-09-30): OpenRouter may send an API error as
+the first SSE event after HTTP 200. Its SDK APIError has name `Error` and carries
+the API code separately from HTTP status. Normalize its typed evidence before
+sanitization in `adapters/openrouter/error.ts`; HTTP, JSON and SSE failures use
+the same `api_error` contract and native recorded retry policy. Preserve
+Retry-After, one attempt allowance, exact requests and prior accepted effects.
+No SDK retries, model fallback, deadline renewal or blanket Tool replay. Visible
+publication, cancellation, refusal and terminal evidence retain their existing
+no-retry boundary. Never infer transient status from arbitrary exception text.
+The regression witnesses are `tests/generation-stream.test.ts` and
+`tests/model-retry.test.ts`; [Model Catalog](docs/MODEL_CATALOG.md) owns the contract.
+
+OpenRouter routing (2026-09-30): host YAML selects provider preferences under
+`extra_body.provider` and stream silence limits under `stream_timeout`. The
+adapter owns their protocol schemas; composition materializes them before
+catalog validation, environment rendering and binding identity. Explicit catalog
+restrictions remain authoritative. Keep `require_parameters: true`; allow
+gateway fallback within the selected model and configured filters. Default
+unrestricted routes prefer latency; MiniMax retains its Together allowlist.
+One injected-clock timeout spans HTTP startup and first model data, then idle
+time between meaningful chunks; heartbeat/role-only frames do not renew it and
+local port backpressure is excluded. The shipped stream limits are 30 seconds
+each. A timeout goes through the existing API-error/retry policy with the same
+publication, refusal, terminal and cancellation barriers. Capture reported router
+metadata without claiming the gateway always chooses a different provider.
+No hidden SDK retry, model substitution or deadline renewal. See
+`tests/openrouter-routing.test.ts` and [Model Catalog](docs/MODEL_CATALOG.md).
+
+Shared tasks (2026-09-30): `bundles/task` is finite callable work for complex
+goals, not the former conversation/drafting test. Generators perform work,
+classification chooses completion, continuation or blocking, and native `next`
+implements the loop under existing machine limits. Simple answers and small
+direct operations need no task. The assistant connects task asynchronously;
+the developer's asynchronous request wrapper invokes the same task with a
+specialized build/observe/review worker before installation selection. Do not
+restore a separate three-attempt developer loop or move task policy into Control.
+Preserve exact goals, original development input, specialist rejection, recorded
+effects and caller-owned clarification. Concurrent tasks have separate progress
+but share granted files, browser and State; callers must serialize conflicting
+work. [Tasks](docs/TASKS.md) owns the composition contract and witnesses.
+
+Execution communication (2026-09-30): `composition/communication.ts` exposes
+granted discovery, bounded inspection, independent configured-export start,
+delivery and subscriptions over existing Machine/Control operations. Configured
+launch permissions come from the assembly's exact bound exports, not inferred
+Tool names or another agent directory. Source provenance and optional correlation
+travel beside unchanged port content; adapters retain media while presenting
+provenance. A receipt is admission, not consumption, effect or application reply.
+`machine/observations.ts` retains bounded registration/cursor records in State;
+output and outcome references stay in their original History. Delivery precedes
+cursor advancement with a stable dedup ID. Queue pressure preserves the cursor;
+cancelled recipients are not restarted and deadlines are never renewed.
+The assistant's semantic selector and routing code remain ordinary bundle
+routines, separate from deterministic delivery. Explicit destinations bypass
+selection, ambiguity asks for clarification, and observation notices never become
+new user tasks. Mixed input batches must retain user requests independently of
+notices; a trimmed candidate list must disclose its incompleteness. See
+[Messaging](docs/MESSAGING.md), the controlled communication tests,
+`scripts/communication-eval.ts` for eight native planning agents through the
+ordinary HTTP client, and `scripts/semantic-routing-live.ts` for selector quality. These
+checks do not establish a distributed protocol or the desktop product gate.
+
 Package delivery (2026-09-30): `machine/package.ts` owns optional immutable
 `package-v1` distribution metadata over an ordinary content reference. Bundle
 encoding, native composition, exact preparation, selected installation and
@@ -1325,6 +1387,13 @@ manifest-owned files and preserve unrelated files and user state. Compare the
 build manifest with the last successful deployment receipt; do not scan thousands
 of unchanged installation files through WSL. Verify changed artifacts and keep
 ordinary deployment distinct from an explicit integrity audit.
+
+User direction (2026-09-30): whenever changes are not picked up automatically
+and require rebuilding the desktop or another delivered artifact, complete that
+build and deployment as part of the task. Do not leave a stale installed client
+or ask the user to repeat the rebuild request. Verify the delivered artifacts;
+use differential deployment and preserve the user's machine state. Build and
+test on isolated machines, not on the user's live machine.
 
 Never print or commit `.env` or provider keys.
 

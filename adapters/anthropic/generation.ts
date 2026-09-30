@@ -7,7 +7,7 @@ import { validateValue, type ToolDefinition, type Schema } from '../../machine/c
 import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
@@ -56,7 +56,7 @@ export class AnthropicGeneration implements Generation {
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
       if (!Array.isArray(turn.response.continuation)) throw new Error('Invalid Anthropic continuation')
       if (contextChanged && turn.response.continuation.some(block => block && typeof block === 'object' && !Array.isArray(block)
@@ -70,7 +70,7 @@ export class AnthropicGeneration implements Generation {
           : encode(result.outcome) })) })
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
     if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
     // This protocol requires an initial user turn even without invocation input.
     // Use the authored instructions, never invent an invocation.

@@ -18,11 +18,14 @@ export async function developmentFixture(path: string, bytes = buildAssembly('as
         const classification = request as unknown as {model: string; questions: Record<string, {criteria: Record<string, string>}>;
           state: {input: {evidence: {id: string; content: unknown}[]}}}
         assert.equal(classification.model, 'typesafe/jev-1.13')
-        assert.ok(classification.state.input.evidence.some(item => item.id.includes('/source:') && JSON.stringify(item.content).includes('format_note')))
+        if (!('decision' in classification.questions)) assert.ok(classification.state.input.evidence.some(item => item.id.includes('/source:') && JSON.stringify(item.content).includes('format_note')))
         requests.push(request)
         return Response.json({model: classification.model, answers: Object.fromEntries(Object.entries(classification.questions)
-          .map(([name, question]) => [name, {type: 'choice', choice: 'complete', confidence: 1,
-            probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, label === 'complete' ? 1 : 0]))}])),
+          .map(([name, question]) => {
+            const choice = name === 'decision' ? 'completed' : name === 'reason' ? 'goal_met' : 'complete'
+            return [name, {type: 'choice', choice, confidence: 1,
+              probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, label === choice ? 1 : 0]))}]
+          })),
           usage: {input_tokens: 100, output_tokens: 10}})
       }
       const completion = (message: Record<string, any>, finish_reason: string) => {
@@ -108,7 +111,9 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
           && messages[index - 1]?.tool_calls?.[0]?.function.name === 'prepare_agent')
         assert.ok(installation)
         const root = JSON.parse(installation.content).root
-        const prior = JSON.parse(text).previous?.installations?.[0]
+        const builder = opened.machine.executions.findLast(execution => execution.target.definition.name === 'developer_build')!
+        const input = await opened.machine.value(builder.input!) as {previous?: {installations?: string[]}}
+        const prior = input.previous?.installations?.[0]
         const selection = opened.machine.selections.find(item => item.root === prior)
         return answer(JSON.stringify({ summary: `Verified notebook ${revision} revision.`,
           installations: [root], tests: [result.executionId], selections: [{id: selection?.id ?? root, version: selection?.version ?? 0, root}] }))

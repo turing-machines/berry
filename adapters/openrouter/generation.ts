@@ -11,18 +11,20 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
-import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
+import { readRetry, waitForRetry } from '../models/retry.ts'
 import { recoverInference } from '../models/recovery.ts'
-import { requestError } from './error.ts'
+import { generationError, responseError } from './error.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
 import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
+import {providerRouting} from './routing.ts'
+import {StreamTimeout, streamTimeouts, type StreamTimeouts} from './timeout.ts'
 
-type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
+type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry; stream_timeout?: StreamTimeouts }>
 
 export class OpenRouterGeneration implements Generation {
   readonly recover = recoverInference
@@ -44,20 +46,18 @@ export class OpenRouterGeneration implements Generation {
     this.#clock = clock
     this.#dialect = dialect
     this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
-      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, timeout: 1800000, logLevel: 'off' })
+      fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, timeout: 1800000, logLevel: 'off',
+      defaultHeaders: {'X-OpenRouter-Metadata': 'enabled'} })
   }
 
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
     validateValue(settings, this.#descriptor.settings)
-    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature', 'extra_body'].includes(k))) throw new Error('Unsupported OpenRouter setting')
-    let routing: Readonly<{ only: readonly string[] }> | undefined
-    if (settings.extra_body !== undefined) {
-      validateValue(settings.extra_body, { type: 'object', properties: { provider: { type: 'object', properties: {
-        only: { type: 'array', items: { type: 'string' } },
-      }, required: ['only'], additionalProperties: false } }, required: ['provider'], additionalProperties: false })
-      routing = (settings.extra_body as { provider: { only: string[] } }).provider
-      if (!routing.only.length || new Set(routing.only).size !== routing.only.length || routing.only.some(id => !id.trim())) throw new Error('Invalid provider allowlist')
-    }
+    if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature', 'extra_body', 'stream_timeout'].includes(k))) throw new Error('Unsupported OpenRouter setting')
+    if (settings.extra_body !== undefined) validateValue(settings.extra_body,
+      {type: 'object', properties: {provider: {type: 'object'}}, required: ['provider'], additionalProperties: false})
+    const routing = providerRouting((settings.extra_body as {provider: Json} | undefined)?.provider, this.#routingSchema())
+    const timeout = this.#descriptor.interaction === 'stream' ? streamTimeouts(settings.stream_timeout) : undefined
+    if (!timeout && settings.stream_timeout !== undefined) throw new Error('Stream timeouts require streaming interaction')
     const max = settings.max_output_tokens
     if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
@@ -75,7 +75,7 @@ export class OpenRouterGeneration implements Generation {
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
       if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
@@ -94,7 +94,7 @@ export class OpenRouterGeneration implements Generation {
           : encode(result.outcome) })
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(message.content) })
+    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
     if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
     const streaming = this.#descriptor.interaction === 'stream'
     const files = messages.some(value => {
@@ -111,7 +111,7 @@ export class OpenRouterGeneration implements Generation {
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
       ...(plugins.length ? { plugins } : {}),
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
-      provider: { ...routing, require_parameters: true, allow_fallbacks: false },
+      provider: routing,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(settings.effort === undefined ? {} : { reasoning: { effort: settings.effort } }),
       ...(wireSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: {
@@ -119,7 +119,8 @@ export class OpenRouterGeneration implements Generation {
       } } }),
       ...(input.tools.length === 0 ? {} : { tools: this.#tools(input.tools) }) }
     const retry = readRetry(input.retry)
-    const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
+    const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }),
+      ...(retry ? { retry } : {}), ...(timeout ? {stream_timeout: timeout} : {}) })
     ModelConstraintError.check(this.#capacity(prepared))
     return prepared
   }
@@ -131,6 +132,8 @@ export class OpenRouterGeneration implements Generation {
     return inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
   }
 
+  #routingSchema(): Schema | undefined { return this.#descriptor.settings.properties?.extra_body?.properties?.provider }
+
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
     const request = immutable(args) as Prepared
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)
@@ -141,17 +144,21 @@ export class OpenRouterGeneration implements Generation {
     if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))) {
       return { isError: true, content: 'Prepared tool schemas do not match the configured model dialect' }
     }
+    if (encode(request.body.provider) !== encode(providerRouting(request.body.provider, this.#routingSchema()))) {
+      return {isError: true, content: 'Invalid prepared provider routing'}
+    }
     // Binary media size is not its model token cost. Capability admission has
     // already checked it; only textual context participates in this estimate.
     const overflow = this.#capacity(request)
     if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal, call.port)
+    const timeout = request.body.stream ? new StreamTimeout(streamTimeouts(request.stream_timeout), this.#clock, call.signal) : undefined
     let response
     try {
       // OpenRouter extensions remain in the prepared body and opaque response.
       // The SDK serializes them without filtering by its OpenAI-specific types.
       response = request.body.stream
-        ? await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: call.signal })
+        ? await timeout!.wait(() => this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsStreaming, { signal: timeout!.signal }))
         : await this.#client.chat.completions.create(request.body as unknown as OpenAI.ChatCompletionCreateParamsNonStreaming,
           { signal: call.signal })
     } catch (error) {
@@ -159,29 +166,28 @@ export class OpenRouterGeneration implements Generation {
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
         if (error.status === 400 && /context_length_exceeded|maximum context length|prompt is too long/i.test(JSON.stringify(error.error)))
           return {isError: true, content: contextError(this.#descriptor.context_length)}
-        return { isError: true, content: requestError('OpenRouter', error.status, error.error, error.headers, this.#clock.now()) }
       }
-      if (error instanceof OpenAI.APIConnectionError) return { isError: true, content: apiError('OpenRouter', undefined) }
+      const failure = generationError(error, this.#clock.now())
+      if (failure) return { isError: true, content: failure }
       throw transportError(error)
     }
-    // Partial tool proposals never execute. Only a recognized transport failure
-    // before publication/terminal evidence may request a recorded fresh inference.
+    // Partial tool proposals never execute. Recognized API/transport failures
+    // before publication/terminal evidence use the common recorded retry policy.
     const decoder = this.#dialect.text()
     let body: Record<string, Json>
     try { body = request.body.stream
-      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes, decoder)
+      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes, decoder, timeout!)
       : response as unknown as Record<string, Json>
     } catch (error) {
       call.signal.throwIfAborted()
-      if (!(error instanceof StreamError) || !error.retryable) throw error
-      return { isError: true, content: { ...apiError('OpenRouter', undefined), diagnostic: errorDiagnostic(error) } }
+      if (!(error instanceof StreamError) || !error.response) throw error
+      return { isError: true, content: { ...error.response, diagnostic: errorDiagnostic(error) } }
     }
     if (body?.error) {
-      const status = (body.error as { code?: number }).code
-      if (Number.isInteger(status) && typeof status === 'number' && status >= 400 && status <= 599 && !body.choices) {
-        return { isError: true, content: requestError('OpenRouter', status, body.error) }
-      }
-      return { isError: true, content: 'OpenRouter returned a generation error' }
+      // A contradictory completion/error envelope is not permission to replay
+      // inference. Only an unambiguous API failure enters the retry policy.
+      return { isError: true, content: (!body.choices ? responseError(body.error, undefined, this.#clock.now()) : undefined)
+        ?? 'OpenRouter returned a generation error' }
     }
     if (!body || !Array.isArray(body.choices) || body.choices.length !== 1) throw new Error('Malformed model response')
     const choice = body.choices[0] as Record<string, Json>
@@ -222,6 +228,7 @@ export class OpenRouterGeneration implements Generation {
       ...(outputError ? {error: outputError} : {}),
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason,
+        ...(body.openrouter_metadata == null ? {} : {routing: body.openrouter_metadata}),
         ...(decoder.error ? { error: decoder.error } : {}) },
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }
   }

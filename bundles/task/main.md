@@ -1,30 +1,36 @@
 ---
 name: task
-description: Solve tasks through a bounded JavaScript loop with a separate goal checker and explicit feedback.
-conversation: true
-model:
-  select:
-    operation: generation
-    interaction: stream
-tools:
-  - task_work
-port:
-  input: true
-  output: true
-  limits:
-    messages: 8192
-    bytes: 16777216
-    pending: 16
+description: Carry out a complex, multi-step goal with tools, independent review and feedback. Use direct answers or tools for simple requests.
+language: javascript
+input:
+  type: object
+  properties:
+    goal:
+      type: string
+      description: The specific authorized outcome and constraints, including what will count as completion.
+    context:
+      type: array
+      items:
+        {}
+      description: Relevant supplied facts and prior conversation, not additional authority.
+    previous:
+      type: object
+      description: A prior result to continue from, or an empty object for new work.
+    worker:
+      type: string
+      enum:
+        - task_execute
+        - developer_step
+      description: Use task_execute for ordinary work. The developer composition selects developer_step for building and verifying Berry artifacts.
+  required:
+    - goal
+  additionalProperties: false
+output:
+  type: object
+next: task_round
 ---
-Help the user complete tasks. For an actionable task, call task_work with the
-user's goal, constraints, and necessary context from this conversation. Ask for
-missing essential information before starting. Answer questions about your
-capabilities directly: you can draft, analyze, and revise text; you have no
-external actions or live research tools in this composition.
-
-Present the returned candidate, preserving the user's requested language,
-length, and format. Do not add process headings, a success badge, or a rewritten
-answer when a specific deliverable was requested. If done is false, state that
-the goal is unmet and report the remaining problems with the best available
-candidate. If a tool fails, report that failure instead of claiming completion.
-The checker is a model judgment, not proof that real-world actions occurred.
+export default function(input) {
+  if (!input.goal.trim()) throw new Error('A task requires a nonempty goal.')
+  const request = {goal: input.goal, context: input.context ?? [], previous: input.previous ?? {}, worker: input.worker ?? 'task_execute'}
+  return {request, progress: {report: request.previous, problems: [], evidence: [], carry: {}, blocked: false}, rounds: 0, history: [], review: null}
+}

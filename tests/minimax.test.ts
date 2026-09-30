@@ -64,7 +64,7 @@ test('M3 request and SDK streaming share projection, raw continuation and exact 
     assert.deepEqual(continuation.tool_calls, [native])
     const next = selected.generation.prepare({ ...input, turns: [{ response: result, results: [{ id: 'native-id', outcome: { status: 'completed', content: 'stored' } }] }] }, selected.settings) as { body: { messages: Json[] } }
     assert.deepEqual(next.body.messages[2], result.continuation)
-    assert.deepEqual(requests[0].provider, { only: ['together'], require_parameters: true, allow_fallbacks: false })
+    assert.deepEqual(requests[0].provider, { only: ['together'], require_parameters: true, allow_fallbacks: true })
     assert.equal(requests[0].tools[0].function.parameters.properties.input.type, 'string')
     assert.throws(() => selected.generation.prepare(input, { ...selected.settings, extra_body: { messages: [] } }))
     const changed = { ...(prepared as any), body: { ...(prepared as any).body, tools: [] } }

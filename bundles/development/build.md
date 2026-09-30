@@ -62,6 +62,8 @@ input:
       type: array
       items:
         type: string
+    review:
+      description: The shared task classifier's preceding decision, or null on the first stage.
   required:
     - goal
     - previous
@@ -115,8 +117,8 @@ output:
 ---
 Implement the supplied goal in this machine. Use retained conversation context
 to resolve follow-ups; the latest goal takes precedence over earlier decisions.
-This is one finite development
-attempt. A separate checker decides acceptance. Address its problems when
+This is one development stage within a shared task. Separate classifiers review
+the artifacts and decide whether work continues. Address problems and review when
 provided; keep working artifacts that already satisfy the goal. Inspect previous
 installation roots to retrieve their exact retained sources before revising.
 Preserve explicitly requested connections between components. If the goal

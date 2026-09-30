@@ -4,18 +4,16 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
-import { parse } from 'yaml'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { Cascade } from '../bundles/decisions/cascade.ts'
 import { Search, candidatesSchema } from '../bundles/decisions/search.ts'
-import { models } from '../composition/models.ts'
+import { models, parseModelCatalog } from '../composition/models.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import { address, type Json } from '../machine/memory/value.ts'
-import { readModelDescriptor } from '../machine/models/catalog.ts'
 
 // Paid, sequential evaluations. Retrieval is explicitly a local corpus fixture.
 const args = process.argv.slice(2)
@@ -27,7 +25,7 @@ if (index >= 0) {
 }
 if (args.length !== 3) throw new Error('Supply catalog connection IDs: classifier fast-generation strong-generation [--case name]')
 const source = readFileSync('assemblies/models.yaml', 'utf8')
-const descriptors = (parse(source) as { models: unknown[] }).models.map(readModelDescriptor)
+const descriptors = parseModelCatalog(source).models
 const selected = args.map(id => {
   const descriptor = descriptors.find(d => d.connection === id)
   if (!descriptor) throw new Error('Unknown catalog connection ID')

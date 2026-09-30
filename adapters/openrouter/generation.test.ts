@@ -20,7 +20,7 @@ test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-key')
     assert.equal(init?.signal?.aborted, false)
     const body = JSON.parse(String(init?.body))
-    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: true, sort: 'latency', preferred_max_latency: {p90: 10} })
     assert.deepEqual(body.reasoning, { effort: 'low' })
     assert.equal(body.max_tokens, 2048)
     assert.equal(body.model, 'anthropic/claude-sonnet-5')
@@ -80,6 +80,15 @@ test('composition chooses only configured connections and preserves an explicit 
   assert.equal(both.resolve({ select: { operation: 'generation', input_modalities: ['text'] } }, needs).descriptor.connection, 'openrouter-deepseek-v4.1-flash-stream')
   assert.equal(both.resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, needs).descriptor.connection, 'anthropic-haiku')
   assert.throws(() => models(declaration, { anthropic: 'direct-key' }, send).resolve(selection, needs), /No configured model/)
+})
+
+test('a contradictory JSON completion/error envelope cannot authorize an automatic retry', async () => {
+  const catalog = models(declaration, {openrouter: 'fixture-key'}, async () => Response.json({
+    error: {code: 503}, choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'Completed'}}],
+  }))
+  const selected = catalog.resolve(selection, needs)
+  assert.deepEqual(await selected.generation.execute(selected.generation.prepare(input, selected.settings), call),
+    {isError: true, content: 'OpenRouter returned a generation error'})
 })
 
 test('final schemas constrain only tool-free text requests; media and tool use retain local final validation', async () => {

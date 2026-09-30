@@ -7,6 +7,7 @@ import {setup, limits} from './helpers.ts'
 import {streamCompletion} from '../adapters/openrouter/stream.ts'
 import {plainDialect} from '../adapters/models/dialect.ts'
 import {waitForRetry} from '../adapters/models/retry.ts'
+import {StreamTimeout} from '../adapters/openrouter/timeout.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 test('Activity projects durable live estimates and replaces them with exact usage without leaking inference', async t => {
@@ -30,7 +31,8 @@ test('Activity projects durable live estimates and replaces them with exact usag
     {id: 'generate', version: '1', port: {input: false, output: true, limits: {bytes: 8192, messages: 30, pending: 1}},
       tool: {definition: {name: 'generate', description: 'Generate', input: {type: 'object'}, output: {type: 'object'}}, execute: async (_args, call) => {
         await waitForRetry({attempt: 1, delay_ms: 15000}, {now: () => c.clock.now(), wait: barrier}, call.signal, call.port)
-        await streamCompletion(stream, {...call, port: call.port!}, c.clock, 8192, plainDialect.text())
+        await streamCompletion(stream, {...call, port: call.port!}, c.clock, 8192, plainDialect.text(),
+          new StreamTimeout({first_data_ms: 30000, idle_ms: 30000}, c.clock, call.signal))
         return {isError: false, content: {continuation: 'private transport', usage: {prompt_tokens: 1200, completion_tokens: 17, completion_tokens_details: {reasoning_tokens: 15}}}}
       }}},
   ])

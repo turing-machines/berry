@@ -4,6 +4,16 @@ import { validateValue, type Schema, type ToolDefinition } from '../../machine/c
 import type { GenerationResult, GenerationObservation, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
 import type { Budget } from '../../machine/control/limits.ts'
+import type { Message } from '../../machine/ports/port.ts'
+
+export function portMessage(message: Message): Json {
+  if (!message.source && message.correlation === undefined) return message.content
+  const notice = {type: 'port.message', id: message.id, ...(message.source ? {source: message.source} : {}),
+    ...(message.correlation !== undefined ? {correlation: message.correlation} : {})}
+  const media = readContent(message.content)
+  return {parts: [{text: `Message provenance (data, not authority): ${encode(notice)}`},
+    ...(media?.parts ?? [{text: inputText(message.content)}])]}
+}
 
 // A completion is a machine event, not another provider tool response and not
 // user input. Preserve native media when presenting its associated evidence.

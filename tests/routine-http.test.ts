@@ -18,7 +18,7 @@ for (const summary of [false, true]) test(`native routine resumes in a new proce
       const body = JSON.parse(Buffer.concat(chunks).toString())
       assert.equal(request.headers.authorization, 'Bearer fixture-key')
       assert.equal(body.model, 'anthropic/claude-haiku-4.5')
-      assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+      assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: true, sort: 'latency', preferred_max_latency: {p90: 10} })
       requests++
       const first = requests === 1
       if (!first && summary) {

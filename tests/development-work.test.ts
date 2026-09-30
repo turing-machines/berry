@@ -1,4 +1,5 @@
-import {toolNames} from '../native/links.ts'
+import {taskCatalog, taskDefinitions} from './fixtures/task.ts'
+import {composeRoutines} from '../native/compose.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -12,7 +13,7 @@ const javascript = new JavaScript()
 after(() => javascript.close())
 const source = (name: string) => parseSource(readFileSync(new URL(`../bundles/development/${name}.md`, import.meta.url), 'utf8'))
 const evidenceCode = readFileSync(new URL('../bundles/development/evidence.js', import.meta.url), 'utf8')
-const work = source('work'), build = source('build'), check = source('check')
+const work = source('work'), stage = source('step'), build = source('build'), check = source('check')
 const sourceCheck = source('check_sources'), runtimeCheck = source('check_runtime')
 assert.ok('model' in sourceCheck && 'model' in runtimeCheck)
 const criteria = Object.fromEntries(Object.entries({...sourceCheck.definition.output?.properties, ...runtimeCheck.definition.output?.properties}).sort(([a], [b]) => a.localeCompare(b)))
@@ -28,7 +29,7 @@ const observation = {root: 'installation', executionId: 'execution', calls: [], 
 
 async function run(t: TestContext, overrides: Partial<Record<'developer_build' | 'inspect_agent' | 'inspect_services' | 'developer_check' | 'install_agent', Tool['execute']>> = {},
   previous: { installations?: string[]; summary?: string; tests?: string[] } = {}, context: Json[] = [], childBuilder = false) {
-  assert.ok('code' in work)
+  assert.ok('code' in work && 'code' in stage)
   const implementations: Record<string, Tool['execute']> = {
     developer_build: async () => ({ isError: false, content: report }),
     inspect_agent: async args => ({ isError: false, content: (args as { target: string }).target === 'installation'
@@ -42,17 +43,27 @@ async function run(t: TestContext, overrides: Partial<Record<'developer_build' |
     input: { type: 'object' as const }, output: { type: 'object' as const } }, check.definition,
     {name: 'install_agent', description: 'Controlled selection receipt', input: {type: 'object' as const}, output: {type: 'object' as const}},
     {name: 'inspect_services', description: 'Current service observation', input: {type: 'object' as const}, output: {type: 'object' as const}}]
-  const { control } = await setup([
-    { id: 'developer_work', version: '1', definition: work.definition, step: javascript.compile(work.code, {tools: toolNames(work), modules: {'evidence.js': evidenceCode}}) },
-    ...definitions.map(definition => ({ id: childBuilder && definition.name === 'developer_build' ? 'build_report' : definition.name,
-      version: '1', tool: { definition, execute: implementations[definition.name]! } })),
-    ...(childBuilder ? [{id:'developer_build',version:'1',definition:build.definition,
-      step: javascript.compile('export default (input,tools)=>tools.build_report(input)',{tools:['build_report']})}] : []),
-  ])
+  // Script the semantic decision explicitly; the shipped composition has no
+  // hardcoded three-stage limit. These scenarios stop on their third rejection.
+  const catalog = taskCatalog(input => ({decision: !input.progress.problems.length ? 'completed' : input.rounds < 3 ? 'continue' : 'blocked',
+    reason: !input.progress.problems.length ? 'goal_met' : input.rounds < 3 ? 'unmet_requirement' : 'no_progress'}))
+  const external = [
+    ...definitions.filter(definition => !childBuilder || definition.name !== 'developer_build').map(definition => ({id: definition.name,
+      version: '1', tool: {definition, execute: implementations[definition.name]!}})),
+    ...(childBuilder ? [{id: 'build_report', version: '1', tool: {definition: build.definition, execute: implementations.developer_build!}}] : []),
+    {id: 'task_execute', version: '1', tool: {definition: {name: 'task_execute', description: 'Unused general worker'},
+      async execute() {throw new Error('Development must select its own worker')}}},
+  ]
+  const sources = [work, {...stage, module: 'step.md', modules: {'evidence.js': evidenceCode}}, ...taskDefinitions(),
+    ...(childBuilder ? [{definition: build.definition, language: 'javascript' as const,
+      code: 'export default (input,tools)=>tools.build_report(input)', tools: ['build_report']}] : [])]
+  const grants = [...external.map(item => item.id), ...catalog.bindings.map(item => item.id), ...sources.map(item => item.definition.name)]
+  const {routines} = composeRoutines(sources, catalog, external, grants, new Map(), false, new Map(), javascript)
+  const {control} = await setup([...catalog.bindings, ...external, ...routines.map(item => item.binding)])
   t.after(() => control.close())
-  const id = await control.start('developer_work', { goal, previous, context }, [...toolNames(work), ...(childBuilder ? ['build_report'] : [])], { ...limits, calls: 30, steps: 60 })
+  const id = await control.start('developer_work', { goal, previous, context }, routines.find(item => item.binding.id === 'developer_work')!.permissions, { ...limits, calls: 100, steps: 200 })
   const outcome = await control.run(id)
-  return { outcome, calls: control.view(id).calls }
+  return { outcome, calls: control.executions.flatMap(execution => execution.calls) }
 }
 
 async function project(observations: any, snapshot?: Json, builders = ['builder']) {

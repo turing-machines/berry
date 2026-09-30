@@ -475,6 +475,7 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 - [Resources](docs/RESOURCES.md): computer capabilities, distinct lifetimes, and proposed scenario checks.
 - [Bundles](docs/BUNDLES.md): build, startup, installation, activation, and the legacy comparison.
 - [Development](docs/DEVELOPMENT.md): native creation Tools, installation authority, revisions and restart.
+- [Tasks](docs/TASKS.md): shared goal execution, model work, classification, feedback and asynchronous callers.
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
 - [Structure](docs/STRUCTURE.md): ownership and dependency directions.
 - [Assembly](docs/ASSEMBLY.md): YAML resource selection, startup, limits and reopening.
@@ -504,16 +505,27 @@ media input is not yet available.
 for generation, Jev for classification, and the shipped developer
 through the shared Conversation client.
 
-The developer itself uses a finite builder, direct artifact/test inspection, and
-an independent Jev completion classifier. MiniMax M3 generates artifacts;
-Jev evaluates the declared acceptance criteria in one classification request.
-Code collects rejected choices without another model-generated explanation.
-Rejection returns concrete criteria to the next attempt; acceptance stops
-rebuilding. The loop allows at most three attempts.
+The assistant and developer use the shared `bundles/task` composition for complex
+work. A generator performs the work, a classifier chooses completion, continuation
+or blocking, and native `next` implements the loop. The assistant calls it
+asynchronously; quick answers and simple operations stay direct. The developer
+supplies a specialized worker with artifact/test inspection and independent source
+and runtime classifiers. Rejected criteria return to the next stage; accepted
+work proceeds to installation selection. There is no private three-attempt loop.
+The existing machine call, step and deadline limits bound each task.
 The conversation selects the work action; code reads its retained invocation
 context and forwards the original user request and prior report. Models do not
 regenerate these arguments. Earlier conversation is supplied separately for
 follow-ups, and duplicate work for one input is rejected before rebuilding.
+
+`node --env-file-if-exists=.env scripts/task-live.ts` evaluates simple answers,
+small direct corrections and multi-file work through the shipped assistant in an
+isolated machine. Controlled task tests also cover independent asynchronous
+completions, feedback, blocking and propagation of failures.
+Pass `--direct` to evaluate the finite task itself independently of conversation
+streaming; this does not test the caller's decision to delegate.
+Pass `--scope` for a short live delegation check that stops after the task is
+accepted; it does not certify the eventual task result.
 
 The scenarios cover:
 

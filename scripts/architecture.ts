@@ -46,7 +46,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
     || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/memory/bundle.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/ports/port.ts', 'machine/resources.ts'].includes(to)
   if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
-    || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
+    || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/observations.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if ((from.startsWith('adapters/models/') || from.startsWith('adapters/openrouter/')) && to.startsWith('adapters/minimax/')) return false
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'

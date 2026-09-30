@@ -4,11 +4,11 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
-import { parse, stringify } from 'yaml'
+import { stringify } from 'yaml'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { WordCount } from '../bundles/text/word-count.ts'
-import { models } from '../composition/models.ts'
+import { models, parseModelCatalog } from '../composition/models.ts'
 import { loadSources } from '../composition/load.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
@@ -16,7 +16,7 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/memory/value.ts'
-import { readModelDescriptor, type ModelDescriptor, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import type { ModelDescriptor, GenerationDescriptor } from '../machine/models/catalog.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import { parseRoutine } from '../native/parse.ts'
 import type { RoutineDefinition } from '../native/definition.ts'
@@ -51,7 +51,7 @@ const send: typeof fetch = async (url, init) => {
   return response
 }
 const catalog = models(source, keys, send)
-const descriptors = (parse(source) as { models: unknown[] }).models.map(readModelDescriptor)
+const descriptors = parseModelCatalog(source).models
 const filter = process.argv.slice(2)
 const caseIndex = filter.indexOf('--case')
 const caseFilter = caseIndex === -1 ? undefined : filter[caseIndex + 1]
@@ -248,16 +248,17 @@ for (const descriptor of selected) {
       const id = await control.start(composition.entry.binding.id, mode === 'tool-call' ? 'one two three four' : undefined,
         composition.entry.permissions, { calls: 6, steps: 12, concurrency: 1, deadline: Date.now() + 45_000 })
       try {
+        await control.pump()
         const running = control.run(id)
         void running.catch(() => {})
         const callId = control.view(id).calls[0]!.id
         const observed: Json[] = []
         for await (const page of control.subscribe(callId, { signal: AbortSignal.timeout(45_000) })) {
           observed.push(page)
-          if (mode === 'cancel' && page.records.length) await control.cancel(id)
+          if (mode === 'cancel' && page.records.some(record => record.kind === 'message')) await control.cancel(id)
         }
         const outcome = await running
-        const records = (await control.read(callId)).records
+        const records = (await control.read(callId)).records.filter(record => record.kind === 'message')
         if (mode === 'cancel') {
           assert.equal(outcome.status, 'cancelled', 'Cancellation after the first fragment must win')
           assert.ok(records.length > 0, 'Cancellation must follow actual model output')

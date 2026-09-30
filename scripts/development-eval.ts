@@ -150,7 +150,9 @@ class Evaluation {
             'A follow-up must retain its prior installation roots')
           assert.equal(work?.outcome?.status, 'completed', 'Development must complete through its coordinator')
           assert.equal((work!.outcome!.content as { done: boolean }).done, true, JSON.stringify(work!.outcome))
-          assert.ok(work!.calls.some(call => call.target?.definition.name === 'developer_check' && call.outcome?.status === 'completed'),
+          assert.ok(work!.calls.some(call => call.target?.definition.name === 'task' && call.outcome?.status === 'completed'),
+            'Development must use the shared task composition')
+          assert.ok(this.tree(id).some(item => item.calls.some(call => call.target?.definition.name === 'developer_check' && call.outcome?.status === 'completed')),
             'An independent checker must accept the artifacts')
         }
         return { id, text: output.response.content }
@@ -187,14 +189,15 @@ const scenarios: Record<string, (e: Evaluation) => Promise<Json>> = {
     assert.ok(site?.observation.url, 'The developer must leave a running site')
     const work = e.machine.executions.findLast(execution => execution.target.definition.name === 'developer_work')!
     assert.equal((work.outcome?.content as {done?: boolean})?.done, true, 'Recorded development must have passed its independent review')
-    const builder = work.calls.findLast(call => call.target?.definition.name === 'developer_build')!
+    const stage = e.machine.executions.findLast(execution => execution.target.definition.name === 'developer_step' && execution.rootId === work.rootId)!
+    const builder = stage.calls.findLast(call => call.target?.definition.name === 'developer_build')!
     const calls = e.machine.inspect(builder.childId!).calls
     for (const name of ['serve', 'browser_navigate', 'browser_click'])
       assert.ok(calls.some(call => call.target?.definition.name === name && call.outcome?.status === 'completed'), `Developer must use ${name}`)
     assert.ok(calls.some(call => call.outcome?.status === 'completed' && (call.target?.definition.name === 'browser_console_messages'
       || JSON.stringify(call.outcome.content).includes('Page console errors (observed data)'))),
       'Browser diagnostics must be observed; the adapter may supply them with the action')
-    const check = work.calls.findLast(call => call.target?.definition.name === 'developer_check')!
+    const check = stage.calls.findLast(call => call.target?.definition.name === 'developer_check')!
     assert.equal(check.outcome?.status, 'completed')
     const evidence = (await e.machine.value(check.args!) as {evidence: {id: string; content: Json}[]}).evidence
     assert.ok(evidence.some(item => item.id === 'work' && JSON.stringify(item.content).includes('browser_click') && JSON.stringify(item.content).includes('serve')),

@@ -257,7 +257,7 @@ test('OpenAI SDK transport retains OpenRouter image parts and provider extension
   const selected = models(source, { openrouter: 'fixture-key' }, async (url, init) => {
     const body = await new Request(url, init).json()
     assert.deepEqual(body.messages[1].content, content)
-    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+    assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: true, sort: 'latency', preferred_max_latency: {p90: 10} })
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'received' } }] })
   }).resolve(connections[1]!, { operation: 'generation' as const, tools: false, structured_output: false })
   // This isolates wire transport; native media input construction remains a later slice.

@@ -1,0 +1,30 @@
+---
+name: task_execute
+description: Run one general work stage and attach observations of its actual tool calls for independent review.
+language: javascript
+input:
+  type: object
+output:
+  type: object
+tools:
+  - task_work
+  - inspect_agent
+---
+export default async function(input, tools, context) {
+  const work = tools.task_work(input)
+  const report = await work
+  const {executionId} = await context.receipt(work)
+  if (!executionId) throw new Error('Task work requires its recorded child execution.')
+  const calls = []
+  let after = 0
+  while (true) {
+    const page = await tools.inspect_agent({target: executionId, after, evidence: true})
+    if (page.executionId !== executionId) throw new Error('Task observation changed execution identity.')
+    calls.push(...page.calls)
+    if (!page.more) break
+    if (!Number.isInteger(page.cursor) || page.cursor <= after) throw new Error('Task observation did not advance its cursor.')
+    after = page.cursor
+  }
+  const evidence = [...input.evidence, {executionId, calls}]
+  return {report, problems: [], evidence, carry: {}, blocked: false}
+}

@@ -164,10 +164,14 @@ test('server startup refuses changed active grants before listening or advancing
   assert.deepEqual(w.recorded(), before)
 })
 
-test('the default server boots the personal assistant and reopens its idle conversation without inference', async t => {
+test('the shipped assistant assembly boots and reopens its idle conversation without inference', async t => {
   const w = workspace(t)
+  // Both starts use one immutable revision even while source authoring proceeds.
+  const bundle = join(w.directory, 'assistant.bundle')
+  writeFileSync(bundle, buildAssembly('assemblies/assistant.yaml'))
+  const args = ['composition/serve.ts', w.state, '--bundle', bundle]
   const environment = { BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: 'fixture-not-used' }
-  const first = await launch(t, ['composition/serve.ts', w.state], environment)
+  const first = await launch(t, args, environment)
   assert.ok(first.executionId)
   const metadata = await first.request('/machine')
   assert.equal(metadata.executionId, first.executionId)
@@ -181,7 +185,7 @@ test('the default server boots the personal assistant and reopens its idle conve
   assert.deepEqual(view.calls, [])
   first.child.kill('SIGKILL')
   await first.exited
-  const second = await launch(t, ['composition/serve.ts', w.state], environment)
+  const second = await launch(t, args, environment)
   assert.equal(second.executionId, first.executionId)
   const restored = await second.request('/executions/' + encodeURIComponent(second.executionId!))
   assert.deepEqual(restored.limits, view.limits)

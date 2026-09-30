@@ -4,7 +4,7 @@ import { Execution, executionStatus, type ExecutionView } from './execution.ts'
 import { readEvent, type Event } from './events.ts'
 import type { Clock } from './clock.ts'
 
-export type ExecutionQuery = Readonly<{ rootId?: string; target?: string; roots?: boolean; active?: boolean; after?: number; limit?: number }>
+export type ExecutionQuery = Readonly<{ rootId?: string; target?: string; roots?: boolean; active?: boolean; reverse?: boolean; after?: number; limit?: number }>
 type Activity = Readonly<{ startedAt: number; updatedAt: number; revision: number; input: string | null }>
 
 // Disposable indexes over accepted events. Control publishes only after the
@@ -49,25 +49,27 @@ export class Executions {
   }
 
   list(query: ExecutionQuery = {}) {
-    const active = query.active && query.rootId === undefined && query.target === undefined ? this.#active : undefined
+    const active = !query.reverse && query.active && query.rootId === undefined && query.target === undefined ? this.#active : undefined
     const ids = query.rootId !== undefined ? this.#trees.get(query.rootId) ?? []
       : query.target !== undefined ? this.#targets.get(query.target) ?? []
       : query.roots ? this.#roots : this.#ids
-    const after = query.after ?? 0, limit = query.limit ?? 64
     const size = active?.size ?? ids.length, iterator = active?.values()
+    // In reverse order the cursor is an exclusive upper index. Appending new
+    // work cannot shift a page already being traversed.
+    const after = query.after ?? (query.reverse ? size : 0), limit = query.limit ?? 64
     this.#page(after, limit, size)
     if (iterator) for (let index = 0; index < after; index++) iterator.next()
     const items: ExecutionView[] = []
     let cursor = after
-    const end = Math.min(size, after + limit)
-    while (cursor < end) {
-      const execution = this.view(iterator ? iterator.next().value! : ids[cursor]!)
-      cursor++
+    const end = query.reverse ? Math.max(0, after - limit) : Math.min(size, after + limit)
+    while (query.reverse ? cursor > end : cursor < end) {
+      const index = query.reverse ? --cursor : cursor++
+      const execution = this.view(iterator ? iterator.next().value! : ids[index]!)
       if (query.roots && execution.parentCallId !== null || query.active && execution.outcome
         || query.target !== undefined && execution.target.id !== query.target) continue
       items.push(execution)
     }
-    return Object.freeze({ items: Object.freeze(items), cursor, more: cursor < size })
+    return Object.freeze({ items: Object.freeze(items), cursor, more: query.reverse ? cursor > 0 : cursor < size })
   }
 
   publish(events: readonly Event[], changed: ReadonlyMap<string, Execution>, sequence: number): void {

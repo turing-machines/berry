@@ -15,6 +15,7 @@ import { address, type Json } from '../machine/memory/value.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
 const selection = { select: { operation: 'generation' as const, interaction: 'stream' as const } }
@@ -46,7 +47,10 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const connections = ['openrouter-haiku', 'openrouter-haiku-stream']
   const data = parseModelCatalog(catalogSource, connections)
   let time = 0
-  const clock = {now: () => time += 1000, wait: async (_ms: number, signal?: AbortSignal) => { signal?.throwIfAborted() }}
+  const clock = {now: () => time += 1000, wait: async (ms: number, signal?: AbortSignal) => {
+    signal?.throwIfAborted()
+    if (ms >= 10000) await new SystemClock().wait(ms, signal)
+  }}
   const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({descriptor: descriptor as GenerationDescriptor,
     generation: new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock)})), data.preference)
     : models(catalogSource, { openrouter: 'fixture-key' }, send, connections)
@@ -115,7 +119,7 @@ test('OpenRouter SDK streams recorded text before completion, flushes short frag
   const { body, response } = await c.request()
   assert.equal(body.stream, true)
   assert.deepEqual(body.stream_options, { include_usage: true })
-  assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: false })
+  assert.deepEqual(body.provider, { require_parameters: true, allow_fallbacks: true, sort: 'latency', preferred_max_latency: {p90: 10} })
   const reader = c.reader()
   await reader.read()
   const first = reader.read()
@@ -255,6 +259,101 @@ test('a transport interruption before publication retries only inference, retain
   assert.equal(c.requests.length, 3)
   assert.equal(effects, 1)
   await reader.cancel()
+})
+
+test('API errors inside HTTP 200 streams use the same recorded retry path as HTTP failures', { timeout: 8000 }, async t => {
+  for (const code of [500, 503, 429, 'server_error']) await t.test(String(code), async t => {
+    const c = await fixture(t, [], source, undefined, undefined, true)
+    const first = await c.request()
+    first.response.writeHead(200, {'content-type': 'text/event-stream', 'retry-after': '2'})
+    c.event(first.response, {error: {code, message: 'secret-provider-detail fixture-key'}})
+    c.end(first.response)
+    const running = c.control.run(c.id)
+    const next = await Promise.race([c.request(), running.then(outcome => {
+      throw new Error(`Expected recorded retry, received ${JSON.stringify(outcome)}`)
+    })])
+    assert.deepEqual(next.body, first.body, 'Retry must preserve the accepted request')
+    const calls = c.control.view(c.id).calls
+    assert.equal(calls.length, 2)
+    const failed = calls[0]!.outcome!
+    assert.equal(failed.status, 'failed')
+    const error = (failed.content as {error: {status: number | null; retry_after_ms: number; retryable: boolean}}).error
+    assert.equal(error.status, typeof code === 'number' ? code : null)
+    assert.equal(error.retry_after_ms, 2000)
+    assert.equal(error.retryable, true)
+    assert.equal((await c.control.value(calls[1]!.args!) as {retry: {delay_ms: number}}).retry.delay_ms, 2000)
+    c.event(next.response, chunk({role: 'assistant', content: 'Recovered'}, 'stop'))
+    c.end(next.response)
+    assert.deepEqual(await running, {status: 'completed', content: 'Recovered'})
+    assert.equal(c.requests.length, 2, 'The SDK must not add hidden retries')
+    assert.equal(c.control.unresolvedCalls.length, 0)
+    assert.equal(JSON.stringify(c.history.commits).includes('secret-provider-detail'), false)
+    assert.equal(JSON.stringify(failed).includes('fixture-key'), false)
+  })
+})
+
+test('permanent API errors inside HTTP 200 streams fail explicitly without retry', { timeout: 5000 }, async t => {
+  for (const code of [400, 401, 402, 403]) await t.test(String(code), async t => {
+    const c = await fixture(t)
+    const {response} = await c.request()
+    c.event(response, {error: {code, message: 'private request'}})
+    c.end(response)
+    const outcome = await c.control.run(c.id)
+    assert.equal(outcome.status, 'failed')
+    assert.equal((outcome.content as {error: {retryable: boolean}}).error.retryable, false)
+    assert.equal(c.requests.length, 1)
+    assert.equal(c.control.unresolvedCalls.length, 0)
+  })
+})
+
+test('a stream API failure retries inference without replaying accepted Tools or incomplete proposals', { timeout: 8000 }, async t => {
+  let effects = 0
+  const effect: Binding = {id: 'effect', version: '1', tool: {definition: {name: 'effect', description: 'Count effects'},
+    async execute() { effects++; return {isError: false, content: 'accepted'} }}}
+  const c = await fixture(t, [effect], source, undefined, undefined, true)
+  const first = await c.request()
+  c.event(first.response, chunk({role: 'assistant', tool_calls: [{index: 0, id: 'first', type: 'function',
+    function: {name: 'effect', arguments: '{}'}}]}, 'tool_calls'))
+  c.end(first.response)
+  const running = c.control.run(c.id)
+  const interrupted = await c.request()
+  c.event(interrupted.response, chunk({role: 'assistant', reasoning: 'private reasoning',
+    tool_calls: [{index: 0, id: 'incomplete', type: 'function', function: {name: 'effect', arguments: '{'}}]}))
+  c.event(interrupted.response, {...chunk({}, 'error'), error: {code: 'server_error', message: 'private failure'}})
+  c.end(interrupted.response)
+  const next = await c.request()
+  assert.deepEqual(next.body, interrupted.body)
+  assert.equal(effects, 1)
+  c.event(next.response, chunk({role: 'assistant', content: 'Done'}, 'stop'))
+  c.end(next.response)
+  assert.deepEqual(await running, {status: 'completed', content: 'Done'})
+  assert.equal(effects, 1)
+  assert.equal(c.control.unresolvedCalls.length, 0)
+  assert.deepEqual(c.control.view(c.id).calls.map(call => call.outcome?.status), ['completed', 'completed', 'failed', 'completed'])
+})
+
+test('HTTP and SSE failures share one retry allowance, including rate limits', { timeout: 8000 }, async t => {
+  for (const status of [429, 503]) await t.test(String(status), async t => {
+    const c = await fixture(t, [], source, undefined, undefined, true)
+    const running = c.control.run(c.id)
+    const count = status === 429 ? 6 : 4
+    for (let attempt = 0; attempt < count; attempt++) {
+      const {response} = await c.request()
+      if (attempt % 2 === 0) {
+        response.writeHead(status, {'content-type': 'application/json', 'retry-after': '0'})
+        response.end(JSON.stringify({error: {code: status, message: 'private failure'}}))
+      } else {
+        response.writeHead(200, {'content-type': 'text/event-stream', 'retry-after': '0'})
+        c.event(response, {error: {code: status, message: 'private failure'}})
+        c.end(response)
+      }
+    }
+    assert.equal((await running).status, 'failed')
+    assert.equal(c.requests.length, count)
+    assert.equal(c.control.view(c.id).calls.length, count)
+    assert.equal(c.control.unresolvedCalls.length, 0)
+    for (const request of c.requests) assert.deepEqual(request.body, c.requests[0]!.body)
+  })
 })
 
 test('stream interruption after visible text, refusal or a terminal marker is never retried', { timeout: 8000 }, async t => {

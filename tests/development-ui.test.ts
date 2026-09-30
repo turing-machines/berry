@@ -46,9 +46,11 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
     ['Checking the requested agent.', 'Waiting for accepted work.', 'Verified notebook first revision.'])
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'developer_work')!
-  assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['developer_build', 'developer_check'])
+  assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['task'])
+  const step = fixture.machine.executions.find(execution => execution.target.definition.name === 'developer_step')!
+  assert.deepEqual(step.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['developer_build', 'developer_check'])
   assert.equal((work.outcome?.content as { attempts: number }).attempts, 1, 'Acceptance does not trigger another build')
-  assert.ok(work.calls.filter(call => call.target?.definition.name === 'inspect_agent').every(call => call.outcome?.status === 'completed'))
+  assert.ok(step.calls.filter(call => call.target?.definition.name === 'inspect_agent').every(call => call.outcome?.status === 'completed'))
   await client.refreshAgents()
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
   assert.ok(first.conversation && first.available)
@@ -74,7 +76,8 @@ test('shipped developer creates, tests and revises mixed agents through shared c
   assert.equal(revisionInput.goal, 'Revise the notebook prefix.')
   const priorRoot = fixture.machine.installations[0]!.root
   assert.deepEqual(revisionInput.previous.installations, [priorRoot])
-  const review = revisionWork.calls.find(call => call.target?.definition.name === 'developer_check')!
+  const revisionStep = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'developer_step')!
+  const review = revisionStep.calls.find(call => call.target?.definition.name === 'developer_check')!
   const inspected = (await fixture.machine.value(review.args!) as any).evidence
   const codeAt = (root: string) => {
     const artifact = inspected.find((item: any) => /^artifact:\d+$/.test(item.id) && item.content.root === root)

@@ -12,7 +12,7 @@ import { JavaScript } from '../adapters/code/javascript.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 
-// Replay retained real observations through the shipped coordinator and checker.
+// Replay retained real observations through the shipped development stage and checker.
 // Negative controls remove tests or mutate one expression; they are not claims
 // about the immutable original installation. No artifact is rebuilt or rerun.
 if (process.argv.length > 2) throw new Error('Review calibration uses the shipped model selections')
@@ -35,7 +35,7 @@ const definitions = ['check', 'check_sources', 'check_runtime'].map(name => {
   const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8'))
   assert.ok(isRoutine(source)); return source
 })
-const work = parseSource(readFileSync('bundles/development/work.md', 'utf8'))
+const work = parseSource(readFileSync('bundles/development/step.md', 'utf8'))
 assert.ok('code' in work)
 const retained = importBundle(readFileSync('tests/fixtures/development-review.bundle'))
 const evidence = structuredClone(retained.memory.get(retained.root)) as any
@@ -113,7 +113,7 @@ const observations: Binding[] = [
 ]
 const javascript = new JavaScript()
 const grants = [...catalog.bindings.map(binding => binding.id), ...observations.map(binding => binding.id), ...definitions.map(source => source.definition.name)]
-const {routines} = composeRoutines([{...work, module:'work.md', modules:{'evidence.js':readFileSync('bundles/development/evidence.js','utf8')}}, ...definitions], catalog, observations, grants, new Map(), false, new Map(), javascript)
+const {routines} = composeRoutines([{...work, module:'step.md', modules:{'evidence.js':readFileSync('bundles/development/evidence.js','utf8')}}, ...definitions], catalog, observations, grants, new Map(), false, new Map(), javascript)
 const machine = await compose(join(directory, 'machine.sqlite'), [...catalog.bindings, ...observations, ...routines.map(item => item.binding)], 1)
 await machine.admit(readFileSync('tests/fixtures/development-review.bundle'))
 const results: {name: string; elapsedMs: number; outcome: Json; verdict: Json; requests: number;
@@ -125,16 +125,17 @@ try {
     builds = 0
     feedback = []
     const before = requests, start = Date.now()
-    const id = await machine.start('developer_work', {goal: input.goal, previous: {}}, routines.find(item => item.binding.id === 'developer_work')!.permissions,
+    const id = await machine.start('developer_step', {goal: input.goal, previous: {}, report: {}, problems: [], carry: {}, review: null}, routines.find(item => item.binding.id === 'developer_step')!.permissions,
       {calls: 30, steps: 60, concurrency: 1, deadline: start + 900000})
     const outcome = await machine.run(id)
+    if (outcome.status === 'completed') feedback = (outcome.content as {problems: string[]}).problems
     const review = machine.inspect(id).calls.find(call => call.target?.definition.name === 'developer_check')
     if (review) {
       const prepared = JSON.parse(readFileSync(join(directory, `request-${before + 1}.json`), 'utf8'))
       const parent = await machine.value(review.args!) as {evidence: {id: string; content: Json}[]}
       assert.deepEqual(prepared.state.input.evidence.find((item: any) => item.id === 'goal'), parent.evidence.find(item => item.id === 'goal'), 'The exact goal must reach each classifier')
     }
-    const actual = outcome.status === 'completed' && (outcome.content as {done: boolean}).done
+    const actual = outcome.status === 'completed' && !(outcome.content as {problems: string[]}).problems.length
     const result = {name, elapsedMs: Date.now() - start, outcome: outcome as Json, verdict: review?.outcome as Json ?? null,
       requests: requests - before, builds, feedback, usage: requests > before ? usage.at(-1) : null, expected: accepted, actual}
     results.push(result)
