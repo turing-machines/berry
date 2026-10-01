@@ -1,0 +1,72 @@
+import {mkdir, readFile, appendFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {Evidence, Redactor, writeJson} from './evidence.ts'
+import {assess} from './report.ts'
+import {scenario} from './scenario.ts'
+import type {TrialReport} from './runner.ts'
+
+const directory = process.argv[2]!
+const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
+const redactor = new Redactor(Object.entries(process.env).filter(([key]) => /KEY|TOKEN|SECRET|PASSWORD/.test(key)).map(([, value]) => value!))
+const errors: {phase: string; message: string}[] = []
+const log = async (phase: string, error?: unknown) => {
+  const record = {at: new Date().toISOString(), phase, ...(error === undefined ? {} : {message: redactor.error(error)})}
+  if (error !== undefined) errors.push({phase, message: record.message!})
+  await appendFile(join(directory, 'lifecycle.jsonl'), JSON.stringify(record) + '\n', {mode: 0o600})
+}
+const controller = new AbortController()
+const abort = () => controller.abort(new Error('Evaluation interrupted'))
+process.once('SIGTERM', abort); process.once('SIGINT', abort)
+let report: TrialReport, timer: ReturnType<typeof setTimeout> | undefined
+try {
+  const definition = scenario((await import(pathToFileURL(join(manifest.source.directory, manifest.scenario)).href)).default)
+  const timeoutMs = Math.min(manifest.timeoutMs, definition.timeoutMs)
+  process.send?.({timeoutMs})
+  const deadline = Date.parse(manifest.started) + timeoutMs
+  timer = setTimeout(() => controller.abort(new Error('Trial deadline exceeded')), Math.max(1, deadline - Date.now()))
+  if (manifest.reassess) {
+    const assessment = await assess(manifest.reassess, definition.graders, manifest.source.hash, controller.signal, redactor)
+    report = {id: manifest.id, variant: manifest.variant, status: assessment.status, elapsedMs: Date.now() - Date.parse(manifest.started), assessment, errors}
+  } else {
+    const evidence = new Evidence(join(directory, 'evidence'), definition.evidenceBytes, redactor)
+    const cleanup: {name: string; action: () => Promise<void>}[] = []
+    const collectors: {name: string; action: (signal: AbortSignal) => Promise<void>}[] = []
+    const workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
+    await mkdir(workspace, {recursive: true}); await mkdir(profile, {recursive: true})
+    await evidence.json('scenario', {id: definition.id, version: definition.version, description: definition.description,
+      boundary: definition.boundary, modelMode: definition.modelMode, timeoutMs, evidenceBytes: definition.evidenceBytes})
+    await log('running')
+    try {
+      controller.signal.throwIfAborted()
+      await definition.run({directory, workspace, profile, signal: controller.signal, deadline, input: manifest.input, evidence,
+        collect: (name, action) => collectors.push({name, action}), defer: (name, action) => cleanup.push({name, action})})
+    } catch (error) { await log('exercise', error) }
+    clearTimeout(timer)
+    await log('collecting')
+    const finalSignal = AbortSignal.timeout(30000)
+    for (const collector of collectors) {
+      try { finalSignal.throwIfAborted(); await collector.action(finalSignal) }
+      catch (error) { await log('collect:' + collector.name, error); await evidence.gap(collector.name + ': ' + redactor.error(error)) }
+    }
+    await log('cleanup')
+    for (const owner of cleanup.reverse()) {
+      try { await owner.action() }
+      catch (error) { await log('cleanup:' + owner.name, error) }
+    }
+    await evidence.json('trial-errors', errors)
+    await evidence.seal()
+    await log('grading')
+    const assessment = await assess(directory, definition.graders, manifest.source.hash, AbortSignal.timeout(30000), redactor)
+    report = {id: manifest.id, variant: manifest.variant,
+      status: controller.signal.aborted ? 'interrupted' : errors.length ? 'error' : assessment.status,
+      elapsedMs: Date.now() - Date.parse(manifest.started), assessment, errors}
+  }
+} catch (error) {
+  await log('worker', error)
+  report = {id: manifest.id, variant: manifest.variant, status: controller.signal.aborted ? 'interrupted' : 'error',
+    elapsedMs: Date.now() - Date.parse(manifest.started), errors}
+} finally { clearTimeout(timer) }
+await log('finalized')
+await writeJson(join(directory, 'report.json'), report)
+process.exit(0)

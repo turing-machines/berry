@@ -1,0 +1,10 @@
+components: []
+routines:
+  - resident.md
+entry: counter
+permissions: []
+limits:
+  calls: 32
+  steps: 256
+  concurrency: 4
+  timeout: 120000

@@ -1,0 +1,9 @@
+components: []
+routines: []
+entry: null
+permissions: []
+limits:
+  calls: 32
+  steps: 64
+  concurrency: 4
+  timeout: 60000

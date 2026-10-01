@@ -1,0 +1,36 @@
+import {readFile, mkdtemp} from 'node:fs/promises'
+import {join, resolve} from 'node:path'
+import {tmpdir} from 'node:os'
+import {runExperiment, runTrial} from '../evals/runner.ts'
+import {snapshot} from '../evals/snapshot.ts'
+
+const args = process.argv.slice(2)
+const operation = args.shift(), selected = args.shift()
+const options: Record<string, string> = {}
+while (args.length) {
+  const key = args.shift()!, value = args.shift()
+  if (!['--input', '--repetitions', '--timeout-ms', '--scenario', '--resource'].includes(key) || !value || key in options) throw new Error('Invalid evaluation option: ' + key)
+  options[key] = value
+}
+if (!['run', 'assess'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <finite|resident|bundle|conversation|scenario.ts> [--input file.json] [--repetitions N] [--timeout-ms N] [--resource name] | assess <trial-directory> [--scenario scenario.ts]')
+const environment = Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+const controller = new AbortController()
+process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())
+const module = (name: string) => ['finite', 'resident', 'bundle', 'conversation'].includes(name) ? `evals/scenarios/${name}.ts` : name
+if (operation === 'run') {
+  const input = options['--input'] ? JSON.parse(await readFile(options['--input'], 'utf8')) : {}
+  const result = await runExperiment({root: process.cwd(), scenario: module(selected), input, environment, signal: controller.signal,
+    onStart: directory => console.log(JSON.stringify({directory, status: 'preparing'})),
+    ...(options['--resource'] ? {resource: options['--resource']} : {}),
+    ...(options['--repetitions'] ? {repetitions: Number(options['--repetitions'])} : {}),
+    ...(options['--timeout-ms'] ? {timeoutMs: Number(options['--timeout-ms'])} : {})})
+  console.log(JSON.stringify({directory: result.directory, requested: result.requested, ...result.counts, consecutive: result.consecutive}, null, 2))
+  process.exitCode = result.trials.length === result.requested && result.trials.every(trial => trial.status === 'pass') ? 0 : 1
+} else {
+  const original = resolve(selected), manifest = JSON.parse(await readFile(join(original, 'manifest.json'), 'utf8'))
+  const directory = await mkdtemp(join(tmpdir(), 'berry-eval-assess-'))
+  const source = await snapshot(process.cwd(), join(directory, 'source'))
+  const report = await runTrial(source, join(directory, 'assessment'), {scenario: module(options['--scenario'] ?? manifest.scenario), environment, signal: controller.signal}, original)
+  console.log(JSON.stringify({directory, report}, null, 2))
+  process.exitCode = report.status === 'pass' ? 0 : 1
+}

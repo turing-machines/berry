@@ -1,0 +1,151 @@
+import {fork, spawnSync} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {dirname, join, resolve} from 'node:path'
+import {digest, Redactor, writeJson} from './evidence.ts'
+import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
+import {summary, type Assessment} from './report.ts'
+import {lease} from './lease.ts'
+import {immutable} from '../machine/memory/value.ts'
+import {isObject} from '../utils/object.ts'
+
+export type TrialReport = Readonly<{
+  id: string
+  variant: string
+  status: 'pass' | 'fail' | 'inconclusive' | 'error' | 'interrupted'
+  elapsedMs: number
+  assessment?: Assessment
+  errors: readonly Readonly<{phase: string; message: string}>[]
+}>
+export type RunOptions = Readonly<{
+  root: string
+  scenario: string
+  repetitions?: number
+  input?: Readonly<Record<string, unknown>>
+  timeoutMs?: number
+  environment?: Readonly<Record<string, string>>
+  signal?: AbortSignal
+  onStart?: (directory: string) => void
+  resource?: string
+}>
+
+const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
+  .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+
+export async function runTrial(source: Snapshot, directory: string, options: Omit<RunOptions, 'root' | 'repetitions'>,
+  reassess?: string): Promise<TrialReport> {
+  const id = randomUUID(), started = Date.now(), hardMs = options.timeoutMs ?? 3_600_000
+  const input = immutable(options.input ?? {})
+  if (!isObject(input)) throw new Error('Scenario input must be a JSON object')
+  if (!Number.isSafeInteger(hardMs) || hardMs <= 0 || hardMs > 86_400_000) throw new Error('Invalid trial timeout')
+  const module = sourcePath(source.directory, options.scenario)
+  if (!source.files[module]) throw new Error('Scenario is absent from the source snapshot: ' + module)
+  const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
+  const variant = digest(JSON.stringify({source: source.hash, module, input}))
+  await mkdir(dirname(directory), {recursive: true})
+  await mkdir(directory)
+  const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
+    started: new Date(started).toISOString(), timeoutMs: hardMs, input,
+    node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
+  await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
+  // Values interpreted as scenario data must never silently change through redaction.
+  if (JSON.stringify(redactor.value(input)) !== JSON.stringify(input)) throw new Error('Secret material is not permitted in scenario input')
+  const profile = join(directory, 'profile')
+  await mkdir(profile)
+  const child = fork(join(source.directory, 'evals/worker.ts'), [directory], {
+    cwd: source.directory, detached: process.platform !== 'win32',
+    env: {...systemEnvironment(), HOME: profile, USERPROFILE: profile,
+      APPDATA: join(profile, 'roaming'), LOCALAPPDATA: join(profile, 'local'),
+      XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache'), XDG_DATA_HOME: join(profile, 'data'),
+      ...options.environment}, execArgv: [], silent: true,
+  })
+  let closed = false, interrupted = false, workerError: string | undefined, log = '', logBytes = 0
+  const append = (line: string) => {
+    if (logBytes + Buffer.byteLength(line) <= 1_048_576) { log += line; logBytes += Buffer.byteLength(line) }
+  }
+  const collector = () => {
+    let pending = ''
+    return (chunk: Buffer) => {
+      pending += chunk.toString()
+      if (pending.length > 131072) { pending = ''; append('[Oversized diagnostic line omitted]\n'); return }
+      let end: number
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const line = redactor.text(pending.slice(0, end + 1)); pending = pending.slice(end + 1)
+        append(line)
+      }
+    }
+  }
+  const stdout = collector(), stderr = collector()
+  child.stdout?.on('data', stdout); child.stderr?.on('data', stderr)
+  const kill = (force: boolean) => {
+    if (!child.pid || closed && (!force || process.platform === 'win32')) return
+    if (process.platform === 'win32') {
+      if (force) spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {stdio: 'ignore'})
+      else child.kill('SIGTERM')
+    } else {
+      try { process.kill(-child.pid, force ? 'SIGKILL' : 'SIGTERM') }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') workerError = redactor.error(error) }
+    }
+  }
+  let forceTimer: ReturnType<typeof setTimeout> | undefined
+  const stop = () => {
+    if (interrupted || closed) return
+    interrupted = true; kill(false)
+    forceTimer = setTimeout(() => kill(true), 5000)
+  }
+  let timer = setTimeout(stop, hardMs + 65_000)
+  child.on('message', (message: unknown) => {
+    if (!message || typeof message !== 'object' || !('timeoutMs' in message) || !Number.isSafeInteger(message.timeoutMs)) return
+    const milliseconds = Number(message.timeoutMs)
+    if (milliseconds <= 0 || milliseconds > hardMs) return
+    clearTimeout(timer)
+    timer = setTimeout(stop, Math.max(1, started + milliseconds + 65_000 - Date.now()))
+  })
+  options.signal?.addEventListener('abort', stop, {once: true})
+  if (options.signal?.aborted) stop()
+  const exit = await new Promise<number | null>(done => {
+    child.once('error', error => { workerError = redactor.error(error) })
+    child.once('close', code => { closed = true; done(code) })
+  })
+  // A crashed worker cannot run its cleanup callbacks. Reap its remaining
+  // process group as well, including children whose parent already exited.
+  if (process.platform !== 'win32') kill(true)
+  clearTimeout(timer); clearTimeout(forceTimer); options.signal?.removeEventListener('abort', stop)
+  stdout(Buffer.from('\n')); stderr(Buffer.from('\n'))
+  await writeFile(join(directory, 'worker.log'), log, {mode: 0o600})
+  let report: TrialReport, retained: TrialReport | undefined
+  try {
+    report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8'))
+    if (report.id !== id || report.variant !== variant || !['pass', 'fail', 'inconclusive', 'error', 'interrupted'].includes(report.status)) throw new Error('Invalid worker report')
+    retained = report
+    if (exit !== 0 || workerError || interrupted) throw new Error(workerError ?? 'Worker stopped without clean completion')
+  } catch (error) {
+    report = {...retained, id, variant, status: interrupted ? 'interrupted' : 'error', elapsedMs: Date.now() - started,
+      errors: [...(retained?.errors ?? []), {phase: 'supervisor', message: workerError ?? redactor.error(error)}]}
+    await writeJson(join(directory, 'report.json'), report)
+  }
+  return report
+}
+
+export async function runExperiment(options: RunOptions) {
+  const count = options.repetitions ?? 1
+  if (!Number.isSafeInteger(count) || count < 1 || count > 100) throw new Error('Repetitions must be between 1 and 100')
+  const directory = await mkdtemp(join(tmpdir(), 'berry-eval-'))
+  options.onStart?.(directory)
+  const release = options.resource ? await lease(options.resource, directory) : undefined
+  try {
+    const source = await snapshot(resolve(options.root), join(directory, 'source'))
+    const trials: (TrialReport & {directory: string})[] = []
+    const configuration = {requested: count, scenario: options.scenario, source: source.hash, resource: options.resource ?? null}
+    await writeJson(join(directory, 'experiment.json'), {...configuration, trials})
+    for (let index = 0; index < count; index++) {
+      if (options.signal?.aborted) break
+      const path = join(directory, 'trials', String(index + 1).padStart(3, '0'))
+      const result = await runTrial(source, path, options)
+      trials.push({...result, directory: path})
+      await writeJson(join(directory, 'experiment.json'), {...configuration, ...summary(trials), trials})
+    }
+    return {directory, source, requested: count, ...summary(trials), trials}
+  } finally { await release?.() }
+}

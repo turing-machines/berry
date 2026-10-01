@@ -1,0 +1,144 @@
+import {createHash, randomUUID} from 'node:crypto'
+import {createReadStream} from 'node:fs'
+import {mkdir, open, readFile, rename, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+
+export const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex')
+
+export async function writeJson(path: string, value: unknown): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  const file = await open(temporary, 'wx', 0o600)
+  try { await file.writeFile(JSON.stringify(value, null, 2) + '\n'); await file.sync() }
+  finally { await file.close() }
+  try { await rename(temporary, path) }
+  finally { await rm(temporary, {force: true}) }
+}
+
+export class Redactor {
+  readonly #secrets: readonly string[]
+  constructor(secrets: readonly string[] = []) { this.#secrets = secrets.filter(Boolean).toSorted((a, b) => b.length - a.length) }
+  text(value: string): string {
+    for (const secret of this.#secrets) value = value.replaceAll(secret, '[REDACTED]')
+    return value.replace(/(Bearer\s+)[^\s"',}]+/gi, '$1[REDACTED]')
+  }
+  value(value: unknown): unknown {
+    if (typeof value === 'string') return this.text(value)
+    if (Array.isArray(value)) return value.map(item => this.value(item))
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+      [key, /^(authorization|api[_-]?key|access[_-]?token|password|secret)$/i.test(key) ? '[REDACTED]' : this.value(item)]))
+    return value
+  }
+  error(error: unknown): string { return this.text(error instanceof Error ? `${error.name}: ${error.message}` : String(error)) }
+}
+
+type Entry = Readonly<{name: string; hash: string; bytes: number; mediaType: string}>
+export type EvidenceIndex = Readonly<{sealed: boolean; entries: readonly Entry[]; gaps: readonly string[]}>
+
+// The index names immutable files. It does not reproduce machine execution state.
+export class Evidence {
+  readonly directory: string
+  readonly #limit: number
+  readonly #redactor: Redactor
+  #bytes = 0
+  #sealed = false
+  #entries: Entry[] = []
+  #gaps: string[] = []
+  #queue: Promise<unknown> = Promise.resolve()
+  constructor(directory: string, limit: number, redactor = new Redactor()) {
+    this.directory = directory; this.#limit = limit; this.#redactor = redactor
+  }
+  #serial<T>(action: () => Promise<T>): Promise<T> {
+    const next = this.#queue.then(action)
+    this.#queue = next.catch(() => {})
+    return next
+  }
+  async #index() {
+    await mkdir(this.directory, {recursive: true})
+    await writeJson(join(this.directory, 'index.json'), {sealed: this.#sealed, entries: this.#entries, gaps: this.#gaps})
+  }
+  json(name: string, value: unknown): Promise<void> {
+    return this.#formatted(name, JSON.stringify(value), JSON.stringify(this.#redactor.value(value)), 'application/json')
+  }
+  text(name: string, value: string): Promise<void> {
+    return this.#formatted(name, value, this.#redactor.text(value), 'text/plain')
+  }
+  async #formatted(name: string, original: string, rendered: string, mediaType: string): Promise<void> {
+    // Redaction must not make two different business values appear equal to a
+    // grader. A changed evidence item explicitly prevents a complete pass.
+    if (original !== rendered) await this.gap(name + ': evidence was redacted')
+    await this.save(name, Buffer.from(rendered), mediaType)
+  }
+  save(name: string, content: Uint8Array | AsyncIterable<Uint8Array>, mediaType: string): Promise<void> {
+    return this.#serial(async () => {
+      if (this.#sealed) throw new Error('Evidence is sealed')
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,191}$/.test(name) || name.split('/').includes('..')
+        || this.#entries.some(entry => entry.name === name)) throw new Error('Invalid or duplicate evidence name: ' + name)
+      await mkdir(join(this.directory, 'objects'), {recursive: true})
+      const temporary = join(this.directory, randomUUID() + '.tmp')
+      const file = await open(temporary, 'wx', 0o600), hash = createHash('sha256')
+      let bytes = 0
+      try {
+        const chunks = content instanceof Uint8Array ? [content] : content
+        for await (const chunk of chunks) {
+          bytes += chunk.length
+          if (this.#bytes + bytes > this.#limit) throw new Error('Evidence byte allowance exceeded')
+          hash.update(chunk)
+          await file.writeFile(chunk)
+        }
+        await file.sync()
+      } catch (error) {
+        this.#gaps.push(`${name}: ${this.#redactor.error(error)}`)
+        await this.#index()
+        await file.close()
+        await rm(temporary, {force: true})
+        throw error
+      } finally { await file.close() }
+      try {
+        const identity = hash.digest('hex')
+        await rename(temporary, join(this.directory, 'objects', identity))
+        this.#bytes += bytes
+        this.#entries.push({name, hash: identity, bytes, mediaType})
+        await this.#index()
+      } finally { await rm(temporary, {force: true}) }
+    })
+  }
+  gap(reason: string): Promise<void> {
+    return this.#serial(async () => {
+      if (this.#sealed) throw new Error('Evidence is sealed')
+      this.#gaps.push(this.#redactor.text(reason)); await this.#index()
+    })
+  }
+  seal(): Promise<void> { return this.#serial(async () => { this.#sealed = true; await this.#index() }) }
+}
+
+export class EvidenceReader {
+  readonly #directory: string
+  readonly index: EvidenceIndex
+  readonly hash: string
+  private constructor(directory: string, index: EvidenceIndex, hash: string) {
+    this.#directory = directory
+    this.index = Object.freeze({...index, entries: Object.freeze(index.entries.map(entry => Object.freeze(entry))), gaps: Object.freeze(index.gaps)})
+    this.hash = hash
+  }
+  static async open(directory: string): Promise<EvidenceReader> {
+    const bytes = await readFile(join(directory, 'index.json')), index = JSON.parse(bytes.toString()) as EvidenceIndex
+    if (!index || typeof index.sealed !== 'boolean' || !Array.isArray(index.entries) || !Array.isArray(index.gaps)
+      || index.entries.some(entry => !entry || typeof entry.name !== 'string' || !/^[a-f0-9]{64}$/.test(entry.hash)
+        || !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || typeof entry.mediaType !== 'string')
+      || new Set(index.entries.map(entry => entry.name)).size !== index.entries.length
+      || index.gaps.some(gap => typeof gap !== 'string')) throw new Error('Invalid evidence index')
+    return new EvidenceReader(directory, index, digest(bytes))
+  }
+  async *stream(name: string): AsyncGenerator<Uint8Array> {
+    const entry = this.index.entries.find(entry => entry.name === name)
+    if (!entry) throw new Error('Evidence is unavailable: ' + name)
+    const hash = createHash('sha256'); let bytes = 0
+    for await (const chunk of createReadStream(join(this.#directory, 'objects', entry.hash))) {
+      hash.update(chunk); bytes += chunk.length; yield chunk
+    }
+    if (bytes !== entry.bytes || hash.digest('hex') !== entry.hash) throw new Error('Evidence integrity failure: ' + name)
+  }
+  async verify(): Promise<void> { for (const entry of this.index.entries) for await (const _ of this.stream(entry.name)) { /* Verify every retained byte. */ } }
+  async bytes(name: string): Promise<Uint8Array> { const chunks = []; for await (const chunk of this.stream(name)) chunks.push(chunk); return Buffer.concat(chunks) }
+  async json<T = unknown>(name: string): Promise<T> { return JSON.parse(Buffer.from(await this.bytes(name)).toString()) as T }
+}

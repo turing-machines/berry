@@ -14,6 +14,15 @@ Cyrillic before delivering them.
 
 ## Test machine isolation
 
+Evaluation harness (2026-10-01): new evaluations use `evals/` and `npm run eval --`
+with independent trial state, source snapshots, retained full History and
+separate evidence-based grading. Read `evals/README.md` before adding scenarios.
+Use `--resource eval-laptop` to serialize heavy runs across Codex worktrees on this
+host. Regrading never re-executes the subject. Preserve unsuccessful attempts;
+contract/API witnesses are not the Windows product gate. Keep evaluator code
+outside machine/runtime ownership. Existing standalone live scripts require
+explicit migration; do not claim they already use the shared lifecycle.
+
 User reaffirmed on 2026-09-30: run authoring evaluations, application tests and
 UI smoke journeys in a separate machine with its own history, State, workspace
 and client profile. Start only the resources needed by that scenario. The user's

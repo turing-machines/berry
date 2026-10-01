@@ -1,0 +1,147 @@
+import {test, before, after} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Evidence, EvidenceReader, Redactor} from '../evals/evidence.ts'
+import {snapshot, sourcePath, type Snapshot} from '../evals/snapshot.ts'
+import {runTrial} from '../evals/runner.ts'
+import {assess, summary} from '../evals/report.ts'
+import {buildComposition} from '../native/build.ts'
+import {lease} from '../evals/lease.ts'
+
+const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
+let source: Snapshot
+before(async () => { source = await snapshot(process.cwd(), join(root, 'source')) })
+after(async () => { await rm(root, {recursive: true, force: true}) })
+const witness = 'evals/fixtures/lifecycle.ts'
+
+test('evaluation evidence is immutable, bounded, verified and redacted', async () => {
+  const directory = join(root, 'evidence-test'), evidence = new Evidence(directory, 1000, new Redactor(['private-value']))
+  await evidence.json('result', {api_key: 'hidden', detail: 'private-value', okay: 1})
+  await assert.rejects(evidence.json('result', {}), /duplicate/)
+  await assert.rejects(evidence.json('../escape', {}), /Invalid/)
+  await assert.rejects(evidence.text('oversized', 'x'.repeat(1001)), /allowance/)
+  await evidence.seal()
+  await assert.rejects(evidence.json('late', {}), /sealed/)
+  const reader = await EvidenceReader.open(directory)
+  assert.deepEqual(await reader.json('result'), {api_key: '[REDACTED]', detail: '[REDACTED]', okay: 1})
+  assert.equal(reader.index.gaps.length, 2)
+  await reader.verify()
+  await writeFile(join(directory, 'objects', reader.index.entries[0]!.hash), 'corruption')
+  await assert.rejects(reader.verify(), /integrity/)
+})
+
+test('trial failures preserve evidence and cannot become successful grades', async () => {
+  for (const [mode, status] of [['pass', 'pass'], ['fail', 'fail'], ['partial', 'inconclusive'], ['grader-error', 'error'],
+    ['invalid-reference', 'error'], ['cleanup-error', 'error'], ['collect-error', 'error'], ['exercise-error', 'error'], ['exit', 'error']] as const) {
+    const directory = join(root, mode)
+    const report = await runTrial(source, directory, {scenario: witness, input: {mode}, environment: {OPENROUTER_API_KEY: 'sensitive-test-value'}})
+    assert.equal(report.status, status, JSON.stringify(report))
+    const reader = await EvidenceReader.open(join(directory, 'evidence'))
+    assert.equal((await reader.json<{mode: string}>('result')).mode, mode)
+    assert.ok(!(await readFile(join(directory, 'worker.log'), 'utf8')).includes('sensitive-test-value'))
+    if (mode !== 'exit') assert.equal(await readFile(join(directory, 'cleaned'), 'utf8'), 'yes')
+  }
+})
+
+test('concurrent trials own independent state; reassessment does not run the subject again', async () => {
+  const directories = ['parallel-a', 'parallel-b'].map(name => join(root, name))
+  const reports = await Promise.all(directories.map(directory => runTrial(source, directory, {scenario: witness})))
+  assert.ok(reports.every(report => report.status === 'pass'), JSON.stringify(reports))
+  const owners = await Promise.all(directories.map(directory => readFile(join(directory, 'workspace', 'owned.txt'), 'utf8')))
+  assert.deepEqual(owners, directories)
+  const original = directories[0]!
+  const index = await readFile(join(original, 'evidence', 'index.json'), 'utf8')
+  const assessed = await runTrial(source, join(root, 'reassess'), {scenario: witness}, original)
+  assert.equal(assessed.status, 'pass', JSON.stringify(assessed))
+  assert.equal(await readFile(join(original, 'evidence', 'index.json'), 'utf8'), index)
+  assert.equal((await readdir(join(original, 'assessments'))).length, 2)
+  await assert.rejects(readFile(join(root, 'reassess', 'workspace', 'owned.txt')), /ENOENT/)
+})
+
+test('external cancellation terminates an uncooperative worker and retains an interrupted report', async () => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 1000)
+  const report = await runTrial(source, join(root, 'interrupted'), {scenario: witness, input: {mode: 'hang'}, signal: controller.signal})
+  clearTimeout(timer)
+  assert.equal(report.status, 'interrupted', JSON.stringify(report))
+})
+
+test('one harness exercises ordinary native calls, parallel children, retries and reopening through HTTP', async () => {
+  const report = await runTrial(source, join(root, 'finite'), {scenario: 'evals/scenarios/finite.ts'})
+  assert.equal(report.status, 'pass', JSON.stringify(report))
+  const evidence = await EvidenceReader.open(join(root, 'finite', 'evidence'))
+  assert.ok(evidence.index.entries.some(entry => entry.name === 'history.bundle'))
+  assert.equal(report.assessment?.grades.find(grade => grade.id === 'trajectory')?.metrics?.calls, 4)
+  await assert.rejects(runTrial(source, join(root, 'finite'), {scenario: 'evals/scenarios/finite.ts'}), /EEXIST/)
+})
+
+test('ten resident instances retain independent context and deduplicate delivery across reopening', async () => {
+  const report = await runTrial(source, join(root, 'resident'), {scenario: 'evals/scenarios/resident.ts'})
+  assert.equal(report.status, 'pass', JSON.stringify(report))
+})
+
+test('the same runner accepts an independently authored bundle and a negative outcome witness', async () => {
+  const bytes = buildComposition([{path: 'main.md', content: `---
+name: echo
+description: Return structured input without changing it.
+language: javascript
+input: {}
+output: {}
+---
+export default input => input`}], 'echo')
+  for (const expected of [{retained: ['payload', 4]}, {wrong: true}]) {
+    const correct = 'retained' in expected
+    const report = await runTrial(source, join(root, correct ? 'bundle-positive' : 'bundle-negative'), {
+      scenario: 'evals/scenarios/bundle.ts', input: {bundle: Buffer.from(bytes).toString(), entry: 'echo', input: {retained: ['payload', 4]}, expected},
+    })
+    assert.equal(report.status, correct ? 'pass' : 'fail', JSON.stringify(report))
+  }
+})
+
+test('comparison retains failures and resets a consecutive streak on failure or changed revision', () => {
+  assert.deepEqual(summary([{status: 'pass', variant: 'a'}, {status: 'fail', variant: 'a'}, {status: 'pass', variant: 'a'}, {status: 'pass', variant: 'b'}]),
+    {attempted: 4, counts: {pass: 3, fail: 1}, consecutive: 1})
+  assert.throws(() => sourcePath('/safe', '../elsewhere'), /snapshot/)
+})
+
+test('a shared host resource cannot be stolen by a concurrent evaluator', async () => {
+  const resource = 'test-' + root, release = await lease(resource, root)
+  try { await assert.rejects(lease(resource, 'other'), /reserved/) }
+  finally { await release() }
+  await (await lease(resource, 'next'))()
+})
+
+test('external client failures use the same trial and evidence lifecycle', async () => {
+  for (const code of [0, 4]) {
+    const report = await runTrial(source, join(root, 'process-' + code), {scenario: 'evals/fixtures/process.ts', input: {code}})
+    assert.equal(report.status, code === 0 ? 'pass' : 'fail', JSON.stringify(report))
+  }
+})
+
+test('redaction cannot turn different business values into a passing comparison', async () => {
+  const directory = join(root, 'redacted-comparison'), evidence = new Evidence(join(directory, 'evidence'), 4096)
+  await evidence.json('result', {expected: {password: 'first'}, actual: {password: 'different'}})
+  await evidence.seal()
+  const result = await assess(directory, [{id: 'comparison', version: '1', required: true, async assess(reader) {
+    const value = await reader.json<{expected: unknown; actual: unknown}>('result')
+    return {status: JSON.stringify(value.expected) === JSON.stringify(value.actual) ? 'pass' : 'fail',
+      explanation: 'Compare the retained values.', evidence: ['result']}
+  }}], source.hash, new AbortController().signal)
+  assert.equal(result.status, 'inconclusive')
+})
+
+test('a crashed worker cannot leave its ordinary process group running', {skip: process.platform !== 'linux'}, async () => {
+  const directory = join(root, 'crashed-child')
+  const report = await runTrial(source, directory, {scenario: witness, input: {mode: 'exit-child'}})
+  assert.equal(report.status, 'error')
+  const pid = Number(await readFile(join(directory, 'child-pid'), 'utf8'))
+  // A killed process can briefly remain as an init-owned zombie until reaped.
+  await assert.doesNotReject(async () => {
+    try {
+      const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
+      assert.match(stat, /\) Z /)
+    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+  })
+})
