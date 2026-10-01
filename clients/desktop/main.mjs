@@ -6,6 +6,7 @@ import { DesktopMachine } from './machine.mjs'
 import { Resident } from './resident.mjs'
 import { BrowserHost } from './browser.mjs'
 
+BrowserHost.configure(app)
 app.setPath('userData', app.commandLine.getSwitchValue('user-data-dir') || join(app.getPath('appData'), 'Berry Language Machine'))
 app.setAppLogsPath(join(app.getPath('userData'), 'logs'))
 app.commandLine.appendSwitch('log-file', join(app.getPath('logs'), 'chromium.log'))

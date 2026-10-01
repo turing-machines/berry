@@ -1,5 +1,6 @@
 import { isObject } from '../../utils/object.ts'
 import { randomUUID } from 'node:crypto'
+import { navigationURL } from './navigation.ts'
 import type { BrowserContext, Page } from 'playwright-core'
 import type { Json } from '../../machine/memory/value.ts'
 
@@ -195,9 +196,7 @@ export class BrowserView {
     const invoke = (name: string, args: Json) => this.#invoke(name, args, commandSignal)
     if (action === 'navigate') {
       if (typeof value.url !== 'string' || value.url.length > 4096) throw new Error('Invalid browser URL')
-      const url = new URL(value.url)
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP or HTTPS browser address')
-      await invoke('browser_navigate', { url: url.href })
+      await invoke('browser_navigate', { url: navigationURL(value.url) })
     } else if (action === 'new') await invoke('browser_tabs', { action: 'new' })
     else {
       const index = this.#tabs.findIndex(tab => tab.id === value.pageId)

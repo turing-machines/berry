@@ -8,6 +8,7 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import { BrowserView } from './view.ts'
+import { navigationGuidance, navigationURL } from './navigation.ts'
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
@@ -75,7 +76,8 @@ export class Browser {
       const definitions = names.map(name => {
         const tool = listed.tools.find(tool => tool.name === name)
         if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
-        const definition = immutable({ name, description: tool.description ?? name,
+        const definition = immutable({ name, description: (tool.description ?? name)
+          + (['browser_navigate', 'browser_tabs'].includes(name) ? ' ' + navigationGuidance : ''),
           input: schema(tool.inputSchema), output: { type: 'object' as const } })
         validateDefinition(definition)
         return definition
@@ -131,6 +133,13 @@ export class Browser {
     validateInput(definition, args)
     call.signal.throwIfAborted()
     if (this.#closed) throw new Error('Browser is closed')
+    if (['browser_navigate', 'browser_tabs'].includes(definition.name)) {
+      const url = (args as {url?: string}).url
+      if (url !== undefined) {
+        try { navigationURL(url) }
+        catch (error) { return {isError: true, content: `Navigation refused before changing any page or tab. ${(error as Error).message}`} }
+      }
+    }
     if (!model && this.#pending) return { isError: true, content: 'Browser is busy; this call did not act.' }
     return this.#operate(call.signal, async signal => {
       this.view.prepare(definition.name, args as Json)
