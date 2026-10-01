@@ -205,9 +205,14 @@ another lifecycle or introducing an evaluation path inside the machine.
 
 ## Windows desktop
 
-A desktop trial uses a completed distribution with `.berry-desktop-files.json`.
-It copies verified files once into a cache keyed by that manifest, then runs the
-cached executable and its packaged Node. Subsequent trials reuse that immutable
+Build with `npm run desktop:build -- win32 x64` in the worktree; this builds but
+does not deploy or stop the user's application. A desktop trial uses a completed
+distribution with `.berry-desktop-files.json` and its pinned capability declaration.
+It requires isolated-profile support: a custom `--user-data-dir` must not replace
+the user's OS protocol association. Pre-contract builds are refused before launch.
+It retains a cache keyed by that manifest, then runs the cached executable and
+its packaged Node. A new build reuses unchanged immutable files from a completed
+cache through hard links and verifies/copies only changed source bytes. Subsequent trials reuse that immutable
 cache; they do not scan/copy the installation again. Neither an existing user
 profile nor the user's running backend participates. The distribution identity
 is recorded separately from the scenario source; this does not assert they were
@@ -216,13 +221,13 @@ runtime/client behavior. Never deploy to the user's installation for an eval.
 
 ```sh
 # Verify the evaluator, including forced process failures (Windows/WSL).
-npm run test:eval:windows -- /mnt/c/Berry
+npm run test:eval:windows
 
 # No paid models: actual Electron + controlled provider + ordinary native machine.
-npm run eval -- run desktop-smoke --desktop /mnt/c/Berry
+npm run eval -- run desktop-smoke --desktop clients/desktop/release/win-unpacked
 
 # Shipped backend, first setup and actual provider, in an isolated profile.
-npm run eval -- run desktop --desktop /mnt/c/Berry --input /tmp/request.json
+npm run eval -- run desktop --desktop clients/desktop/release/win-unpacked --input /tmp/request.json
 
 # Full developer product journey, five independently graded attempts.
 npm run eval -- run evals/scenarios/development-desktop.ts \

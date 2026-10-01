@@ -8,8 +8,12 @@ import {prepareDesktop, hostPath, windowsPath, windowsArgument} from '../evals/w
 import {lease} from '../evals/lease.ts'
 import {runExperiment} from '../evals/runner.ts'
 
-const directory = process.argv[2] ?? 'C:\\Berry'
+const directory = process.argv[2] ?? resolve('clients/desktop/release/win-unpacked')
 const node = process.env.BERRY_WINDOWS_NODE ?? 'C:\\Berry\\resources\\runtime\\node\\node.exe'
+const association = () => execFileSync(hostPath(node), ['-e', `const {execFileSync}=require('node:child_process');
+try {process.stdout.write(execFileSync(process.env.SystemRoot+'\\\\System32\\\\reg.exe',['query','HKCU\\\\Software\\\\Classes\\\\berry','/s']))}
+catch(error) {if(error.status!==1) throw error; process.stdout.write('absent')}`], {encoding: 'utf8'})
+const associationBefore = association()
 const runtime = await prepareDesktop(process.cwd(), directory, node, resolve('clients/app/package.json'))
 const work = hostPath(win32.join(runtime.root, 'job-witness-' + randomUUID()))
 await mkdir(work)
@@ -50,3 +54,5 @@ assert.equal(negative.trials[0]?.status, 'error')
 assert.equal(negative.trials[0]?.assessment?.grades[0]?.status, 'fail')
 assert.ok(negative.trials[0]?.errors.every(error => !error.phase.startsWith('collect:')))
 console.log('PASS: failed Windows journey retains evidence and closes the desktop')
+assert.equal(association(), associationBefore, 'Isolated profiles must preserve the OS protocol association')
+console.log('PASS: native protocol association is unchanged')

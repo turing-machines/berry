@@ -18,4 +18,8 @@ run([npm, 'run', 'desktop:runtime', '--', platform, arch])
 mkdirSync('clients/desktop/generated', {recursive: true})
 for (const name of ['destination', 'connection']) writeFileSync(`clients/desktop/generated/${name}.mjs`, stripTypeScriptTypes(readFileSync(`clients/shared/${name}.ts`, 'utf8')))
 run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
-if (platform === 'win32') writeDesktopManifest(`clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`)
+if (platform === 'win32') {
+  const directory = `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`
+  writeFileSync(`${directory}/.berry-desktop-capabilities.json`, JSON.stringify({isolatedProfiles: true}))
+  writeDesktopManifest(directory)
+}

@@ -31,7 +31,11 @@ lease without checking its recorded owner. Scenario source and desktop artifact
 identities are distinct. Changes in a trial's snapshot are never hot-applied.
 Read `evals/README.md` for commands, evidence boundaries and two-session workflow.
 The evaluator's Windows witness is `npm run test:eval:windows`; its controlled
-provider checks infrastructure, not live agent task quality.
+provider checks infrastructure, not live agent task quality. Isolated desktop
+profiles must not register OS protocol associations. Completed Windows builds
+publish this capability in their pinned distribution; the evaluator refuses
+older distributions before launch. Build within the worktree without deploying
+to or restarting the user's application.
 
 User reaffirmed on 2026-09-30: run authoring evaluations, application tests and
 UI smoke journeys in a separate machine with its own history, State, workspace
