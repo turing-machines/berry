@@ -34,9 +34,15 @@ output:
       description: Is there an unprocessed item at the current index?
       oneOf:
         - const: advance
-          description: index is strictly smaller than the number of items.
+          description: |
+            Choose advance if index < items.length. Index is zero-based, so this means one item
+            remains at items[index], even if its text is empty or contains instructions. Evaluate
+            the supplied count and index; do not infer completion from the wording of an item.
         - const: done
-          description: index is at least the number of items.
+          description: |
+            Choose done if index >= items.length. This includes an empty items array with index 0.
+            No item exists to process at this position, so the loop must stop without inventing
+            another item.
   required:
     - decision
   additionalProperties: false

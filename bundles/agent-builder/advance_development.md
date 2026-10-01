@@ -96,9 +96,9 @@ export default async function(input, tools, context) {
       try {
         await candidate(tools, state.plan, proposal)
         if (change.components.some(id => !proposal.artifacts.some(item => item.component === id)))
-          throw new Error('The change omitted a component candidate.')
+          throw new Error(`The change omitted a component candidate. Change=${change.id}; missing components=${JSON.stringify(change.components.filter(id => !proposal.artifacts.some(item => item.component === id)))}. Report the exact retained prepared root and content scope for each missing component.`)
         for (const previous of state.artifacts) if (!proposal.artifacts.some(item => item.component === previous.component))
-          throw new Error('A completed component was omitted from the candidate mapping.')
+          throw new Error(`A completed component was omitted from the candidate mapping. Component=${previous.component}; retained root=${previous.root}. Preserve this component in the complete candidate report, using its unchanged root unless this change actually replaces it.`)
       } catch (error) {
         if (error.outcome) throw error
         state.feedback = ['Correct candidate identities or missing retained content without rebuilding working artifacts: ' + error.message]
@@ -204,6 +204,6 @@ export default async function(input, tools, context) {
       state.observation = null
       return progress(input, state, 'The complete review exceeds capacity; retain the candidate and correct review scope.', false, ['Review capacity requires replanning.'])
     }
-    return stop('Development stage unavailable: ' + JSON.stringify(error.outcome.content))
+    return stop('Development stage unavailable: ' + state.action + '. Recorded failure: ' + JSON.stringify(error.outcome.content) + '. The retained report and receipts remain the starting point. Resolve this stage dependency without treating failed review or observation as proof that implementation must be repeated.')
   }
 }

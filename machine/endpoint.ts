@@ -8,9 +8,9 @@ import { validateMessage, type Message } from './ports/port.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import type { Schema } from './control/tool-definition.ts'
 
-export const recipientSchema: Schema = {type: 'object', properties: {
+export const recipientSchema: Schema = {type: 'object', description: 'Choose exactly one complete recipient form: {execution} for an existing open input port, or {root,entry,limits} to start separately bounded work in an exact prepared export. Do not mix the forms. The returned admission receipt is not the application result.', properties: {
   execution: {type: 'string', description: 'Exact executionId of an existing input port.'},
-  root: {type: 'string', description: 'Exact prepared root returned by preparation or invocation. Not a build/package/composition root. Copy the complete sha256: address unchanged; never abbreviate or reconstruct it.'}, entry: {type: 'string'},
+  root: {type: 'string', description: 'Exact prepared root returned by preparation or invocation. Not a build/package/composition root. Copy the complete sha256: address unchanged; never abbreviate or reconstruct it.'}, entry: {type: 'string', description: 'Exact exported routine name in the prepared root. A source path, display title or private routine name is not a public export.'},
   limits: {type: 'object', properties: {
     calls: {type: 'integer', minimum: 0, maximum: 1024}, steps: {type: 'integer', minimum: 1, maximum: 3072},
     concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 3600000},
@@ -33,7 +33,7 @@ export class Endpoint {
   readonly recipient: Recipient
 
   constructor(machine: Machine, clock: Clock, scope: string, recipient: Recipient) {
-    if (!isObject(recipient) || !hasKeys(recipient, 'execution' in recipient ? ['execution'] : ['root', 'entry', 'limits'])) throw new Error('Choose an execution or an installed export recipient')
+    if (!isObject(recipient) || !hasKeys(recipient, 'execution' in recipient ? ['execution'] : ['root', 'entry', 'limits'])) throw new Error('Choose an execution or an installed export recipient: supply exactly {execution} or exactly {root,entry,limits}. The execution form addresses an existing open input port; the export form requires an exact prepared root and complete calls/steps/concurrency/timeout limits. Do not combine fields from both forms.')
     this.#machine = machine; this.#clock = clock; this.#scope = `input:${address(scope).slice(7, 39)}:`
     this.recipient = immutable(recipient)
     if ('execution' in recipient) {

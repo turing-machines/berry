@@ -14,21 +14,67 @@ output:
       type: string
       oneOf:
         - const: completed
-          description: The requested deliverable meets the goal and available observations support all required effects; progress.problems is empty.
+          description: |
+            Completed: the actual deliverable satisfies the original authorized goal, all required
+            effects are supported by relevant observations, and progress.problems is empty. A
+            finished plan satisfies a request for a plan; it does not satisfy a request to implement
+            that plan. A worker claim, accepted tool call or prepared artifact alone is
+            insufficient. Do not require optional improvements after the requested outcome is
+            established.
         - const: continue
-          description: A concrete unmet requirement can be addressed with available tools and authority, and another stage can make useful progress.
+          description: |
+            Continue: identify a concrete unmet requirement or missing observation that the
+            connected worker can address using its available capabilities and existing authority.
+            The next stage should have a distinct useful purpose, such as correcting a known defect,
+            checking a retained artifact or repairing the report. Preserve completed effects.
+            Missing review evidence does not require rebuilding an already working result, and an
+            unchanged failed attempt without new information is not progress.
         - const: blocked
-          description: Essential input, authority, capability or reliable evidence is unavailable, or repeated work has stopped making progress.
+          description: |
+            Blocked: an essential missing fact, authorization, capability or unverifiable effect
+            prevents the worker from establishing the requested outcome, or repeated attempts have
+            stopped producing useful evidence or progress. Explain the actual dependency through the
+            reason field. A recoverable defect or an available verification step belongs to
+            continue. Retain the report and completed work so the caller can supply the missing
+            dependency without restarting accepted effects.
     reason:
       type: string
-      enum:
-        - goal_met
-        - unmet_requirement
-        - missing_verification
-        - missing_input
-        - missing_capability_or_authority
-        - uncertain_effect
-        - no_progress
+      description: Select the concrete cause of the decision, consistent with completion, actionable continuation or a blocking dependency.
+      oneOf:
+        - const: goal_met
+          description: |
+            All requested requirements are supported by the available evidence and no unresolved
+            problem remains. Use with completed, not for an implementation claim awaiting
+            observation.
+        - const: unmet_requirement
+          description: |
+            A specific required behavior or deliverable remains incorrect or incomplete, and the
+            worker has the means to improve it. Use with continue; distinguish a product defect from
+            a missing check.
+        - const: missing_verification
+          description: |
+            The candidate or reported effect needs an additional relevant observation that the
+            worker can obtain. Use with continue and preserve the candidate; absent evidence is not
+            evidence that implementation must be repeated.
+        - const: missing_input
+          description: |
+            A fact or choice needed from the user or another source is unavailable and cannot be
+            responsibly inferred. Use with blocked so the caller can obtain that exact information.
+        - const: missing_capability_or_authority
+          description: |
+            A required operation or observation cannot be performed under the actual tool, resource
+            or permission set. Use with blocked; guidance and model confidence cannot grant a
+            missing capability.
+        - const: uncertain_effect
+          description: |
+            An external action may already have happened, but available observations cannot
+            establish its outcome or make repetition safe. Use with blocked until the existing
+            effect can be reconciled; do not authorize replay from uncertainty.
+        - const: no_progress
+          description: |
+            Further attempts repeat the same obstacle without a new useful action or evidence. Use
+            with blocked based on the retained history, without inventing a fixed attempt count or
+            resetting the machine allowance.
   required:
     - decision
     - reason

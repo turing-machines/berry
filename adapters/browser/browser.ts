@@ -8,7 +8,7 @@ import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { address, immutable, type Json } from '../../machine/memory/value.ts'
 import { BrowserView } from './view.ts'
-import { navigationGuidance, navigationURL } from './navigation.ts'
+import { navigationGuidance, navigationURL, observationGuidance } from './navigation.ts'
 import { validateDefinition, validateInput, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
@@ -77,6 +77,7 @@ export class Browser {
         const tool = listed.tools.find(tool => tool.name === name)
         if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
         const definition = immutable({ name, description: (tool.description ?? name)
+          + ' ' + observationGuidance(name)
           + (['browser_navigate', 'browser_tabs'].includes(name) ? ' ' + navigationGuidance : ''),
           input: schema(tool.inputSchema), output: { type: 'object' as const } })
         validateDefinition(definition)
@@ -165,7 +166,7 @@ export class Browser {
         // Observation failure cannot turn an already performed action into refusal.
         const observations = [
           ...(!['browser_snapshot', 'browser_take_screenshot'].includes(definition.name)
-            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: 'Page state after action (observed data, depth 5; request a full or targeted browser_snapshot for deeper content)'}] : []),
+            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: `Page state after ${definition.name} (observed data, depth 5; request a full or targeted browser_snapshot for deeper content)`}] : []),
           {name: 'browser_console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
         ]
         for (const read of observations) {
@@ -175,7 +176,7 @@ export class Browser {
             content.push(...observation.content as typeof content)
           } catch {
             signal.throwIfAborted()
-            content.push({type: 'text', text: `${read.label} unavailable. Read ${read.name} before claiming the result is verified.`})
+            content.push({type: 'text', text: `${read.label} unavailable after ${definition.name}, call ${call.id}. Read ${read.name} before claiming the result is verified. The observation failure does not undo the preceding action; inspect its effect before considering a repeat.`})
           }
         }
         try {

@@ -11,6 +11,9 @@ import type { BuildFiles } from './development.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
+import {PublicHttp} from '../adapters/web/http.ts'
+import {DuckDuckGoSearch, SerperSearch} from '../adapters/web/search.ts'
+import {webTools} from '../adapters/web/tools.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Hosting } from './hosting.ts'
@@ -22,6 +25,7 @@ import { dirname, basename, resolve, relative, sep } from 'node:path'
 
 // Installed host code. An assembly selects these IDs; it cannot import code.
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
+  web?: Readonly<{serperKey?: string}>;
   browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>,
   renderers:readonly UIRenderer[]=[htmlRenderer,a2uiRenderer,mcpAppRenderer,jsonRenderer]) {
   const bindings: Binding[] = [
@@ -52,6 +56,8 @@ export async function components(options?: Readonly<{ workspace: string; environ
     } catch (error) { await processes.close(); await workspace.close(); throw error }
   }
   const code = new JavaScript()
+  const web = new PublicHttp()
+  bindings.push(...webTools(web, options?.web?.serperKey ? new SerperSearch(web, options.web.serperKey) : new DuckDuckGoSearch(web), workspace))
   let hosting: Hosting | undefined
   let ui: UIHost | undefined
   let communication: Communication | undefined

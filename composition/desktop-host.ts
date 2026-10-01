@@ -40,7 +40,8 @@ try {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
     progress('components')
-    installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint } })
+    installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
+      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) })
     progress('assembly')
     const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('history')

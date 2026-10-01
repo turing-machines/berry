@@ -12,14 +12,17 @@ output:
   properties:
     summary:
       type: string
+      description: Describe work actually completed during this stage, the observations supporting it and any material uncertainty. A plan or intention is not a completed effect.
     deliverable:
-      description: The requested answer, artifact locations or structured result.
+      description: The requested answer, exact artifact locations or structured result. For artifact work identify what exists and how it can be inspected; include requested prose deliverables directly rather than a promise to write them.
     remaining:
       type: array
+      description: Concrete unmet requirements or missing checks that another available stage can address. Use an empty array when no required work remains; omit optional improvements outside the goal.
       items:
         type: string
     blockers:
       type: array
+      description: Essential missing facts, authority or capabilities that the worker cannot resolve using its actual tools. Explain the dependency and preserve completed work; do not list ordinary uncertainty that an available check can resolve.
       items:
         type: string
   required:
@@ -29,6 +32,9 @@ output:
     - blockers
   additionalProperties: false
 tools:
+  - web_search
+  - web_fetch
+  - web_preview
   - load
   - get_state
   - set_state

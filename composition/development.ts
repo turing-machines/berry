@@ -85,25 +85,25 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
   }
   return [
-    binding('build_agent', 'Build and retain a native agent or routine library. Returns a content root; optional package metadata gives it a distribution identity. Does not install or run it.'
+    binding('build_agent', 'Build and retain a native agent or routine library. Returns a content root; optional package metadata gives it a distribution identity. Does not install or run it. Keep content/build roots separate from prepared roots and execution IDs: prepare_agent binds resources; start_agent invokes an export; install_agent selects a prepared revision. Fix reported source or reference errors before rebuilding, and reuse unchanged successful artifacts.'
       + (files ? ` Existing workspace files can be captured directly: omit source content or supply a resource path. Each file is limited to ${files.maxBytes} bytes. No model copying is needed; the bundle retains exact bytes.` : ''), {
       sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', description: files
         ? 'Source label; when content is omitted, read this file inside the configured workspace.' : 'Source label only; supply content.' },
         content: { type: 'string', description: 'Complete routine Markdown with YAML frontmatter and body, or plain JavaScript for a .js/.mjs module dependency.' },
         ...(files ? {version: {type: 'string' as const, description: 'Optional expected file version when reading path. A mismatch refuses the build.'}} : {}) },
         required: files ? ['path'] : ['path', 'content'], additionalProperties: false } },
-      entry: { type: 'string', description: 'Native entry name. Omit for a library with explicit exports.' },
+      entry: { type: 'string', description: 'Exact declared routine name, including its namespace, for the launcher entry. This is not a source path. Omit for a library with explicit exports; filenames do not implicitly define native names.' },
       package: packageMetadataSchema,
       interfaces: interfacesSchema,
-      exports: strings, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
+      exports: {...strings, description: 'Exact declared routine names exposed for external invocation/import, including namespaces. Include intended library entry points; internal helper routines can remain private.'}, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
       resources: { type: 'array', items: { type: 'object', properties: {
-        uri: { type: 'string' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
+        uri: { type: 'string', description: 'Canonical credential-free packaged identifier, such as file:///index.html. This labels supplied bytes; it does not read a workspace file or fetch a network URL.' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
         text: {type: 'string', description: `UTF-8 text content for HTML, CSS, JavaScript, JSON or other text. Supply exactly one of ${files ? 'text, blob or path' : 'text or blob'}; do not generate base64 for text files.`},
         ...(files ? {path: {type: 'string' as const, description: 'Read exact binary or text bytes from this workspace file instead of supplying text/blob. URI remains the packaged identifier.'},
           version: {type: 'string' as const, description: 'Optional expected file version when reading path.'}} : {}),
       }, required: ['uri', 'mimeType'], additionalProperties: false } },
       imports: { type: 'array', items: { type: 'object', properties: {
-        name: { type: 'string' }, root: { type: 'string', description: 'Accepted library installation root.' }, export: { type: 'string' },
+        name: { type: 'string', description: 'Local explicit native name used by this composition for the imported export. Use this same name in native references; directory paths do not create aliases.' }, root: { type: 'string', description: 'Exact accepted prepared library root whose retained content closure will be imported. Copy it from preparation or inspection.' }, export: { type: 'string', description: 'Exact public export name in that library. Inspect the library exports rather than guessing from its title or source filename.' },
       }, required: ['name', 'root', 'export'], additionalProperties: false } },
     }, ['sources'], async (args, call) => {
       const sources = args.sources as readonly (Source & {version?: string})[]
@@ -198,7 +198,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       if (args.root !== null) authorized(args.root)
       return machine.selectInstallation(args.id as string, args.version as number, args.root)
     }),
-    binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
+    binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
       root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,
       open: {type: 'boolean', description: 'Open this instance in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
       input: { description: 'Invocation argument: pass the actual JSON value matching the export input schema. Do not stringify an object. Omit only when the export accepts no argument.' },
@@ -209,7 +209,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`)
       return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
-    binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
+    binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work. Preserve the inspected identity across pages and follow cursor while more is true. A receipt, partial evidence page or implementation summary alone cannot certify the candidate; compare actual outcomes against the specific requirement.', {
       target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
       after: { type: 'integer', minimum: 0, description: 'Continue the bounded call or preparation listing from a previous cursor when more is true.' },
       evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Includes inspected invocation inputs and call arguments as observations; originals remain unchanged in History. Does not summarize prose or alter artifact sources. Default true; use false only when exact recorded bytes are needed.'},

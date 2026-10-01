@@ -57,9 +57,9 @@ export class Resources implements Tool {
     this.#resources = immutable(resources)
     const contents = readResources(read, this.#resources)
     this.#contents = new Map(contents.map(content => [content.uri, immutable(content)]))
-    this.definition = immutable({ name: 'read_resource', description: 'Read a packaged resource by URI. Use utf8 for text or JSON; base64 returns media content.',
+    this.definition = immutable({ name: 'read_resource', description: 'Read the exact immutable packaged resource selected by an advertised URI. Use encoding:utf8 to inspect text, JSON or source; base64 returns native media content with the packaged MIME type. The URI identifies retained bytes and does not fetch a URL or read a host path. Reading a script does not execute it. Follow packaged relative references through their corresponding admitted resource URIs.',
       input: { type: 'object' as const, properties: {
-        uri: { type: 'string' as const, enum: contents.map(content => content.uri) },
+        uri: { type: 'string' as const, enum: contents.map(content => content.uri), description: 'Copy one of the exact available URIs. A similar filename or a guessed relative path does not select this resource.' },
         encoding: { type: 'string' as const, enum: ['utf8', 'base64'], description: 'Defaults to base64. UTF-8 decoding rejects invalid text.' },
       }, required: ['uri'], additionalProperties: false }, output: { type: 'object' as const } })
   }

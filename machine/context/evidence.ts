@@ -6,7 +6,7 @@ function mediaEvidence(part: Exclude<Part, {text: string}>): string {
   return JSON.stringify({recorded_media: {identity: address(part), mediaType: part.mediaType,
     ...(part.filename ? {filename: part.filename} : {}),
     ...('raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
-  notice: 'Original media is retained in the execution history. This descriptor is not a recognition result.'})
+  notice: 'Original media is retained in the execution history. This descriptor is not a recognition result. Identity, MIME type, size and filename describe the retained artifact; they do not establish what its pixels, audio or document contents show. Obtain an actual supported media observation before making a claim about those contents.'})
 }
 
 // A text observation is not a binary decoder. Preserve the surrounding text,
@@ -40,13 +40,13 @@ export function describeEvidenceText(text: string): string {
   // small repeated thumbnails must not fall through the long-run heuristic.
   text = text.replace(/\bdata:([^,\s"'<>\\]{0,1024});base64,([A-Za-z0-9+/]*={0,2})(?=$|[\s"'<>\\)\]}.,;])/gi, (url, _type: string, raw: string) => {
     try { validateBase64(raw) } catch { return url }
-    return `[Encoded data URL observation: ${url.length} characters; content identity ${address(url)}. Exact text remains in this call's History record; not interpreted or verified as media.]`
+    return `[Encoded data URL observation: ${url.length} characters; content identity ${address(url)}. Exact text remains in this call's History record; not interpreted or verified as media. This descriptor preserves identity for later authorized inspection and cannot establish visual correctness or replace the original bytes when exact content matters.]`
   })
   return text.replace(/[A-Za-z0-9+/]{8192,}={0,2}/g, run => {
     // Do not mistake long ordinary words, identifiers, or repeated letters for
     // encoded data. Even a matching run is described as encoding-shaped text;
     // it is never asserted to be a complete/valid image or recognition evidence.
     if (!/[+/]/.test(run) || !/[0-9]/.test(run) || !/[a-z]/.test(run) || !/[A-Z]/.test(run)) return run
-    return `[Encoded-text observation: ${run.length} characters; content identity ${address(run)}; prefix ${run.slice(0, 24)}; suffix ${run.slice(-24)}. Exact text remains in this call's History record; not interpreted or verified as media.]`
+    return `[Encoded-text observation: ${run.length} characters; content identity ${address(run)}; prefix ${run.slice(0, 24)}; suffix ${run.slice(-24)}. Exact text remains in this call's History record; not interpreted or verified as media. This descriptor preserves identity for later authorized inspection and cannot establish visual correctness or replace the original bytes when exact content matters.]`
   })
 }

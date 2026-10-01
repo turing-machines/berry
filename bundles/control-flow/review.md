@@ -40,11 +40,23 @@ output:
       description: Is candidate fully supported by facts and does it actually answer every part of question? If not, can it be revised within max_attempts?
       oneOf:
         - const: accept
-          description: The candidate provides all requested information, all factual claims are supported by facts. A statement of missing information does not answer a request for that information.
+          description: |
+            Choose accept when the candidate answers every requested part and every factual claim is
+            supported by the supplied facts. Accept a fully correct candidate even when attempt has
+            reached max_attempts. Acknowledging that requested information is missing is honest but
+            does not supply that information; an incomplete answer cannot be accepted.
         - const: revise
-          description: The candidate is incomplete or unsupported AND attempt is less than max_attempts.
+          description: |
+            Choose revise when at least one requested part is unanswered or a factual claim lacks
+            support, and attempt is strictly less than max_attempts. There is another draft
+            opportunity under this example contract. Do not choose revise merely to restyle a
+            complete, supported answer.
         - const: exhausted
-          description: The candidate is incomplete or unsupported AND attempt is at least max_attempts.
+          description: |
+            Choose exhausted when the candidate remains incomplete or unsupported and attempt is
+            greater than or equal to max_attempts. The allowed draft attempts are used up; this is a
+            stopping decision, not acceptance of a defective answer. A correct candidate still
+            selects accept at this boundary.
   required:
     - decision
   additionalProperties: false

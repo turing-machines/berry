@@ -184,6 +184,19 @@ changed variant. Do not combine different revisions into five consecutive passes
 
 ## Add a scenario
 
+The model-feedback scenario exercises the unchanged shipped routing, task review,
+builder review and UI selection routines with twenty complete contrastive inputs:
+
+```sh
+npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
+```
+
+It uses live Jev in an isolated machine and retains every decision and full
+History. The fixture observations test interpretation of missing evidence,
+stale candidates, uncertain effects and actual defects; they are not observations
+of a generated application. See [the guidance audit](scenarios/model-feedback.md)
+for coverage and evidence boundaries.
+
 The composition-pattern selector has a focused live API evaluation:
 
 ```sh

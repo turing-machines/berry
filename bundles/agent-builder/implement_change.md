@@ -13,8 +13,10 @@ output:
   properties:
     summary:
       type: string
+      description: What this bounded change made ready, which feedback it addressed, and any material limitation. Describe observed work; do not claim independent acceptance or installation.
     artifacts:
       type: array
+      description: Complete current candidate mapping, including unchanged components. Every root is copied from a real prepared receipt and every source name or resource URI identifies retained content within that root.
       items:
         type: object
         properties:
@@ -38,10 +40,12 @@ output:
         additionalProperties: false
     services:
       type: array
+      description: Exact service IDs that remain running for verification of this candidate. Include no URLs, execution IDs, obsolete probes or unrelated services.
       items:
         type: string
     selections:
       type: array
+      description: Proposed installation changes for the coordinator after acceptance. Preserve inspected IDs and opaque versions; return an empty array when no installation change is required.
       items:
         type: object
         properties:
@@ -64,6 +68,9 @@ output:
     - selections
   additionalProperties: false
 tools:
+  - web_search
+  - web_fetch
+  - web_preview
   - load
   - get_state
   - get_instance_state
@@ -146,3 +153,11 @@ Configured resources and model capabilities:
 
 Machine Tool definitions under the preparation grants (not additional call authority):
 {{env.machine.tools}}
+
+Before returning, compare the candidate report with the accepted plan. Every
+component previously available must still be represented, and the changed
+component must identify its exact prepared content. If feedback concerns only a
+wrong identifier, missing ownership entry or stale report, repair that field
+using retained receipts. Change source bytes only when the evidence identifies
+a source or behavior defect. Keep implementation facts, proposed selections and
+independent acceptance distinct so the next stage can act without guessing.

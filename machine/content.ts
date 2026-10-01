@@ -18,8 +18,8 @@ export class Content {
     this.#read = read
     this.#allowed = new Set(closure(root, ref => references(read(ref)), bundleLimits.values))
     const definition = immutable({ name: 'load',
-      description: 'Read immutable content by address within this composition. Retain it in the current context by default; retain:false reads it without keeping it in subsequent requests. Reading never executes code or grants permissions.',
-      input: { type: 'object' as const, properties: { from: { type: 'string' as const }, retain: { type: 'boolean' as const } },
+      description: 'Read immutable content by its exact advertised address within this composition. Use this to obtain the full instructions, schema or reference material behind a loaded interface before relying on details you have not seen. Retain it in the current context by default; retain:false reads it without keeping it in subsequent requests. Reading never executes code or grants permissions. A hash discovered in another artifact is not automatically readable here.',
+      input: { type: 'object' as const, properties: { from: { type: 'string' as const, description: 'Exact content address exposed by this composition. Copy it unchanged; filesystem paths and source names are not substitutes for an address.' }, retain: { type: 'boolean' as const, description: 'Defaults to true. False returns this content now without retaining it for later model decisions; choose it only when later decisions do not need these instructions or facts.' } },
         required: ['from'], additionalProperties: false }, output: { type: 'object' as const } })
     const version = address({ implementation: 'load-v1', root, definition })
     this.binding = { id: `${version}/load`, version, tool: { definition, execute: async (args, call) => {

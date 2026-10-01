@@ -7,11 +7,11 @@ import { validateInput, type ToolDefinition } from './control/tool-definition.ts
 export const scheduleDefinition: ToolDefinition = {
   name: 'create_schedule', description: 'Schedule bounded work from an installed public export. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
   input: {type: 'object', properties: {
-    name: {type: 'string'}, root: {type: 'string'}, entry: {type: 'string'}, input: {},
+    name: {type: 'string', description: 'Nonempty user-facing schedule name, at most 128 characters. The returned schedule ID, not this label, identifies it for inspection or pause.'}, root: {type: 'string', description: 'Exact available prepared root exporting the scheduled routine. Copy it from preparation; a content root or filesystem path does not identify the accepted binding.'}, entry: {type: 'string', description: 'Exact public export name in that prepared root.'}, input: {description: 'Exact JSON input passed to every occurrence. It must match the selected export schema; no automatic interpolation or per-occurrence rewriting is performed.'},
     start: {type: 'integer', minimum: 0, description: 'First occurrence as Unix time in milliseconds.'},
     interval: {type: 'integer', minimum: 1000, description: 'Milliseconds between occurrences.'},
     until: {type: 'integer', minimum: 1, description: 'Exclusive end of admission, as Unix time in milliseconds.'},
-    maxRuns: {type: 'integer', minimum: 1, maximum: 1000}, missed: {enum: ['skip', 'latest']},
+    maxRuns: {type: 'integer', minimum: 1, maximum: 1000, description: 'Maximum admitted occurrences, including invocations whose later work fails. This does not guarantee successful results or replay skipped times.'}, missed: {enum: ['skip', 'latest'], description: 'skip discards due occurrences when at least one full interval has been missed; latest may admit only the latest due occurrence within its original window and deadline. Neither replays every missed occurrence. An unfinished prior invocation prevents overlapping work.'},
     limits: {type: 'object', properties: {calls: {type: 'integer', minimum: 0, maximum: 1024}, steps: {type: 'integer', minimum: 1, maximum: 3072},
       concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 3600000, description: 'Milliseconds from the occurrence time to its execution deadline.'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false},
   }, required: ['name', 'root', 'entry', 'start', 'interval', 'until', 'maxRuns', 'missed', 'limits'], additionalProperties: false}, output: {type: 'object'},
@@ -70,7 +70,7 @@ export class Schedules {
     validateInput(scheduleDefinition, configuration)
     await this.open()
     return this.#serialize(async () => {
-      if (!configuration.name || configuration.name.length > 128 || !requestId || configuration.until <= configuration.start) throw new Error('Invalid schedule name or finite window')
+      if (!configuration.name || configuration.name.length > 128 || !requestId || configuration.until <= configuration.start) throw new Error(`Invalid schedule name or finite window: name length=${configuration.name.length}, start=${configuration.start}, until=${configuration.until}. Use a nonempty name of at most 128 characters and an exclusive end later than start, both Unix milliseconds.`)
       const id = `schedule:${address(requestId).slice(7)}`, held = immutable({...configuration, root: reference(configuration.root)})
       const prior = this.#items.find(item => item.id === id)
       if (prior) {
@@ -80,7 +80,7 @@ export class Schedules {
       if (configuration.until <= this.#clock.now()) throw new Error('Schedule must have a future finite window')
       if (this.#items.length >= 64) throw new Error('Schedule capacity reached')
       const installation = this.#machine.installations.find(item => item.root === configuration.root)
-      if (!installation?.available || !installation.installation.exports.some(item => item.name === configuration.entry)) throw new Error('Schedule export is unavailable')
+      if (!installation?.available || !installation.installation.exports.some(item => item.name === configuration.entry)) throw new Error(`Schedule export is unavailable: root=${configuration.root}, entry=${configuration.entry}. Choose an available prepared root and an exact public export from its inspection; scheduling does not build or prepare missing content.`)
       return this.#save({id, configuration: held, next: held.start, runs: 0, skipped: 0, status: 'active'})
     })
   }

@@ -3,10 +3,10 @@ export async function inspect(tools, target) {
   for (;;) {
     const page = await tools.inspect_agent({target, after, evidence: true})
     if (value && (value.executionId !== page.executionId || value.root !== page.root))
-      throw new Error('Inspection identity changed between pages')
+      throw new Error(`Inspection identity changed between pages for ${target}. Expected execution/root: ${value.executionId}/${value.root}; received: ${page.executionId}/${page.root}. Do not combine these records into one observation or claim that partial evidence is complete.`)
     value = {...page, ...(value ? {calls: [...value.calls, ...page.calls]} : {})}
     if (!page.more) return value
-    if (!Number.isSafeInteger(page.cursor) || page.cursor <= after) throw new Error('Inspection cursor did not advance')
+    if (!Number.isSafeInteger(page.cursor) || page.cursor <= after) throw new Error(`Inspection cursor did not advance for ${target}: after=${after}, returned cursor=${page.cursor}, more=${page.more}. The observation is incomplete; preserve collected records and repair inspection instead of rerunning the subject.`)
     after = page.cursor
   }
 }
@@ -14,39 +14,39 @@ export async function inspect(tools, target) {
 export async function candidate(tools, plan, result) {
   const components = new Set(plan.components.map(item => item.id)), seen = new Set(), roots = {}
   for (const artifact of result.artifacts) {
-    if (!components.has(artifact.component) || seen.has(artifact.component)) throw new Error('Candidate component is unknown or repeated')
+    if (!components.has(artifact.component) || seen.has(artifact.component)) throw new Error(`Candidate component is unknown or repeated: ${artifact.component}. Declared components: ${JSON.stringify([...components])}. Map each reported component once to its exact prepared root and retained scope.`)
     seen.add(artifact.component)
     const value = roots[artifact.root] ?? await inspect(tools, artifact.root)
     if (value.root !== artifact.root || !value.composition || !Array.isArray(value.sources) || value.available !== true)
-      throw new Error('Candidate must identify an available exact prepared root')
+      throw new Error(`Candidate must identify an available exact prepared root: component=${artifact.component}, requested=${artifact.root}, inspected=${value.root}, available=${value.available}. Copy the prepared root from prepare_agent/start_agent; a content or package root alone is not a prepared candidate.`)
     roots[artifact.root] = value
     if (artifact.sources.some(name => !value.sources.some(source => source.definition.name === name))
       || artifact.resources.some(uri => !value.resources.some(resource => resource.uri === uri)))
-      throw new Error('Component scope refers to absent retained content')
+      throw new Error(`Component scope refers to absent retained content: component=${artifact.component}, root=${artifact.root}. Missing sources: ${JSON.stringify(artifact.sources.filter(name => !value.sources.some(source => source.definition.name === name)))}. Missing resources: ${JSON.stringify(artifact.resources.filter(uri => !value.resources.some(resource => resource.uri === uri)))}. Use exact declared source names and resource URIs from inspection.`)
   }
   for (const [root, value] of Object.entries(roots)) {
     const parts = result.artifacts.filter(item => item.root === root)
     if (value.sources.some(source => !parts.some(item => item.sources.includes(source.definition.name)))
       || value.resources.some(resource => !parts.some(item => item.resources.includes(resource.uri))))
-      throw new Error('Every retained source and resource must belong to a candidate component')
+      throw new Error(`Every retained source and resource must belong to a candidate component: root=${root}. Unassigned sources: ${JSON.stringify(value.sources.filter(source => !parts.some(item => item.sources.includes(source.definition.name))).map(source => source.definition.name))}. Unassigned resources: ${JSON.stringify(value.resources.filter(resource => !parts.some(item => item.resources.includes(resource.uri))).map(resource => resource.uri))}. Complete the scope mapping without rebuilding unchanged content.`)
     if (value.sources.some(source => parts.filter(item => item.sources.includes(source.definition.name)).length !== 1)
       || value.resources.some(resource => parts.filter(item => item.resources.includes(resource.uri)).length !== 1))
       throw new Error('Each retained source/resource needs one owning component. Express reuse through dependsOn; identity-only assembly components have empty sources/resources. Correct the mapping without rebuilding.')
     for (const part of parts) {
       const callable = value.sources.some(source => part.sources.includes(source.definition.name) && (source.model || source.language))
       if (callable && !plan.requirements.some(item => ['behavior', 'integration'].includes(item.kind) && item.components.includes(part.component)))
-        throw new Error('Callable components need a runtime obligation')
+        throw new Error(`Callable components need a runtime obligation: ${part.component} at ${root}. Add a behavior or integration requirement that independently observes its invocation; source review alone cannot establish runtime behavior.`)
     }
   }
   if (new Set(result.selections.map(item => item.id)).size !== result.selections.length
-    || result.selections.some(item => !roots[item.root])) throw new Error('Selections must identify distinct entries and current candidates')
+    || result.selections.some(item => !roots[item.root])) throw new Error(`Selections must identify distinct entries and current candidates. Current prepared roots: ${JSON.stringify(Object.keys(roots))}. Use each selection ID once and copy a candidate prepared root; propose selection only after acceptance.`)
   const services = await tools.inspect_services({})
   for (const id of result.services) {
     const service = services.items.find(item => item.id === id)
     const root = service?.configuration?.recipient?.root?.$ref ?? service?.configuration?.root?.$ref
     if (!service || service.status !== 'running' || service.desired !== 'running'
       || root && !roots[root] || services.io?.errors?.some(item => item.service === id))
-      throw new Error('Candidate service is unavailable or connected to another revision: ' + id)
+      throw new Error(`Candidate service is unavailable or connected to another revision: ${id}. Observed status=${service?.status ?? 'absent'}, desired=${service?.desired ?? 'absent'}, root=${root ?? 'not declared'}. Inspect service errors and connect the exact current candidate before reporting it as available; a process receipt alone does not prove application readiness.`)
   }
   return roots
 }
@@ -70,7 +70,7 @@ export function material(plan, artifacts, roots, requirement) {
 
 export async function observations(tools, artifacts, requirement, verifier, report, previous = []) {
   const work = await inspect(tools, verifier)
-  if (work.executionId !== verifier) throw new Error('Verifier identity mismatch')
+  if (work.executionId !== verifier) throw new Error(`Verifier identity mismatch: expected executionId=${verifier}, inspected=${work.executionId}. Copy the observer invocation receipt exactly; another execution cannot establish what this observer did.`)
   const tests = []
   const calls = work.calls.filter(call => !['generate', 'classify'].includes(call.name))
   const observation = {verifier, tests, calls, observerReport: report}
@@ -84,9 +84,9 @@ export async function observations(tools, artifacts, requirement, verifier, repo
           + JSON.stringify({test: id, result: error.outcome.content}))
       }
       if (test.executionId !== id || !artifacts.some(item => requirement.components.includes(item.component) && item.root === test.root))
-        throw new Error('Test does not belong to the current scoped candidate')
+        throw new Error(`Test does not belong to the current scoped candidate: requirement=${requirement.id}, requested execution=${id}, inspected execution=${test.executionId}, root=${test.root}. Eligible roots: ${JSON.stringify(artifacts.filter(item => requirement.components.includes(item.component)).map(item => item.root))}. Inspect the correct invocation; evidence from a different revision cannot accept this candidate.`)
       if (test.outcome == null && !(test.waitingInput && test.output?.type === 'response.completed'))
-        throw new Error('Test has no observed terminal outcome or completed conversation response')
+        throw new Error(`Test has no observed terminal outcome or completed conversation response: ${id}, requirement=${requirement.id}. Retain this invocation and inspect it again for completion; pending work is neither success nor a reason to duplicate its effects.`)
       tests.push(test)
     }
     // A replanned obligation may cite complete earlier observations of this exact
@@ -104,9 +104,9 @@ export async function observations(tools, artifacts, requirement, verifier, repo
     // Inspection can establish an identity or retained state without starting
     // work. The reviewer judges relevance; a Tool-name list must not force effects.
     if (!tests.length && !calls.some(call => ['completed', 'failed'].includes(call.status)))
-      throw new Error('Requirement has no independently recorded observation')
+      throw new Error(`Requirement has no independently recorded observation: ${requirement.id}. Obtain a relevant completed or failed Tool call or scoped test result, then report its exact receipt. A prose claim by the implementation or observer is not execution evidence.`)
     if (requirement.kind === 'visual' && !calls.some(call => call.name === 'browser_take_screenshot' && call.status === 'completed'))
-      throw new Error('Visual acceptance requires an actual screenshot observation')
+      throw new Error(`Visual acceptance requires an actual screenshot observation: ${requirement.id}. Capture the current rendered interface with browser_take_screenshot and examine the returned image. HTTP success, source text and DOM structure alone do not establish its visual result.`)
     return observation
   } catch (error) {
     // Report validation is not the observation's lifetime. Even a malformed

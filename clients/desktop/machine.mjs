@@ -83,8 +83,12 @@ export class DesktopMachine {
       catch (error) { if (error.code !== 'ESRCH') throw error }
     }
     if (this.#child) throw new Error('The previous local machine has not exited')
-    const credentials = await options.credentials()
+    const configuredCredentials = await options.credentials()
     active()
+    // Optional search credentials travel over the existing private boot channel;
+    // never persist them in host.json or grant them to workspace processes.
+    const credentials = configuredCredentials && {...configuredCredentials,
+      ...(options.environment?.SERPER_API_KEY ? {serper: options.environment.SERPER_API_KEY} : {})}
     if (!credentials?.openrouter) { this.#change('Setup required'); return null }
     this.#change('Starting', 'launching')
     await mkdir(options.directory, { recursive: true, mode: 0o700 })

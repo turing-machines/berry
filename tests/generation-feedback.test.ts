@@ -22,6 +22,9 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
       const text = broken ? failure === 'schema' ? '{"done":"wrong"}' : '' : '{"done":true}'
       if (requests.length === 3) {
         assert.match(JSON.stringify(body.messages), /guidance/)
+        assert.match(JSON.stringify(body.messages), /Routine: main; model connection:/)
+        assert.match(JSON.stringify(body.messages), /Correction attempt 1 of 2/)
+        assert.match(JSON.stringify(body.messages), /does not renew/)
         assert.match(JSON.stringify(body.messages), /Durably saved once/)
         assert.equal(JSON.stringify(body.messages).includes('Unfinished private reasoning'), false)
         assert.equal(body.max_tokens, requests[0].max_tokens)

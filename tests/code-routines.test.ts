@@ -77,12 +77,12 @@ test('body code composes generation, classification, a reusable JS routine and g
       const root = await machine.prepare(buildComposition(sources, 'revise', ['prepare_revision']), grants)
       assert.equal(m.requests.length, 0)
       const id = await machine.invoke(root, 'revise', 'Explain weekly menu planning.', budget())
-      const instruction = choice === 'revise' ? 'Fix omissions and inconsistencies; fulfill the original request.'
-        : 'Polish wording while preserving the facts and meaning.'
+      const instruction = choice === 'revise' ? 'Fix omissions and inconsistencies identified by comparing the draft with every explicit part of the original request. Preserve correct facts and required output format. Supply missing requested content, remove contradictions, and state uncertainty where evidence is absent. Return the revised answer itself without inventing actions or facts.'
+        : 'The draft was classified ready against the supplied request. Improve clarity and wording only where useful, preserving its facts, meaning, required format and complete coverage. Do not add unsupported claims, new requirements or a discussion of this review. Return the answer itself.'
       assert.deepEqual(await machine.run(id), { status: 'completed', content: instruction })
       assert.deepEqual(machine.inspect(id).calls.map(call => call.target!.definition.name), ['generator', 'classify', 'prepare_revision', 'generator'])
       assert.deepEqual(m.requests, [
-        { operation: 'generation', input: { request: 'Explain weekly menu planning.', instruction: 'Prepare the first draft.' } },
+        { operation: 'generation', input: { request: 'Explain weekly menu planning.', instruction: 'Prepare a complete first draft answering the original request and its explicit constraints. Use supplied facts, keep unknowns explicit, and return the requested answer rather than a plan to answer later.' } },
         { operation: 'classification', input: { request: 'Explain weekly menu planning.', draft: 'First draft.' } },
         { operation: 'generation', input: { request: 'Explain weekly menu planning.', draft: 'First draft.', instruction } },
       ])

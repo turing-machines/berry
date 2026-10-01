@@ -1,0 +1,25 @@
+models:
+  catalog: ../../assemblies/models.yaml
+  connections:
+    - openrouter-jev
+components: []
+routines:
+  - model-feedback.md
+  - ../../bundles/assistant/choice.md
+  - ../../bundles/task/check.md
+  - ../../bundles/agent-builder/review_requirement.md
+  - ../../bundles/gen-ui.md
+  - ../../bundles/ui
+entry: feedback_probe
+permissions:
+  - feedback_probe
+  - route_choice
+  - task_check
+  - review_requirement
+  - gen_ui
+  - openrouter-jev
+limits:
+  calls: 16
+  steps: 48
+  concurrency: 1
+  timeout: 60000

@@ -43,7 +43,7 @@ export default async function (_, tools) {
     return {decision: choice, ...receipt, ...observation}
   }
   const selected = candidates[Number(choice.slice('candidate_'.length)) - 1]
-  if (!selected) throw new Error('Routing selected an unavailable candidate')
+  if (!selected) throw new Error(`Routing selected an unavailable candidate: ${choice}; supplied candidate count=${candidates.length}; listing incomplete=${page.more || eligible.length > candidates.length}. No message was sent by this branch. Resolve the intended work from the available identities or request clarification; do not invent a destination.`)
   const receipt = await tools.send_message({execution: selected.instance, instance: true, content: request})
   const observed = await tools.inspect_execution({execution: receipt.executionId})
   const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output)

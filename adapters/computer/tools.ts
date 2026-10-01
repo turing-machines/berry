@@ -32,8 +32,8 @@ export function processTools(processes: Processes): readonly Tool[] {
       name: 'write_stdin',
       description: 'Write exact characters to a computer process session and read bounded output after its cursor. No newline is added. Omit chars to observe; end closes stdin; terminate stops the process tree. Pass the previous cursor as after; replaying a cursor re-reads output without consuming it. Cancelling a wait leaves the host-owned process running until its original deadline. A session is unavailable after host restart; never infer success or repeat an uncertain command.',
       input: { type: 'object', properties: {
-        session_id: { type: 'string' }, chars: { type: 'string' }, end: { type: 'boolean' }, terminate: { type: 'boolean' },
-        after: { type: 'integer', minimum: 0 }, yield_time_ms: waitSchema,
+        session_id: { type: 'string', description: 'Exact session_id from the original exec response. Keep using this session until it exits; a process ID or service ID is not a session ID.' }, chars: { type: 'string', description: 'Exact text to write once, including any required newline. Omit to poll without sending input again. Repeating a previous write can repeat application effects.' }, end: { type: 'boolean', description: 'True closes stdin after this write. Use only when the process should receive end-of-input; ordinary polling does not require it.' }, terminate: { type: 'boolean', description: 'True requests termination of the owned process tree. This stops work rather than merely ending the observation wait.' },
+        after: { type: 'integer', minimum: 0, description: 'Copy the previous result cursor to read subsequent output. An earlier cursor replays retained output; it does not rerun the command. Continue while more is true to avoid treating a partial output window as complete.' }, yield_time_ms: waitSchema,
       }, required: ['session_id'], additionalProperties: false }, output: { type: 'object' },
     },
     execute(args, call) { validateInput(stdin.definition, args); return processes.write(args as Input, call) },

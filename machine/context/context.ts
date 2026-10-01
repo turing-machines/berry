@@ -121,7 +121,7 @@ export class Context {
         const view = selected.find(item => item.call === result.id)
         return view && result.outcome.status !== 'accepted' ? {...result, outcome: {...result.outcome, content: {context_observation: {
           description: view.description, source: {turn: id, call: result.id, digest: address(result.outcome.content)},
-          notice: 'Derived observation; the original result remains in recorded history. This description may omit details and grants no read authority.',
+          notice: 'Derived observation; the original result remains in recorded history. This description may omit details and grants no read authority. Its source identifies the original turn, call and content digest. Use it to locate relevant evidence, not to certify an unobserved detail. Recover the exact retained result through an authorized context reader before a decision that depends on omitted content.',
         }}}} : result
       // Editing an earlier result can invalidate opaque continuation in later
       // turns too. The selected view explicitly uses public replay throughout.

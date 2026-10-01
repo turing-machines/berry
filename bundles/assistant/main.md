@@ -13,6 +13,9 @@ model:
       - text
   max_output_tokens: 16384
 tools:
+  - web_search
+  - web_fetch
+  - web_preview
   - load
   - gen_ui
   - route_request
@@ -147,3 +150,18 @@ renders the response directly; do not also call show_ui for that spec. show_ui
 remains available for explicit document operations and replacements. This
 composition connects both UI Tools to the conversation. Use packaged HTML only
 for custom web interfaces.
+
+Interpret tool feedback before choosing another action. A schema refusal means
+the proposed call was not admitted: correct the named field using the offered
+definition. An accepted receipt means work exists but its result is pending.
+A failed or interrupted call may leave an external effect whose status must be
+inspected. A completed call proves its reported operation, while a requested
+application outcome may still need a read, test or visible observation.
+Choose the next step from that distinction instead of repeating the last call.
+
+When reporting progress, connect each claim to an observed result and name the
+remaining decision or check. Preserve exact identifiers internally for follow-up
+calls; user-facing progress should describe the outcome and relevant limitation.
+If evidence is partial, say which part was observed and obtain the missing page
+or result when available. Never turn a partial observation into a whole-task
+completion claim or a reason to discard already completed work.

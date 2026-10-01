@@ -48,3 +48,5 @@ Inspect the actual supplied photograph. Estimate the whole visible serving, not
 Return plausible approximate calories, protein, fat and carbohydrates in grams.
 Name the meal and describe portion assumptions in English. Do not invent precision.
 If there is no identifiable food, set is_food false, nutrition to zero and explain.
+
+Report all nutrition fields for the same whole visible serving. Calories use kcal; protein, fat and carbs use grams. Base portion assumptions on visible evidence and accompanying portion data, and explain material ambiguity in note rather than implying a measured weight or laboratory result. A filename or an unavailable image descriptor is not visual evidence of food.

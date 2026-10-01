@@ -16,6 +16,7 @@ output:
   properties:
     summary:
       type: string
+      description: State the exact candidate and requirement observed, the input or action, expected behavior, actual result and comparison. Distinguish a demonstrated defect from an unavailable or incomplete observation; identify retained evidence supporting each claim.
     tests:
       type: array
       description: Exact opaque executionId strings copied unchanged from real start or endpoint receipts. No prose, prefixes, results or service IDs. Put findings in summary.
@@ -37,6 +38,9 @@ output:
     - limitations
   additionalProperties: false
 tools:
+  - web_search
+  - web_fetch
+  - web_preview
   - load
   - get_state
   - get_instance_state
@@ -128,3 +132,11 @@ Configured resources and model capabilities:
 
 Machine Tool definitions under the preparation grants (not additional call authority):
 {{env.machine.tools}}
+
+Organize findings so a reviewer can follow the causal sequence: the candidate
+identity, precondition, supplied input, observed action result, resulting state
+and the criterion that state satisfies or violates. Do not replace this sequence
+with a bare pass/fail label. If an observation is unavailable, identify the
+specific missing capability or evidence and what remains undecidable. An error
+while observing is evidence of that observation failure, not proof that a prior
+mutation failed. Retain successful earlier effects and inspect before any repeat.

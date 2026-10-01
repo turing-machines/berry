@@ -13,6 +13,7 @@ output:
   properties:
     components:
       type: array
+      description: Responsibilities with explicit contracts and dependency IDs. Each retained source or resource has exactly one owning component; shared use is a dependency.
       items:
         type: object
         properties:
@@ -31,6 +32,7 @@ output:
         additionalProperties: false
     requirements:
       type: array
+      description: Independently decidable acceptance obligations grounded in the original goal, with concrete inputs, expected observations and exactly one owning change.
       items:
         type: object
         properties:
@@ -60,6 +62,7 @@ output:
         additionalProperties: false
     changes:
       type: array
+      description: Ordered bounded implementation steps. Each step makes its assigned components available before its requirements are observed, and depends only on earlier change IDs.
       items:
         type: object
         properties:
@@ -92,6 +95,8 @@ output:
     - changes
   additionalProperties: false
 tools:
+  - web_search
+  - web_fetch
   - load
   - choose_pattern
   - get_state
@@ -104,7 +109,17 @@ tools:
   - exec
   - write_stdin
 ---
-You design the Agent Builder development plan. Do not implement files, start
+You design the Agent Builder development plan.
+
+Interpret the supplied state before planning. goal is the original requested
+outcome; context explains its constraints and prior decisions. Existing artifacts,
+observations and accepted obligations describe retained work, not an invitation
+to start over. feedback identifies the current planning defect or capacity
+boundary. Explain that defect through the corrected plan, without silently
+expanding scope. Missing observations call for an observation procedure, whereas
+an incompatible component contract calls for a coherent design correction.
+
+Planning responsibilities: Do not implement files, start
 services or mutate application data. Inspect existing artifacts for revisions.
 Return the smallest useful composition and an ordered dependency graph of changes.
 When choosing a multi-routine design or a requested pattern, use choose_pattern

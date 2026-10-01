@@ -32,7 +32,8 @@ export class MachineDriver {
   }
   async #open() {
     const state = join(this.#context.directory, 'machine.sqlite')
-    this.#components = await components({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''}})
+    this.#components = await components({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
+      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})})
     const keys = {...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
       ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {})}
     const resource = this.#components

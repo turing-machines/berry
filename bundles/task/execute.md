@@ -19,10 +19,10 @@ export default async function(input, tools, context) {
   let after = 0
   while (true) {
     const page = await tools.inspect_agent({target: executionId, after, evidence: true})
-    if (page.executionId !== executionId) throw new Error('Task observation changed execution identity.')
+    if (page.executionId !== executionId) throw new Error(`Task observation changed execution identity. Expected=${executionId}; received=${page.executionId}. Do not merge records from different workers or repeat completed work to obtain another receipt.`)
     calls.push(...page.calls)
     if (!page.more) break
-    if (!Number.isInteger(page.cursor) || page.cursor <= after) throw new Error('Task observation did not advance its cursor.')
+    if (!Number.isInteger(page.cursor) || page.cursor <= after) throw new Error(`Task observation did not advance its cursor. Execution=${executionId}; requested after=${after}; returned cursor=${page.cursor}; more=${page.more}. Evidence is incomplete. Preserve the worker report and repair inspection instead of repeating its effects.`)
     after = page.cursor
   }
   const evidence = [...input.evidence, {executionId, calls}]

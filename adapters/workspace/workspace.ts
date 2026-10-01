@@ -152,6 +152,11 @@ export class Workspace {
     return this.#serialize(() => this.#publish(path, content, version, signal))
   }
 
+  writeBytes(path: string, content: Uint8Array, version: string | undefined, signal: AbortSignal) {
+    const bytes = Buffer.from(content)
+    return this.#serialize(() => this.#publish(path, bytes, version, signal))
+  }
+
   edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
     return this.editMany(path, version, [{oldText, newText}], signal)
   }
@@ -260,7 +265,7 @@ export class Workspace {
   async close(): Promise<void> { await this.#writes }
 
   #checkVersion(expected: string, actual: string): void {
-    if (expected !== actual) throw new Refusal('Version conflict; read the file again and pass its complete version unchanged, including the "sha256:" prefix. Do not delete and recreate the file to bypass this check.')
+    if (expected !== actual) throw new Refusal(`Version conflict; expected=${expected}, current=${actual}. The requested write or edit was not applied. Read the current file, reconcile your intended change with its actual contents, and pass that read version unchanged, including the "sha256:" prefix. The current hash alone is not a substitute for rereading changed content. Do not delete and recreate the file to bypass this check.`)
   }
 
   #validateVersion(version: string): void {
@@ -269,11 +274,12 @@ export class Workspace {
     }
   }
 
-  async #publish(path: string, content: string, version: string | undefined, signal: AbortSignal) {
+  async #publish(path: string, content: string | Buffer, version: string | undefined, signal: AbortSignal) {
     signal.throwIfAborted()
     if (version !== undefined) this.#validateVersion(version)
-    const bytes = Buffer.from(content, 'utf8')
-    if (bytes.length > this.maxBytes || bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
+    const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
+    if (bytes.length > this.maxBytes) throw new Refusal(`Expected ${typeof content === 'string' ? 'UTF-8 text' : 'file bytes'} of at most ${this.maxBytes / 1048576} MiB (${this.maxBytes} bytes); received ${bytes.length} bytes. No file was written. Use a bounded file or a granted process for larger data.`)
+    if (typeof content === 'string' && (bytes.toString('utf8') !== content || content.includes('\0'))) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
     const resolved = this.#resolve(path)
     // One queued mutation owns parent creation and file publication. A versioned
     // replacement must still find the observed file; it cannot create a new tree.
@@ -281,7 +287,7 @@ export class Workspace {
     const target = await this.path(path, true)
     const check = async () => {
       if (version !== undefined) {
-        const prior = await this.read(path, signal)
+        const prior = await this.bytes(path, signal)
         this.#checkVersion(version, prior.version)
         return prior.mode
       }
@@ -311,7 +317,7 @@ export class Workspace {
           throw error
         }
       } else await rename(staged, target)
-      return { path, version: digest(content), bytes: bytes.length }
+      return { path, version: `sha256:${createHash('sha256').update(bytes).digest('hex')}`, bytes: bytes.length }
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
 }

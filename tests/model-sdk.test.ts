@@ -76,7 +76,8 @@ test('OpenRouter derives final-answer guidance and transport validation from the
   valid = false
   const invalid = await selected.generation.execute(prepared, call)
   assert.equal(invalid.isError, false, 'The completed inference retains a correctable content error')
-  assert.equal((invalid.content as {error: string}).error, 'Model output does not satisfy the requested schema: Expected valid JSON')
+  assert.match((invalid.content as {error: string}).error, /^Model output does not satisfy the requested schema: Expected valid JSON/)
+  assert.match((invalid.content as {error: string}).error, /Correction:.*do not substitute a success claim or repeat earlier tool actions/)
   assert.equal((invalid.content as {text: string}).text, 'Everything is ready.')
 })
 
@@ -145,11 +146,11 @@ for (const selection of connections) {
     value = {done:'true'}
     const wrongType = await selected.generation.execute(prepared, call)
     assert.equal(wrongType.isError, false)
-    assert.equal((wrongType.content as {error: string}).error, 'Model output does not satisfy the requested schema: $.done: expected boolean')
+    assert.match((wrongType.content as {error: string}).error, /\$\.done: expected boolean; received string/)
     value = {result:{done:true}}
     const wrongShape = await selected.generation.execute(prepared, call)
     assert.equal(wrongShape.isError, false)
-    assert.equal((wrongShape.content as {error: string}).error, 'Model output does not satisfy the requested schema: $: missing done (expected boolean)')
+    assert.match((wrongShape.content as {error: string}).error, /\$: missing done \(expected boolean\).*Supply this required field/)
   })
 
   test(`${selection.provider} sends real conversation input without a fabricated initial message`, () => {

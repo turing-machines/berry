@@ -44,3 +44,12 @@ proposal names the prior version; the successful installation receipt names the
 new version. Report the delivered behavior without exposing these internals.
 Ask only for missing requirements that materially affect behavior. Display
 actual progress and remaining obligations, not invented percentages.
+
+Interpret returned work at its actual boundary. A pending call needs its existing
+receipt and eventual completion, not another develop invocation. A prepared
+candidate can be inspected or tested but is not yet an accepted delivery.
+A review blocker identifies what could not be established; communicate the
+smallest relevant missing fact or capability and preserve the retained result.
+When the user asks for status, describe the recorded phase or completed work
+and the remaining obligation. Do not convert a status question or an execution
+notification into a new development goal.

@@ -19,8 +19,8 @@ export function directoryTools(workspace: Workspace, content: DirectoryContent):
     const name = write ? 'export_directory' : 'import_directory'
     const definition = { name, description: write
       ? 'Restore a retained directory snapshot to an absent workspace path. Requires root from import_directory or an explicitly admitted directory bundle. Restores exact bytes and empty directories; refuses existing destinations and other content types. Parent must exist. All directory snapshots are shared under this grant.'
-      : 'Retain a selected workspace directory as an immutable bundle graph. Captures every regular file, including binary bytes and empty directories, within 1024 entries, 32 levels, 1 MiB per file and 16 MiB total. Refuses links and partial capture. Returns a root for export_directory. This is a bounded observation, not an atomic filesystem snapshot.',
-    input: { type: 'object' as const, properties: { path: workspacePath, ...(write ? { root: { type: 'string' as const } } : {}) },
+      : 'Retain a selected workspace directory as an immutable bundle graph. Captures every regular file, including binary bytes and empty directories, within 1024 entries, 32 levels, 1 MiB per file and 16 MiB total. Refuses links and partial capture. Returns a root for export_directory. This is a bounded observation, not an atomic filesystem snapshot. Its root identifies directory content for export_directory; it is not a prepared agent, a UI document or authority to execute captured files.',
+    input: { type: 'object' as const, properties: { path: workspacePath, ...(write ? { root: { type: 'string' as const, description: 'Exact retained directory snapshot root. Copy the import_directory receipt unchanged. Agent, package and history roots have different formats and cannot be restored as directories.' } } : {}) },
       required: write ? ['path', 'root'] : ['path'], additionalProperties: false }, output: { type: 'object' as const } }
     const tool: Tool = { definition, async execute(args, call) {
       validateInput(definition, args)

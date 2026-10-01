@@ -16,6 +16,29 @@ and use the actual definition of each Tool. Never infer an API from its name.
 Generated applications use granted Berry model routines, not direct provider
 credentials or the owner API token.
 
+Write model-facing contracts as operational instructions. State the objective,
+the meaning of each input, the evidence needed for a decision, the exact output
+form and the next step when evidence is missing or an operation fails. For a
+classifier, describe positive signals and the boundary with neighboring choices;
+do not rely on short labels to convey completion or failure semantics. Separate
+missing observations, observed defects, stale revisions and unavailable resources.
+
+Use headings or short field lists when they make several responsibilities easier
+to follow. Bind supported env.* placeholders to facts supplied by the receiving
+machine; never invent environment keys or hard-code another host's paths and
+model limits. Code-generated feedback can interpolate facts it actually holds:
+the operation, phase, exact identity, expected constraint, observed status, limit
+and continuation cursor. Keep structured evidence beside that explanation.
+Do not print credentials or entire unrelated payloads into diagnostic prose.
+
+Describe whether a call was refused before dispatch, accepted and pending,
+completed, or left with an uncertain effect. A failed observer cannot undo an
+earlier action. Give the smallest useful repair while preserving original input,
+candidate bytes and completed work. Additional words should resolve ambiguity;
+avoid repeating whole catalogs or evidence already present in the request.
+Evaluate contrasting cases and recovery behavior on the selected model; more
+detailed wording alone is not proof of more reliable decisions.
+
 [[native_examples]]
 [[model_composition]]
 

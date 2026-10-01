@@ -64,11 +64,11 @@ test('schema diagnostics identify nested fields and derive corrections from the 
     mode: { type: 'string', enum: ['short', 'full'] },
   } }
   for (const [value, message] of [
-    [{}, '$: missing items (expected array)'],
-    [{ items: ['2'] }, '$.items[0]: expected integer'],
+    [{}, '$: missing items (expected array). Supply this required field in the same object.'],
+    [{ items: ['2'] }, '$.items[0]: expected integer; received string. Values are not coerced: use the declared JSON type, not a string containing its representation.'],
     [{ items: [5] }, '$.items[0]: expected >= 2 and <= 4; received 5'],
     [{ items: [], mode: 'other' }, '$.mode: expected one of ["short","full"]'],
-    [{ items: [], extra: true }, '$: unexpected extra; allowed fields: items, mode'],
+    [{ items: [], extra: true }, '$: unexpected extra; allowed fields: items, mode. Remove undeclared fields and pass the declared business arguments directly. Do not add input, with or configuration wrappers unless this schema explicitly declares them.'],
   ] as const) assert.throws(() => validateValue(value, schema), { message })
 })
 

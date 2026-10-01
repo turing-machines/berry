@@ -45,7 +45,7 @@ export function validateDefinition(definition: ToolDefinition): void {
   if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
   if (definition.title !== undefined && (typeof definition.title !== 'string' || !definition.title.trim() || definition.title.length > 256)) throw new Error('Tool title must contain 1–256 characters')
   if (Object.keys(definition).some(key => !definitionFields.includes(key))) {
-    throw new Error('Unsupported tool definition field')
+    throw new Error(`Unsupported tool definition field: ${Object.keys(definition).filter(key => !definitionFields.includes(key)).join(', ')}. Allowed fields: ${definitionFields.join(', ')}. Put native model configuration in the routine model declaration, not in its callable definition.`)
   }
   if (definition.input !== undefined) validateSchema(definition.input, '$.input')
   if (definition.output !== undefined) validateSchema(definition.output, '$.output')
@@ -91,7 +91,7 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
   if (Object.hasOwn(schema, 'const') && encode(value) !== encode(schema.const)) throw new Error(`${path}: expected constant ${encode(schema.const)}`)
   if (schema.oneOf) {
     const matches = schema.oneOf.filter(child => { try { validateValue(value, child, path); return true } catch { return false } })
-    if (matches.length !== 1) throw new Error(`${path}: expected exactly one matching oneOf alternative; matched ${matches.length}`)
+    if (matches.length !== 1) throw new Error(`${path}: expected exactly one matching oneOf alternative; matched ${matches.length}. Compare the declared alternatives and supply one complete valid form. Do not combine fields from mutually exclusive forms.${schema.description ? ' ' + schema.description : ''}`)
   }
   if (schema.type === undefined) encode(value)
   const valid = schema.type === undefined ? true : schema.type === 'null' ? value === null
@@ -100,7 +100,7 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     : schema.type === 'integer' ? typeof value === 'number' && Number.isSafeInteger(value)
     : schema.type === 'number' ? typeof value === 'number' && Number.isFinite(value)
     : typeof value === schema.type
-  if (!valid) throw new Error(`${path}: expected ${schema.type}`)
+  if (!valid) throw new Error(`${path}: expected ${schema.type}; received ${value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value}. Values are not coerced: use the declared JSON type, not a string containing its representation.${schema.description ? ' ' + schema.description : ''}`)
   if (schema.enum && !schema.enum.some(candidate => encode(candidate) === encode(value))) {
     throw new Error(`${path}: expected one of ${encode(schema.enum)}`)
   }
@@ -114,13 +114,13 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     const object = value as Record<string, unknown>
     for (const key of schema.required ?? []) if (!Object.hasOwn(object, key)) {
       const child = schema.properties?.[key]
-      throw new Error(`${path}: missing ${key}${child?.type ? ` (expected ${child.type})` : ''}`)
+      throw new Error(`${path}: missing ${key}${child?.type ? ` (expected ${child.type})` : ''}. Supply this required field in the same object.${child?.description ? ' ' + child.description : ''}`)
     }
     for (const [key, item] of Object.entries(object)) {
       const child = Object.hasOwn(schema.properties ?? {}, key) ? schema.properties![key] : undefined
       if (child) validateValue(item, child, `${path}.${key}`)
       else if (schema.additionalProperties === false) {
-        throw new Error(`${path}: unexpected ${key}; allowed fields: ${Object.keys(schema.properties ?? {}).join(', ') || '(none)'}`)
+        throw new Error(`${path}: unexpected ${key}; allowed fields: ${Object.keys(schema.properties ?? {}).join(', ') || '(none)'}. Remove undeclared fields and pass the declared business arguments directly. Do not add input, with or configuration wrappers unless this schema explicitly declares them.`)
       }
     }
   }

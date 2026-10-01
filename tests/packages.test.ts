@@ -189,7 +189,7 @@ test('two model consumers activate the same imported skill using ordinary load a
         assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
         result = {...result, status: 'tool_calls', text: '', calls: [{id: 'activate', name: 'load', args: {from}}]}
       } else if (phase === 1) {
-        const reader = input.tools.find(tool => tool.description.startsWith('Read a packaged resource'))!
+        const reader = input.tools.find(tool => tool.input?.properties?.uri?.enum?.includes('file:///sample/SKILL.md'))!
         assert.ok(reader)
         assert.equal(input.tools.length, 2)
         result = {...result, status: 'tool_calls', text: '', calls: [{id: 'read', name: reader.name, args: {uri: 'file:///sample/SKILL.md', encoding: 'utf8'}}]}

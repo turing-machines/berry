@@ -148,7 +148,7 @@ export class ModelRoutine {
       // Retain the interruption as input evidence, never as a fabricated model
       // answer or provider continuation. Only the next user message starts work.
       interrupted.push({ id: `interruption:${context.turns.length}:${interrupted.length}`, content: {
-        outcome, notice: 'Previous work stopped. External effects may remain unresolved. Verify their state before acting; do not automatically repeat the interrupted request.',
+        outcome, notice: 'Previous work stopped. External effects may remain unresolved. The attached outcome belongs to the earlier execution; it is not a new user request or evidence that every prior action failed. Match pending work to retained call receipts and inspect its actual state before acting. Continue only the still-requested work, preserving completed effects; do not automatically repeat the interrupted request.',
       } })
     }
     if (changed && 'generation' in this.#model) {
@@ -212,7 +212,7 @@ export class ModelRoutine {
     const repairs = (state.repairs ?? 0) + (state.compaction ? 0 : 1)
     if (repairs > this.#management.compaction.max_attempts || end <= context.selection.start)
       throw new ModelConstraintError({error: {type: 'context_repair_exhausted', attempts: state.repairs ?? 0,
-        message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; do not repeat effects.'}})
+        message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
     const evidence = summaryInput(context, end, this.#source.instructions, input)
     if (this.#summary) return {state: {...state, phase: 'summary', summaryUntil: end, repairs}, consume,
       calls: [{target: this.#summary.target.id, permissions: this.#summary.permissions, args: evidence}]}
@@ -225,7 +225,7 @@ export class ModelRoutine {
         model.generation.prepare({instructions: this.#management.compaction.instructions,
           input: part, messages: [{id: 'compaction', content: {
             fragment: cursor.part + 1, fragments: fragments.length, offset: cursor.offset, previous_summary: cursor.summary,
-            notice: 'Combine this evidence fragment with the previous summary. Fragments may split a serialized record; later fragments continue it. Retain unresolved media references until their media arrives.',
+            notice: 'Combine this evidence fragment with the previous summary. The fragment is part of a retained sequence, not necessarily a complete record or exchange. Fragments may split a serialized record; later fragments continue it. Preserve the relationship between identifiers, proposed calls, observed outcomes and unresolved work. Do not treat a partial record as a failure or infer missing fields. Retain unresolved media references until their media arrives.',
             ...(cursor.feedback ? {correction: 'The previous attempt did not produce a complete usable summary. Keep reasoning brief and return concise plain text. No actions were requested or executed.'} : {}),
           }}], tools: [], turns: [], ...(retry ? {retry} : {})}, {...model.settings,
           max_output_tokens: Math.min(model.settings.max_output_tokens as number, this.#management.compaction.max_output_tokens)}), !!retry)
@@ -494,7 +494,9 @@ export class ModelRoutine {
         // This is feedback about a received generation, not external input or
         // replay of a tool. Incomplete native continuation never enters Context.
         const feedback: Message = {id: `feedback:${received.id}`, content: {
-          notice: reason, guidance, status: response.status, usage: response.usage,
+          notice: reason,
+          guidance: `Routine: ${this.#source.definition.name}; model connection: ${model.descriptor.connection}; response call: ${received.id}. Correction attempt ${(saved.feedback ?? 0) + 1} of ${generationFeedbackPolicy.max_retries}. ${guidance} The ordinary shared call, step and deadline limits still apply; this feedback does not renew them.`,
+          status: response.status, usage: response.usage,
           ...(response.text.trim() ? {partial_response: response.text} : {}),
         }}
         const next = this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
@@ -513,7 +515,7 @@ export class ModelRoutine {
         if (!response.text.trim()) return correct('Model returned an empty answer without tool calls.',
           'Continue the pending task from the recorded tool results. Return a visible answer or issue the next required tool call. Do not repeat completed actions.')
         if (response.error) return correct(response.error,
-          'Return a complete JSON value matching the declared final response schema. Correct the reported validation error using recorded tool results; do not repeat completed actions.')
+          `Return a complete JSON response in the advertised final response format, including its result wrapper when required. Routine value schema: ${JSON.stringify(this.#source.definition.output ?? null)}. The diagnostic describes a representation failure, not a request for new implementation. Correct its named fields and types using the existing recorded results; do not repeat completed actions or return prose outside the JSON value.`)
         let value: Json = response.text
         try {
           if (this.#transfer || !saved.outstanding?.length && !saved.queued?.length && !messages.length) {
@@ -521,7 +523,7 @@ export class ModelRoutine {
             validateOutput(this.#source.definition, value)
           }
         } catch (error) { return correct('Model result does not satisfy the routine output schema',
-          `Return a complete JSON value matching the declared output schema. Validation: ${error instanceof Error ? error.message : 'Invalid output'}. Schema: ${JSON.stringify(this.#source.definition.output)}. Use recorded tool results without repeating their actions.`) }
+          `Return a complete JSON response in the advertised final response format, including its result wrapper when required. Validation: ${error instanceof Error ? error.message : 'Invalid output'}. Schema: ${JSON.stringify(this.#source.definition.output)}. Use recorded tool results without repeating their actions.`) }
         const {feedback, ...accepted} = saved
         const next = this.#transfer?.(input, value)
         if (next) {

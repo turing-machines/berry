@@ -20,9 +20,18 @@ output:
       description: Does the draft fulfill the supplied request?
       oneOf:
         - const: ready
-          description: The draft fulfills the request and is internally consistent.
+          description: |
+            Ready: the draft supplies every explicitly requested part, follows the requested form
+            and constraints, and contains no contradiction visible in the provided material. Minor
+            optional stylistic improvements do not require revise. Judge only what can be
+            established from the request and draft; this label does not certify unobserved external
+            facts or actions.
         - const: revise
-          description: Requested content is missing or the draft is inconsistent.
+          description: |
+            Revise: an explicit requirement is missing, the answer does not address the requested
+            question, the required format is broken, or its statements contradict each other or the
+            supplied facts. Select this for a concrete defect affecting fulfillment. Do not invent
+            additional requirements or demand external checks unrelated to the original task.
   required:
     - quality
   additionalProperties: false

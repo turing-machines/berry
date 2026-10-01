@@ -366,8 +366,8 @@ export default function(input) { return input }
   ]))
   await f.connect(service, {root,entry:'echo',limits:{calls:0,steps:2,concurrency:1,timeout:5000}})
   const replies = await until(f.replies, values => values.filter(value => value.outcome).length === 2)
-  assert.deepEqual(replies[0], {id:'one',error:{code:-32602,message:'Input of echo: $: expected object'}})
-  assert.deepEqual(replies[1], {id:'missing',error:{code:-32602,message:'Input of echo: $: missing text (expected string)'}})
+  assert.deepEqual(replies[0], {id:'one',error:{code:-32602,message:'Input of echo: $: expected object; received string. Values are not coerced: use the declared JSON type, not a string containing its representation.'}})
+  assert.deepEqual(replies[1], {id:'missing',error:{code:-32602,message:'Input of echo: $: missing text (expected string). Supply this required field in the same object.'}})
   assert.deepEqual(replies.filter(value => value.outcome).map(value => value.outcome), [
     {status:'completed',content:{text:'READY'}}, {status:'completed',content:{text:'NEXT'}},
   ])

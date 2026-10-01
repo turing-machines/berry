@@ -54,7 +54,7 @@ test('explicit portable replay preserves public exchanges across providers witho
     assert.ok(JSON.stringify(request).includes('recorded_exchange'))
     assert.ok(!JSON.stringify(request).includes('private-provider-state'))
     assert.deepEqual(portableExchange(turn), {type: 'recorded_exchange',
-      notice: 'Historical completed exchange. These calls have already been handled; do not repeat them.',
+      notice: 'Historical completed exchange. These calls have already been handled; do not repeat them. The response records earlier proposals and each result records its own status, including failures. Use them as evidence when continuing the current task. This public transcript is a replay representation, not new user input or a request to execute the listed calls again.',
       response: {text: 'Recorded action', calls: turn.response.calls}, results: turn.results})
     const {replay, ...native} = turn
     assert.throws(() => model.generation.prepare({instructions: 'Continue.', tools: [], turns: [native]}, model.settings), /continuation/)

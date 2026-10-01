@@ -14,6 +14,20 @@ Cyrillic before delivering them.
 
 ## Test machine isolation
 
+Model-facing guidance (2026-10-01): the user requests explicit, informative
+instructions and feedback throughout shipped compositions and runtime Tool
+interfaces. Explain input meaning, discriminating decision criteria, evidence,
+output form and the next useful action. Use supported env.* templates and actual
+runtime identifiers, phases, expected/observed constraints and cursors where
+helpful. Distinguish refusal before dispatch, pending admission, completed work,
+missing observation and uncertain effects. Keep complete original inputs and
+evidence; never replace them with a diagnostic summary. Extra prose must clarify
+the contract rather than repeat it or invent signals. Keep all authored content
+in English. Validate shared feedback with controlled tests and classifier quality
+with the isolated `evals/scenarios/model-feedback.ts`; neither proves arbitrary
+agent quality. Preserve protocol values, exact historical content, third-party
+schemas and deliberately minimal test prompts.
+
 Evaluation harness (2026-10-01): new evaluations use `evals/` and `npm run eval --`
 with independent trial state, source snapshots, retained full History and
 separate evidence-based grading. Read `evals/README.md` before adding scenarios.

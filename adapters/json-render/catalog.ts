@@ -19,16 +19,38 @@ ajv.addFormat('uri',fullFormats.uri)
 ajv.addFormat('email',fullFormats.email)
 const validators=new Map(Object.entries(descriptor.components).map(([name,value])=>[name,ajv.compile(value.schema)]))
 export type CatalogSpec = {root:string;elements:Record<string,{type:string;props:Record<string,Json>;children?:string[];on?:Record<string,Json>;visible?:Json}>;state:Record<string,Json>}
-export const instructions=`For ordinary conversation UI, respond with a short explanation followed by ONE \`\`\`spec fence containing json-render JSONL patches, then close the fence. Each line is {"op":"add","path":"/root","value":"main"}, {"op":"add","path":"/state","value":{}}, or {"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Example"},"children":[]}}. add/replace/remove are supported. Start with a valid small tree and state; add complete children before attaching them for progressive preview. Never call show_ui for the same spec. The host admits the complete response; preview controls are inert. Elements contain type, props, optional children (IDs), visible and on. All component schemas are included here; no further loads are necessary. Omitted props use library defaults. Two-way values use {"$bindState":"/form/name"}; display values use {"$state":"/path"}. Initialize every referenced state path. Visibility accepts a boolean or {"$state":"/tab","eq":"details"}. Machine events use on:{press:{action:"submit",params:{action:"set_instance_state",input:{"$state":"/form"}}}}. In inline output params.action names an already granted Tool, with ONE accepted invocation per action, one call, two steps and a 30-second timeout. Input must match that Tool exactly. set_instance_state uses {key,version,value}; get/set_instance_state and send_instance_input bind this source instance, never the selected conversation. Read current durable state before preparing a write. Editing local state and changing tabs performs no machine work. Local actions setState, pushState, removeState and validateForm are supported. This finite profile rejects repeat, computed expressions, arbitrary functions, remote catalogs, action chains and confirmation flags. Draft Save/Load preserves local form state; domain data requires a bound action. For explicit repeated actions, prepared exports, custom labels or revision replacement, use show_ui({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with this exact catalog/version and explicit action limits. Both producers use the same validator, retention and outbox. Tabs update their bound value; use visible on child panels to select the active panel.`
-  + `
+export const instructions=`Installed catalog
+Catalog ID: ${descriptor.id}
+Catalog version: ${descriptor.version}
+All component schemas are included here. Select props, slots and events from the matching component definition; no further schema loads are necessary. Omitted props use library defaults.
 
-State is a NESTED JSON object. JSON Pointer paths are references into it, not literal object keys.
-For bindings /tab and /form/note, initialize with:
+Conversation output
+Respond with a short explanation followed by ONE \`\`\`spec fence containing json-render JSONL patches, then close the fence. Each line is a complete JSON object; supported operations are add, replace and remove.
+{"op":"add","path":"/root","value":"main"}
+{"op":"add","path":"/state","value":{}}
+{"op":"add","path":"/elements/main","value":{"type":"Card","props":{"title":"Example"},"children":[]}}
+Start with a valid small tree and state. Add complete children before attaching them for progressive preview. The host admits the complete response; preview controls are inert. Never call show_ui for the same inline spec.
+
+Tree and state
+Elements contain type, props and optional children (element IDs), visible and on. Every child ID must exist; avoid cycles. Two-way values use {"$bindState":"/form/name"}; display values use {"$state":"/path"}. Initialize every referenced state path with a value of the type expected by its component.
+State is a NESTED JSON object. JSON Pointer paths refer into it, not to literal object keys. For bindings /tab and /form/note, initialize:
 {"op":"add","path":"/state","value":{"tab":"edit","form":{"note":""}}}
-Do not use keys "/tab" or "/form/note" in that object. To patch the same note later, use path "/state/form/note"; a binding uses "$state":"/form/note".
-For get_instance_state/get_state, version 0 means the key does not yet exist. It is a valid version for the first user-submitted write. Bind that returned version directly; do not create a placeholder record before the user submits.
-Check the completed tree: every child ID exists, each state pointer resolves, component props match the supplied schema, and each machine action names an available Tool.
-Visible prose and component labels should describe the user's task and interaction. Keep state keys, revision numbers, Tool names and protocol details out of the interface unless the user asks about implementation. Explain any one-submission limit in ordinary language.`
+Do not use keys "/tab" or "/form/note" in that object. A later patch uses path "/state/form/note"; a binding uses "$state":"/form/note".
+Visibility accepts a boolean or {"$state":"/tab","eq":"details"}. Tabs update their bound value; use visible on child panels to select the active panel.
+
+Actions and durable effects
+Machine events use on:{press:{action:"submit",params:{action:"set_instance_state",input:{"$state":"/form"}}}}. params.input must resolve to the exact schema of that action; set_instance_state requires {key,version,value}, so the example /form must contain all three fields.
+For inline output, params.action names an already granted Tool with ONE accepted invocation per action, one call, two steps and a 30-second timeout. A visible button does not prove that it was submitted or that its Tool succeeded.
+get/set_instance_state and send_instance_input bind this source instance, never the selected conversation. Read current durable state before preparing a write. Version 0 from get_instance_state/get_state means the key does not exist and is valid for the first submitted write; bind it directly without creating a placeholder record.
+Local actions setState, pushState, removeState and validateForm edit only local state. Editing fields or changing tabs performs no machine work. Draft Save/Load preserves local form state; domain data requires a bound action.
+
+Explicit publication
+For repeated actions, prepared exports, custom labels or revision replacement, use show_ui({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with the exact catalog identity above and explicit action limits. Both producers use the same validator, retention and outbox. Keep the returned surface/revision for subsequent inspection or replacement.
+
+Supported profile and final checks
+This finite profile rejects repeat, computed expressions, arbitrary functions, remote catalogs, action chains and confirmation flags.
+Check the complete tree: every child exists, each state pointer resolves, props match the component schema, and every machine action names an available Tool with correctly typed input.
+Visible prose and labels describe the user's task and interaction. Keep state keys, revision numbers, Tool names and protocol details out of the interface unless the user asks about implementation. Explain a one-submission limit in ordinary language.`
 const pathSchema={type:'string',pattern:'^/[^/]',maxLength:512}
 const stateReference={type:'object',properties:{$state:pathSchema},required:['$state'],additionalProperties:false}
 const objectSchema=(properties:Record<string,Json>,required=Object.keys(properties)):Json=>({type:'object',properties,required,additionalProperties:false})
@@ -42,7 +64,7 @@ const actionSchema:Json={oneOf:[
 ],description:'Machine actions always use action:"submit", params:{action:<bound UI action name>,input:<exact Tool input>}. Other actions only edit local state.'}
 export const documentSchema:Json=objectSchema({catalogId:{const:descriptor.id},catalogVersion:{const:descriptor.version},
   spec:objectSchema({root:{type:'string'},state:{type:'object'},elements:{type:'object',maxProperties:256,additionalProperties:objectSchema({
-    type:{enum:Object.keys(descriptor.components)},props:{type:'object',description:'Read this component\'s installed props schema using load.'},
+    type:{enum:Object.keys(descriptor.components)},props:{type:'object',description:'Use the props schema included for this exact component type in the installed catalog. Bind only fields that accept state references; initialize their values with the required type.'},
     children:{type:'array',items:{type:'string'}},
     visible:{oneOf:[{type:'boolean'},objectSchema({$state:pathSchema,eq:{}})]},
     on:{type:'object',additionalProperties:actionSchema},
@@ -58,7 +80,7 @@ function pointer(path:unknown):string[] {
 function lookup(state:Json,path:unknown):Json {
   let current:Json=state
   for(const key of pointer(path)){
-    if(!current || typeof current!=='object' || !Object.hasOwn(current,key))fail('uninitialized state binding: '+String(path))
+    if(!current || typeof current!=='object' || !Object.hasOwn(current,key))fail('uninitialized state binding: '+String(path)+'. Initialize this nested path in spec.state before referring to it. Pointer strings are not literal state object keys.')
     current=(current as Record<string,Json>)[key]!
   }
   return current
@@ -83,11 +105,11 @@ export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[
     if(!id || id.length>128 || !isObject(element) || Object.keys(element).some(key=>!['type','props','children','on','visible'].includes(key))
       || !isObject(element.props) || element.children!==undefined && (!Array.isArray(element.children) || element.children.some(id=>typeof id!=='string')))fail('invalid element: '+id)
     const validate=validators.get(element.type)
-    if(!validate || !validate(element.props))fail('invalid '+element.type+' props: '+ajv.errorsText(validate?.errors))
+    if(!validate || !validate(element.props))fail('invalid '+element.type+' props at element '+id+': '+ajv.errorsText(validate?.errors)+'. Use the included props schema for this component type; do not transfer props from a similarly named library component.')
     const properties=descriptor.components[element.type]!.schema.properties as Record<string,{anyOf:Json[]}>
     for(const [name,prop] of Object.entries(element.props))if(isObject(prop) && ('$state' in prop || '$bindState' in prop)){
       const current=lookup(spec.state,prop.$state ?? prop.$bindState)
-      if(!ajv.validate(properties[name]!.anyOf[0] as object,current))fail('incompatible binding for '+id+'.'+name)
+      if(!ajv.validate(properties[name]!.anyOf[0] as object,current))fail('incompatible binding for '+id+'.'+name+': state path '+String(prop.$state ?? prop.$bindState)+'. Initialize the path with the value type required by this component prop.')
     }
     if(element.visible!==undefined && typeof element.visible!=='boolean'){
       if(!isObject(element.visible) || !hasKeys(element.visible,['$state','eq']))fail('unsupported visibility')
@@ -96,7 +118,7 @@ export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[
     if(element.on!==undefined){
       if(!isObject(element.on))fail('invalid events')
       for(const [event,binding] of Object.entries(element.on)){
-        if(!descriptor.components[element.type]!.events.includes(event))fail('unsupported event: '+event)
+        if(!descriptor.components[element.type]!.events.includes(event))fail('unsupported event: '+event+' at '+id+' ('+element.type+'). Available events: '+JSON.stringify(descriptor.components[element.type]!.events))
         if(!isObject(binding) || Object.keys(binding).some(key=>!['action','params','preventDefault'].includes(key)) || !isObject(binding.params))fail('invalid action binding')
         const params=binding.params as Record<string,Json>
         if(binding.action==='submit'){
@@ -121,7 +143,7 @@ export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[
   let count=0
   const visit=(id:string,ancestors:readonly string[]):void=>{
     if(++count>1024 || ancestors.length>=32)fail('rendered tree exceeds bounds')
-    if(ancestors.includes(id) || !spec.elements[id])fail('cycle or missing child')
+    if(ancestors.includes(id) || !spec.elements[id])fail('cycle or missing child: '+id+'; ancestor path: '+ancestors.join(' -> ')+'. Define each referenced element and keep child edges acyclic.')
     for(const child of spec.elements[id]!.children ?? [])visit(child,[...ancestors,id])
   }
   visit(spec.root,[])

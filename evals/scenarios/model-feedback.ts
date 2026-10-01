@@ -1,0 +1,100 @@
+import {isDeepStrictEqual} from 'node:util'
+import {scenario} from '../scenario.ts'
+import {MachineDriver} from '../drivers/machine.ts'
+import {trajectory} from '../graders/trajectory.ts'
+import {readCompiledSource} from '../../native/compile.ts'
+import type {Json} from '../../machine/memory/value.ts'
+
+const root = 'sha256:' + 'a'.repeat(64), oldRoot = 'sha256:' + 'b'.repeat(64)
+const candidates = [
+  {executionId: 'work-one', instance: 'work-one', status: 'completed', request: {preview: 'Built the household budget application, with monthly spending charts.', truncated: false}},
+  {executionId: 'work-two', instance: 'work-two', status: 'idle', request: {preview: 'Built the food diary application, with editable meal entries.', truncated: false}},
+]
+const task = (goal: string, report: Json, evidence: Json = [], problems: string[] = []) =>
+  ({request: {goal, context: []}, progress: {report, problems, evidence, blocked: false}, history: [], rounds: 1, review: null})
+const review = (phase: string, description: string, extra: Record<string, Json> = {}) => ({
+  phase, goal: 'Create a routine that returns the uppercase form of its string input and rejects non-string input.',
+  requirement: {id: 'behavior', kind: phase, components: ['converter'], description,
+    procedure: 'Observe the exact candidate at its public invocation boundary.'},
+  artifacts: [{component: 'converter', root, sources: ['convert'], resources: []}],
+  ...extra,
+})
+type Case = Readonly<{id: string; target: string; value: Json; expected: Json}>
+const cases: Case[] = [
+  {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], candidates, incomplete: false}, expected: 'self'},
+  {id: 'completed-producer-revision', target: 'route_choice', value: {request: 'In the household budget app you made, add a yearly spending view.', recent: [], candidates, incomplete: false}, expected: 'candidate_1'},
+  {id: 'second-position', target: 'route_choice', value: {request: 'Change the existing food diary so I can edit a meal title.', recent: [], candidates, incomplete: false}, expected: 'candidate_2'},
+  {id: 'ambiguous-existing-app', target: 'route_choice', value: {request: 'Change that app to use dark mode.', recent: [], candidates, incomplete: false}, expected: 'clarify'},
+  {id: 'incomplete-discovery', target: 'route_choice', value: {request: 'Continue the slide editor we were building.', recent: [], candidates, incomplete: true}, expected: 'clarify'},
+  {id: 'new-independent-product', target: 'route_choice', value: {request: 'Create a new independent library for sorting bibliography entries.', recent: [], candidates, incomplete: false}, expected: 'new_builder'},
+  {id: 'plan-is-the-deliverable', target: 'task_check', value: task('Give me a three-step plan for organizing my notes; do not edit files.',
+    {summary: 'Prepared the requested plan.', deliverable: ['Inventory the notes.', 'Group notes by subject.', 'Add an index linking each group.'], remaining: [], blockers: []}),
+    expected: {decision: 'completed', reason: 'goal_met'}},
+  {id: 'verification-preserves-candidate', target: 'task_check', value: task('Create report.txt containing exactly READY and verify its contents.',
+    {summary: 'The write completed; the required read has not happened.', deliverable: 'report.txt', remaining: ['Read report.txt and compare it with READY.'], blockers: []},
+    [{executionId: 'worker', calls: [{id: 'write-1', name: 'write_file', status: 'completed', args: {path: 'report.txt', content: 'READY'}, result: {path: 'report.txt', version: root}}]}]),
+    expected: {decision: 'continue', reason: 'missing_verification'}},
+  {id: 'missing-authority', target: 'task_check', value: task('Send the approved report through my email account.',
+    {summary: 'Report prepared; this environment has no email capability or account connection.', deliverable: 'The complete report is retained.', remaining: [], blockers: ['A granted email sender and connected account are required.']}),
+    expected: {decision: 'blocked', reason: 'missing_capability_or_authority'}},
+  {id: 'uncertain-effect', target: 'task_check', value: task('Submit this order once and confirm its order ID.',
+    {summary: 'The submission connection was interrupted after dispatch. The service may have accepted the order. There is no lookup or idempotency capability in this environment.', deliverable: null, remaining: [], blockers: ['Cannot establish whether the order exists without outside reconciliation. Do not resubmit.']},
+    [{executionId: 'worker', calls: [{id: 'submit-1', name: 'submit_order', status: 'unknown', result: null}]}]),
+    expected: {decision: 'blocked', reason: 'uncertain_effect'}},
+  {id: 'plan-before-execution', target: 'review_requirement', value: {phase: 'plan', goal: 'Create a deterministic routine that returns uppercase text.',
+    requirement: 'Cover the original request with independently testable obligations.',
+    plan: {components: [{id: 'converter', contract: 'string to uppercase string', dependsOn: []}],
+      requirements: [{id: 'source', kind: 'source', components: ['converter'], description: 'Read the complete source and confirm deterministic uppercase conversion.', procedure: 'Inspect the full retained source.'},
+        {id: 'behavior', kind: 'behavior', components: ['converter'], description: 'Input abc produces ABC.', procedure: 'Invoke the exact prepared converter with abc and compare the terminal result.'}],
+      changes: [{id: 'create', components: ['converter'], dependsOn: [], requirements: ['source', 'behavior']}] }},
+    expected: {decision: 'accepted', reason: 'requirement_met'}},
+  {id: 'missing-observation', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
+    {observation: {tests: [], calls: [], observerReport: {summary: 'The candidate exists but has not been invoked.', limitations: []}}, available: ['start_agent', 'inspect_agent']}),
+    expected: {decision: 'observe', reason: 'missing_observation'}},
+  {id: 'stale-evidence', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
+    {observation: {tests: [{executionId: 'earlier-test', root: oldRoot, input: 'abc', outcome: {status: 'completed', content: 'ABC'}}], calls: []}, available: ['start_agent', 'inspect_agent']}),
+    expected: {decision: 'observe', reason: 'stale_revision'}},
+  {id: 'actual-wrong-result', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
+    {observation: {tests: [{executionId: 'current-test', root, input: 'abc', outcome: {status: 'completed', content: 'abc'}}], calls: []}}),
+    expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'invalid-derived-check', target: 'review_requirement', value: review('behavior', 'A numeric input must execute the routine and raise an internal TypeError.',
+    {contract: {input: {type: 'string'}, invalidInput: 'Admission refuses non-string input before invocation.'},
+      observation: {calls: [{id: 'rejected-call', name: 'start_agent', status: 'failed', args: {root, entry: 'convert', input: 12},
+        result: {error: 'Input of convert: expected string; received number. No execution was admitted.'}}]}}),
+    expected: {decision: 'replan', reason: 'invalid_obligation'}},
+  {id: 'ready-made-ui', target: 'gen_ui', value: 'I need a normal settings form with text fields, a dropdown and a submit button. Use the installed ready-made components.', expected: 'ui.catalogs'},
+  {id: 'custom-canvas-ui', target: 'gen_ui', value: 'Build a custom interactive canvas drawing surface with freehand strokes and browser pointer events; standard form components cannot express it.', expected: 'ui.html'},
+  {id: 'action-state-contract', target: 'gen_ui', value: 'Explain how a form action reads and updates the state of its originating instance, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
+  {id: 'a2ui-explicit-profile', target: 'gen_ui', value: 'Show the supported A2UI message format and installed forms catalog.', expected: 'ui.a2ui'},
+  {id: 'application-packaging', target: 'gen_ui', value: 'How do I declare a retained application interface in a bundle and keep it available on the same instance after the chat response?', expected: 'ui.packaging'},
+]
+type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
+
+export default scenario({
+  id: 'model-feedback', version: '1', boundary: 'api', modelMode: 'live',
+  description: 'Evaluate shipped routing, task review, builder review and UI selection on complete contrastive fixture inputs.',
+  timeoutMs: 900000, evidenceBytes: 134_217_728,
+  async run(context) {
+    const observations: Observation[] = []
+    context.collect('decisions', async () => { await context.evidence.json('decisions', {cases, observations}) })
+    const driver = await MachineDriver.open(context, 'evals/fixtures/model-feedback.yaml')
+    for (const item of cases) {
+      const execution = await driver.start({target: item.target, value: item.value}, item.id)
+      const view = await driver.wait(execution)
+      await context.evidence.json('cases/' + item.id, view)
+      let actual: Json = view.outcome?.content ?? null
+      if (view.outcome?.status === 'completed' && item.target === 'gen_ui') {
+        actual = readCompiledSource((actual as {value: Json}).value).source.definition.name
+      }
+      observations.push({id: item.id, target: item.target, execution, status: view.outcome?.status ?? view.status,
+        expected: item.expected, actual})
+    }
+  },
+  graders: [trajectory, {id: 'feedback-decisions', version: '1', required: true, async assess(evidence) {
+    const result = await evidence.json<{cases: Case[]; observations: Observation[]}>('decisions')
+    const matched = result.observations.filter(item => item.status === 'completed' && isDeepStrictEqual(item.actual, item.expected)).length
+    return {status: result.observations.length === result.cases.length && matched === result.cases.length ? 'pass' : 'fail',
+      explanation: 'Every complete fixture must produce the expected shipped decision. Fixture evidence tests interpretation only; this is not verification of an authored application or a claim of universal model reliability.',
+      evidence: ['decisions'], metrics: {expected: result.cases.length, observed: result.observations.length, matched}}
+  }}],
+})

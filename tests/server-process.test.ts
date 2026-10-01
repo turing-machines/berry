@@ -29,7 +29,7 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
       }
     })
     child.once('error', reject)
-    child.once('exit', () => reject(new Error(err || 'Server exited before listening')))
+    child.once('close', (code, signal) => reject(new Error(err || `Server exited before listening (code=${code}, signal=${signal ?? 'none'})`)))
   })
   const timeout = AbortSignal.timeout(10_000)
   const address = await Promise.race([ready, new Promise<never>((_, reject) => {

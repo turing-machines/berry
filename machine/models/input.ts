@@ -13,7 +13,7 @@ export function inputLimit(value: Json, contextLength: number, outputTokens = 0,
     value: bytes, maximum, estimated: true}])
   return constraints.length ? {error: {...contextError(contextLength, maximum, bytes).error, constraints,
     attribution: {unit: 'utf8_bytes', representation: 'prepared_json', paths: largestFields(value),
-      notice: 'JSON Pointer paths identify encoded fields. Container sizes include descendants; do not add overlapping entries. This is not token attribution.'}}} : undefined
+      notice: 'JSON Pointer paths identify encoded fields contributing to this measured request. Container sizes include descendants; do not add overlapping entries. Compare the reported value and maximum in their stated unit before choosing a repair. This is not token attribution, and a large field is not evidence that its contents are optional. Preserve complete required input and already completed work.'}}} : undefined
 }
 
 function largestFields(value: Json) {
@@ -46,6 +46,6 @@ export function contextError(contextLength: number, maximum?: number, bytes?: nu
     type: 'context_length_exceeded', context_length: contextLength,
     ...(bytes === undefined ? {} : {input_bytes: bytes}),
     ...(maximum === undefined ? {} : {max_input_bytes: maximum, estimated: true}),
-    message: 'The full model input exceeds the selected connection capacity. Preserve the original input and completed work; do not truncate evidence, repeat completed effects or retry this unchanged request.',
+    message: `The full model input exceeds the selected connection capacity. Context capacity: ${contextLength} tokens${bytes === undefined ? '; the provider supplied no byte measurement' : `; prepared input: ${bytes} UTF-8 JSON bytes`}${maximum === undefined ? '' : `; admission maximum: ${maximum} bytes (estimate)`}. This input was not accepted for inference. Preserve the original input and completed work; do not truncate evidence, repeat completed effects or retry this unchanged request. Change only an authorized model/resource choice or a complete independently meaningful review scope. If the required input is indivisible and cannot fit, report that capacity blocker.`,
   }}
 }
